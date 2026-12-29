@@ -69,6 +69,7 @@
 | D18 | 兩種畫風（古地圖手繪、像素）讀同一份世界狀態，隨時切換 | 【決定】 |
 | D19 | 時代約 1700 年：會用鐵器與種田，不會煉鐵與火藥；火槍不能帶上船 | 【決定】 |
 | D20 | 真人登島的隱藏血緣規則（見「以後再做」） | 【決定】（實作延後） |
+| D21 | **模擬（扮演角色）不使用 Fable 系列模型**；四族對戰用 Opus／Sonnet／Haiku＋一個上一代模型（人選見附錄 F） | 【決定】2026-12-30 |
 
 ---
 
@@ -450,14 +451,16 @@ env -u ANTHROPIC_API_KEY \
 
 **模型 ID**（來源：platform.claude.com/docs/en/models/overview）——Ken 建議的四個 ID 全部確認存在：
 
-| 檔次 | 模型 ID | 參考價（每 MTok，輸入/輸出） |
+**模擬不使用 Fable（D21）。** 四族對戰名單：
+
+| 族 | 模型 ID | 參考價（每 MTok，輸入/輸出） |
 |------|---------|------------------------------|
-| Fable | `claude-fable-5-2` | $8 / $40 |
 | Opus | `claude-opus-5-6` | $4 / $20 |
 | Sonnet | `claude-sonnet-5-6` | $2 / $10 |
 | Haiku | `claude-haiku-5-5` | $0.10+ / $0.50+ |
+| 第四族【建議】 | `claude-haiku-4-5-20251001`（上一代 Haiku 4.5） | $1 / $5 |
 
-開發期全用 `claude-haiku-5-5`；正式對戰用上表四個。價格僅供「若改走 API」的成本推估，訂閱模式下不直接計費。
+第四族人選說明：拿掉 Fable 後 5 系只剩三個檔次，第四族建議用上一代模型補足；Haiku 4.5 的 ID 已確認可用。若 Ken 偏好上一代 Opus 或 Sonnet 當第四族，進第四階段前再查證其現行 ID。開發期全用 `claude-haiku-5-5`。價格僅供「若改走 API」的成本推估，訂閱模式下不直接計費。
 
 **`claude -p` 旗標逐項查證**（來源：code.claude.com/docs/en/cli-reference、agent-sdk/structured-outputs、authentication、env-vars）：
 
