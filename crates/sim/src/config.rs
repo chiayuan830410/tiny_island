@@ -63,10 +63,58 @@ pub struct HydroCfg {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GrassCfg {
+    /// Standing-crop capacity (kg dry matter per 100 m² cell) by zone index.
+    pub k_by_zone: [f64; 6],
+    pub growth_day: f64,
+    /// Water cost of growth, litres per kg dry matter.
+    pub water_l_per_kg: f64,
+    /// Roots/seed bank that grazing cannot remove, kg.
+    pub floor_kg: f64,
+    pub temp_lo: f64,
+    pub temp_hi: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TreeCfg {
+    pub k_by_zone: [f64; 6],
+    pub init_frac_by_zone: [f64; 6],
+    pub growth_day: f64,
+    /// How much full canopy suppresses grass capacity (0..1).
+    pub shade: f64,
+    /// Transpiration at full canopy and wet soil, metres per day.
+    pub transp_m_day: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeerCfg {
+    pub initial_count: u32,
+    pub adult_female_kg: f64,
+    pub adult_male_kg: f64,
+    /// Daily dry-matter intake as a fraction of body weight.
+    pub intake_frac: f64,
+    pub water_l_day: f64,
+    pub gestation_days: u32,
+    /// Day-of-year window of the rut.
+    pub mating_doy: [u32; 2],
+    pub maturity_days: u32,
+    pub max_age_years: u32,
+    pub fawn_kg: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EcoCfg {
+    pub grass: GrassCfg,
+    pub tree: TreeCfg,
+    pub deer: DeerCfg,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub climate: ClimateCfg,
     pub terrain: TerrainCfg,
     pub hydro: HydroCfg,
+    pub eco: EcoCfg,
 }
 
 impl Config {
@@ -81,6 +129,8 @@ impl Config {
             .map_err(|e| format!("parse terrain.json: {e}"))?;
         let hydro: HydroCfg = serde_json::from_str(&read("hydro.json")?)
             .map_err(|e| format!("parse hydro.json: {e}"))?;
-        Ok(Config { climate, terrain, hydro })
+        let eco: EcoCfg = serde_json::from_str(&read("ecology.json")?)
+            .map_err(|e| format!("parse ecology.json: {e}"))?;
+        Ok(Config { climate, terrain, hydro, eco })
     }
 }

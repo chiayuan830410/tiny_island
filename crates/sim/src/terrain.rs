@@ -15,6 +15,8 @@ pub struct Terrain {
     pub soil_cap: Vec<f64>,
     pub infil: Vec<f64>,
     pub gw_cap: Vec<f64>,
+    /// 0 ocean, 1 sand, 2 plain, 3 hill, 4 rock, 5 crater.
+    pub zone: Vec<u8>,
     /// Steepest-descent D8 neighbour by bare elevation; NO_FLOW for pits.
     pub flow_to: Vec<u32>,
     /// Land cells sorted by elevation, highest first (ties by index).
@@ -195,6 +197,7 @@ pub fn generate(cfg: &TerrainCfg, rng: &mut Rng) -> Terrain {
     let mut soil_cap = vec![0.0; n * n];
     let mut infil = vec![0.0; n * n];
     let mut gw_cap = vec![0.0; n * n];
+    let mut zone = vec![0u8; n * n];
     for i in 0..n * n {
         if ocean[i] {
             continue;
@@ -204,20 +207,21 @@ pub fn generate(cfg: &TerrainCfg, rng: &mut Rng) -> Terrain {
         let r = ((ix - c).powi(2) + (iy - c).powi(2)).sqrt();
         let t = r / r_cells;
         let sl = slope_at(i);
-        let zone: &SoilZoneCfg = if t < rim {
-            &cfg.crater
+        let (z, zc): (u8, &SoilZoneCfg) = if t < rim {
+            (5, &cfg.crater)
         } else if t > 0.93 && elev[i] < 8.0 {
-            &cfg.sand
+            (1, &cfg.sand)
         } else if sl > 0.22 {
-            &cfg.rock
+            (4, &cfg.rock)
         } else if sl > 0.08 || elev[i] > 60.0 {
-            &cfg.hill
+            (3, &cfg.hill)
         } else {
-            &cfg.plain
+            (2, &cfg.plain)
         };
-        soil_cap[i] = zone.soil_cap_m;
-        infil[i] = zone.infil_m_h;
-        gw_cap[i] = zone.gw_cap_m;
+        zone[i] = z;
+        soil_cap[i] = zc.soil_cap_m;
+        infil[i] = zc.infil_m_h;
+        gw_cap[i] = zc.gw_cap_m;
     }
 
     // Static steepest-descent target by bare elevation.
@@ -262,6 +266,7 @@ pub fn generate(cfg: &TerrainCfg, rng: &mut Rng) -> Terrain {
         soil_cap,
         infil,
         gw_cap,
+        zone,
         flow_to,
         by_elev_desc,
         land_count,

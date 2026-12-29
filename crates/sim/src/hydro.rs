@@ -49,6 +49,13 @@ impl HydroState {
         s
     }
 
+    /// Forget all flows so far and re-baseline the audit on current stores.
+    /// Used once after spin-up, never during a run.
+    pub fn reset_ledger(&mut self, t: &Terrain) {
+        self.ledger = Ledger::default();
+        self.initial_store = self.stored(t);
+    }
+
     pub fn stored(&self, t: &Terrain) -> f64 {
         let mut sum = 0.0;
         for &i in &t.by_elev_desc {

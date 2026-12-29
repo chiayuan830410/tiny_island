@@ -2,6 +2,7 @@
 //! a later milestone.
 
 use crate::config::Config;
+use crate::eco::Eco;
 use crate::hydro::HydroState;
 use crate::rng::Rng;
 use crate::terrain::{self, Terrain};
@@ -14,6 +15,7 @@ pub struct World {
     pub cfg: Config,
     pub terrain: Terrain,
     pub hydro: HydroState,
+    pub eco: Eco,
     weather: WeatherGen,
     day_rng: Rng,
     pub clock_h: u64,
@@ -29,14 +31,39 @@ impl World {
         let mut terrain_rng = root.fork(1);
         let weather_rng = root.fork(2);
         let day_rng = root.fork(3);
+        let eco_rng = root.fork(4);
         let terrain = terrain::generate(&cfg.terrain, &mut terrain_rng);
-        let hydro = HydroState::new(&terrain);
+        let mut hydro = HydroState::new(&terrain);
         let mut weather = WeatherGen::new(cfg.climate.clone(), weather_rng);
+
+        // Hydrology spin-up: run one weather year so groundwater, streams and
+        // the lake are in a realistic state before any life appears. The
+        // ledger is reset afterwards; conservation audits start from here.
+        let mut warm_rng = root.fork(5);
+        let warm_year = weather.gen_year();
+        for (doy, day) in warm_year.iter().enumerate() {
+            let mut plan = [0.0f64; 24];
+            if day.rain_mm > 0.0 {
+                let hours = if day.typhoon { 18 } else { 2 + warm_rng.below(6) as usize };
+                let start = warm_rng.below((24 - hours) as u64 + 1) as usize;
+                for h in start..start + hours {
+                    plan[h] = day.rain_mm / 1000.0 / hours as f64;
+                }
+            }
+            let pet_m_h = weather.pet_mm_day(doy) / 1000.0 / 12.0;
+            for (h, rain) in plan.iter().enumerate() {
+                hydro.step_hour(&terrain, &cfg.hydro, *rain, pet_m_h, (6..18).contains(&h));
+            }
+        }
+        hydro.reset_ledger(&terrain);
+
+        let eco = Eco::new(&cfg.eco, &terrain, eco_rng);
         let year = weather.gen_year();
         let mut w = World {
             cfg,
             terrain,
             hydro,
+            eco,
             weather,
             day_rng,
             clock_h: 0,
@@ -82,6 +109,10 @@ impl World {
                 self.year = self.weather.gen_year();
             }
             self.plan_day();
+            let doy = self.doy();
+            let temp = self.today.temp_c;
+            self.eco
+                .step_day(&self.cfg.eco, &self.terrain, &mut self.hydro, temp, doy);
         }
         let pet_m_h = self.weather.pet_mm_day(self.doy()) / 1000.0 / 12.0;
         let daylight = (6..18).contains(&hour);

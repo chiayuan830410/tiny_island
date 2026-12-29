@@ -1,0 +1,31 @@
+{
+  "_note": "zone 索引：0海 1沙 2平原 3丘 4岩坡 5火口。鹿參數依 SPEC 附錄 C（農業部鹿主題館、TaiEOL、墾管處）；草/樹容量與速率為假設值，第二階段以『島養得起起始鹿群且不失控』校準。",
+  "_deer_sources": "母~50kg 公~80kg；懷孕215–235天取225；每胎1隻；交配9–11月；母14.5–16月齡性成熟取730天；採食量假設體重2.5%乾物；起始24隻落在適宜密度2.26–18.43隻/km²內",
+  "grass": {
+    "k_by_zone": [0, 10, 40, 25, 8, 10],
+    "growth_day": 0.045,
+    "water_l_per_kg": 350,
+    "floor_kg": 0.5,
+    "temp_lo": 10,
+    "temp_hi": 25
+  },
+  "tree": {
+    "k_by_zone": [0, 100, 800, 2000, 1200, 200],
+    "init_frac_by_zone": [0, 0.05, 0.15, 0.6, 0.5, 0.1],
+    "growth_day": 0.0004,
+    "shade": 0.7,
+    "transp_m_day": 0.0025
+  },
+  "deer": {
+    "initial_count": 24,
+    "adult_female_kg": 50,
+    "adult_male_kg": 80,
+    "intake_frac": 0.025,
+    "water_l_day": 3.5,
+    "gestation_days": 225,
+    "mating_doy": [244, 334],
+    "maturity_days": 730,
+    "max_age_years": 15,
+    "fawn_kg": 5
+  }
+}

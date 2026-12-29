@@ -29,7 +29,7 @@ fn main() {
             let cfg = load_cfg();
             let years = get("--years", 2);
             let mut w = World::new(cfg, get("--seed", 1));
-            println!("year | rain(km3e-6) evap ocean | lake(m3) lakeD(m) | streams | consErr | ms");
+            println!("year | rain(m3) evap ocean biota | lake(m3) lakeD(m) | streams | deer grass(t) tree(kt) | consErr | ms");
             for _ in 0..years {
                 let l0 = w.hydro.ledger.clone();
                 let t0 = Instant::now();
@@ -38,22 +38,50 @@ fn main() {
                 let cell = w.terrain.cell_m * w.terrain.cell_m;
                 let (lake_vol, lake_depth) = lake_stats(&w);
                 println!(
-                    "{:4} | {:10.0} {:8.0} {:8.0} | {:9.0} {:6.2} | {:7} | {:8.2e} | {:5}",
+                    "{:4} | {:9.0} {:8.0} {:8.0} {:7.0} | {:8.0} {:5.2} | {:6} | {:5} {:7.0} {:6.0} | {:8.2e} | {:5}",
                     w.sim_year(),
                     (l1.rain_in - l0.rain_in) * cell,
                     (l1.evap_out - l0.evap_out) * cell,
                     (l1.ocean_out - l0.ocean_out) * cell,
+                    (l1.biota_out - l0.biota_out) * cell,
                     lake_vol,
                     lake_depth,
                     stream_cells(&w),
+                    format!(
+                        "{} (+{} -{}s -{}a)",
+                        w.eco.deer.len(),
+                        w.eco.deer_births,
+                        w.eco.deer_deaths_starved,
+                        w.eco.deer_deaths_age
+                    ),
+                    w.eco.grass_total_t(&w.terrain),
+                    w.eco.tree_total_t(&w.terrain) / 1000.0,
                     w.hydro.conservation_error(&w.terrain),
                     t0.elapsed().as_millis(),
                 );
             }
             print_map(&w);
         }
+        "debug-deer" => {
+            let cfg = load_cfg();
+            let mut w = World::new(cfg, get("--seed", 1));
+            for day in 0..get("--days", 40) {
+                for _ in 0..24 {
+                    w.step_hour();
+                }
+                let n = w.eco.deer.len();
+                let avg_c: f64 =
+                    w.eco.deer.iter().map(|d| d.condition).sum::<f64>() / n.max(1) as f64;
+                let max_thirst = w.eco.deer.iter().map(|d| d.thirst_days).max().unwrap_or(0);
+                let thirsty = w.eco.deer.iter().filter(|d| d.thirst_days > 0).count();
+                println!(
+                    "day {:3} | deer {:3} | avgCond {:5.1} | thirsty {:3} maxThirst {:2}",
+                    day, n, avg_c, thirsty, max_thirst
+                );
+            }
+        }
         _ => {
-            eprintln!("usage: runner terrain|run [--seed N] [--years N]");
+            eprintln!("usage: runner terrain|run|debug-deer [--seed N] [--years N] [--days N]");
         }
     }
 }
