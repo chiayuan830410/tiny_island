@@ -1,0 +1,8 @@
+{
+  "_note": "水文速率，全部為假設值，以『雨季湖滿溢流成四溪、乾季溪靠地下水基流再漸斷』為校準目標（SPEC §3.2）。",
+  "perc_m_h": 0.002,
+  "gw_flow_per_h": 0.005,
+  "route_frac": 0.5,
+  "route_passes": 4,
+  "soil_evap_frac": 0.3
+}

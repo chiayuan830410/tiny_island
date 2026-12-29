@@ -70,6 +70,7 @@
 | D19 | 時代約 1700 年：會用鐵器與種田，不會煉鐵與火藥；火槍不能帶上船 | 【決定】 |
 | D20 | 真人登島的隱藏血緣規則（見「以後再做」） | 【決定】（實作延後） |
 | D21 | **模擬（扮演角色）不使用 Fable 系列模型**；四族對戰用 Opus／Sonnet／Haiku＋一個上一代模型（人選見附錄 F） | 【決定】2026-12-30 |
+| D22 | **不碰主機**：所有工具鏈與執行一律在 Docker 內（`docker compose run`）；repo 只允許 `.env`、yaml、Dockerfile 等容器設定檔 | 【決定】2026-12-30 |
 
 ---
 
@@ -329,6 +330,7 @@ env -u ANTHROPIC_API_KEY \
 | 儲存 | **SQLite ＋ 每年快照** | JSONL＋快照（查詢統計全要自己寫）；PostgreSQL（多維運一個服務，YAGNI） | 單檔零維運，Mac mini 長年開著最穩；事件流 append-only（含每次模型呼叫的輸入輸出），重播＝快照＋重放；追因與行情統計＝SQL |
 | 前後通訊 | WebSocket（即時觀戰）＋ HTTP（回放查詢）【建議】 | — | — |
 
+- **執行環境（D22）**：主機不安裝任何工具鏈。Rust、Node、SQLite 全部在官方 Docker 映像內跑；建置與測試用 `docker compose run --rm <service> <cmd>`；cargo registry 與 build cache 用 named volume。注意事項：第三階段的 `claude -p` 需要主機的訂閱登入，屆時提出容器內呼叫方案（掛載憑證或 host bridge）再定。
 - 檔名與資料夾一律英文；材料、物品、技能用英文 id 的明確資料定義。
 - 遵守 KISS、DRY、YAGNI、SOLID；每功能獨立 commit；API key 進 `.env` 並 gitignore。
 - 任何改動先改 SPEC 再改程式；新規則放進所屬章節重新整理，不往後面堆。
