@@ -138,7 +138,8 @@ fn main() {
             let seeds = get("--seeds", 8);
             let years = get("--years", 40);
             let threads = get("--threads", 8) as usize;
-            batch(seeds, years, threads);
+            let random_packs = args.iter().any(|a| a == "--random-packs");
+            batch(seeds, years, threads, random_packs);
         }
         "debug-people" => {
             let cfg = load_cfg();
@@ -250,11 +251,29 @@ struct RunStats {
     person_years: f64,
     extinct_year: Option<u64>,
     ms_per_sim_year: f64,
+    packs: Option<[serde_json::Value; 4]>,
 }
 
-fn run_one(seed: u64, years: u64) -> RunStats {
+fn run_one(seed: u64, years: u64, random_packs: bool) -> RunStats {
     let cfg = load_cfg();
     let mut w = World::new(cfg, seed);
+    let mut packs_json = None;
+    if random_packs {
+        let mut prng = sim::rng::Rng::new(seed.wrapping_mul(0x9E3779B97F4A7C15) ^ 0x5041434b);
+        let packs = [
+            w.cfg.goods.random_pack(&mut prng),
+            w.cfg.goods.random_pack(&mut prng),
+            w.cfg.goods.random_pack(&mut prng),
+            w.cfg.goods.random_pack(&mut prng),
+        ];
+        packs_json = Some([
+            serde_json::Value::Object(packs[0].clone()),
+            serde_json::Value::Object(packs[1].clone()),
+            serde_json::Value::Object(packs[2].clone()),
+            serde_json::Value::Object(packs[3].clone()),
+        ]);
+        w.people.set_packs(packs);
+    }
     let t0 = Instant::now();
     let mut pop_by_year = Vec::new();
     let mut deer_by_year = Vec::new();
@@ -296,6 +315,7 @@ fn run_one(seed: u64, years: u64) -> RunStats {
         person_years,
         extinct_year,
         ms_per_sim_year: t0.elapsed().as_millis() as f64 / years as f64,
+        packs: packs_json,
     }
 }
 
@@ -309,7 +329,7 @@ fn tribe_pops(w: &World) -> [usize; 4] {
     t
 }
 
-fn batch(seeds: u64, years: u64, threads: usize) {
+fn batch(seeds: u64, years: u64, threads: usize, random_packs: bool) {
     let all: Vec<u64> = (1..=seeds).collect();
     let results: Vec<RunStats> = std::thread::scope(|s| {
         let chunks: Vec<Vec<u64>> = all
@@ -318,7 +338,14 @@ fn batch(seeds: u64, years: u64, threads: usize) {
             .collect();
         let handles: Vec<_> = chunks
             .into_iter()
-            .map(|chunk| s.spawn(move || chunk.into_iter().map(|sd| run_one(sd, years)).collect::<Vec<_>>()))
+            .map(|chunk| {
+                s.spawn(move || {
+                    chunk
+                        .into_iter()
+                        .map(|sd| run_one(sd, years, random_packs))
+                        .collect::<Vec<_>>()
+                })
+            })
             .collect();
         let mut out = Vec::new();
         for h in handles {
@@ -369,6 +396,31 @@ fn batch(seeds: u64, years: u64, threads: usize) {
     println!("tribe mean pop at y10 (N,E,S,W): {tribe_mean:?}");
     println!("deaths by cause: {causes:?}");
     println!("avg {:.0} ms per sim-year", avg_ms);
+
+    // Random-pack probe: rank tribe outcomes against what they packed.
+    if random_packs {
+        let mut rows: Vec<(f64, f64, f64, usize, u64)> = Vec::new(); // rice, tools, animals, pop10, seed
+        for r in &results {
+            if let Some(packs) = &r.packs {
+                for k in 0..4 {
+                    let p = packs[k].as_object().unwrap();
+                    let g = |id: &str| p.get(id).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let tools = g("axe") + g("hoe") + g("iron_pot") + g("knife") + g("fishing_net");
+                    let animals = g("ox") + g("pig") + g("chicken") + g("dog");
+                    rows.push((g("rice"), tools, animals, r.tribe_pop_y10[k], r.seed));
+                }
+            }
+        }
+        rows.sort_by(|a, b| b.3.cmp(&a.3));
+        println!("-- random packs: top 5 by y10 pop (rice_kg, tools, animals, pop, seed) --");
+        for r in rows.iter().take(5) {
+            println!("  rice {:5.0} tools {:3.0} animals {:3.0} -> pop {:3} (seed {})", r.0, r.1, r.2, r.3, r.4);
+        }
+        println!("-- bottom 5 --");
+        for r in rows.iter().rev().take(5) {
+            println!("  rice {:5.0} tools {:3.0} animals {:3.0} -> pop {:3} (seed {})", r.0, r.1, r.2, r.3, r.4);
+        }
+    }
 
     std::fs::create_dir_all("runs").ok();
     let path = format!("runs/batch_{}x{}.json", seeds, years);

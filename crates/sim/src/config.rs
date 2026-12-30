@@ -217,6 +217,34 @@ impl GoodsCfg {
         pack.get(id).and_then(|v| v.as_f64()).unwrap_or(0.0)
     }
 
+    /// A random pack that respects both limits: buy random lots in random
+    /// order until nothing more fits. Used to probe for dominant packings
+    /// (SPEC phase 2); a pack with no food is a legitimate (bad) choice.
+    pub fn random_pack(&self, rng: &mut crate::rng::Rng) -> serde_json::Map<String, serde_json::Value> {
+        let mut pack = serde_json::Map::new();
+        let mut cost = 0.0;
+        let mut weight = 0.0;
+        for _ in 0..80 {
+            let g = &self.goods[rng.below(self.goods.len() as u64) as usize];
+            let qty = if g.weight_kg >= 20.0 || g.price_tael_per_unit >= 1.0 {
+                1.0
+            } else if g.weight_kg >= 1.0 && g.price_tael_per_unit < 0.02 {
+                (rng.below(6) as f64 + 1.0) * 100.0 // bulk: rice, seed, salt
+            } else {
+                rng.below(4) as f64 + 1.0
+            };
+            if cost + g.price_tael_per_unit * qty <= self.silver_tael
+                && weight + g.weight_kg * qty <= self.weight_limit_kg
+            {
+                cost += g.price_tael_per_unit * qty;
+                weight += g.weight_kg * qty;
+                let cur = Self::pack_qty(&pack, &g.id);
+                pack.insert(g.id.clone(), serde_json::json!(cur + qty));
+            }
+        }
+        pack
+    }
+
     /// Validate cost and weight of a pack; Err describes the violation.
     pub fn validate_pack(
         &self,

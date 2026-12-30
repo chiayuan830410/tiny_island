@@ -150,6 +150,7 @@ pub struct People {
     pub births_log: Vec<Birth>,
     pub harvest_rice_kg: f64,
     pub harvest_tuber_kg: f64,
+    pub packs_override: Option<[serde_json::Map<String, serde_json::Value>; 4]>,
     rng: Rng,
 }
 
@@ -185,8 +186,15 @@ impl People {
             births_log: Vec::new(),
             harvest_rice_kg: 0.0,
             harvest_tuber_kg: 0.0,
+            packs_override: None,
             rng,
         }
+    }
+
+    /// Give each tribe its own boat load (fairness probes). Must be set
+    /// before landing day.
+    pub fn set_packs(&mut self, packs: [serde_json::Map<String, serde_json::Value>; 4]) {
+        self.packs_override = Some(packs);
     }
 
     pub fn landed(&self) -> bool {
@@ -219,9 +227,12 @@ impl People {
             })
             .unwrap_or(camp);
             // Unload the boat: the purchased pack becomes stores, tools and
-            // livestock. (All four tribes use the same pack in phase 2.)
+            // livestock.
             let s = &cfg.people.spawn;
-            let pack = &cfg.goods.default_pack;
+            let pack = match &self.packs_override {
+                Some(p) => &p[tribe_idx],
+                None => &cfg.goods.default_pack,
+            };
             let q = |id: &str| crate::config::GoodsCfg::pack_qty(pack, id);
             self.tribes.push(Tribe {
                 camp,
