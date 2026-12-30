@@ -1,8 +1,10 @@
 //! The world clock: fields tick hourly (D10); agents will join as events in
 //! a later milestone.
 
+use crate::actors::Actors;
 use crate::config::Config;
 use crate::eco::Eco;
+use crate::entity::{Entities, ItemKind, ItemPlace};
 use crate::hydro::HydroState;
 use crate::people::People;
 use crate::rng::Rng;
@@ -19,7 +21,10 @@ pub struct World {
     pub terrain: Terrain,
     pub hydro: HydroState,
     pub eco: Eco,
+    /// 假人（D25 之後僅供物理迴歸測試，正式世界不生成）。
     pub people: People,
+    pub entities: Entities,
+    pub actors: Actors,
     weather: WeatherGen,
     day_rng: Rng,
     /// Simulation clock in minutes (D24). Hours/days derive from it.
@@ -64,6 +69,9 @@ impl World {
 
         let eco = Eco::new(&cfg.eco, &terrain, eco_rng);
         let people = People::new(root.fork(6));
+        let mut ent_rng = root.fork(7);
+        let entities = Entities::generate(&cfg.entities, &terrain, &mut ent_rng);
+        let actors = Actors::new(root.fork(8));
         let year = weather.gen_year();
         let mut w = World {
             cfg,
@@ -72,6 +80,8 @@ impl World {
             hydro,
             eco,
             people,
+            entities,
+            actors,
             weather,
             day_rng,
             clock_min: 0,
@@ -128,10 +138,6 @@ impl World {
                 let temp = self.today.temp_c;
                 self.eco
                     .step_day(&self.cfg.eco, &self.terrain, &mut self.hydro, temp, doy);
-                if !self.people.landed() && doy as u32 == self.cfg.people.spawn.landing_doy {
-                    self.people
-                        .spawn_tribes(&self.cfg, &self.terrain, &self.hydro);
-                }
             }
             let pet_m_h = self.weather.pet_mm_day(self.doy()) / 1000.0 / 12.0;
             let daylight = (6..18).contains(&hour);
@@ -144,11 +150,12 @@ impl World {
             );
         }
         let today = self.today;
-        self.people.step_minute(
+        self.entities.tick_fire_minute(today.rain_mm > 1.0);
+        self.actors.step_minute(
             &self.cfg,
             &self.terrain,
             &mut self.hydro,
-            &mut self.eco,
+            &mut self.entities,
             self.clock_min,
             &today,
         );
@@ -167,6 +174,39 @@ impl World {
         }
     }
 
+    /// 垂直切片一的開場：兩個角色清晨在東岸沙灘上岸，行李來自船貨清單。
+    pub fn spawn_slice_actors(&mut self) {
+        let n = self.terrain.n as f64;
+        let c = (n - 1.0) / 2.0;
+        // 東岸沙灘：由中心向東走到沙灘帶。
+        let mut x = n - 2.0;
+        let z = c;
+        for gx in (0..self.terrain.n).rev() {
+            let i = (c as usize) * self.terrain.n + gx;
+            if !self.terrain.ocean[i] {
+                x = gx as f64 - 2.0;
+                break;
+            }
+        }
+        let a = self.actors.spawn(&self.cfg, "林阿水", false, 26.0, x, z - 1.0);
+        let b = self.actors.spawn(&self.cfg, "陳石", false, 31.0, x, z + 1.0);
+        let gear = [
+            (ItemKind::Axe, 1.5, 0.0, a),
+            (ItemKind::FlintSteel, 0.3, 0.0, a),
+            (ItemKind::Waterskin, 0.3, 0.0, a),
+            (ItemKind::IronPot, 5.0, 0.0, b),
+            (ItemKind::RiceBag, 1.0, 15.0, b),
+            (ItemKind::Waterskin, 0.3, 0.0, b),
+            (ItemKind::Knife, 0.5, 0.0, b),
+        ];
+        for (kind, w, content, owner) in gear {
+            let iid = self
+                .entities
+                .spawn_item(kind, w, content, ItemPlace::Held { actor: owner });
+            self.actors.list[owner as usize].held.push(iid);
+        }
+    }
+
     pub fn month(&self) -> usize {
         month_of_day(self.doy())
     }
@@ -178,6 +218,8 @@ impl World {
             hydro: self.hydro.clone(),
             eco: self.eco.clone(),
             people: self.people.clone(),
+            entities: self.entities.clone(),
+            actors: self.actors.clone(),
             weather_rng: self.weather.rng_state(),
             day_rng: self.day_rng.clone(),
             year: self.year.clone(),
@@ -200,6 +242,8 @@ impl World {
             hydro: s.hydro,
             eco: s.eco,
             people: s.people,
+            entities: s.entities,
+            actors: s.actors,
             weather,
             day_rng: s.day_rng,
             clock_min: s.clock_min,

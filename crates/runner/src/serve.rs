@@ -194,7 +194,7 @@ fn build_view(
     }
 }
 
-pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16) {
+pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16, start_day: u64, default_mps: u64) {
     // Build or resume the world.
     let world = match &db_path {
         Some(p) if std::path::Path::new(p).exists() => {
@@ -210,6 +210,16 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16) {
         }
         _ => World::new(cfg, seed),
     };
+    // Optionally fast-forward the empty pre-landing island so the viewer
+    // starts right where the story does.
+    let mut world = world;
+    if world.clock_min == 0 && start_day > 0 {
+        for _ in 0..start_day * 24 {
+            world.step_hour();
+        }
+        println!("fast-forwarded to day {start_day}");
+    }
+    let world = world;
 
     #[derive(Serialize)]
     struct Meta<'a> {
@@ -231,8 +241,7 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16) {
         latest: tx,
         meta_json,
         paused: AtomicBool::new(false),
-        // Default: one sim-day per real second.
-        mins_per_sec: AtomicU64::new(1440),
+        mins_per_sec: AtomicU64::new(default_mps.clamp(1, 1_000_000)),
     });
 
     // Sim thread: owns the world exclusively.

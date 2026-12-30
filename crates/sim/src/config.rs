@@ -272,6 +272,35 @@ impl GoodsCfg {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EntitiesCfg {
+    /// 每格期望幾棵樹，依 zone（0海 1沙 2平原 3丘 4岩 5火口）。
+    pub tree_density_by_zone: [f64; 6],
+    pub bush_density_by_zone: [f64; 6],
+    pub bamboo_frac: f64,
+    pub fruit_frac: f64,
+    /// 30cm 胸徑硬木一根原木的重量（kg）。
+    pub log_kg_at_30cm: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActorsCfg {
+    /// 視野半徑（格）。
+    pub vision_cells: f64,
+    /// 聽力半徑（格）。
+    pub earshot_cells: f64,
+    /// 攜帶上限（kg，壯年男性基準，依力氣縮放）。
+    pub carry_cap_kg: f64,
+    /// 砍樹速率：每公分胸徑要幾分鐘（有斧、壯年）。
+    pub chop_min_per_cm: f64,
+    /// 說話速度：每字幾秒。
+    pub speak_sec_per_char: f64,
+    /// 生火要幾分鐘（乾柴、有火石）。
+    pub firestart_min: f64,
+    /// 煮一鍋飯要幾分鐘。
+    pub cook_min: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub climate: ClimateCfg,
     pub terrain: TerrainCfg,
@@ -280,6 +309,8 @@ pub struct Config {
     pub people: PeopleCfg,
     pub crops: CropsCfg,
     pub goods: GoodsCfg,
+    pub entities: EntitiesCfg,
+    pub actors: ActorsCfg,
 }
 
 impl Config {
@@ -305,6 +336,10 @@ impl Config {
         goods
             .validate_pack(&goods.default_pack)
             .map_err(|e| format!("default_pack invalid: {e}"))?;
-        Ok(Config { climate, terrain, hydro, eco, people, crops, goods })
+        let entities: EntitiesCfg = serde_json::from_str(&read("entities.json")?)
+            .map_err(|e| format!("parse entities.json: {e}"))?;
+        let actors: ActorsCfg = serde_json::from_str(&read("actors.json")?)
+            .map_err(|e| format!("parse actors.json: {e}"))?;
+        Ok(Config { climate, terrain, hydro, eco, people, crops, goods, entities, actors })
     }
 }

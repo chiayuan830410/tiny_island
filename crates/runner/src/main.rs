@@ -132,7 +132,14 @@ fn main() {
                 .position(|a| a == "--db")
                 .and_then(|p| args.get(p + 1))
                 .cloned();
-            serve::run(cfg, get("--seed", 1), db_path, get("--port", 8080) as u16);
+            serve::run(
+                cfg,
+                get("--seed", 1),
+                db_path,
+                get("--port", 8080) as u16,
+                get("--start-day", 0),
+                get("--mps", 1440),
+            );
         }
         "batch" => {
             let seeds = get("--seeds", 8);

@@ -2,7 +2,9 @@
 //! deterministically from the seed on restore (it is immutable until
 //! terraforming lands, at which point it joins the snapshot).
 
+use crate::actors::Actors;
 use crate::eco::Eco;
+use crate::entity::Entities;
 use crate::hydro::HydroState;
 use crate::people::People;
 use crate::rng::Rng;
@@ -16,6 +18,8 @@ pub struct Snapshot {
     pub hydro: HydroState,
     pub eco: Eco,
     pub people: People,
+    pub entities: Entities,
+    pub actors: Actors,
     pub weather_rng: Rng,
     pub day_rng: Rng,
     pub year: Vec<DayWeather>,
