@@ -1,0 +1,42 @@
+{
+  "_note": "價格單位：銀兩（康熙朝，SPEC 附錄 E；台灣在地價查無者以江南/福建或乾隆官價回推，標注於各項）。重量為真實公斤。預算與載重上限為遊戲性假設，M5 以隨機打包驗證。",
+  "weight_limit_kg": 3000,
+  "silver_tael": 40,
+  "goods": [
+    { "id": "rice", "price_tael_per_unit": 0.0081, "weight_kg": 1.0, "note": "0.65兩/清石80kg（台灣平時假設0.5–0.8取中）" },
+    { "id": "rice_seed", "price_tael_per_unit": 0.012, "weight_kg": 1.0, "note": "種稻較糧米貴五成，假設" },
+    { "id": "tuber_seed", "price_tael_per_unit": 0.004, "weight_kg": 1.0, "note": "地瓜藤苗廉價，假設" },
+    { "id": "ox", "price_tael_per_unit": 5.0, "weight_kg": 300.0, "note": "耕牛4–6兩取中（乾隆價回推）" },
+    { "id": "pig", "price_tael_per_unit": 2.0, "weight_kg": 40.0, "note": "中豬，百斤毛豬1.5–2.5兩" },
+    { "id": "chicken", "price_tael_per_unit": 0.1, "weight_kg": 1.5, "note": "0.05–0.15兩" },
+    { "id": "dog", "price_tael_per_unit": 0.3, "weight_kg": 12.0, "note": "假設" },
+    { "id": "axe", "price_tael_per_unit": 0.07, "weight_kg": 1.5, "note": "乾隆官價0.03–0.108" },
+    { "id": "hoe", "price_tael_per_unit": 0.09, "weight_kg": 2.0, "note": "官價0.05–0.135" },
+    { "id": "iron_pot", "price_tael_per_unit": 0.2, "weight_kg": 5.0, "note": "家用鍋0.1–0.3" },
+    { "id": "knife", "price_tael_per_unit": 0.07, "weight_kg": 0.5, "note": "查無，參照斧鋤" },
+    { "id": "fishing_net", "price_tael_per_unit": 0.5, "weight_kg": 8.0, "note": "假設" },
+    { "id": "rope", "price_tael_per_unit": 0.1, "weight_kg": 5.0, "note": "一捆，假設" },
+    { "id": "cloth", "price_tael_per_unit": 0.2, "weight_kg": 1.5, "note": "棉布一匹，康熙33年約0.2兩" },
+    { "id": "salt", "price_tael_per_unit": 0.015, "weight_kg": 1.0, "note": "官鹽價，假設" },
+    { "id": "god_statue", "price_tael_per_unit": 1.0, "weight_kg": 8.0, "note": "無任何數值效果（D8）" }
+  ],
+  "default_pack": {
+    "_note": "假人用的預設打包（四族相同，公平測試）。成本與重量由程式驗證不得超限。",
+    "rice": 1800,
+    "rice_seed": 150,
+    "tuber_seed": 200,
+    "ox": 1,
+    "pig": 2,
+    "chicken": 6,
+    "dog": 1,
+    "axe": 4,
+    "hoe": 8,
+    "iron_pot": 2,
+    "knife": 4,
+    "fishing_net": 2,
+    "rope": 4,
+    "cloth": 6,
+    "salt": 60,
+    "god_statue": 1
+  }
+}

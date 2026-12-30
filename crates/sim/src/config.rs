@@ -165,10 +165,6 @@ pub struct WorkCfg {
 pub struct SpawnCfg {
     /// Day-of-year the boats land (year 0).
     pub landing_doy: u32,
-    pub rice_kg: f64,
-    pub tuber_kg: f64,
-    pub rice_seed_kg: f64,
-    pub tuber_seed_kg: f64,
     pub field_cells: u32,
 }
 
@@ -195,6 +191,59 @@ pub struct CropsCfg {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Good {
+    pub id: String,
+    pub price_tael_per_unit: f64,
+    pub weight_kg: f64,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GoodsCfg {
+    pub weight_limit_kg: f64,
+    pub silver_tael: f64,
+    pub goods: Vec<Good>,
+    pub default_pack: serde_json::Map<String, serde_json::Value>,
+}
+
+impl GoodsCfg {
+    pub fn good(&self, id: &str) -> Option<&Good> {
+        self.goods.iter().find(|g| g.id == id)
+    }
+
+    /// Quantity of `id` in a pack map (ignores underscore-prefixed keys).
+    pub fn pack_qty(pack: &serde_json::Map<String, serde_json::Value>, id: &str) -> f64 {
+        pack.get(id).and_then(|v| v.as_f64()).unwrap_or(0.0)
+    }
+
+    /// Validate cost and weight of a pack; Err describes the violation.
+    pub fn validate_pack(
+        &self,
+        pack: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(f64, f64), String> {
+        let mut cost = 0.0;
+        let mut weight = 0.0;
+        for (k, v) in pack {
+            if k.starts_with('_') {
+                continue;
+            }
+            let qty = v.as_f64().ok_or_else(|| format!("bad qty for {k}"))?;
+            let g = self.good(k).ok_or_else(|| format!("unknown good {k}"))?;
+            cost += g.price_tael_per_unit * qty;
+            weight += g.weight_kg * qty;
+        }
+        if cost > self.silver_tael + 1e-9 {
+            return Err(format!("cost {cost:.2} > budget {}", self.silver_tael));
+        }
+        if weight > self.weight_limit_kg + 1e-9 {
+            return Err(format!("weight {weight:.1} > limit {}", self.weight_limit_kg));
+        }
+        Ok((cost, weight))
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
     pub climate: ClimateCfg,
     pub terrain: TerrainCfg,
@@ -202,6 +251,7 @@ pub struct Config {
     pub eco: EcoCfg,
     pub people: PeopleCfg,
     pub crops: CropsCfg,
+    pub goods: GoodsCfg,
 }
 
 impl Config {
@@ -222,6 +272,11 @@ impl Config {
             .map_err(|e| format!("parse people.json: {e}"))?;
         let crops: CropsCfg = serde_json::from_str(&read("crops.json")?)
             .map_err(|e| format!("parse crops.json: {e}"))?;
-        Ok(Config { climate, terrain, hydro, eco, people, crops })
+        let goods: GoodsCfg = serde_json::from_str(&read("goods.json")?)
+            .map_err(|e| format!("parse goods.json: {e}"))?;
+        goods
+            .validate_pack(&goods.default_pack)
+            .map_err(|e| format!("default_pack invalid: {e}"))?;
+        Ok(Config { climate, terrain, hydro, eco, people, crops, goods })
     }
 }

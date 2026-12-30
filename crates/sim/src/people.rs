@@ -58,6 +58,28 @@ pub struct Store {
     pub wild_kg: f64,
     pub rice_seed_kg: f64,
     pub tuber_seed_kg: f64,
+    pub salt_kg: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Tools {
+    pub axes: u32,
+    pub hoes: u32,
+    pub pots: u32,
+    pub knives: u32,
+    pub nets: u32,
+    pub ropes: u32,
+    pub cloth: u32,
+    pub statues: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Livestock {
+    pub oxen: u32,
+    /// Each pig's live weight.
+    pub pigs: Vec<f64>,
+    pub chickens: u32,
+    pub dogs: u32,
 }
 
 impl Store {
@@ -76,6 +98,8 @@ pub struct Tribe {
     pub camp: u32,
     pub water_cell: u32,
     pub store: Store,
+    pub tools: Tools,
+    pub livestock: Livestock,
     pub alive: u32,
 }
 
@@ -180,18 +204,39 @@ impl People {
                 !t.ocean[i] && hydro.surface[i] > 0.002
             })
             .unwrap_or(camp);
+            // Unload the boat: the purchased pack becomes stores, tools and
+            // livestock. (All four tribes use the same pack in phase 2.)
             let s = &cfg.people.spawn;
+            let pack = &cfg.goods.default_pack;
+            let q = |id: &str| crate::config::GoodsCfg::pack_qty(pack, id);
             self.tribes.push(Tribe {
                 camp,
                 water_cell,
                 store: Store {
-                    rice_kg: s.rice_kg,
-                    tuber_kg: s.tuber_kg,
+                    rice_kg: q("rice"),
+                    tuber_kg: 0.0,
                     fish_kg: 0.0,
                     meat_kg: 0.0,
                     wild_kg: 0.0,
-                    rice_seed_kg: s.rice_seed_kg,
-                    tuber_seed_kg: s.tuber_seed_kg,
+                    rice_seed_kg: q("rice_seed"),
+                    tuber_seed_kg: q("tuber_seed"),
+                    salt_kg: q("salt"),
+                },
+                tools: Tools {
+                    axes: q("axe") as u32,
+                    hoes: q("hoe") as u32,
+                    pots: q("iron_pot") as u32,
+                    knives: q("knife") as u32,
+                    nets: q("fishing_net") as u32,
+                    ropes: q("rope") as u32,
+                    cloth: q("cloth") as u32,
+                    statues: q("god_statue") as u32,
+                },
+                livestock: Livestock {
+                    oxen: q("ox") as u32,
+                    pigs: (0..q("pig") as u32).map(|_| 40.0).collect(),
+                    chickens: q("chicken") as u32,
+                    dogs: q("dog") as u32,
                 },
                 alive: 10,
             });
@@ -337,14 +382,46 @@ impl People {
             }
         }
 
-        // Spoilage.
+        // Spoilage; salting (if there is salt) keeps fish and meat far longer.
         let d = &cfg.people.diet;
         for tr in &mut self.tribes {
-            tr.store.fish_kg *= 1.0 - d.fish_spoil_day;
-            tr.store.meat_kg *= 1.0 - d.meat_spoil_day;
+            let perishable = tr.store.fish_kg + tr.store.meat_kg;
+            let salt_need = perishable * 0.02;
+            let (fish_rate, meat_rate) = if tr.store.salt_kg >= salt_need && perishable > 0.0 {
+                tr.store.salt_kg -= salt_need;
+                (d.fish_spoil_day * 0.25, d.meat_spoil_day * 0.25)
+            } else {
+                (d.fish_spoil_day, d.meat_spoil_day)
+            };
+            tr.store.fish_kg *= 1.0 - fish_rate;
+            tr.store.meat_kg *= 1.0 - meat_rate;
             tr.store.tuber_kg *= 1.0 - d.tuber_spoil_day;
             tr.store.wild_kg *= 1.0 - d.fish_spoil_day;
             tr.store.rice_kg *= 1.0 - d.grain_spoil_day;
+
+            // Livestock: hens lay, pigs fatten on scraps, one gets
+            // slaughtered when the larder runs out of meat.
+            tr.store.wild_kg += 0.04 * tr.livestock.chickens as f64;
+            for w in tr.livestock.pigs.iter_mut() {
+                *w = (*w + 0.25).min(120.0);
+            }
+            if tr.store.meat_kg < 20.0 {
+                if let Some(i) = tr
+                    .livestock
+                    .pigs
+                    .iter()
+                    .position(|w| *w >= 60.0)
+                {
+                    let w = tr.livestock.pigs.remove(i);
+                    tr.store.meat_kg += w * 0.6;
+                }
+            }
+            if tr.livestock.chickens > 1
+                && tr.livestock.chickens < 30
+                && self.rng.chance(0.03)
+            {
+                tr.livestock.chickens += 1;
+            }
         }
 
         // Aging, pregnancy, conception, nursing.
@@ -502,7 +579,10 @@ impl People {
                     let room = (body.reserve_cap(&cfg.people.body) - body.reserve_kcal).max(0.0);
                     let want = cfg.people.diet.meal_kcal.min(room);
                     let got = take_kcal(&mut self.tribes[tribe_idx].store, cfg, want);
-                    self.persons[idx].body.eat(got, &cfg.people.body, 0.005);
+                    // Without an iron pot food can't be boiled properly.
+                    let pathogen =
+                        if self.tribes[tribe_idx].tools.pots > 0 { 0.005 } else { 0.015 };
+                    self.persons[idx].body.eat(got, &cfg.people.body, pathogen);
                     self.persons[idx].goal = Goal::Idle;
                 }
             }
@@ -539,8 +619,10 @@ impl People {
                     let stock = eco.fish_kg[q];
                     let k = cfg.eco.fish.k_kg_per_quadrant;
                     let s = &self.persons[idx].skills;
+                    let net_f = if self.tribes[tribe_idx].tools.nets > 0 { 1.8 } else { 1.0 };
                     let catch = cfg.people.work.fish_kg_h
                         * s.fish
+                        * net_f
                         * (stock / k).clamp(0.0, 1.0)
                         * self.persons[idx].body.strength();
                     let catch = catch.min(stock);
@@ -565,7 +647,8 @@ impl People {
                 }
                 match best {
                     Some((di, dist)) if dist < 3.0 => {
-                        let p_kill = 0.12 * self.persons[idx].body.strength();
+                        let dog_f = if self.tribes[tribe_idx].livestock.dogs > 0 { 1.5 } else { 1.0 };
+                        let p_kill = 0.12 * dog_f * self.persons[idx].body.strength();
                         if self.rng.chance(p_kill) {
                             let deer = eco.deer.remove(di);
                             self.tribes[tribe_idx].store.meat_kg += deer.weight * 0.45;
@@ -603,7 +686,13 @@ impl People {
             return;
         }
         let tribe_idx = self.persons[idx].tribe as usize;
-        let strength = self.persons[idx].body.strength() * self.persons[idx].skills.farm;
+        // Iron tools and a draught ox make clearing ground far faster than
+        // bare hands and digging sticks.
+        let tr = &self.tribes[tribe_idx];
+        let tool_f = if tr.tools.hoes > 0 { 1.0 } else { 0.35 };
+        let ox_f = if tr.livestock.oxen > 0 { 2.0 } else { 1.0 };
+        let strength =
+            self.persons[idx].body.strength() * self.persons[idx].skills.farm * tool_f * ox_f;
         let Some(f) = self.fields.iter_mut().find(|f| f.cell == cell) else {
             self.persons[idx].goal = Goal::Idle;
             return;
@@ -727,7 +816,10 @@ impl People {
         let got = take_kcal(&mut self.tribes[tribe_idx].store, cfg, need.min(900.0));
         // Weaning food carries camp water pathogens — this is where infant
         // and toddler mortality mostly comes from.
-        let pathogen = if self.persons[idx].body.age_days < 4 * 365 { 0.025 } else { 0.01 };
+        let mut pathogen = if self.persons[idx].body.age_days < 4 * 365 { 0.025 } else { 0.01 };
+        if self.tribes[tribe_idx].tools.pots == 0 {
+            pathogen *= 3.0;
+        }
         self.persons[idx].body.eat(got, &cfg.people.body, pathogen);
     }
 
