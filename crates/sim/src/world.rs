@@ -11,6 +11,7 @@ use crate::weather::{month_of_day, DayWeather, WeatherGen, YEAR_DAYS};
 
 pub const HOURS_PER_DAY: u64 = 24;
 pub const HOURS_PER_YEAR: u64 = HOURS_PER_DAY * YEAR_DAYS as u64;
+pub const MIN_PER_HOUR: u64 = 60;
 
 pub struct World {
     pub cfg: Config,
@@ -21,7 +22,8 @@ pub struct World {
     pub people: People,
     weather: WeatherGen,
     day_rng: Rng,
-    pub clock_h: u64,
+    /// Simulation clock in minutes (D24). Hours/days derive from it.
+    pub clock_min: u64,
     pub year: Vec<DayWeather>,
     /// Rain planned for each hour of the current day, metres.
     rain_plan: [f64; 24],
@@ -72,7 +74,7 @@ impl World {
             people,
             weather,
             day_rng,
-            clock_h: 0,
+            clock_min: 0,
             year,
             rain_plan: [0.0; 24],
             today: DayWeather::default(),
@@ -81,12 +83,16 @@ impl World {
         w
     }
 
+    pub fn clock_h(&self) -> u64 {
+        self.clock_min / MIN_PER_HOUR
+    }
+
     pub fn doy(&self) -> usize {
-        ((self.clock_h / HOURS_PER_DAY) % YEAR_DAYS as u64) as usize
+        ((self.clock_h() / HOURS_PER_DAY) % YEAR_DAYS as u64) as usize
     }
 
     pub fn sim_year(&self) -> u64 {
-        self.clock_h / HOURS_PER_YEAR
+        self.clock_h() / HOURS_PER_YEAR
     }
 
     fn plan_day(&mut self) {
@@ -108,41 +114,51 @@ impl World {
         }
     }
 
-    pub fn step_hour(&mut self) {
-        let hour = (self.clock_h % HOURS_PER_DAY) as usize;
-        if hour == 0 {
-            if self.doy() == 0 && self.clock_h > 0 {
-                self.year = self.weather.gen_year();
+    /// One simulation minute. Fields tick on the hour boundary; people tick
+    /// every minute (D24).
+    pub fn step_minute(&mut self) {
+        if self.clock_min % MIN_PER_HOUR == 0 {
+            let hour = (self.clock_h() % HOURS_PER_DAY) as usize;
+            if hour == 0 {
+                if self.doy() == 0 && self.clock_min > 0 {
+                    self.year = self.weather.gen_year();
+                }
+                self.plan_day();
+                let doy = self.doy();
+                let temp = self.today.temp_c;
+                self.eco
+                    .step_day(&self.cfg.eco, &self.terrain, &mut self.hydro, temp, doy);
+                if !self.people.landed() && doy as u32 == self.cfg.people.spawn.landing_doy {
+                    self.people
+                        .spawn_tribes(&self.cfg, &self.terrain, &self.hydro);
+                }
             }
-            self.plan_day();
-            let doy = self.doy();
-            let temp = self.today.temp_c;
-            self.eco
-                .step_day(&self.cfg.eco, &self.terrain, &mut self.hydro, temp, doy);
-            if !self.people.landed() && doy as u32 == self.cfg.people.spawn.landing_doy {
-                self.people
-                    .spawn_tribes(&self.cfg, &self.terrain, &self.hydro);
-            }
+            let pet_m_h = self.weather.pet_mm_day(self.doy()) / 1000.0 / 12.0;
+            let daylight = (6..18).contains(&hour);
+            self.hydro.step_hour(
+                &self.terrain,
+                &self.cfg.hydro,
+                self.rain_plan[hour],
+                pet_m_h,
+                daylight,
+            );
         }
-        let pet_m_h = self.weather.pet_mm_day(self.doy()) / 1000.0 / 12.0;
-        let daylight = (6..18).contains(&hour);
-        self.hydro.step_hour(
-            &self.terrain,
-            &self.cfg.hydro,
-            self.rain_plan[hour],
-            pet_m_h,
-            daylight,
-        );
         let today = self.today;
-        self.people.step_hour(
+        self.people.step_minute(
             &self.cfg,
             &self.terrain,
             &mut self.hydro,
             &mut self.eco,
-            self.clock_h,
+            self.clock_min,
             &today,
         );
-        self.clock_h += 1;
+        self.clock_min += 1;
+    }
+
+    pub fn step_hour(&mut self) {
+        for _ in 0..MIN_PER_HOUR {
+            self.step_minute();
+        }
     }
 
     pub fn step_year(&mut self) {
@@ -158,7 +174,7 @@ impl World {
     pub fn snapshot(&self) -> crate::save::Snapshot {
         crate::save::Snapshot {
             seed: self.seed,
-            clock_h: self.clock_h,
+            clock_min: self.clock_min,
             hydro: self.hydro.clone(),
             eco: self.eco.clone(),
             people: self.people.clone(),
@@ -186,7 +202,7 @@ impl World {
             people: s.people,
             weather,
             day_rng: s.day_rng,
-            clock_h: s.clock_h,
+            clock_min: s.clock_min,
             year: s.year,
             rain_plan: s.rain_plan,
             today: s.today,

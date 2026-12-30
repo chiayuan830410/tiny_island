@@ -41,7 +41,7 @@ fn main() {
                 let store = db::Db::open(&path);
                 let blob = store.last_snapshot().expect("no snapshot in db");
                 let snap = sim::save::Snapshot::from_bytes(&blob).expect("decode");
-                println!("resuming from year {}", snap.clock_h / 8760);
+                println!("resuming from year {}", snap.clock_min / 60 / 8760);
                 World::from_snapshot(cfg, snap)
             } else {
                 World::new(cfg, get("--seed", 1))
@@ -110,7 +110,7 @@ fn main() {
                         );
                     }
                     logged_births = w.people.births_log.len();
-                    s.save_snapshot(w.sim_year(), w.clock_h, &w.snapshot().to_bytes());
+                    s.save_snapshot(w.sim_year(), w.clock_h(), &w.snapshot().to_bytes());
                 }
             }
             // Death causes.

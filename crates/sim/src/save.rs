@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub seed: u64,
-    pub clock_h: u64,
+    pub clock_min: u64,
     pub hydro: HydroState,
     pub eco: Eco,
     pub people: People,

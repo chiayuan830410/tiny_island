@@ -22,14 +22,16 @@ use tower_http::services::ServeDir;
 struct VPerson {
     id: u32,
     tribe: u8,
-    x: u16,
-    y: u16,
+    x: f32,
+    y: f32,
     age: f32,
     female: bool,
     goal: String,
     sick: bool,
     thirst: f32,
     hunger: f32,
+    /// Today's activity log: (hour, goal).
+    today: Vec<(u8, String)>,
 }
 
 #[derive(Serialize, Clone)]
@@ -54,6 +56,7 @@ struct VEvent {
 #[derive(Serialize, Clone)]
 struct ViewState {
     clock_h: u64,
+    clock_min: u64,
     year: u64,
     doy: usize,
     rain_mm: f64,
@@ -70,14 +73,14 @@ struct ViewState {
     deer_curve: Vec<u32>,
     events_tail: Vec<VEvent>,
     paused: bool,
-    hours_per_sec: u64,
+    mins_per_sec: u64,
 }
 
 struct Shared {
     latest: tokio::sync::watch::Sender<String>,
     meta_json: String,
     paused: AtomicBool,
-    hours_per_sec: AtomicU64,
+    mins_per_sec: AtomicU64,
 }
 
 fn goal_str(g: Goal) -> String {
@@ -89,10 +92,9 @@ fn build_view(
     pop_curve: &[u32],
     deer_curve: &[u32],
     paused: bool,
-    hps: u64,
+    mps: u64,
 ) -> ViewState {
-    let n = w.terrain.n as u32;
-    let mut water = Vec::new();
+        let mut water = Vec::new();
     for &iu in &w.terrain.by_elev_desc {
         let i = iu as usize;
         // Streams/lake only (>6 mm): rain-hour puddles would balloon the
@@ -109,14 +111,15 @@ fn build_view(
         .map(|p| VPerson {
             id: p.id,
             tribe: p.tribe,
-            x: (p.pos % n) as u16,
-            y: (p.pos / n) as u16,
+            x: p.fx as f32,
+            y: p.fz as f32,
             age: p.body.age_years() as f32,
             female: p.body.female,
             goal: goal_str(p.goal),
             sick: p.body.pathogen > 1.0,
             thirst: p.body.thirst_feel() as f32,
             hunger: p.body.hunger_feel(&w.cfg.people.body) as f32,
+            today: p.today.iter().map(|(h, g)| (*h, goal_str(*g))).collect(),
         })
         .collect();
     let tribes = w
@@ -169,7 +172,8 @@ fn build_view(
     events_tail.truncate(30);
 
     ViewState {
-        clock_h: w.clock_h,
+        clock_h: w.clock_h(),
+        clock_min: w.clock_min,
         year: w.sim_year(),
         doy: w.doy(),
         rain_mm: w.today.rain_mm,
@@ -186,7 +190,7 @@ fn build_view(
         deer_curve: deer_curve.to_vec(),
         events_tail,
         paused,
-        hours_per_sec: hps,
+        mins_per_sec: mps,
     }
 }
 
@@ -198,7 +202,7 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16) {
             match store.last_snapshot() {
                 Some(blob) => {
                     let snap = sim::save::Snapshot::from_bytes(&blob).expect("decode snapshot");
-                    println!("resuming from sim-year {}", snap.clock_h / 8760);
+                    println!("resuming from sim-year {}", snap.clock_min / 60 / 8760);
                     World::from_snapshot(cfg, snap)
                 }
                 None => World::new(cfg, seed),
@@ -227,7 +231,8 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16) {
         latest: tx,
         meta_json,
         paused: AtomicBool::new(false),
-        hours_per_sec: AtomicU64::new(2400), // 100 sim-days per real second
+        // Default: one sim-day per real second.
+        mins_per_sec: AtomicU64::new(1440),
     });
 
     // Sim thread: owns the world exclusively.
@@ -262,20 +267,24 @@ fn sim_loop(mut world: World, shared: Arc<Shared>, db_path: Option<String>) {
     let mut deer_curve: Vec<u32> = Vec::new();
     let mut logged_deaths = world.people.deaths.len();
     let mut logged_births = world.people.births_log.len();
+    let mut last_push = std::time::Instant::now() - std::time::Duration::from_secs(1);
     loop {
         let paused = shared.paused.load(Ordering::Relaxed);
-        let hps = shared.hours_per_sec.load(Ordering::Relaxed).max(1);
+        let mps = shared.mins_per_sec.load(Ordering::Relaxed).clamp(1, 1_000_000);
         if paused {
             std::thread::sleep(std::time::Duration::from_millis(100));
-            let view = build_view(&world, &pop_curve, &deer_curve, true, hps);
+            let view = build_view(&world, &pop_curve, &deer_curve, true, mps);
             shared.latest.send_replace(serde_json::to_string(&view).unwrap());
             continue;
         }
-        // Step one sim-day, then pace to the requested speed.
+        // Step sim-minutes for ~one push interval, pacing to the requested
+        // speed, then publish the current state (so slow playback shows
+        // every walked step, and fast playback stays smooth).
         let t0 = std::time::Instant::now();
-        for _ in 0..24 {
-            world.step_hour();
-            if world.clock_h % sim::world::HOURS_PER_YEAR == 0 {
+        let step_budget = ((mps as f64) * 0.09).ceil() as u64; // ~90 ms worth
+        for _ in 0..step_budget.max(1) {
+            world.step_minute();
+            if world.clock_min % (sim::world::HOURS_PER_YEAR * 60) == 0 {
                 pop_curve.push(world.people.alive_count() as u32);
                 deer_curve.push(world.eco.deer.len() as u32);
                 if let Some(s) = &store {
@@ -295,15 +304,19 @@ fn sim_loop(mut world: World, shared: Arc<Shared>, db_path: Option<String>) {
                     logged_births = world.people.births_log.len();
                     s.save_snapshot(
                         world.sim_year(),
-                        world.clock_h,
+                        world.clock_h(),
                         &world.snapshot().to_bytes(),
                     );
                 }
             }
         }
-        let view = build_view(&world, &pop_curve, &deer_curve, false, hps);
-        shared.latest.send_replace(serde_json::to_string(&view).unwrap());
-        let budget = std::time::Duration::from_secs_f64(24.0 / hps as f64);
+        if last_push.elapsed().as_millis() >= 85 {
+            let view = build_view(&world, &pop_curve, &deer_curve, false, mps);
+            shared.latest.send_replace(serde_json::to_string(&view).unwrap());
+            last_push = std::time::Instant::now();
+        }
+        let budget =
+            std::time::Duration::from_secs_f64(step_budget.max(1) as f64 / mps as f64);
         if let Some(rest) = budget.checked_sub(t0.elapsed()) {
             std::thread::sleep(rest);
         }
@@ -326,8 +339,12 @@ async fn control(
     if let Some(p) = q.get("pause") {
         s.paused.store(p == "1", Ordering::Relaxed);
     }
+    if let Some(m) = q.get("mps").and_then(|v| v.parse::<u64>().ok()) {
+        s.mins_per_sec.store(m.clamp(1, 1_000_000), Ordering::Relaxed);
+    }
     if let Some(h) = q.get("hps").and_then(|v| v.parse::<u64>().ok()) {
-        s.hours_per_sec.store(h.clamp(1, 1_000_000), Ordering::Relaxed);
+        s.mins_per_sec
+            .store((h * 60).clamp(1, 1_000_000), Ordering::Relaxed);
     }
     "ok"
 }
