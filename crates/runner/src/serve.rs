@@ -95,7 +95,9 @@ fn build_view(
     let mut water = Vec::new();
     for &iu in &w.terrain.by_elev_desc {
         let i = iu as usize;
-        if w.hydro.surface[i] > 0.003 {
+        // Streams/lake only (>6 mm): rain-hour puddles would balloon the
+        // payload to all 66k land cells and stall the viewer.
+        if w.hydro.surface[i] > 0.006 {
             water.push((iu, w.hydro.surface[i] as f32));
         }
     }
