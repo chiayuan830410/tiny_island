@@ -132,12 +132,22 @@ pub struct Death {
     pub cause: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Birth {
+    pub clock_h: u64,
+    pub person: u32,
+    pub mother: u32,
+    pub tribe: u8,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct People {
     pub persons: Vec<Person>,
     pub tribes: Vec<Tribe>,
     pub fields: Vec<Field>,
     pub deaths: Vec<Death>,
     pub births: u64,
+    pub births_log: Vec<Birth>,
     pub harvest_rice_kg: f64,
     pub harvest_tuber_kg: f64,
     rng: Rng,
@@ -172,6 +182,7 @@ impl People {
             fields: Vec::new(),
             deaths: Vec::new(),
             births: 0,
+            births_log: Vec::new(),
             harvest_rice_kg: 0.0,
             harvest_tuber_kg: 0.0,
             rng,
@@ -443,8 +454,8 @@ impl People {
                         - (mother.body.reserve_kcal / mother.body.reserve_cap(&cfg.people.body))
                             .clamp(0.0, 1.0);
                     let severe = self.rng.chance(0.03 + 0.07 * frail);
-                    mother.body.blood_frac -= if severe { 0.42 } else { 0.12 };
-                    mother.body.pathogen += if severe { 0.8 } else { 0.1 };
+                    mother.body.blood_frac -= if severe { 0.44 } else { 0.12 };
+                    mother.body.pathogen += if severe { 1.0 } else { 0.1 };
                     mother.body.nursing = true;
                     babies.push((mother.tribe, idx as u32, mother.pos));
                 } else {
@@ -466,7 +477,7 @@ impl People {
                             .get(pid as usize)
                             .map(|q| q.body.alive)
                             .unwrap_or(false);
-                        if partner_alive && self.rng.chance(0.006) {
+                        if partner_alive && self.rng.chance(0.0035) {
                             self.persons[idx].body.pregnant_days = Some(0);
                         }
                     }
@@ -484,7 +495,11 @@ impl People {
         }
         for (tribe, mother_idx, pos) in babies {
             let female = self.rng.chance(0.5);
-            let body = Body::newborn(&cfg.people.body, female);
+            let mut body = Body::newborn(&cfg.people.body, female);
+            // Birth is not sterile in 1700: cord and birth environment carry
+            // an initial microbial shock (assumption, calibration target:
+            // infant mortality ~15-19%, SPEC appendix D).
+            body.pathogen = 0.25 + self.rng.f64() * 0.5;
             let id = self.persons.len() as u32;
             let mother_id = self.persons[mother_idx as usize].id;
             self.persons.push(Person {
@@ -499,7 +514,7 @@ impl People {
             });
             self.tribes[tribe as usize].alive += 1;
             self.births += 1;
-            let _ = clock_h;
+            self.births_log.push(Birth { clock_h, person: id, mother: mother_id, tribe });
         }
     }
 
@@ -816,7 +831,7 @@ impl People {
         let got = take_kcal(&mut self.tribes[tribe_idx].store, cfg, need.min(900.0));
         // Weaning food carries camp water pathogens — this is where infant
         // and toddler mortality mostly comes from.
-        let mut pathogen = if self.persons[idx].body.age_days < 4 * 365 { 0.025 } else { 0.01 };
+        let mut pathogen = if self.persons[idx].body.age_days < 4 * 365 { 0.03 } else { 0.01 };
         if self.tribes[tribe_idx].tools.pots == 0 {
             pathogen *= 3.0;
         }

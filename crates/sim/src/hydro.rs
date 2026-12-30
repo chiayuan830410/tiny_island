@@ -5,8 +5,9 @@
 
 use crate::config::HydroCfg;
 use crate::terrain::{Terrain, NO_FLOW};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ledger {
     pub rain_in: f64,
     pub evap_out: f64,
@@ -15,6 +16,7 @@ pub struct Ledger {
     pub biota_out: f64,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct HydroState {
     pub surface: Vec<f64>,
     pub soil: Vec<f64>,

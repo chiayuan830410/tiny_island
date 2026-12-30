@@ -3,6 +3,7 @@ pub mod config;
 pub mod eco;
 pub mod hydro;
 pub mod people;
+pub mod save;
 pub mod rng;
 pub mod terrain;
 pub mod weather;

@@ -7,6 +7,7 @@ use crate::config::{DeerCfg, EcoCfg};
 use crate::hydro::HydroState;
 use crate::rng::Rng;
 use crate::terrain::Terrain;
+use serde::{Deserialize, Serialize};
 
 pub const BLOCK: usize = 10;
 
@@ -26,7 +27,7 @@ fn step_toward(t: &Terrain, from: u32, to: u32, max_cells: i32) -> u32 {
     (ny * n + nx) as u32
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Deer {
     pub id: u64,
     pub pos: u32,
@@ -39,6 +40,7 @@ pub struct Deer {
     pub thirst_days: u8,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Eco {
     pub grass: Vec<f64>,
     pub tree: Vec<f64>,

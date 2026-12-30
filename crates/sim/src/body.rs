@@ -125,9 +125,9 @@ impl Body {
     fn immunity(&self, cfg: &BodyCfg) -> f64 {
         let age = self.age_years();
         let age_f = if age < 2.0 {
-            0.5
+            0.44
         } else if age < 6.0 {
-            0.8
+            0.75
         } else if age < 55.0 {
             1.0
         } else {

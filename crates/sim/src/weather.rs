@@ -4,11 +4,12 @@
 
 use crate::config::ClimateCfg;
 use crate::rng::Rng;
+use serde::{Deserialize, Serialize};
 
 pub const MONTH_DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 pub const YEAR_DAYS: usize = 365;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct DayWeather {
     pub rain_mm: f64,
     pub temp_c: f64,
@@ -84,5 +85,10 @@ impl WeatherGen {
 
     pub fn pet_mm_day(&self, doy: usize) -> f64 {
         self.cfg.monthly_pet_mm_day[month_of_day(doy)]
+    }
+
+    /// For snapshots: the generator is cfg + rng, so the rng is its state.
+    pub fn rng_state(&self) -> Rng {
+        self.rng.clone()
     }
 }

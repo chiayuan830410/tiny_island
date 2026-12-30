@@ -14,6 +14,7 @@ pub const HOURS_PER_YEAR: u64 = HOURS_PER_DAY * YEAR_DAYS as u64;
 
 pub struct World {
     pub cfg: Config,
+    pub seed: u64,
     pub terrain: Terrain,
     pub hydro: HydroState,
     pub eco: Eco,
@@ -64,6 +65,7 @@ impl World {
         let year = weather.gen_year();
         let mut w = World {
             cfg,
+            seed,
             terrain,
             hydro,
             eco,
@@ -151,5 +153,44 @@ impl World {
 
     pub fn month(&self) -> usize {
         month_of_day(self.doy())
+    }
+
+    pub fn snapshot(&self) -> crate::save::Snapshot {
+        crate::save::Snapshot {
+            seed: self.seed,
+            clock_h: self.clock_h,
+            hydro: self.hydro.clone(),
+            eco: self.eco.clone(),
+            people: self.people.clone(),
+            weather_rng: self.weather.rng_state(),
+            day_rng: self.day_rng.clone(),
+            year: self.year.clone(),
+            rain_plan: self.rain_plan,
+            today: self.today,
+        }
+    }
+
+    /// Rebuild a world from a snapshot: terrain is regenerated from the seed
+    /// (bit-identical), everything mutable comes from the snapshot. No
+    /// spin-up, no extra rng draws.
+    pub fn from_snapshot(cfg: Config, s: crate::save::Snapshot) -> Self {
+        let mut root = Rng::new(s.seed);
+        let mut terrain_rng = root.fork(1);
+        let terrain = terrain::generate(&cfg.terrain, &mut terrain_rng);
+        let weather = WeatherGen::new(cfg.climate.clone(), s.weather_rng);
+        World {
+            seed: s.seed,
+            terrain,
+            hydro: s.hydro,
+            eco: s.eco,
+            people: s.people,
+            weather,
+            day_rng: s.day_rng,
+            clock_h: s.clock_h,
+            year: s.year,
+            rain_plan: s.rain_plan,
+            today: s.today,
+            cfg,
+        }
     }
 }
