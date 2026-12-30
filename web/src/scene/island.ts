@@ -13,9 +13,11 @@ import {
   Raycaster,
   Scene,
   Vector2,
+  Vector3,
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { goalLabel, TRIBE_NAMES } from '../lib/labels';
 import type { Meta, Person, ViewState } from '../types';
@@ -66,10 +68,22 @@ const LABEL_DISTANCE = 230;
 /** A pointer that travels further than this is a camera drag, not a click. */
 const CLICK_SLOP_PX = 5;
 
+export type ViewMode = 'orbit' | 'fly';
+
 export interface IslandSceneOptions {
   meta: Meta;
   onPick: (person: Person | null) => void;
+  /** Fired when the view mode changes (e.g. Esc leaves first-person). */
+  onMode: (mode: ViewMode) => void;
 }
+
+/** Fly-mode speeds, world units per second (1 unit = one 10 m cell). */
+const FLY_SPEED = 28;
+const FLY_VERTICAL = 20;
+/** Fly camera keeps at least this far above the ground. */
+const EYE_CLEARANCE = 3;
+/** Fly-mode label culling distance. */
+const FLY_LABEL_DISTANCE = 150;
 
 export class IslandScene {
   private readonly meta: Meta;
@@ -110,9 +124,17 @@ export class IslandScene {
   private downAt: { x: number; y: number } | null = null;
   private disposed = false;
 
+  private mode: ViewMode = 'orbit';
+  private fly: PointerLockControls | null = null;
+  private readonly keys = new Set<string>();
+  private lastTick = 0;
+  private activeLabels = 0;
+  private readonly onMode: (m: ViewMode) => void;
+
   constructor(opts: IslandSceneOptions) {
     this.meta = opts.meta;
     this.onPick = opts.onPick;
+    this.onMode = opts.onMode;
     this.terrain = buildTerrain(opts.meta);
 
     const n = opts.meta.n;
@@ -267,21 +289,127 @@ export class IslandScene {
     this.resizeObserver.observe(host);
     this.resize();
 
-    const loop = (): void => {
+    document.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('keyup', this.onKeyUp);
+
+    const loop = (now: number): void => {
       if (this.disposed) return;
       this.frame = requestAnimationFrame(loop);
-      this.controls?.update();
+      const dt = Math.min(0.1, (now - this.lastTick) / 1000 || 0);
+      this.lastTick = now;
+
+      if (this.mode === 'fly') {
+        this.stepFly(dt);
+      } else {
+        this.controls?.update();
+      }
       this.renderer?.render(this.scene, this.camera);
+
       const lr = this.labelRenderer;
-      if (lr && this.controls) {
-        const near =
-          this.camera.position.distanceTo(this.controls.target) < LABEL_DISTANCE;
-        lr.domElement.style.display = near ? '' : 'none';
-        if (near) lr.render(this.scene, this.camera);
+      if (lr) {
+        const cull =
+          this.mode === 'fly'
+            ? FLY_LABEL_DISTANCE
+            : this.controls &&
+                this.camera.position.distanceTo(this.controls.target) < LABEL_DISTANCE
+              ? LABEL_DISTANCE * 3
+              : 0;
+        let any = false;
+        for (let i = 0; i < this.labels.length; i++) {
+          const L = this.labels[i]!;
+          const show =
+            i < this.activeLabels &&
+            cull > 0 &&
+            L.obj.position.distanceTo(this.camera.position) < cull;
+          L.obj.visible = show;
+          any = any || show;
+        }
+        lr.domElement.style.display = any ? '' : 'none';
+        if (any) lr.render(this.scene, this.camera);
       }
     };
     this.frame = requestAnimationFrame(loop);
   }
+
+  // --- first-person (Minecraft-style creative flight) ---------------------
+
+  getMode(): ViewMode {
+    return this.mode;
+  }
+
+  /** Must be called from a user gesture (pointer lock requirement). */
+  enterFly(): void {
+    const canvas = this.renderer?.domElement;
+    if (!canvas || this.mode === 'fly') return;
+    if (!this.fly) {
+      this.fly = new PointerLockControls(this.camera, canvas);
+      this.fly.addEventListener('unlock', () => {
+        if (this.mode === 'fly') this.setOrbit();
+      });
+    }
+    // Drop in above where the orbit camera was looking.
+    const t = this.controls?.target;
+    if (t) {
+      const ground = this.groundLevelAt(t.x, t.z);
+      this.camera.position.set(t.x, ground + 10, t.z + 18);
+      this.camera.lookAt(t.x, ground + 4, t.z);
+    }
+    if (this.controls) this.controls.enabled = false;
+    this.mode = 'fly';
+    this.keys.clear();
+    this.fly.lock();
+    this.onMode('fly');
+  }
+
+  private setOrbit(): void {
+    this.mode = 'orbit';
+    this.keys.clear();
+    if (this.controls) {
+      // Re-anchor the orbit target in front of wherever the fly camera ended.
+      const dir = this.camera.getWorldDirection(new Vector3());
+      this.controls.target.copy(this.camera.position).add(dir.multiplyScalar(60));
+      this.controls.target.y = Math.max(0, this.controls.target.y - 20);
+      this.controls.enabled = true;
+      this.controls.update();
+    }
+    this.onMode('orbit');
+  }
+
+  private groundLevelAt(x: number, z: number): number {
+    const cx = Math.round(x + this.terrain.offset);
+    const cz = Math.round(z + this.terrain.offset);
+    if (cx < 0 || cz < 0 || cx >= this.terrain.n || cz >= this.terrain.n) return 0;
+    const l = this.terrain.level[cz * this.terrain.n + cx] ?? 0;
+    return l < 0 ? 0 : l;
+  }
+
+  private stepFly(dt: number): void {
+    const fly = this.fly;
+    if (!fly || !fly.isLocked) return;
+    const k = this.keys;
+    const f = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
+    const r = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+    const u =
+      (k.has('Space') ? 1 : 0) -
+      (k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyC') ? 1 : 0);
+    if (f !== 0) fly.moveForward(f * FLY_SPEED * dt);
+    if (r !== 0) fly.moveRight(r * FLY_SPEED * dt);
+    if (u !== 0) this.camera.position.y += u * FLY_VERTICAL * dt;
+    const floor = this.groundLevelAt(this.camera.position.x, this.camera.position.z);
+    if (this.camera.position.y < floor + EYE_CLEARANCE) {
+      this.camera.position.y = floor + EYE_CLEARANCE;
+    }
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (this.mode !== 'fly') return;
+    this.keys.add(e.code);
+    if (e.code === 'Space') e.preventDefault();
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
 
   dispose(): void {
     this.disposed = true;
@@ -292,6 +420,11 @@ export class IslandScene {
     canvas?.removeEventListener('pointerdown', this.onPointerDown);
     canvas?.removeEventListener('pointerup', this.onPointerUp);
     canvas?.removeEventListener('dblclick', this.onDoubleClick);
+    document.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('keyup', this.onKeyUp);
+    if (this.fly?.isLocked) this.fly.unlock();
+    this.fly?.dispose();
+    this.fly = null;
     const labelDom = this.labelRenderer?.domElement;
     if (labelDom && labelDom.parentNode) labelDom.parentNode.removeChild(labelDom);
     this.labelRenderer = null;
@@ -434,6 +567,7 @@ export class IslandScene {
       this.updateLabel(i, p, x, base, z);
     }
     const count = this.peopleAt.length;
+    this.activeLabels = count;
     this.people.count = count;
     this.legs.count = count;
     this.heads.count = count;
@@ -447,9 +581,6 @@ export class IslandScene {
     this.heads.computeBoundingSphere();
     this.sick.count = sickCount;
     this.sick.instanceMatrix.needsUpdate = true;
-    for (let j = count; j < this.labels.length; j++) {
-      this.labels[j]!.obj.visible = false;
-    }
 
     k = 0;
     for (const cell of v.deer) {
@@ -514,19 +645,24 @@ export class IslandScene {
     const down = this.downAt;
     this.downAt = null;
     if (!down || e.button !== 0) return;
-    if (Math.abs(e.clientX - down.x) > CLICK_SLOP_PX) return;
-    if (Math.abs(e.clientY - down.y) > CLICK_SLOP_PX) return;
 
     const canvas = this.renderer?.domElement;
     if (!canvas || this.people.count === 0) {
       this.onPick(null);
       return;
     }
-    const rect = canvas.getBoundingClientRect();
-    this.pointer.set(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1,
-    );
+    if (this.mode === 'fly' && this.fly?.isLocked) {
+      // Mouse is locked: pick through the crosshair at screen centre.
+      this.pointer.set(0, 0);
+    } else {
+      if (Math.abs(e.clientX - down.x) > CLICK_SLOP_PX) return;
+      if (Math.abs(e.clientY - down.y) > CLICK_SLOP_PX) return;
+      const rect = canvas.getBoundingClientRect();
+      this.pointer.set(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+    }
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects([this.people, this.heads], false);
     const id = hits[0]?.instanceId;
@@ -535,6 +671,7 @@ export class IslandScene {
 
   /** Double-click the ground: focus the camera there at a readable height. */
   private readonly onDoubleClick = (e: MouseEvent): void => {
+    if (this.mode === 'fly') return;
     const canvas = this.renderer?.domElement;
     const controls = this.controls;
     if (!canvas || !controls) return;
