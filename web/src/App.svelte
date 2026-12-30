@@ -74,7 +74,7 @@
 
   <div class="map-area">
     {#if meta}
-      <MapView meta={123} bogusProp="x" />
+      <MapView {meta} />
     {:else}
       <div class="loading">
         <div>正在載入島嶼資料…</div>

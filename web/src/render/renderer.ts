@@ -49,6 +49,7 @@ export class MapRenderer {
   private fitScale = 1;
   private detach: Array<() => void> = [];
   private destroyed = false;
+  private initialized = false;
 
   constructor(opts: RendererOptions) {
     this.meta = opts.meta;
@@ -74,10 +75,14 @@ export class MapRenderer {
       autoDensity: true,
       preference: 'webgl',
     });
+    // Unmounted while the GPU context was still coming up (common under HMR):
+    // destroy() deferred the teardown to us because there was nothing to tear
+    // down yet.
     if (this.destroyed) {
-      this.app.destroy(true);
+      this.app.destroy(true, { children: true });
       return;
     }
+    this.initialized = true;
     host.appendChild(this.app.canvas);
     this.app.canvas.style.display = 'block';
     this.app.canvas.style.touchAction = 'none';
@@ -95,14 +100,20 @@ export class MapRenderer {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
     this.destroyed = true;
     for (const off of this.detach) off();
     this.detach = [];
+    // Tear the scene down before the textures it still references; if init()
+    // has not resolved yet there is no app to destroy, and init() will do it.
+    if (this.initialized) {
+      this.initialized = false;
+      this.app.destroy(true, { children: true });
+    }
     for (const tex of this.baseCache.values()) tex.destroy(true);
     this.baseCache.clear();
     this.overlayTexture?.destroy(true);
     this.overlayTexture = null;
-    this.app.destroy(true, { children: true });
   }
 
   // --- data -------------------------------------------------------------
@@ -111,6 +122,8 @@ export class MapRenderer {
     this.state = v;
     this.drawOverlay();
     this.drawDots();
+    // The selected person moves with every frame, so the ring has to follow.
+    this.drawMarker();
   }
 
   setSelected(id: number | null): void {
@@ -320,11 +333,13 @@ export class MapRenderer {
     const deerR = Math.max(0.8, 2.6 / scale);
     const personR = Math.max(1.1, 4 / scale);
 
-    for (const cell of v.deer) {
-      if (cell < 0 || cell >= n * n) continue;
-      g.circle((cell % n) + 0.5, Math.floor(cell / n) + 0.5, deerR);
+    if (v.deer.length > 0) {
+      for (const cell of v.deer) {
+        if (cell < 0 || cell >= n * n) continue;
+        g.circle((cell % n) + 0.5, Math.floor(cell / n) + 0.5, deerR);
+      }
+      g.fill({ color: this.pal.deer, alpha: 0.95 });
     }
-    g.fill({ color: this.pal.deer, alpha: 0.95 });
     if (this.pal.deerStroke !== null && v.deer.length > 0) {
       for (const cell of v.deer) {
         if (cell < 0 || cell >= n * n) continue;
