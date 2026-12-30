@@ -72,5 +72,3 @@ export interface ViewState {
 
 /** Connection health shown in the sidebar header. */
 export type ConnStatus = 'connecting' | 'ws' | 'poll' | 'down';
-
-export type StyleName = 'pixel' | 'antique';

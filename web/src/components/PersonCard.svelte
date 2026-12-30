@@ -1,10 +1,9 @@
 <script lang="ts">
   import { goalLabel, tribeName } from '../lib/labels';
-  import { hex, PALETTES } from '../render/palette';
+  import { hex, TRIBE_COLORS } from '../scene/colors';
   import { appState } from '../state.svelte';
 
   const p = $derived(appState.selected);
-  const pal = $derived(PALETTES[appState.style]);
   const gone = $derived(appState.selectedId !== null && p === null);
 
   const pct = (v: number): string => `${Math.round(Math.min(1, Math.max(0, v)) * 100)}%`;
@@ -23,7 +22,7 @@
 
   {#if p}
     <div class="row" style="margin-bottom: 0.4rem;">
-      <span class="person-dot" style="background: {hex(pal.tribe[p.tribe] ?? 0x888888)}"></span>
+      <span class="person-dot" style="background: {hex(TRIBE_COLORS[p.tribe] ?? 0x888888)}"></span>
       <strong>#{p.id}</strong>
       <span class="muted">{tribeName(p.tribe)}</span>
       {#if p.sick}<span class="badge err">生病</span>{/if}

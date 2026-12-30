@@ -10,8 +10,6 @@
   const deer = $derived(appState.view?.deer_curve ?? []);
   const popMax = $derived(pop.length ? Math.max(...pop) : 0);
   const deerMax = $derived(deer.length ? Math.max(...deer) : 0);
-  /** Chrome colours come from the active skin. */
-  const antique = $derived(appState.style === 'antique');
 
   function line(
     ctx: CanvasRenderingContext2D,
@@ -49,7 +47,6 @@
     const d = deer;
     const pm = popMax;
     const dm = deerMax;
-    const old = antique;
     if (!canvas) return;
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -63,12 +60,12 @@
     ctx.clearRect(0, 0, cssW, cssH);
 
     const pad = 6;
-    ctx.fillStyle = old ? 'rgba(120, 95, 60, 0.10)' : 'rgba(255, 255, 255, 0.04)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
     ctx.fillRect(0, 0, cssW, cssH);
 
     // Baseline and a mid gridline; both curves share the x axis (one point per
     // sim-year) but keep independent y scales, which the legend spells out.
-    ctx.strokeStyle = old ? 'rgba(120, 95, 60, 0.35)' : 'rgba(255, 255, 255, 0.14)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(pad, cssH - pad);
@@ -81,7 +78,7 @@
     line(ctx, d, dm, cssW, cssH, pad, DEER_COLOR);
 
     if (p.length === 0 && d.length === 0) {
-      ctx.fillStyle = old ? 'rgba(122, 100, 66, 0.9)' : 'rgba(138, 160, 189, 0.9)';
+      ctx.fillStyle = 'rgba(138, 160, 189, 0.9)';
       ctx.font = '12px sans-serif';
       ctx.fillText('尚無年度資料（每模擬年一點）', pad + 4, cssH / 2);
     }

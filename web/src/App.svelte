@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import MapView from './components/MapView.svelte';
   import Sidebar from './components/Sidebar.svelte';
-  import StyleToggle from './components/StyleToggle.svelte';
   import { fetchMeta } from './lib/api';
   import { Connection } from './lib/connection';
   import { appState } from './state.svelte';
@@ -56,10 +55,6 @@
     };
   });
 
-  $effect(() => {
-    document.body.dataset.style = appState.style;
-  });
-
   const meta = $derived(appState.meta);
   const status = $derived(appState.status);
 </script>
@@ -67,7 +62,6 @@
 <div class="shell">
   <header class="topbar">
     <h1>小島觀測站</h1>
-    <StyleToggle />
     <span class="spacer"></span>
     <span class="badge {STATUS_CLASS[status]}">{STATUS_TEXT[status]}</span>
   </header>

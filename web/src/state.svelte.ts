@@ -1,9 +1,9 @@
-import type { ConnStatus, Meta, Person, StyleName, ViewState } from './types';
+import type { ConnStatus, Meta, Person, ViewState } from './types';
 
 /**
  * Single source of truth for the page. Runes make the sidebar components
- * reactive without any store plumbing; the Pixi renderer is driven imperatively
- * from one effect in MapView.
+ * reactive without any store plumbing; the Three.js scene is driven
+ * imperatively from a couple of effects in MapView.
  */
 class AppState {
   // Raw, not proxied: meta carries two 90k-element arrays and every ViewState
@@ -12,7 +12,6 @@ class AppState {
   meta = $state.raw<Meta | null>(null);
   view = $state.raw<ViewState | null>(null);
   status = $state<ConnStatus>('connecting');
-  style = $state<StyleName>('pixel');
   selectedId = $state<number | null>(null);
   /** Fatal load error (meta unavailable); connection hiccups use `status`. */
   error = $state<string | null>(null);
@@ -25,10 +24,6 @@ class AppState {
 
   select(id: number | null): void {
     this.selectedId = id;
-  }
-
-  setStyle(s: StyleName): void {
-    this.style = s;
   }
 }
 

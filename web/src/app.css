@@ -1,5 +1,5 @@
-/* Two skins for the chrome as well as the map: the sidebar follows the chosen
-   art style so the whole page reads as one thing. */
+/* One dark skin for the chrome; the map itself is a Three.js canvas with a
+   sky-blue background, so the panels stay dark and stay out of its way. */
 
 :root {
   --sidebar-w: 340px;
@@ -8,11 +8,6 @@
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-}
-
-/* pixel skin (default) */
-:root,
-body[data-style='pixel'] {
   --bg: #0c1420;
   --panel: #141f30;
   --panel-2: #1b283c;
@@ -24,24 +19,6 @@ body[data-style='pixel'] {
   --bad: #ff5a4e;
   --radius: 4px;
   --panel-shadow: none;
-}
-
-body[data-style='antique'] {
-  --bg: #d9c49a;
-  --panel: #efe2c2;
-  --panel-2: #e5d5ae;
-  --line: #b49c6e;
-  --text: #3b2d18;
-  --muted: #7a6442;
-  --accent: #8a5a1e;
-  --good: #3f7a46;
-  --bad: #a8322c;
-  --radius: 2px;
-  --panel-shadow: inset 0 0 0 1px rgba(120, 95, 60, 0.25);
-}
-
-body[data-style='antique'] {
-  font-family: 'Songti TC', 'Noto Serif TC', 'PingFang TC', ui-serif, Georgia, serif;
 }
 
 * {
@@ -85,10 +62,6 @@ button.active {
   border-color: var(--accent);
   color: #141f30;
   font-weight: 600;
-}
-
-body[data-style='antique'] button.active {
-  color: #f6ecd2;
 }
 
 input[type='range'] {
@@ -140,6 +113,12 @@ input[type='range'] {
 .map-host {
   position: absolute;
   inset: 0;
+  /* The OrbitControls right-drag pan and wheel zoom own this surface. */
+  touch-action: none;
+}
+
+.map-host canvas {
+  display: block;
 }
 
 .map-overlay {

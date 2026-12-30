@@ -1,10 +1,9 @@
 <script lang="ts">
   import { fmtKg, tribeName } from '../lib/labels';
-  import { hex, PALETTES } from '../render/palette';
+  import { hex, TRIBE_COLORS } from '../scene/colors';
   import { appState } from '../state.svelte';
 
   const tribes = $derived(appState.view?.tribes ?? []);
-  const pal = $derived(PALETTES[appState.style]);
 </script>
 
 <section class="card">
@@ -14,9 +13,9 @@
   {:else}
     <div class="tribe-grid">
       {#each tribes as t, i (i)}
-        <div class="tribe" style="border-left-color: {hex(pal.tribe[i] ?? 0x888888)}">
+        <div class="tribe" style="border-left-color: {hex(TRIBE_COLORS[i] ?? 0x888888)}">
           <header>
-            <span class="name" style="color: {hex(pal.tribe[i] ?? 0x888888)}">{tribeName(i)}</span>
+            <span class="name" style="color: {hex(TRIBE_COLORS[i] ?? 0x888888)}">{tribeName(i)}</span>
             <span class="pop">{t.pop} 人</span>
           </header>
           <div class="stores">
