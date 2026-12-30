@@ -1,0 +1,348 @@
+//! Observer server: the world steps in its own thread; viewers get a JSON
+//! view every sim-day over WebSocket (or by polling). Watch-only — there is
+//! deliberately no endpoint that can touch the world (SPEC §10), only
+//! playback speed and pause.
+
+use crate::db::Db;
+use axum::extract::ws::{Message, WebSocket};
+use axum::extract::{Query, State, WebSocketUpgrade};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::Router;
+use serde::Serialize;
+use sim::config::Config;
+use sim::people::{FieldState, Goal};
+use sim::world::World;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use tower_http::services::ServeDir;
+
+#[derive(Serialize, Clone)]
+struct VPerson {
+    id: u32,
+    tribe: u8,
+    x: u16,
+    y: u16,
+    age: f32,
+    female: bool,
+    goal: String,
+    sick: bool,
+    thirst: f32,
+    hunger: f32,
+}
+
+#[derive(Serialize, Clone)]
+struct VTribe {
+    camp: u32,
+    pop: u32,
+    rice: f32,
+    tuber: f32,
+    fish: f32,
+    meat: f32,
+    wild: f32,
+}
+
+#[derive(Serialize, Clone)]
+struct VEvent {
+    t: u64,
+    kind: String,
+    person: u32,
+    detail: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ViewState {
+    clock_h: u64,
+    year: u64,
+    doy: usize,
+    rain_mm: f64,
+    temp_c: f64,
+    wind_ms: f64,
+    typhoon: bool,
+    water: Vec<(u32, f32)>,
+    people: Vec<VPerson>,
+    deer: Vec<u32>,
+    tribes: Vec<VTribe>,
+    fields: Vec<(u32, u8)>,
+    grass_t: f64,
+    pop_curve: Vec<u32>,
+    deer_curve: Vec<u32>,
+    events_tail: Vec<VEvent>,
+    paused: bool,
+    hours_per_sec: u64,
+}
+
+struct Shared {
+    latest: tokio::sync::watch::Sender<String>,
+    meta_json: String,
+    paused: AtomicBool,
+    hours_per_sec: AtomicU64,
+}
+
+fn goal_str(g: Goal) -> String {
+    format!("{g:?}")
+}
+
+fn build_view(
+    w: &World,
+    pop_curve: &[u32],
+    deer_curve: &[u32],
+    paused: bool,
+    hps: u64,
+) -> ViewState {
+    let n = w.terrain.n as u32;
+    let mut water = Vec::new();
+    for &iu in &w.terrain.by_elev_desc {
+        let i = iu as usize;
+        if w.hydro.surface[i] > 0.003 {
+            water.push((iu, w.hydro.surface[i] as f32));
+        }
+    }
+    let people = w
+        .people
+        .persons
+        .iter()
+        .filter(|p| p.body.alive)
+        .map(|p| VPerson {
+            id: p.id,
+            tribe: p.tribe,
+            x: (p.pos % n) as u16,
+            y: (p.pos / n) as u16,
+            age: p.body.age_years() as f32,
+            female: p.body.female,
+            goal: goal_str(p.goal),
+            sick: p.body.pathogen > 1.0,
+            thirst: p.body.thirst_feel() as f32,
+            hunger: p.body.hunger_feel(&w.cfg.people.body) as f32,
+        })
+        .collect();
+    let tribes = w
+        .people
+        .tribes
+        .iter()
+        .map(|t| VTribe {
+            camp: t.camp,
+            pop: t.alive,
+            rice: t.store.rice_kg as f32,
+            tuber: t.store.tuber_kg as f32,
+            fish: t.store.fish_kg as f32,
+            meat: t.store.meat_kg as f32,
+            wild: t.store.wild_kg as f32,
+        })
+        .collect();
+    let fields = w
+        .people
+        .fields
+        .iter()
+        .map(|f| {
+            let s = match f.state {
+                FieldState::Fallow => 0u8,
+                FieldState::Tilling { .. } => 1,
+                FieldState::Tilled => 2,
+                FieldState::Planted { .. } => 3,
+                FieldState::Ready { .. } => 4,
+            };
+            (f.cell, s)
+        })
+        .collect();
+    let mut events_tail: Vec<VEvent> = Vec::new();
+    for d in w.people.deaths.iter().rev().take(25) {
+        events_tail.push(VEvent {
+            t: d.clock_h,
+            kind: "death".into(),
+            person: d.person,
+            detail: format!("{} ({:.0}y)", d.cause, d.age_years),
+        });
+    }
+    for b in w.people.births_log.iter().rev().take(25) {
+        events_tail.push(VEvent {
+            t: b.clock_h,
+            kind: "birth".into(),
+            person: b.person,
+            detail: format!("tribe {}", b.tribe),
+        });
+    }
+    events_tail.sort_by(|a, b| b.t.cmp(&a.t));
+    events_tail.truncate(30);
+
+    ViewState {
+        clock_h: w.clock_h,
+        year: w.sim_year(),
+        doy: w.doy(),
+        rain_mm: w.today.rain_mm,
+        temp_c: w.today.temp_c,
+        wind_ms: w.today.wind_ms,
+        typhoon: w.today.typhoon,
+        water,
+        people,
+        deer: w.eco.deer.iter().map(|d| d.pos).collect(),
+        tribes,
+        fields,
+        grass_t: w.eco.grass_total_t(&w.terrain),
+        pop_curve: pop_curve.to_vec(),
+        deer_curve: deer_curve.to_vec(),
+        events_tail,
+        paused,
+        hours_per_sec: hps,
+    }
+}
+
+pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16) {
+    // Build or resume the world.
+    let world = match &db_path {
+        Some(p) if std::path::Path::new(p).exists() => {
+            let store = Db::open(p);
+            match store.last_snapshot() {
+                Some(blob) => {
+                    let snap = sim::save::Snapshot::from_bytes(&blob).expect("decode snapshot");
+                    println!("resuming from sim-year {}", snap.clock_h / 8760);
+                    World::from_snapshot(cfg, snap)
+                }
+                None => World::new(cfg, seed),
+            }
+        }
+        _ => World::new(cfg, seed),
+    };
+
+    #[derive(Serialize)]
+    struct Meta<'a> {
+        n: usize,
+        cell_m: f64,
+        elev: Vec<f32>,
+        zone: &'a [u8],
+    }
+    let meta_json = serde_json::to_string(&Meta {
+        n: world.terrain.n,
+        cell_m: world.terrain.cell_m,
+        elev: world.terrain.elev.iter().map(|&e| e as f32).collect(),
+        zone: &world.terrain.zone,
+    })
+    .unwrap();
+
+    let (tx, _rx) = tokio::sync::watch::channel(String::from("{}"));
+    let shared = Arc::new(Shared {
+        latest: tx,
+        meta_json,
+        paused: AtomicBool::new(false),
+        hours_per_sec: AtomicU64::new(2400), // 100 sim-days per real second
+    });
+
+    // Sim thread: owns the world exclusively.
+    {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || sim_loop(world, shared, db_path));
+    }
+
+    // HTTP server.
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async move {
+        let app = Router::new()
+            .route("/api/meta", get(meta))
+            .route("/api/state", get(state_now))
+            .route("/api/control", get(control))
+            .route("/ws", get(ws_upgrade))
+            .fallback_service(ServeDir::new("web/dist"))
+            .with_state(shared);
+        let addr = format!("0.0.0.0:{port}");
+        println!("observer on http://localhost:{port}");
+        let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+        axum::serve(listener, app).await.unwrap();
+    });
+}
+
+fn sim_loop(mut world: World, shared: Arc<Shared>, db_path: Option<String>) {
+    let store = db_path.map(|p| Db::open(&p));
+    if let Some(s) = &store {
+        s.put_meta("seed", &world.seed.to_string());
+    }
+    let mut pop_curve: Vec<u32> = Vec::new();
+    let mut deer_curve: Vec<u32> = Vec::new();
+    let mut logged_deaths = world.people.deaths.len();
+    let mut logged_births = world.people.births_log.len();
+    loop {
+        let paused = shared.paused.load(Ordering::Relaxed);
+        let hps = shared.hours_per_sec.load(Ordering::Relaxed).max(1);
+        if paused {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let view = build_view(&world, &pop_curve, &deer_curve, true, hps);
+            shared.latest.send_replace(serde_json::to_string(&view).unwrap());
+            continue;
+        }
+        // Step one sim-day, then pace to the requested speed.
+        let t0 = std::time::Instant::now();
+        for _ in 0..24 {
+            world.step_hour();
+            if world.clock_h % sim::world::HOURS_PER_YEAR == 0 {
+                pop_curve.push(world.people.alive_count() as u32);
+                deer_curve.push(world.eco.deer.len() as u32);
+                if let Some(s) = &store {
+                    for d in &world.people.deaths[logged_deaths..] {
+                        s.add_event(
+                            d.clock_h,
+                            "death",
+                            d.person as i64,
+                            -1,
+                            &format!("{{\"cause\":\"{}\"}}", d.cause),
+                        );
+                    }
+                    logged_deaths = world.people.deaths.len();
+                    for b in &world.people.births_log[logged_births..] {
+                        s.add_event(b.clock_h, "birth", b.person as i64, b.tribe as i64, "{}");
+                    }
+                    logged_births = world.people.births_log.len();
+                    s.save_snapshot(
+                        world.sim_year(),
+                        world.clock_h,
+                        &world.snapshot().to_bytes(),
+                    );
+                }
+            }
+        }
+        let view = build_view(&world, &pop_curve, &deer_curve, false, hps);
+        shared.latest.send_replace(serde_json::to_string(&view).unwrap());
+        let budget = std::time::Duration::from_secs_f64(24.0 / hps as f64);
+        if let Some(rest) = budget.checked_sub(t0.elapsed()) {
+            std::thread::sleep(rest);
+        }
+    }
+}
+
+async fn meta(State(s): State<Arc<Shared>>) -> impl IntoResponse {
+    ([("content-type", "application/json")], s.meta_json.clone())
+}
+
+async fn state_now(State(s): State<Arc<Shared>>) -> impl IntoResponse {
+    let v = s.latest.borrow().clone();
+    ([("content-type", "application/json")], v)
+}
+
+async fn control(
+    State(s): State<Arc<Shared>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    if let Some(p) = q.get("pause") {
+        s.paused.store(p == "1", Ordering::Relaxed);
+    }
+    if let Some(h) = q.get("hps").and_then(|v| v.parse::<u64>().ok()) {
+        s.hours_per_sec.store(h.clamp(1, 1_000_000), Ordering::Relaxed);
+    }
+    "ok"
+}
+
+async fn ws_upgrade(ws: WebSocketUpgrade, State(s): State<Arc<Shared>>) -> impl IntoResponse {
+    ws.on_upgrade(move |sock| ws_stream(sock, s))
+}
+
+async fn ws_stream(mut sock: WebSocket, s: Arc<Shared>) {
+    let mut rx = s.latest.subscribe();
+    loop {
+        if rx.changed().await.is_err() {
+            break;
+        }
+        let msg = rx.borrow_and_update().clone();
+        if sock.send(Message::Text(msg)).await.is_err() {
+            break;
+        }
+    }
+}

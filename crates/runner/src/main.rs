@@ -1,4 +1,5 @@
 mod db;
+mod serve;
 
 use sim::config::Config;
 use sim::world::World;
@@ -123,6 +124,15 @@ fn main() {
             causes.sort_by(|a, b| b.1.cmp(&a.1));
             println!("deaths by cause: {causes:?}");
             print_map(&w);
+        }
+        "serve" => {
+            let cfg = load_cfg();
+            let db_path = args
+                .iter()
+                .position(|a| a == "--db")
+                .and_then(|p| args.get(p + 1))
+                .cloned();
+            serve::run(cfg, get("--seed", 1), db_path, get("--port", 8080) as u16);
         }
         "batch" => {
             let seeds = get("--seeds", 8);
