@@ -400,3 +400,17 @@ input[type='range'] {
   color: var(--muted);
   gap: 0.6rem;
 }
+
+/* Floating action tag above each person (CSS2DRenderer). */
+.actor-label {
+  font-size: 11px;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border-left: 3px solid #888;
+  background: rgba(10, 14, 20, 0.72);
+  color: #e8edf4;
+  white-space: nowrap;
+  transform: translateY(-100%);
+  user-select: none;
+}

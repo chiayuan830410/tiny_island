@@ -49,4 +49,4 @@
   <button onclick={() => scene?.zoomBy(1 / 1.4)} title="拉遠">－</button>
   <button onclick={() => scene?.resetView()} title="回到全島視角">全島</button>
 </div>
-<div class="map-hint">左鍵拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 點小人看資料</div>
+<div class="map-hint">左鍵拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 雙擊地面聚焦 · 點小人看資料</div>

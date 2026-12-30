@@ -16,6 +16,8 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { goalLabel, TRIBE_NAMES } from '../lib/labels';
 import type { Meta, Person, ViewState } from '../types';
 import {
   DEER_COLOR,
@@ -47,11 +49,20 @@ const FIELD_CAP = 20000;
 const PEOPLE_CAP = 2000;
 const DEER_CAP = 4000;
 
-const PERSON_H = 2.4;
+// A person is three stacked boxes (legs, torso, head) so it reads as a
+// figure, not a brick. Deliberately out of scale (SPEC: icons are enlarged).
+const LEG_H = 1.4;
+const TORSO_H = 1.8;
+const HEAD = 1.0;
+const PERSON_H = LEG_H + TORSO_H + HEAD; // 4.2
+const LEG_COLOR = 0x3a3028;
+const SKIN_COLOR = 0xe8c49a;
 /** Camera distance that frames the whole island, as a multiple of the grid. */
-const HOME_DISTANCE = 1.15;
+const HOME_DISTANCE = 1.35;
 const MIN_DISTANCE = 30;
-const MAX_DISTANCE = 600;
+const MAX_DISTANCE = 900;
+/** Hide the floating action labels beyond this camera distance. */
+const LABEL_DISTANCE = 230;
 /** A pointer that travels further than this is a camera drag, not a click. */
 const CLICK_SLOP_PX = 5;
 
@@ -72,20 +83,26 @@ export class IslandScene {
 
   private readonly water: InstancedMesh;
   private readonly fields: InstancedMesh;
-  private readonly people: InstancedMesh;
+  private readonly people: InstancedMesh; // torso, tribe-coloured
+  private readonly legs: InstancedMesh;
+  private readonly heads: InstancedMesh;
   private readonly sick: InstancedMesh;
   private readonly deer: InstancedMesh;
   private readonly marker: Mesh;
+  private readonly ground: Mesh;
+  private labelRenderer: CSS2DRenderer | null = null;
+  private readonly labels: { obj: CSS2DObject; el: HTMLDivElement }[] = [];
 
   /** instanceId -> person, so a raycast hit can be turned back into data. */
   private readonly peopleAt: Person[] = [];
+  /** instanceId -> rendered world position (crowd-spread), for the marker. */
+  private readonly peoplePos: { x: number; z: number }[] = [];
 
   private readonly raycaster = new Raycaster();
   private readonly pointer = new Vector2();
   private readonly mat = new Matrix4();
   private readonly colour = new Color();
 
-  private state: ViewState | null = null;
   private selectedId: number | null = null;
   private host: HTMLElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
@@ -102,12 +119,12 @@ export class IslandScene {
     this.scene.background = new Color(SKY);
 
     // --- static island ----------------------------------------------------
-    const ground = new Mesh(
+    this.ground = new Mesh(
       this.terrain.geometry,
       new MeshLambertMaterial({ vertexColors: true, flatShading: true }),
     );
-    ground.frustumCulled = false;
-    this.scene.add(ground);
+    this.ground.frustumCulled = false;
+    this.scene.add(this.ground);
 
     // One translucent sheet of sea over the full map extent at y = 0.
     const sea = new Mesh(
@@ -142,12 +159,20 @@ export class IslandScene {
       true,
     );
     this.people = this.instanced(
-      new BoxGeometry(0.9, PERSON_H, 0.9),
+      new BoxGeometry(1.3, TORSO_H, 0.9),
       PEOPLE_CAP,
       { flatShading: true },
       true,
     );
-    this.sick = this.instanced(new BoxGeometry(0.5, 0.5, 0.5), PEOPLE_CAP, {
+    this.legs = this.instanced(new BoxGeometry(1.1, LEG_H, 0.8), PEOPLE_CAP, {
+      color: LEG_COLOR,
+      flatShading: true,
+    });
+    this.heads = this.instanced(new BoxGeometry(HEAD, HEAD, HEAD), PEOPLE_CAP, {
+      color: SKIN_COLOR,
+      flatShading: true,
+    });
+    this.sick = this.instanced(new BoxGeometry(0.6, 0.6, 0.6), PEOPLE_CAP, {
       color: SICK_COLOR,
       flatShading: true,
     });
@@ -218,15 +243,25 @@ export class IslandScene {
     controls.dampingFactor = 0.08;
     controls.minDistance = MIN_DISTANCE;
     controls.maxDistance = MAX_DISTANCE;
-    // Never let the camera dip under the island or look straight down the pole.
+    // Never let the camera dip under the island, look straight down the pole,
+    // or flatten to a horizon view where users get lost.
     controls.minPolarAngle = 0.08;
-    controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    controls.maxPolarAngle = 1.15;
     controls.target.set(0, 0, 0);
     controls.update();
     this.controls = controls;
 
     renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    renderer.domElement.addEventListener('dblclick', this.onDoubleClick);
+
+    // Action tags are DOM elements projected over the canvas.
+    const labelRenderer = new CSS2DRenderer();
+    labelRenderer.domElement.style.position = 'absolute';
+    labelRenderer.domElement.style.inset = '0';
+    labelRenderer.domElement.style.pointerEvents = 'none';
+    host.appendChild(labelRenderer.domElement);
+    this.labelRenderer = labelRenderer;
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(host);
@@ -237,6 +272,13 @@ export class IslandScene {
       this.frame = requestAnimationFrame(loop);
       this.controls?.update();
       this.renderer?.render(this.scene, this.camera);
+      const lr = this.labelRenderer;
+      if (lr && this.controls) {
+        const near =
+          this.camera.position.distanceTo(this.controls.target) < LABEL_DISTANCE;
+        lr.domElement.style.display = near ? '' : 'none';
+        if (near) lr.render(this.scene, this.camera);
+      }
     };
     this.frame = requestAnimationFrame(loop);
   }
@@ -249,6 +291,10 @@ export class IslandScene {
     const canvas = this.renderer?.domElement;
     canvas?.removeEventListener('pointerdown', this.onPointerDown);
     canvas?.removeEventListener('pointerup', this.onPointerUp);
+    canvas?.removeEventListener('dblclick', this.onDoubleClick);
+    const labelDom = this.labelRenderer?.domElement;
+    if (labelDom && labelDom.parentNode) labelDom.parentNode.removeChild(labelDom);
+    this.labelRenderer = null;
     this.controls?.dispose();
     this.controls = null;
     this.scene.traverse((o) => {
@@ -272,6 +318,7 @@ export class IslandScene {
     const w = Math.max(1, host.clientWidth);
     const h = Math.max(1, host.clientHeight);
     renderer.setSize(w, h, false);
+    this.labelRenderer?.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -279,13 +326,12 @@ export class IslandScene {
   // --- camera -------------------------------------------------------------
 
   /**
-   * Looking down at the island centre from above the south-east at 45°:
-   * a unit vector 45° up is (0.5, sin45, 0.5) once the horizontal half is
-   * split evenly between east (+x) and south (+z).
+   * A high, map-like first view: steep pitch from the south-east so the whole
+   * island reads at a glance. Users navigate down from here.
    */
   private applyHomeView(): void {
     const d = Math.min(MAX_DISTANCE, this.meta.n * HOME_DISTANCE);
-    this.camera.position.set(d * 0.5, d * Math.SQRT1_2, d * 0.5);
+    this.camera.position.set(d * 0.3, d * 0.92, d * 0.3);
     this.camera.lookAt(0, 0, 0);
   }
 
@@ -324,7 +370,6 @@ export class IslandScene {
   }
 
   setState(v: ViewState): void {
-    this.state = v;
     const cells = this.terrain.n * this.terrain.n;
     const inBounds = (c: number): boolean => Number.isInteger(c) && c >= 0 && c < cells;
 
@@ -355,32 +400,56 @@ export class IslandScene {
 
     // People: a chunky box standing on the ground, plus a white cube for the
     // sick. Instance order is the lookup table for click picking.
+    // Dummies pile onto the same cell (everyone sleeps at camp, everyone
+    // heads for the same ripe field), so 50 people would render as one box.
+    // Spread co-located people on a golden-angle spiral — purely visual.
     this.peopleAt.length = 0;
+    this.peoplePos.length = 0;
+    const occupancy = new Map<number, number>();
     let sickCount = 0;
     for (const p of v.people) {
       if (this.peopleAt.length >= PEOPLE_CAP) break;
       const cell = p.y * this.terrain.n + p.x;
       const base = inBounds(cell) ? this.standY(cell) : 0;
-      const x = p.x - this.terrain.offset;
-      const z = p.y - this.terrain.offset;
+      const j = occupancy.get(cell) ?? 0;
+      occupancy.set(cell, j + 1);
+      const angle = j * 2.399963;
+      const radius = j === 0 ? 0 : 0.55 * Math.sqrt(j);
+      const x = p.x - this.terrain.offset + radius * Math.cos(angle);
+      const z = p.y - this.terrain.offset + radius * Math.sin(angle);
       const i = this.peopleAt.length;
-      this.mat.makeTranslation(x, base + PERSON_H / 2, z);
+      this.peoplePos.push({ x, z });
+      this.mat.makeTranslation(x, base + LEG_H / 2, z);
+      this.legs.setMatrixAt(i, this.mat);
+      this.mat.makeTranslation(x, base + LEG_H + TORSO_H / 2, z);
       this.people.setMatrixAt(i, this.mat);
       this.people.setColorAt(i, this.colour.setHex(TRIBE_COLORS[p.tribe] ?? 0x888888));
+      this.mat.makeTranslation(x, base + LEG_H + TORSO_H + HEAD / 2, z);
+      this.heads.setMatrixAt(i, this.mat);
       this.peopleAt.push(p);
       if (p.sick) {
-        this.mat.makeTranslation(x, base + PERSON_H + 0.35, z);
+        this.mat.makeTranslation(x, base + PERSON_H + 0.5, z);
         this.sick.setMatrixAt(sickCount++, this.mat);
       }
+      this.updateLabel(i, p, x, base, z);
     }
-    this.people.count = this.peopleAt.length;
+    const count = this.peopleAt.length;
+    this.people.count = count;
+    this.legs.count = count;
+    this.heads.count = count;
     this.people.instanceMatrix.needsUpdate = true;
+    this.legs.instanceMatrix.needsUpdate = true;
+    this.heads.instanceMatrix.needsUpdate = true;
     if (this.people.instanceColor) this.people.instanceColor.needsUpdate = true;
     // Picking tests the instance bounding sphere first, and it is cached, so it
     // has to be invalidated whenever the crowd moves.
     this.people.computeBoundingSphere();
+    this.heads.computeBoundingSphere();
     this.sick.count = sickCount;
     this.sick.instanceMatrix.needsUpdate = true;
+    for (let j = count; j < this.labels.length; j++) {
+      this.labels[j]!.obj.visible = false;
+    }
 
     k = 0;
     for (const cell of v.deer) {
@@ -395,6 +464,25 @@ export class IslandScene {
     this.placeMarker();
   }
 
+  /** Floating "what am I doing" tag above each person (hidden when far). */
+  private updateLabel(i: number, p: Person, x: number, base: number, z: number): void {
+    let entry = this.labels[i];
+    if (!entry) {
+      const el = document.createElement('div');
+      el.className = 'actor-label';
+      const obj = new CSS2DObject(el);
+      this.scene.add(obj);
+      entry = { obj, el };
+      this.labels.push(entry);
+    }
+    const hex = (TRIBE_COLORS[p.tribe] ?? 0x888888).toString(16).padStart(6, '0');
+    entry.el.textContent = goalLabel(p.goal);
+    entry.el.style.borderLeftColor = `#${hex}`;
+    entry.el.title = `${TRIBE_NAMES[p.tribe] ?? ''} #${p.id}`;
+    entry.obj.position.set(x, base + PERSON_H + 1.8, z);
+    entry.obj.visible = true;
+  }
+
   setSelected(id: number | null): void {
     this.selectedId = id;
     this.placeMarker();
@@ -403,18 +491,16 @@ export class IslandScene {
   /** The yellow cube rides on the selected person's head. */
   private placeMarker(): void {
     const id = this.selectedId;
-    const p = id === null ? undefined : this.state?.people.find((q) => q.id === id);
-    if (!p) {
+    const idx = id === null ? -1 : this.peopleAt.findIndex((q) => q.id === id);
+    const p = idx < 0 ? undefined : this.peopleAt[idx];
+    const pos = idx < 0 ? undefined : this.peoplePos[idx];
+    if (!p || !pos) {
       this.marker.visible = false;
       return;
     }
     const cell = p.y * this.terrain.n + p.x;
     const base = this.standY(cell);
-    this.marker.position.set(
-      p.x - this.terrain.offset,
-      base + PERSON_H + (p.sick ? 1.1 : 0.45),
-      p.y - this.terrain.offset,
-    );
+    this.marker.position.set(pos.x, base + PERSON_H + (p.sick ? 1.4 : 0.7), pos.z);
     this.marker.visible = true;
   }
 
@@ -442,8 +528,27 @@ export class IslandScene {
       -((e.clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObject(this.people, false);
+    const hits = this.raycaster.intersectObjects([this.people, this.heads], false);
     const id = hits[0]?.instanceId;
     this.onPick(id === undefined ? null : (this.peopleAt[id] ?? null));
+  };
+
+  /** Double-click the ground: focus the camera there at a readable height. */
+  private readonly onDoubleClick = (e: MouseEvent): void => {
+    const canvas = this.renderer?.domElement;
+    const controls = this.controls;
+    if (!canvas || !controls) return;
+    const rect = canvas.getBoundingClientRect();
+    this.pointer.set(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.intersectObject(this.ground, false)[0];
+    if (!hit) return;
+    const dir = this.camera.position.clone().sub(controls.target).normalize();
+    controls.target.copy(hit.point);
+    this.camera.position.copy(hit.point).add(dir.multiplyScalar(90));
+    controls.update();
   };
 }
