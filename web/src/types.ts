@@ -1,0 +1,76 @@
+/** Wire types shared with the Rust observer (crates/runner/src/serve.rs). */
+
+/** `GET /api/meta` — the static island, sent once per page load. */
+export interface Meta {
+  /** Cells per side; the grid is n*n. */
+  n: number;
+  /** Metres per cell side. */
+  cell_m: number;
+  /** n*n elevations in metres; <= 0 is ocean. */
+  elev: number[];
+  /** n*n soil zones: 0 sea, 1 sand, 2 plain, 3 hill, 4 rock, 5 crater lake. */
+  zone: number[];
+}
+
+export interface Person {
+  id: number;
+  tribe: number;
+  x: number;
+  y: number;
+  age: number;
+  female: boolean;
+  /** Rust `Debug` of the Goal enum, e.g. "Idle" or "Till(1234)". */
+  goal: string;
+  sick: boolean;
+  thirst: number;
+  hunger: number;
+}
+
+export interface Tribe {
+  camp: number;
+  pop: number;
+  rice: number;
+  tuber: number;
+  fish: number;
+  meat: number;
+  wild: number;
+}
+
+export interface SimEvent {
+  /** Sim clock in hours. */
+  t: number;
+  kind: string;
+  person: number;
+  detail: string;
+}
+
+/** `GET /api/state` and every `WS /ws` frame. */
+export interface ViewState {
+  clock_h: number;
+  year: number;
+  doy: number;
+  rain_mm: number;
+  temp_c: number;
+  wind_ms: number;
+  typhoon: boolean;
+  /** [cellIndex, depth_m]; cellIndex = y*n + x. */
+  water: [number, number][];
+  people: Person[];
+  /** Cell indices. */
+  deer: number[];
+  tribes: Tribe[];
+  /** [cellIndex, state]; state 0 fallow, 1 tilling, 2 tilled, 3 planted, 4 ready. */
+  fields: [number, number][];
+  grass_t: number;
+  /** One sample per sim-year. */
+  pop_curve: number[];
+  deer_curve: number[];
+  events_tail: SimEvent[];
+  paused: boolean;
+  hours_per_sec: number;
+}
+
+/** Connection health shown in the sidebar header. */
+export type ConnStatus = 'connecting' | 'ws' | 'poll' | 'down';
+
+export type StyleName = 'pixel' | 'antique';

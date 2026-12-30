@@ -124,7 +124,9 @@ impl Body {
     /// common flux" and infant mortality come from.
     fn immunity(&self, cfg: &BodyCfg) -> f64 {
         let age = self.age_years();
-        let age_f = if age < 2.0 {
+        let age_f = if age < 0.5 {
+            0.32
+        } else if age < 2.0 {
             0.44
         } else if age < 6.0 {
             0.75

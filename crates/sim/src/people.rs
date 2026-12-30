@@ -206,12 +206,15 @@ impl People {
             (c - r, c), // west
         ];
         for (tribe_idx, (cx, cy)) in camps.iter().enumerate() {
-            // Camp = nearest plain-ish land cell to the nominal point.
-            let camp = nearest_matching(t, (cy * n + cx) as u32, 40, |i| {
+            let k = tribe_idx as u8;
+            // Camp = nearest plain-ish land cell to the nominal point,
+            // searched in the tribe-local frame so all four camps have
+            // identical relative geometry on the symmetric island.
+            let camp = nearest_matching_rot(t, (cy * n + cx) as u32, 40, k, |i| {
                 !t.ocean[i] && matches!(t.zone[i], 1 | 2)
             })
             .expect("no camp site");
-            let water_cell = nearest_matching(t, camp, 120, |i| {
+            let water_cell = nearest_matching_rot(t, camp, 120, k, |i| {
                 !t.ocean[i] && hydro.surface[i] > 0.002
             })
             .unwrap_or(camp);
@@ -252,16 +255,17 @@ impl People {
                 alive: 10,
             });
 
-            // Fields: ring of plain cells near camp.
+            // Fields: ring of plain cells near camp (tribe-local scan order).
             let mut picked = 0;
             let mut radius = 3i32;
             while picked < s.field_cells && radius < 40 {
                 let (bx, by) = ((camp as i32) % n, (camp as i32) / n);
-                for dy in -radius..=radius {
-                    for dx in -radius..=radius {
-                        if dx.abs().max(dy.abs()) != radius || picked >= s.field_cells {
+                for ldy in -radius..=radius {
+                    for ldx in -radius..=radius {
+                        if ldx.abs().max(ldy.abs()) != radius || picked >= s.field_cells {
                             continue;
                         }
+                        let (dx, dy) = rot_k(ldx, ldy, k);
                         let (x, y) = (bx + dx, by + dy);
                         if x < 0 || y < 0 || x >= n || y >= n {
                             continue;
@@ -786,7 +790,7 @@ impl People {
     /// already somebody's field. Returns its cell for tilling.
     fn claim_new_field(&mut self, t: &Terrain, tribe_idx: usize) -> Option<u32> {
         let camp = self.tribes[tribe_idx].camp;
-        let cell = nearest_matching(t, camp, 60, |i| {
+        let cell = nearest_matching_rot(t, camp, 60, tribe_idx as u8, |i| {
             !t.ocean[i]
                 && t.zone[i] == 2
                 && !self.fields.iter().any(|f| f.cell == i as u32)
@@ -989,20 +993,44 @@ fn quadrant_of(t: &Terrain, cell: u32) -> usize {
     }
 }
 
+/// Rotate an offset k×90° counter-clockwise. Camp order N,E,S,W means tribe
+/// k's surroundings are tribe 0's rotated by k — searching in the tribe's
+/// local frame keeps the four starts geometrically identical (fairness).
+fn rot_k(dx: i32, dy: i32, k: u8) -> (i32, i32) {
+    match k % 4 {
+        0 => (dx, dy),
+        1 => (-dy, dx),
+        2 => (-dx, -dy),
+        _ => (dy, -dx),
+    }
+}
+
 fn nearest_matching<F: Fn(usize) -> bool>(
     t: &Terrain,
     from: u32,
     max_r: i32,
     pred: F,
 ) -> Option<u32> {
+    nearest_matching_rot(t, from, max_r, 0, pred)
+}
+
+/// Ring search in the tribe-local frame (see rot_k).
+fn nearest_matching_rot<F: Fn(usize) -> bool>(
+    t: &Terrain,
+    from: u32,
+    max_r: i32,
+    k: u8,
+    pred: F,
+) -> Option<u32> {
     let n = t.n as i32;
     let (cx, cy) = ((from as i32) % n, (from as i32) / n);
     for r in 0..=max_r {
-        for dy in -r..=r {
-            for dx in -r..=r {
-                if dx.abs().max(dy.abs()) != r {
+        for ldy in -r..=r {
+            for ldx in -r..=r {
+                if ldx.abs().max(ldy.abs()) != r {
                     continue;
                 }
+                let (dx, dy) = rot_k(ldx, ldy, k);
                 let (x, y) = (cx + dx, cy + dy);
                 if x < 0 || y < 0 || x >= n || y >= n {
                     continue;
