@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { HPS_MAX, HPS_MIN, hpsLabel, hpsToSlider, sendControl, sliderToHps } from '../lib/api';
+  import {
+    MPS_DEFAULT,
+    MPS_MAX,
+    MPS_MIN,
+    mpsLabel,
+    mpsToSlider,
+    sendControl,
+    sliderToMps,
+  } from '../lib/api';
   import { appState } from '../state.svelte';
 
   const STEPS = 1000;
@@ -9,22 +17,22 @@
   const paused = $derived(v?.paused ?? false);
 
   let dragging = $state(false);
-  let pos = $state(hpsToSlider(2400));
+  let pos = $state(mpsToSlider(MPS_DEFAULT));
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   // Follow the server's speed except while the user is holding the slider.
   $effect(() => {
-    const hps = appState.view?.hours_per_sec;
-    if (!dragging && typeof hps === 'number') pos = hpsToSlider(hps);
+    const mps = appState.view?.mins_per_sec;
+    if (!dragging && typeof mps === 'number') pos = mpsToSlider(mps);
   });
 
-  const hps = $derived(sliderToHps(pos));
+  const mps = $derived(sliderToMps(pos));
 
   function push(next: number): void {
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      void sendControl({ hps: next });
+      void sendControl({ mps: next });
     }, DEBOUNCE_MS);
   }
 
@@ -32,7 +40,7 @@
     const el = ev.currentTarget as HTMLInputElement;
     dragging = true;
     pos = Number(el.value) / STEPS;
-    push(sliderToHps(pos));
+    push(sliderToMps(pos));
   }
 
   function onCommit(): void {
@@ -46,7 +54,7 @@
     <button class={{ active: paused }} onclick={() => void sendControl({ pause: !paused })}>
       {paused ? '▶ 繼續' : '⏸ 暫停'}
     </button>
-    <span class="muted num">{hpsLabel(hps)}</span>
+    <span class="muted num">{mpsLabel(mps)}</span>
   </div>
   <input
     type="range"
@@ -60,8 +68,8 @@
     aria-label="模擬速度"
   />
   <div class="row" style="justify-content: space-between;">
-    <span class="muted" style="font-size: 0.72rem;">{HPS_MIN} 時/秒</span>
-    <span class="muted num" style="font-size: 0.72rem;">hps = {hps}</span>
-    <span class="muted" style="font-size: 0.72rem;">{HPS_MAX} 時/秒</span>
+    <span class="muted" style="font-size: 0.72rem;">{MPS_MIN} 分/秒</span>
+    <span class="muted num" style="font-size: 0.72rem;">mps = {mps}</span>
+    <span class="muted" style="font-size: 0.72rem;">{MPS_MAX} 分/秒</span>
   </div>
 </section>

@@ -15,6 +15,7 @@ export interface Meta {
 export interface Person {
   id: number;
   tribe: number;
+  /** Continuous cell-space position (fractional): people walk, not teleport. */
   x: number;
   y: number;
   age: number;
@@ -24,6 +25,11 @@ export interface Person {
   sick: boolean;
   thirst: number;
   hunger: number;
+  /**
+   * Today's activity log as `[hour, goal]`, oldest first, cleared at midnight.
+   * `goal` has the same shape as `goal` above (`"Sleep"`, `"Till(123)"`, ...).
+   */
+  today: [number, string][];
 }
 
 export interface Tribe {
@@ -46,7 +52,10 @@ export interface SimEvent {
 
 /** `GET /api/state` and every `WS /ws` frame. */
 export interface ViewState {
+  /** Sim clock in whole hours (events use the same unit). */
   clock_h: number;
+  /** Sim clock in minutes — the authoritative, minute-resolution clock. */
+  clock_min: number;
   year: number;
   doy: number;
   rain_mm: number;
@@ -67,7 +76,8 @@ export interface ViewState {
   deer_curve: number[];
   events_tail: SimEvent[];
   paused: boolean;
-  hours_per_sec: number;
+  /** Playback speed: sim minutes per real second. */
+  mins_per_sec: number;
 }
 
 /** Connection health shown in the sidebar header. */

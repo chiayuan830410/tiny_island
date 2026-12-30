@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clockMinLabel } from '../lib/labels';
   import { appState } from '../state.svelte';
 
   const v = $derived(appState.view);
@@ -8,7 +9,7 @@
   <h2>時間與天氣</h2>
   {#if v}
     <div class="row" style="justify-content: space-between; margin-bottom: 0.35rem;">
-      <strong>第 {v.year} 年 · 第 {v.doy + 1} 天</strong>
+      <strong class="num">{clockMinLabel(v.clock_min)}</strong>
       {#if v.typhoon}
         <span class="typhoon">🌀 颱風警報</span>
       {/if}

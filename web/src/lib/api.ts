@@ -5,7 +5,7 @@ export function isViewState(v: unknown): v is ViewState {
   return (
     typeof v === 'object' &&
     v !== null &&
-    typeof (v as ViewState).clock_h === 'number' &&
+    typeof (v as ViewState).clock_min === 'number' &&
     Array.isArray((v as ViewState).people)
   );
 }
@@ -27,34 +27,35 @@ export async function fetchState(): Promise<ViewState | null> {
   return isViewState(v) ? v : null;
 }
 
-/** Playback control. The server clamps hps itself; we clamp to the UI range. */
-export async function sendControl(opts: { pause?: boolean; hps?: number }): Promise<void> {
+/** Playback control. The server clamps mps itself; we clamp to the UI range. */
+export async function sendControl(opts: { pause?: boolean; mps?: number }): Promise<void> {
   const q = new URLSearchParams();
   if (opts.pause !== undefined) q.set('pause', opts.pause ? '1' : '0');
-  if (opts.hps !== undefined) q.set('hps', String(Math.round(opts.hps)));
+  if (opts.mps !== undefined) q.set('mps', String(Math.round(opts.mps)));
   if ([...q].length === 0) return;
   await fetch(`/api/control?${q.toString()}`);
 }
 
-export const HPS_MIN = 24;
-export const HPS_MAX = 100000;
-const LOG_MIN = Math.log(HPS_MIN);
-const LOG_SPAN = Math.log(HPS_MAX) - LOG_MIN;
+/** Sim minutes per real second. 1440 = one sim-day per second (the default). */
+export const MPS_MIN = 6;
+export const MPS_MAX = 100000;
+export const MPS_DEFAULT = 1440;
+const LOG_MIN = Math.log(MPS_MIN);
+const LOG_SPAN = Math.log(MPS_MAX) - LOG_MIN;
 
-/** Slider position 0..1 <-> hours-per-second on a log scale. */
-export function sliderToHps(t: number): number {
+/** Slider position 0..1 <-> minutes-per-second on a log scale. */
+export function sliderToMps(t: number): number {
   return Math.round(Math.exp(LOG_MIN + LOG_SPAN * Math.min(1, Math.max(0, t))));
 }
 
-export function hpsToSlider(hps: number): number {
-  const clamped = Math.min(HPS_MAX, Math.max(HPS_MIN, hps));
+export function mpsToSlider(mps: number): number {
+  const clamped = Math.min(MPS_MAX, Math.max(MPS_MIN, mps));
   return (Math.log(clamped) - LOG_MIN) / LOG_SPAN;
 }
 
-/** hps -> human-friendly "每秒 N 模擬日". */
-export function hpsLabel(hps: number): string {
-  const days = hps / 24;
-  if (days >= 365) return `每秒 ${(days / 365).toFixed(days / 365 >= 10 ? 0 : 1)} 模擬年`;
-  if (days >= 1) return `每秒 ${days.toFixed(days >= 10 ? 0 : 1)} 模擬日`;
-  return `每秒 ${hps.toFixed(1)} 模擬時`;
+/** mps -> human-friendly "每秒 N 模擬日" / 時 / 分. */
+export function mpsLabel(mps: number): string {
+  if (mps < 60) return `每秒 ${Math.round(mps)} 模擬分`;
+  if (mps < 1440) return `每秒 ${(mps / 60).toFixed(1)} 模擬時`;
+  return `每秒 ${(mps / 1440).toFixed(1)} 模擬日`;
 }

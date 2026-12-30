@@ -1,7 +1,8 @@
 # 小島觀測站 — 3D 方塊風觀戰前端
 
 島嶼生存模擬的唯讀觀戰介面。左側是 Three.js 繪製的 3D 方塊地形（Minecraft 風，可旋轉、
-可縮放、可點小人），右側是時間天氣、播放控制、四族狀態、人口／鹿群曲線、大事記與人物資訊卡。
+可縮放、可點小人），右側是時間天氣、播放控制、四族狀態、人口／鹿群曲線、大事記，
+以及人物資訊卡（含該人的「今日行程」時間軸）。
 
 技術選型：**Vite + Svelte 5（runes）+ TypeScript + Three.js r188**。原始碼一律 TypeScript，
 沒有任何 `.js` 原始檔（Svelte 的設定直接寫在 `vite.config.ts`，所以也沒有 `svelte.config.js`）。
@@ -73,12 +74,34 @@ docker compose run --rm --service-ports -e API_TARGET=http://rust:8080 node npm 
 | 介面 | 說明 |
 | --- | --- |
 | `GET /api/meta` | 靜態島嶼：`n`、`cell_m`、`elev[n*n]`（公尺，`<= 0` 為海）、`zone[n*n]` |
-| `GET /api/state` | 最新一筆 `ViewState`；模擬還沒跑完第一天時會回 `{}` |
-| `WS /ws` | 每個模擬日推一筆 `ViewState` JSON 字串 |
-| `GET /api/control?pause=0\|1&hps=<每真實秒模擬小時數>` | 播放控制 |
+| `GET /api/state` | 最新一筆 `ViewState`；模擬還沒跑完第一分鐘時會回 `{}` |
+| `WS /ws` | 約**每 90 ms** 推一筆 `ViewState` JSON 字串（高頻） |
+| `GET /api/control?pause=0\|1&mps=<每真實秒模擬分鐘數>` | 播放控制 |
 
 `zone` 代碼：`0` 海、`1` 沙、`2` 平原、`3` 丘、`4` 岩、`5` 火口湖區。
 部族索引對應登陸方位：`0` 北、`1` 東、`2` 南、`3` 西。
+
+### 時間與速度單位
+
+模擬時鐘是**分鐘**解析度：`clock_min` 是總模擬分鐘數，時鐘顯示
+「第 Y 年 第 D 天 HH:MM」（1 年 = 365 天 = 8760 時 = 525600 分）。
+`clock_h`（整小時）仍然保留，大事記的時間戳 `t` 用的就是它。
+
+播放速度的單位是 **mps = 每真實秒前進幾個模擬分鐘**（舊的 `hps` 已停用）：
+
+| mps | 意義 | 顯示 |
+| --- | --- | --- |
+| 6 | 滑桿最慢 | 每秒 6 模擬分 |
+| 60 | 一秒一模擬時 | 每秒 1.0 模擬時 |
+| **1440** | **預設**，一秒一模擬日 | 每秒 1.0 模擬日 |
+| 100000 | 滑桿最快 | 每秒 69.4 模擬日 |
+
+滑桿是 `6 ~ 100000` 的**對數**刻度（`lib/api.ts` 的 `sliderToMps` / `mpsToSlider`），
+拖曳時以 90 ms debounce 打 `/api/control?mps=`。`ViewState.mins_per_sec` 是伺服器
+當前的速度，沒在拖曳時滑桿會跟著它走。
+
+`people[].x`、`people[].y` 是**連續的格座標（浮點數）**，不是整數格；
+`people[].today` 是這個人今天的 `[小時, goal]` 行程清單，午夜清空。
 
 ### 連線策略
 
@@ -112,10 +135,36 @@ docker compose run --rm --service-ports -e API_TARGET=http://rust:8080 node npm 
 | 海平面 | 整張地圖大小的半透明藍色平面，固定在 `y = 0`（`depthWrite: false`） |
 | 水（溪／湖） | `InstancedMesh`，半透明亮藍扁方塊 `1 × 0.5 × 1`，上限 20000 |
 | 田 | `InstancedMesh`，扁平板 `1 × 0.15 × 1`，依狀態五色，上限 20000 |
-| 人 | `InstancedMesh`，方塊小人 `0.9 × 2.4 × 0.9`，族色，上限 2000 |
-| 生病 | 另一個 `InstancedMesh`，頭頂 `0.5` 白方塊，上限 2000 |
+| 人 | 三個 `InstancedMesh` 疊成一個小人（腿 1.4 ＋ 身 1.8 ＋ 頭 1.0 = 4.2 高），身體用族色，上限 2000 |
+| 生病 | 另一個 `InstancedMesh`，頭頂 `0.6` 白方塊，上限 2000 |
 | 鹿 | `InstancedMesh`，棕色箱子 `0.8 × 0.8 × 1.3`，上限 4000 |
 | 選取標記 | 單一黃方塊 `Mesh`，跟著被選中的人移動 |
+
+### 走路要連續：補間（tween）
+
+人是**每模擬分鐘移動一小步**的連續座標，而伺服器每 ~90 ms 才推一筆狀態；
+直接照著狀態擺位置就會變成一格一格跳。所以 `IslandScene` 同時記住
+「上一次畫在哪」與「這一筆要去哪」，在 `requestAnimationFrame` 迴圈裡
+依 `now` 在兩筆之間的比例（clamp 0..1）做線性內插：
+
+- **人按 `id` 配對**；上一筆沒有的人（新生兒、剛進觀測範圍）直接放在目標位置。
+- **鹿仍是格座標**，但沒有 id，只能**按清單索引配對**；中間死一隻會讓索引整批位移，
+  所以設了一道防呆：位移超過 `max(2, 7 × 兩筆之間的模擬分鐘數)` 格就判定為瞬移／換人，
+  直接 snap 不內插（7 格/分是模擬裡最快的步速）。
+- 補間時間長度取「上一筆到這一筆實際的間隔」（夾在 40 ~ 1500 ms），
+  所以 WebSocket（~90 ms）與輪詢降級（~1 s）都會自己調整，不需要另外設定。
+- 新狀態到達時是從「此刻正在畫的位置」接手，不是從上一個目標接手，
+  因此即使補間還沒跑完也不會跳。
+- 選取標記、頭頂白塊與動作標籤都掛在內插後的頭頂位置上。
+- 同格多人仍然用黃金角螺旋散開（改以**四捨五入後的格**分組），
+  散開偏移量也一起被內插，所以換格時不會彈一下。
+
+### 睡姿
+
+`goal == "Sleep"` 的人會**躺下**：整組三件式方塊繞 X 軸轉 90°（`Quaternion`），
+身體軸從「向上」變成「向北（-Z）」並以所在格為中心排開，貼地高度 0.9
+（躺下後是身體方塊的深度）。因為帶了旋轉，instance matrix 一律用
+`Matrix4.compose(position, quaternion, scale)` 寫入，不再用 `makeTranslation`。
 
 地形的每個陸地格產生一個頂面 quad；四個側面**只在鄰格較低（或是海、或出界）時**才產生，
 並一路補到鄰格高度（上限 8 方塊，再深也在水面下看不到了）。實測 300×300 的島：
@@ -150,8 +199,13 @@ docker compose run --rm --service-ports -e API_TARGET=http://rust:8080 node npm 
 剛好大小的 `Float32Array` 並填滿。沒有可變長度陣列、沒有重新配置。
 
 **每筆 `ViewState` 只寫 instance 的 matrix／color，不重建任何東西。** 實測 14500 個
-instance 約 8 ms，而且一個模擬日才發生一次。`requestAnimationFrame` 迴圈裡只有
-`controls.update()` 和 `renderer.render()`。
+instance 約 8 ms。水和田只在收到狀態時寫一次（它們不會動），人和鹿則因為要補間，
+每個 frame 都會重寫 matrix——上限是 2000 人 × 3 個方塊 ＋ 4000 隻鹿，`compose()`
+加 `setMatrixAt()` 都只是寫 Float32Array，壓力遠小於 terrain 的一次烘焙。
+
+補間跑完（`alpha` 到 1）之後就**不再重寫**，`settled` 旗標會讓整個迴圈直接 return；
+暫停時因此等於零成本。另外 picking 用的 `computeBoundingSphere()` 改成**延遲重算**
+（只在真的點下去時、而且 matrix 確實動過才算），否則每 frame 掃兩千個 instance 很浪費。
 
 **`meta` 與 `view` 都用 `$state.raw`。** `meta` 帶兩個 9 萬元素的陣列，每筆 `ViewState`
 也帶上千個水格與上萬個田格；若用一般 `$state`，Svelte 的深層代理會在讀取時逐一包裝元素
@@ -190,7 +244,7 @@ web/
    ├─ state.svelte.ts      # runes 全域狀態（meta/view 用 $state.raw）
    ├─ types.ts             # 與 Rust serve.rs 對應的線上型別
    ├─ lib/
-   │  ├─ api.ts            # fetch 包裝、hps log 刻度換算
+   │  ├─ api.ts            # fetch 包裝、mps log 刻度換算
    │  ├─ connection.ts     # WebSocket + 輪詢降級
    │  └─ labels.ts         # 英文 enum → 繁體中文
    ├─ scene/

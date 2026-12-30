@@ -10,6 +10,7 @@ import {
   MeshLambertMaterial,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
   Raycaster,
   Scene,
   Vector2,
@@ -59,6 +60,18 @@ const HEAD = 1.0;
 const PERSON_H = LEG_H + TORSO_H + HEAD; // 4.2
 const LEG_COLOR = 0x3a3028;
 const SKIN_COLOR = 0xe8c49a;
+/** Centre of each body box along the figure's own up-axis. */
+const LEG_Y = LEG_H / 2;
+const TORSO_Y = LEG_H + TORSO_H / 2;
+const HEAD_Y = LEG_H + TORSO_H + HEAD / 2;
+/**
+ * A sleeper is the same three boxes tipped a quarter turn about X, so the
+ * figure's up-axis points north and the torso's 0.9 depth becomes its height.
+ */
+const SLEEP_H = 0.9;
+const LYING = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
+const UPRIGHT = new Quaternion();
+const UNIT = new Vector3(1, 1, 1);
 /** Camera distance that frames the whole island, as a multiple of the grid. */
 const HOME_DISTANCE = 1.35;
 const MIN_DISTANCE = 30;
@@ -69,6 +82,45 @@ const LABEL_DISTANCE = 230;
 const CLICK_SLOP_PX = 5;
 
 export type ViewMode = 'orbit' | 'fly';
+
+/**
+ * Smoothing. The server pushes a state every ~90 ms, which is still slow
+ * enough to read as stepping, so every actor tweens from where it was drawn
+ * last to where the new state puts it, over roughly one push interval. The
+ * tween therefore trails the data by one push — the standard trade: ~90 ms of
+ * latency, which nobody can see, buys continuous motion, which everybody can.
+ */
+const MIN_TWEEN_MS = 40;
+const MAX_TWEEN_MS = 1500;
+/**
+ * Fastest a person can walk (cells per sim-minute, from the sim's Tobler-ish
+ * 300 cells/h plus the 1.2x hunting sprint, rounded up). A gap wider than this
+ * is not walking — it is a respawn, an index shuffle in the deer list, or a
+ * resumed save — so the actor is snapped instead of flown across the island.
+ */
+const MAX_CELLS_PER_MIN = 7;
+/** Floor for that guard, so a paused or rewound clock still snaps sanely. */
+const MIN_SNAP_CELLS = 2;
+
+/** Where an actor was drawn last (`*0`) and where this state puts it (`*1`). */
+interface Pose {
+  x0: number;
+  y0: number;
+  z0: number;
+  x1: number;
+  y1: number;
+  z1: number;
+}
+
+interface Actor extends Pose {
+  p: Person;
+  sleeping: boolean;
+}
+
+/** `Sleep` carries no payload today; tolerate one in case that changes. */
+function isSleeping(p: Person): boolean {
+  return p.goal === 'Sleep' || p.goal.startsWith('Sleep(');
+}
 
 export interface IslandSceneOptions {
   meta: Meta;
@@ -107,14 +159,27 @@ export class IslandScene {
   private labelRenderer: CSS2DRenderer | null = null;
   private readonly labels: { obj: CSS2DObject; el: HTMLDivElement }[] = [];
 
-  /** instanceId -> person, so a raycast hit can be turned back into data. */
-  private readonly peopleAt: Person[] = [];
-  /** instanceId -> rendered world position (crowd-spread), for the marker. */
-  private readonly peoplePos: { x: number; z: number }[] = [];
+  /** instanceId -> actor, so a raycast hit can be turned back into data. */
+  private readonly actors: Actor[] = [];
+  /** Last drawn world position per person id; pairs the next state up by id. */
+  private readonly lastPos = new Map<number, { x: number; y: number; z: number }>();
+  /** Deer carry no id on the wire, so their poses pair up by list index. */
+  private readonly deerPose: Pose[] = [];
+  private deerCount = 0;
+  /** Tween window (performance.now) and the sim clock it came with. */
+  private tweenFrom = 0;
+  private tweenTo = 0;
+  private lastRecv = 0;
+  private lastClockMin = 0;
+  /** True once the current tween has been drawn at alpha 1; stops re-writing. */
+  private settled = false;
+  /** Instance matrices moved, so the cached picking bounds are stale. */
+  private boundsDirty = true;
 
   private readonly raycaster = new Raycaster();
   private readonly pointer = new Vector2();
   private readonly mat = new Matrix4();
+  private readonly vec = new Vector3();
   private readonly colour = new Color();
 
   private selectedId: number | null = null;
@@ -303,6 +368,7 @@ export class IslandScene {
       } else {
         this.controls?.update();
       }
+      this.tween(now);
       this.renderer?.render(this.scene, this.camera);
 
       const lr = this.labelRenderer;
@@ -531,72 +597,201 @@ export class IslandScene {
     this.fields.instanceMatrix.needsUpdate = true;
     if (this.fields.instanceColor) this.fields.instanceColor.needsUpdate = true;
 
-    // People: a chunky box standing on the ground, plus a white cube for the
-    // sick. Instance order is the lookup table for click picking.
-    // Dummies pile onto the same cell (everyone sleeps at camp, everyone
+    // People. Positions are continuous now, so a state is a tween target, not
+    // a place to teleport to: hand each actor off from wherever it is being
+    // drawn this instant (`alpha` below) to where this state puts it, and let
+    // the rAF loop walk it over.
+    //
+    // Dummies still pile onto the same cell (everyone sleeps at camp, everyone
     // heads for the same ripe field), so 50 people would render as one box.
-    // Spread co-located people on a golden-angle spiral — purely visual.
-    this.peopleAt.length = 0;
-    this.peoplePos.length = 0;
+    // Spread co-located people on a golden-angle spiral — purely visual, and
+    // grouped by the rounded cell now that the raw coordinates are fractional.
+    const now = performance.now();
+    const alpha = this.alphaAt(now);
+    const simDelta = Math.max(0, v.clock_min - this.lastClockMin);
+    this.lastClockMin = v.clock_min;
+    const snapSq = Math.max(MIN_SNAP_CELLS, MAX_CELLS_PER_MIN * simDelta) ** 2;
+
+    // Freeze the current frame as the next tween's starting point, by id.
+    this.lastPos.clear();
+    for (const it of this.actors) {
+      this.lastPos.set(it.p.id, {
+        x: it.x0 + (it.x1 - it.x0) * alpha,
+        y: it.y0 + (it.y1 - it.y0) * alpha,
+        z: it.z0 + (it.z1 - it.z0) * alpha,
+      });
+    }
+
+    this.actors.length = 0;
     const occupancy = new Map<number, number>();
-    let sickCount = 0;
     for (const p of v.people) {
-      if (this.peopleAt.length >= PEOPLE_CAP) break;
-      const cell = p.y * this.terrain.n + p.x;
-      const base = inBounds(cell) ? this.standY(cell) : 0;
+      if (this.actors.length >= PEOPLE_CAP) break;
+      const gx = Math.round(p.x);
+      const gz = Math.round(p.y);
+      const onMap = gx >= 0 && gz >= 0 && gx < this.terrain.n && gz < this.terrain.n;
+      const cell = gz * this.terrain.n + gx;
+      const base = onMap ? this.standY(cell) : 0;
       const j = occupancy.get(cell) ?? 0;
       occupancy.set(cell, j + 1);
       const angle = j * 2.399963;
       const radius = j === 0 ? 0 : 0.55 * Math.sqrt(j);
       const x = p.x - this.terrain.offset + radius * Math.cos(angle);
       const z = p.y - this.terrain.offset + radius * Math.sin(angle);
-      const i = this.peopleAt.length;
-      this.peoplePos.push({ x, z });
-      this.mat.makeTranslation(x, base + LEG_H / 2, z);
-      this.legs.setMatrixAt(i, this.mat);
-      this.mat.makeTranslation(x, base + LEG_H + TORSO_H / 2, z);
-      this.people.setMatrixAt(i, this.mat);
+      // Someone newly born, newly in range, or freshly teleported has no
+      // believable previous position: start them at the target.
+      const was = this.lastPos.get(p.id);
+      const from = was && (was.x - x) ** 2 + (was.z - z) ** 2 <= snapSq ? was : null;
+      const i = this.actors.length;
+      this.actors.push({
+        p,
+        sleeping: isSleeping(p),
+        x0: from ? from.x : x,
+        y0: from ? from.y : base,
+        z0: from ? from.z : z,
+        x1: x,
+        y1: base,
+        z1: z,
+      });
       this.people.setColorAt(i, this.colour.setHex(TRIBE_COLORS[p.tribe] ?? 0x888888));
-      this.mat.makeTranslation(x, base + LEG_H + TORSO_H + HEAD / 2, z);
-      this.heads.setMatrixAt(i, this.mat);
-      this.peopleAt.push(p);
-      if (p.sick) {
-        this.mat.makeTranslation(x, base + PERSON_H + 0.5, z);
-        this.sick.setMatrixAt(sickCount++, this.mat);
-      }
-      this.updateLabel(i, p, x, base, z);
+      this.setLabel(i, p);
     }
-    const count = this.peopleAt.length;
+    const count = this.actors.length;
     this.activeLabels = count;
     this.people.count = count;
     this.legs.count = count;
     this.heads.count = count;
-    this.people.instanceMatrix.needsUpdate = true;
-    this.legs.instanceMatrix.needsUpdate = true;
-    this.heads.instanceMatrix.needsUpdate = true;
     if (this.people.instanceColor) this.people.instanceColor.needsUpdate = true;
-    // Picking tests the instance bounding sphere first, and it is cached, so it
-    // has to be invalidated whenever the crowd moves.
-    this.people.computeBoundingSphere();
-    this.heads.computeBoundingSphere();
-    this.sick.count = sickCount;
-    this.sick.instanceMatrix.needsUpdate = true;
 
+    // Deer are cell-bound and anonymous, so they pair up by list index. An
+    // index shuffle (a deer dies mid-herd) reads as a huge jump and snaps.
     k = 0;
     for (const cell of v.deer) {
       if (k >= DEER_CAP) break;
       if (!inBounds(cell)) continue;
-      this.mat.makeTranslation(this.worldX(cell), this.standY(cell) + 0.4, this.worldZ(cell));
-      this.deer.setMatrixAt(k++, this.mat);
+      const x = this.worldX(cell);
+      const y = this.standY(cell) + 0.4;
+      const z = this.worldZ(cell);
+      let e = this.deerPose[k];
+      if (e === undefined) {
+        e = { x0: x, y0: y, z0: z, x1: x, y1: y, z1: z };
+        this.deerPose[k] = e;
+      }
+      const jump = k >= this.deerCount || (e.x1 - x) ** 2 + (e.z1 - z) ** 2 > snapSq;
+      e.x0 = jump ? x : e.x0 + (e.x1 - e.x0) * alpha;
+      e.y0 = jump ? y : e.y0 + (e.y1 - e.y0) * alpha;
+      e.z0 = jump ? z : e.z0 + (e.z1 - e.z0) * alpha;
+      e.x1 = x;
+      e.y1 = y;
+      e.z1 = z;
+      k++;
     }
+    this.deerCount = k;
     this.deer.count = k;
-    this.deer.instanceMatrix.needsUpdate = true;
 
-    this.placeMarker();
+    // Spread this step over however long the last one took to arrive, so the
+    // tween self-tunes to the push rate (WebSocket ~90 ms, polling ~1 s).
+    const gap = this.lastRecv === 0 ? 0 : now - this.lastRecv;
+    this.lastRecv = now;
+    this.tweenFrom = now;
+    this.tweenTo = now + Math.min(MAX_TWEEN_MS, Math.max(MIN_TWEEN_MS, gap));
+    this.settled = false;
+    // Draw once immediately: counts just changed, and any instance that was
+    // added by this state still holds a stale matrix.
+    this.tween(now);
+  }
+
+  /** How far through the current tween wall-clock `now` sits, clamped 0..1. */
+  private alphaAt(now: number): number {
+    const span = this.tweenTo - this.tweenFrom;
+    if (span <= 0) return 1;
+    return Math.min(1, Math.max(0, (now - this.tweenFrom) / span));
+  }
+
+  /**
+   * Writes every moving instance at its interpolated position. Called once per
+   * animation frame; it is a no-op once the tween has run out.
+   */
+  private tween(now: number): void {
+    const a = this.alphaAt(now);
+    if (this.settled && a >= 1) return;
+    this.settled = a >= 1;
+
+    const selected = this.selectedId;
+    let markerPlaced = false;
+    let sickCount = 0;
+    for (let i = 0; i < this.actors.length; i++) {
+      const it = this.actors[i]!;
+      const x = it.x0 + (it.x1 - it.x0) * a;
+      const base = it.y0 + (it.y1 - it.y0) * a;
+      const z = it.z0 + (it.z1 - it.z0) * a;
+      // Everything that rides above a figure hangs off the top of its head,
+      // which for a sleeper is 1.6 cells north of its feet instead of 4.2 up.
+      let topY: number;
+      let topZ: number;
+      if (it.sleeping) {
+        // Tipped a quarter turn: the body axis runs along -Z, centred on the
+        // cell so a 4.2-long sleeper does not hang right off it.
+        const y = base + SLEEP_H / 2;
+        const feet = z + PERSON_H / 2;
+        this.setBox(this.legs, i, x, y, feet - LEG_Y, true);
+        this.setBox(this.people, i, x, y, feet - TORSO_Y, true);
+        this.setBox(this.heads, i, x, y, feet - HEAD_Y, true);
+        topY = base + SLEEP_H;
+        topZ = feet - HEAD_Y;
+      } else {
+        this.setBox(this.legs, i, x, base + LEG_Y, z, false);
+        this.setBox(this.people, i, x, base + TORSO_Y, z, false);
+        this.setBox(this.heads, i, x, base + HEAD_Y, z, false);
+        topY = base + PERSON_H;
+        topZ = z;
+      }
+      if (it.p.sick) this.setBox(this.sick, sickCount++, x, topY + 0.5, topZ, false);
+      const label = this.labels[i];
+      if (label) label.obj.position.set(x, topY + 1.8, topZ);
+      if (it.p.id === selected) {
+        this.marker.position.set(x, topY + (it.p.sick ? 1.4 : 0.7), topZ);
+        markerPlaced = true;
+      }
+    }
+    this.marker.visible = markerPlaced;
+    this.sick.count = sickCount;
+
+    for (let k = 0; k < this.deerCount; k++) {
+      const e = this.deerPose[k]!;
+      this.setBox(
+        this.deer,
+        k,
+        e.x0 + (e.x1 - e.x0) * a,
+        e.y0 + (e.y1 - e.y0) * a,
+        e.z0 + (e.z1 - e.z0) * a,
+        false,
+      );
+    }
+
+    this.legs.instanceMatrix.needsUpdate = true;
+    this.people.instanceMatrix.needsUpdate = true;
+    this.heads.instanceMatrix.needsUpdate = true;
+    this.sick.instanceMatrix.needsUpdate = true;
+    this.deer.instanceMatrix.needsUpdate = true;
+    this.boundsDirty = true;
+  }
+
+  /** One instance matrix. `compose` because a sleeper carries a rotation. */
+  private setBox(
+    mesh: InstancedMesh,
+    i: number,
+    x: number,
+    y: number,
+    z: number,
+    lying: boolean,
+  ): void {
+    this.vec.set(x, y, z);
+    this.mat.compose(this.vec, lying ? LYING : UPRIGHT, UNIT);
+    mesh.setMatrixAt(i, this.mat);
   }
 
   /** Floating "what am I doing" tag above each person (hidden when far). */
-  private updateLabel(i: number, p: Person, x: number, base: number, z: number): void {
+  private setLabel(i: number, p: Person): void {
     let entry = this.labels[i];
     if (!entry) {
       const el = document.createElement('div');
@@ -610,29 +805,13 @@ export class IslandScene {
     entry.el.textContent = goalLabel(p.goal);
     entry.el.style.borderLeftColor = `#${hex}`;
     entry.el.title = `${TRIBE_NAMES[p.tribe] ?? ''} #${p.id}`;
-    entry.obj.position.set(x, base + PERSON_H + 1.8, z);
     entry.obj.visible = true;
   }
 
   setSelected(id: number | null): void {
     this.selectedId = id;
-    this.placeMarker();
-  }
-
-  /** The yellow cube rides on the selected person's head. */
-  private placeMarker(): void {
-    const id = this.selectedId;
-    const idx = id === null ? -1 : this.peopleAt.findIndex((q) => q.id === id);
-    const p = idx < 0 ? undefined : this.peopleAt[idx];
-    const pos = idx < 0 ? undefined : this.peoplePos[idx];
-    if (!p || !pos) {
-      this.marker.visible = false;
-      return;
-    }
-    const cell = p.y * this.terrain.n + p.x;
-    const base = this.standY(cell);
-    this.marker.position.set(pos.x, base + PERSON_H + (p.sick ? 1.4 : 0.7), pos.z);
-    this.marker.visible = true;
+    // The marker is placed inside the tween; make sure one more runs.
+    this.settled = false;
   }
 
   // --- picking ------------------------------------------------------------
@@ -663,10 +842,17 @@ export class IslandScene {
         -((e.clientY - rect.top) / rect.height) * 2 + 1,
       );
     }
+    // Picking tests the cached instance bounding sphere first, so it has to be
+    // recomputed after the crowd moves — lazily, not once per frame.
+    if (this.boundsDirty) {
+      this.people.computeBoundingSphere();
+      this.heads.computeBoundingSphere();
+      this.boundsDirty = false;
+    }
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects([this.people, this.heads], false);
     const id = hits[0]?.instanceId;
-    this.onPick(id === undefined ? null : (this.peopleAt[id] ?? null));
+    this.onPick(id === undefined ? null : (this.actors[id]?.p ?? null));
   };
 
   /** Double-click the ground: focus the camera there at a readable height. */
