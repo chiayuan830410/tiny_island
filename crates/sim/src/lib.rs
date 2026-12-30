@@ -1,6 +1,8 @@
+pub mod body;
 pub mod config;
 pub mod eco;
 pub mod hydro;
+pub mod people;
 pub mod rng;
 pub mod terrain;
 pub mod weather;

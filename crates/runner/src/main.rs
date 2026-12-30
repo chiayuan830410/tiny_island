@@ -29,7 +29,7 @@ fn main() {
             let cfg = load_cfg();
             let years = get("--years", 2);
             let mut w = World::new(cfg, get("--seed", 1));
-            println!("year | rain(m3) evap ocean biota | lake(m3) lakeD(m) | streams | deer grass(t) tree(kt) | consErr | ms");
+            println!("year | rain(m3) ocean biota | lake(m3) | deer | pop births deaths | food(t) | consErr | ms");
             for _ in 0..years {
                 let l0 = w.hydro.ledger.clone();
                 let t0 = Instant::now();
@@ -37,30 +37,119 @@ fn main() {
                 let l1 = &w.hydro.ledger;
                 let cell = w.terrain.cell_m * w.terrain.cell_m;
                 let (lake_vol, lake_depth) = lake_stats(&w);
+                let food_t: f64 = w
+                    .people
+                    .tribes
+                    .iter()
+                    .map(|tr| {
+                        tr.store.rice_kg
+                            + tr.store.tuber_kg
+                            + tr.store.fish_kg
+                            + tr.store.meat_kg
+                            + tr.store.wild_kg
+                    })
+                    .sum::<f64>()
+                    / 1000.0;
                 println!(
-                    "{:4} | {:9.0} {:8.0} {:8.0} {:7.0} | {:8.0} {:5.2} | {:6} | {:5} {:7.0} {:6.0} | {:8.2e} | {:5}",
+                    "{:4} | {:9.0} {:8.0} {:7.0} | {:8.0} | {:4} | {:4} {:5} {:6} | {:6.1} | {:8.2e} | {:5}",
                     w.sim_year(),
                     (l1.rain_in - l0.rain_in) * cell,
-                    (l1.evap_out - l0.evap_out) * cell,
                     (l1.ocean_out - l0.ocean_out) * cell,
                     (l1.biota_out - l0.biota_out) * cell,
                     lake_vol,
-                    lake_depth,
-                    stream_cells(&w),
-                    format!(
-                        "{} (+{} -{}s -{}a)",
-                        w.eco.deer.len(),
-                        w.eco.deer_births,
-                        w.eco.deer_deaths_starved,
-                        w.eco.deer_deaths_age
-                    ),
-                    w.eco.grass_total_t(&w.terrain),
-                    w.eco.tree_total_t(&w.terrain) / 1000.0,
+                    w.eco.deer.len(),
+                    w.people.alive_count(),
+                    w.people.births,
+                    w.people.deaths.len(),
+                    food_t,
                     w.hydro.conservation_error(&w.terrain),
                     t0.elapsed().as_millis(),
                 );
+                let _ = (lake_depth, stream_cells(&w));
             }
+            // Death causes.
+            let mut causes: Vec<(String, usize)> = Vec::new();
+            for d in &w.people.deaths {
+                match causes.iter_mut().find(|(c, _)| *c == d.cause) {
+                    Some((_, n)) => *n += 1,
+                    None => causes.push((d.cause.clone(), 1)),
+                }
+            }
+            causes.sort_by(|a, b| b.1.cmp(&a.1));
+            println!("deaths by cause: {causes:?}");
             print_map(&w);
+        }
+        "debug-people" => {
+            let cfg = load_cfg();
+            let mut w = World::new(cfg, get("--seed", 1));
+            let start = get("--start-day", 100);
+            let days = get("--days", 400);
+            for _ in 0..start * 24 {
+                w.step_hour();
+            }
+            for day in 0..days {
+                for _ in 0..24 {
+                    w.step_hour();
+                }
+                if day % 10 != 0 {
+                    continue;
+                }
+                let alive: Vec<_> =
+                    w.people.persons.iter().filter(|p| p.body.alive).collect();
+                let n = alive.len().max(1) as f64;
+                let avg_def: f64 = alive.iter().map(|p| p.body.water_deficit_l).sum::<f64>() / n;
+                let max_def: f64 =
+                    alive.iter().map(|p| p.body.water_deficit_l).fold(0.0, f64::max);
+                let avg_res: f64 = alive.iter().map(|p| p.body.reserve_kcal).sum::<f64>() / n;
+                let sick = alive.iter().filter(|p| p.body.pathogen > 1.0).count();
+                let mut planted = 0;
+                let mut ready = 0;
+                let mut fallow = 0;
+                for f in &w.people.fields {
+                    match f.state {
+                        sim::people::FieldState::Planted { .. } => planted += 1,
+                        sim::people::FieldState::Ready { .. } => ready += 1,
+                        sim::people::FieldState::Fallow => fallow += 1,
+                        _ => {}
+                    }
+                }
+                let food: f64 = w
+                    .people
+                    .tribes
+                    .iter()
+                    .map(|t| {
+                        t.store.rice_kg
+                            + t.store.tuber_kg
+                            + t.store.fish_kg
+                            + t.store.meat_kg
+                            + t.store.wild_kg
+                    })
+                    .sum();
+                println!(
+                    "d{:4} pop {:3} | def {:3.1}/{:3.1} | kcal {:6.0} | sick {:2} | food {:6.0} | fld p{:3} r{:3} f{:3} | harv r{:6.0} t{:6.0} | deaths {}",
+                    day,
+                    alive.len(),
+                    avg_def,
+                    max_def,
+                    avg_res,
+                    sick,
+                    food,
+                    planted,
+                    ready,
+                    fallow,
+                    w.people.harvest_rice_kg,
+                    w.people.harvest_tuber_kg,
+                    w.people.deaths.len()
+                );
+            }
+            let mut causes: Vec<(String, usize)> = Vec::new();
+            for d in &w.people.deaths {
+                match causes.iter_mut().find(|(c, _)| *c == d.cause) {
+                    Some((_, n)) => *n += 1,
+                    None => causes.push((d.cause.clone(), 1)),
+                }
+            }
+            println!("deaths: {causes:?}");
         }
         "debug-deer" => {
             let cfg = load_cfg();

@@ -103,10 +103,95 @@ pub struct DeerCfg {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FishCfg {
+    pub k_kg_per_quadrant: f64,
+    pub regen_day: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WildFoodCfg {
+    /// Daily edible yield (fruit, shoots) per kg of tree biomass.
+    pub from_tree_day: f64,
+    pub cap_kg: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EcoCfg {
     pub grass: GrassCfg,
     pub tree: TreeCfg,
     pub deer: DeerCfg,
+    pub fish: FishCfg,
+    pub wild: WildFoodCfg,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BodyCfg {
+    pub adult_female_kg: f64,
+    pub adult_male_kg: f64,
+    pub water_l_day: f64,
+    pub bmr_kcal_per_kg: f64,
+    pub reserve_max_kcal: f64,
+    pub dehydration_death_frac: f64,
+    pub pathogen_grow_day: f64,
+    pub pathogen_clear_day: f64,
+    pub pathogen_death_load: f64,
+    pub frailty_age_years: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DietCfg {
+    pub kcal_rice: f64,
+    pub kcal_tuber: f64,
+    pub kcal_fish: f64,
+    pub kcal_meat: f64,
+    pub kcal_wild: f64,
+    pub meal_kcal: f64,
+    pub water_pathogen_per_l: f64,
+    pub fish_spoil_day: f64,
+    pub meat_spoil_day: f64,
+    pub tuber_spoil_day: f64,
+    pub grain_spoil_day: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WorkCfg {
+    pub till_h_per_cell: f64,
+    pub forage_kg_h: f64,
+    pub fish_kg_h: f64,
+    pub hunt_range_cells: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SpawnCfg {
+    /// Day-of-year the boats land (year 0).
+    pub landing_doy: u32,
+    pub rice_kg: f64,
+    pub tuber_kg: f64,
+    pub rice_seed_kg: f64,
+    pub tuber_seed_kg: f64,
+    pub field_cells: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PeopleCfg {
+    pub body: BodyCfg,
+    pub diet: DietCfg,
+    pub work: WorkCfg,
+    pub spawn: SpawnCfg,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CropCfg {
+    pub days: u32,
+    pub yield_kg_cell: f64,
+    pub seed_kg_cell: f64,
+    pub water_l_per_kg: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CropsCfg {
+    pub rice: CropCfg,
+    pub sweet_potato: CropCfg,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -115,6 +200,8 @@ pub struct Config {
     pub terrain: TerrainCfg,
     pub hydro: HydroCfg,
     pub eco: EcoCfg,
+    pub people: PeopleCfg,
+    pub crops: CropsCfg,
 }
 
 impl Config {
@@ -131,6 +218,10 @@ impl Config {
             .map_err(|e| format!("parse hydro.json: {e}"))?;
         let eco: EcoCfg = serde_json::from_str(&read("ecology.json")?)
             .map_err(|e| format!("parse ecology.json: {e}"))?;
-        Ok(Config { climate, terrain, hydro, eco })
+        let people: PeopleCfg = serde_json::from_str(&read("people.json")?)
+            .map_err(|e| format!("parse people.json: {e}"))?;
+        let crops: CropsCfg = serde_json::from_str(&read("crops.json")?)
+            .map_err(|e| format!("parse crops.json: {e}"))?;
+        Ok(Config { climate, terrain, hydro, eco, people, crops })
     }
 }

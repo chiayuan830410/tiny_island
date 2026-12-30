@@ -4,6 +4,7 @@
 use crate::config::Config;
 use crate::eco::Eco;
 use crate::hydro::HydroState;
+use crate::people::People;
 use crate::rng::Rng;
 use crate::terrain::{self, Terrain};
 use crate::weather::{month_of_day, DayWeather, WeatherGen, YEAR_DAYS};
@@ -16,6 +17,7 @@ pub struct World {
     pub terrain: Terrain,
     pub hydro: HydroState,
     pub eco: Eco,
+    pub people: People,
     weather: WeatherGen,
     day_rng: Rng,
     pub clock_h: u64,
@@ -58,12 +60,14 @@ impl World {
         hydro.reset_ledger(&terrain);
 
         let eco = Eco::new(&cfg.eco, &terrain, eco_rng);
+        let people = People::new(root.fork(6));
         let year = weather.gen_year();
         let mut w = World {
             cfg,
             terrain,
             hydro,
             eco,
+            people,
             weather,
             day_rng,
             clock_h: 0,
@@ -113,6 +117,10 @@ impl World {
             let temp = self.today.temp_c;
             self.eco
                 .step_day(&self.cfg.eco, &self.terrain, &mut self.hydro, temp, doy);
+            if !self.people.landed() && doy as u32 == self.cfg.people.spawn.landing_doy {
+                self.people
+                    .spawn_tribes(&self.cfg, &self.terrain, &self.hydro);
+            }
         }
         let pet_m_h = self.weather.pet_mm_day(self.doy()) / 1000.0 / 12.0;
         let daylight = (6..18).contains(&hour);
@@ -122,6 +130,15 @@ impl World {
             self.rain_plan[hour],
             pet_m_h,
             daylight,
+        );
+        let today = self.today;
+        self.people.step_hour(
+            &self.cfg,
+            &self.terrain,
+            &mut self.hydro,
+            &mut self.eco,
+            self.clock_h,
+            &today,
         );
         self.clock_h += 1;
     }

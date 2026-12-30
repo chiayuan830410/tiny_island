@@ -1,0 +1,946 @@
+//! People: bodies in the world, executing simple survival policies.
+//!
+//! The scripted "dummy brain" here exists ONLY to exercise world rules in
+//! phase 2 (SPEC §13). It must never become real character behaviour; the
+//! model-driven Brain interface replaces decide() in phase 3.
+
+use crate::body::{Activity, Body};
+use crate::config::{Config, CropCfg};
+use crate::eco::Eco;
+use crate::hydro::HydroState;
+use crate::rng::Rng;
+use crate::terrain::Terrain;
+use crate::weather::DayWeather;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Goal {
+    Idle,
+    Sleep,
+    Drink,
+    Meal,
+    Till(u32),
+    Plant(u32),
+    Harvest(u32),
+    Forage,
+    Fish,
+    Hunt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Crop {
+    Rice,
+    SweetPotato,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum FieldState {
+    Fallow,
+    Tilling { work_h_left: f64 },
+    Tilled,
+    Planted { crop: Crop, growth: f64, stress_days: f64 },
+    Ready { crop: Crop, yield_kg: f64, days_standing: f64 },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Field {
+    pub cell: u32,
+    pub tribe: u8,
+    pub state: FieldState,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Store {
+    pub rice_kg: f64,
+    pub tuber_kg: f64,
+    pub fish_kg: f64,
+    pub meat_kg: f64,
+    pub wild_kg: f64,
+    pub rice_seed_kg: f64,
+    pub tuber_seed_kg: f64,
+}
+
+impl Store {
+    pub fn food_kcal(&self, cfg: &Config) -> f64 {
+        let d = &cfg.people.diet;
+        self.rice_kg * d.kcal_rice
+            + self.tuber_kg * d.kcal_tuber
+            + self.fish_kg * d.kcal_fish
+            + self.meat_kg * d.kcal_meat
+            + self.wild_kg * d.kcal_wild
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Tribe {
+    pub camp: u32,
+    pub water_cell: u32,
+    pub store: Store,
+    pub alive: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Skills {
+    pub farm: f64,
+    pub fish: f64,
+    pub wood: f64,
+    pub smith: f64,
+    pub herb: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Person {
+    pub id: u32,
+    pub tribe: u8,
+    pub body: Body,
+    pub pos: u32,
+    pub partner: Option<u32>,
+    pub mother: Option<u32>,
+    pub skills: Skills,
+    pub goal: Goal,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Death {
+    pub clock_h: u64,
+    pub person: u32,
+    pub age_years: f64,
+    pub cause: String,
+}
+
+pub struct People {
+    pub persons: Vec<Person>,
+    pub tribes: Vec<Tribe>,
+    pub fields: Vec<Field>,
+    pub deaths: Vec<Death>,
+    pub births: u64,
+    pub harvest_rice_kg: f64,
+    pub harvest_tuber_kg: f64,
+    rng: Rng,
+}
+
+fn dist_cells(t: &Terrain, a: u32, b: u32) -> f64 {
+    let n = t.n as i32;
+    let (ax, ay) = ((a as i32) % n, (a as i32) / n);
+    let (bx, by) = ((b as i32) % n, (b as i32) / n);
+    (((ax - bx).pow(2) + (ay - by).pow(2)) as f64).sqrt()
+}
+
+fn step_toward(t: &Terrain, from: u32, to: u32, max_cells: f64) -> u32 {
+    let n = t.n as i32;
+    let (fx, fy) = ((from as i32) % n, (from as i32) / n);
+    let (tx, ty) = ((to as i32) % n, (to as i32) / n);
+    let (dx, dy) = ((tx - fx) as f64, (ty - fy) as f64);
+    let dist = (dx * dx + dy * dy).sqrt();
+    if dist <= max_cells {
+        return to;
+    }
+    let nx = fx + (dx * max_cells / dist).round() as i32;
+    let ny = fy + (dy * max_cells / dist).round() as i32;
+    (ny.clamp(0, n - 1) * n + nx.clamp(0, n - 1)) as u32
+}
+
+impl People {
+    pub fn new(rng: Rng) -> Self {
+        People {
+            persons: Vec::new(),
+            tribes: Vec::new(),
+            fields: Vec::new(),
+            deaths: Vec::new(),
+            births: 0,
+            harvest_rice_kg: 0.0,
+            harvest_tuber_kg: 0.0,
+            rng,
+        }
+    }
+
+    pub fn landed(&self) -> bool {
+        !self.tribes.is_empty()
+    }
+
+    /// Four tribes land at the four cardinal coasts (M3 scripted composition;
+    /// M4 replaces this with the pre-departure decision + packing).
+    pub fn spawn_tribes(&mut self, cfg: &Config, t: &Terrain, hydro: &HydroState) {
+        let n = t.n as i32;
+        let c = n / 2;
+        let r = ((n as f64 / 2.0) * 0.80) as i32;
+        let camps = [
+            (c, c - r), // north
+            (c + r, c), // east
+            (c, c + r), // south
+            (c - r, c), // west
+        ];
+        for (tribe_idx, (cx, cy)) in camps.iter().enumerate() {
+            // Camp = nearest plain-ish land cell to the nominal point.
+            let camp = nearest_matching(t, (cy * n + cx) as u32, 40, |i| {
+                !t.ocean[i] && matches!(t.zone[i], 1 | 2)
+            })
+            .expect("no camp site");
+            let water_cell = nearest_matching(t, camp, 120, |i| {
+                !t.ocean[i] && hydro.surface[i] > 0.002
+            })
+            .unwrap_or(camp);
+            let s = &cfg.people.spawn;
+            self.tribes.push(Tribe {
+                camp,
+                water_cell,
+                store: Store {
+                    rice_kg: s.rice_kg,
+                    tuber_kg: s.tuber_kg,
+                    fish_kg: 0.0,
+                    meat_kg: 0.0,
+                    wild_kg: 0.0,
+                    rice_seed_kg: s.rice_seed_kg,
+                    tuber_seed_kg: s.tuber_seed_kg,
+                },
+                alive: 10,
+            });
+
+            // Fields: ring of plain cells near camp.
+            let mut picked = 0;
+            let mut radius = 3i32;
+            while picked < s.field_cells && radius < 40 {
+                let (bx, by) = ((camp as i32) % n, (camp as i32) / n);
+                for dy in -radius..=radius {
+                    for dx in -radius..=radius {
+                        if dx.abs().max(dy.abs()) != radius || picked >= s.field_cells {
+                            continue;
+                        }
+                        let (x, y) = (bx + dx, by + dy);
+                        if x < 0 || y < 0 || x >= n || y >= n {
+                            continue;
+                        }
+                        let i = (y * n + x) as usize;
+                        if !t.ocean[i] && t.zone[i] == 2 {
+                            self.fields.push(Field {
+                                cell: i as u32,
+                                tribe: tribe_idx as u8,
+                                state: FieldState::Fallow,
+                            });
+                            picked += 1;
+                        }
+                    }
+                }
+                radius += 1;
+            }
+
+            // Ten adults: 5m/5f, fixed skill mix (D4), ages 18–35, 5 couples.
+            let bcfg = &cfg.people.body;
+            let skill_of = |k: usize| -> Skills {
+                let mut s = Skills { farm: 1.0, fish: 1.0, wood: 1.0, smith: 1.0, herb: 1.0 };
+                match k {
+                    0..=5 => s.farm = 1.6,
+                    6 => s.fish = 1.6,
+                    7 => s.wood = 1.6,
+                    8 => s.smith = 1.6,
+                    _ => s.herb = 1.6,
+                }
+                s
+            };
+            let base_id = self.persons.len() as u32;
+            for k in 0..10u32 {
+                let female = k % 2 == 1;
+                let age = 18.0 + self.rng.f64() * 17.0;
+                let body = Body::new_adult(bcfg, female, age, &mut self.rng);
+                self.persons.push(Person {
+                    id: base_id + k,
+                    tribe: tribe_idx as u8,
+                    body,
+                    pos: camp,
+                    partner: if female { Some(base_id + k - 1) } else { Some(base_id + k + 1) },
+                    mother: None,
+                    skills: skill_of(k as usize),
+                    goal: Goal::Idle,
+                });
+            }
+        }
+    }
+
+    pub fn alive_count(&self) -> usize {
+        self.persons.iter().filter(|p| p.body.alive).count()
+    }
+
+    pub fn step_hour(
+        &mut self,
+        cfg: &Config,
+        t: &Terrain,
+        hydro: &mut HydroState,
+        eco: &mut Eco,
+        clock_h: u64,
+        today: &DayWeather,
+    ) {
+        let hour = (clock_h % 24) as usize;
+        if hour == 0 {
+            self.daily(cfg, t, hydro, clock_h);
+        }
+        for idx in 0..self.persons.len() {
+            if !self.persons[idx].body.alive {
+                continue;
+            }
+            self.act(cfg, t, hydro, eco, idx, hour);
+            // Physiology after acting.
+            let act = activity_of(&self.persons[idx]);
+            let p = &mut self.persons[idx];
+            if let Some(d) = p.body.tick_hour(&cfg.people.body, act, today.temp_c, &mut self.rng)
+            {
+                let death = Death {
+                    clock_h,
+                    person: p.id,
+                    age_years: p.body.age_years(),
+                    cause: d.cause,
+                };
+                self.tribes[p.tribe as usize].alive =
+                    self.tribes[p.tribe as usize].alive.saturating_sub(1);
+                self.deaths.push(death);
+            }
+        }
+    }
+
+    /// Once a day: aging, field growth, spoilage, pregnancy and weaning.
+    fn daily(&mut self, cfg: &Config, t: &Terrain, hydro: &mut HydroState, clock_h: u64) {
+        // Fields grow on soil moisture; crops transpire (conserved).
+        let cell_area = t.cell_m * t.cell_m;
+        for f in &mut self.fields {
+            let i = f.cell as usize;
+            let moist = if t.soil_cap[i] > 0.0 { hydro.soil[i] / t.soil_cap[i] } else { 0.0 };
+            if let FieldState::Planted { crop, growth, stress_days } = &mut f.state {
+                let c = crop_cfg(cfg, *crop);
+                // Rice is water-hungry; sweet potato shrugs off dry spells.
+                let moist_f = match crop {
+                    Crop::Rice => 0.15 + 0.85 * moist.min(1.0),
+                    Crop::SweetPotato => 0.5 + 0.5 * moist.min(1.0),
+                };
+                let rate = (1.0 / c.days as f64) * moist_f;
+                *growth += rate;
+                if moist < 0.15 {
+                    *stress_days += 1.0;
+                }
+                // Water drawn by the crop.
+                let draw = (c.yield_kg_cell * rate * c.water_l_per_kg / 1000.0 / cell_area)
+                    .min(hydro.soil[i]);
+                hydro.soil[i] -= draw;
+                hydro.ledger.biota_out += draw;
+                if *growth >= 1.0 {
+                    let penalty = (1.0 - *stress_days / c.days as f64).clamp(0.1, 1.0);
+                    f.state = FieldState::Ready {
+                        crop: *crop,
+                        yield_kg: c.yield_kg_cell * penalty,
+                        days_standing: 0.0,
+                    };
+                }
+            } else if let FieldState::Ready { days_standing, yield_kg, .. } = &mut f.state {
+                *days_standing += 1.0;
+                *yield_kg *= 0.995; // standing crop losses
+                if *days_standing > 45.0 {
+                    f.state = FieldState::Fallow;
+                }
+            }
+        }
+
+        // Spoilage.
+        let d = &cfg.people.diet;
+        for tr in &mut self.tribes {
+            tr.store.fish_kg *= 1.0 - d.fish_spoil_day;
+            tr.store.meat_kg *= 1.0 - d.meat_spoil_day;
+            tr.store.tuber_kg *= 1.0 - d.tuber_spoil_day;
+            tr.store.wild_kg *= 1.0 - d.fish_spoil_day;
+            tr.store.rice_kg *= 1.0 - d.grain_spoil_day;
+        }
+
+        // Aging, pregnancy, conception, nursing.
+        let mut babies: Vec<(u8, u32, u32)> = Vec::new(); // tribe, mother idx, pos
+        for idx in 0..self.persons.len() {
+            if !self.persons[idx].body.alive {
+                continue;
+            }
+            self.persons[idx].body.age_days += 1;
+
+            if let Some(pd) = self.persons[idx].body.pregnant_days {
+                let pd = pd + 1;
+                if pd >= 280 {
+                    self.persons[idx].body.pregnant_days = None;
+                    // Birth: blood loss, with a seeded chance of a bad labour
+                    // scaled by the mother's state.
+                    let mother = &mut self.persons[idx];
+                    let frail = 1.0
+                        - (mother.body.reserve_kcal / mother.body.reserve_cap(&cfg.people.body))
+                            .clamp(0.0, 1.0);
+                    let severe = self.rng.chance(0.03 + 0.07 * frail);
+                    mother.body.blood_frac -= if severe { 0.42 } else { 0.12 };
+                    mother.body.pathogen += if severe { 0.8 } else { 0.1 };
+                    mother.body.nursing = true;
+                    babies.push((mother.tribe, idx as u32, mother.pos));
+                } else {
+                    self.persons[idx].body.pregnant_days = Some(pd);
+                }
+            } else {
+                // Conception (dummy pairing; closed-model rule D7 is trivially
+                // satisfied here since all dummies share a "model").
+                let p = &self.persons[idx];
+                let age = p.body.age_years();
+                if p.body.female
+                    && (16.0..45.0).contains(&age)
+                    && !p.body.nursing
+                    && p.body.reserve_kcal > p.body.reserve_cap(&cfg.people.body) * 0.45
+                {
+                    if let Some(pid) = p.partner {
+                        let partner_alive = self
+                            .persons
+                            .get(pid as usize)
+                            .map(|q| q.body.alive)
+                            .unwrap_or(false);
+                        if partner_alive && self.rng.chance(0.006) {
+                            self.persons[idx].body.pregnant_days = Some(0);
+                        }
+                    }
+                }
+            }
+
+            // Nursing ends when the youngest own child is ~1.5y (or dead).
+            if self.persons[idx].body.nursing {
+                let me = self.persons[idx].id;
+                let still = self.persons.iter().any(|q| {
+                    q.mother == Some(me) && q.body.alive && q.body.age_days < 550
+                });
+                self.persons[idx].body.nursing = still;
+            }
+        }
+        for (tribe, mother_idx, pos) in babies {
+            let female = self.rng.chance(0.5);
+            let body = Body::newborn(&cfg.people.body, female);
+            let id = self.persons.len() as u32;
+            let mother_id = self.persons[mother_idx as usize].id;
+            self.persons.push(Person {
+                id,
+                tribe,
+                body,
+                pos,
+                partner: None,
+                mother: Some(mother_id),
+                skills: Skills { farm: 1.0, fish: 1.0, wood: 1.0, smith: 1.0, herb: 1.0 },
+                goal: Goal::Idle,
+            });
+            self.tribes[tribe as usize].alive += 1;
+            self.births += 1;
+            let _ = clock_h;
+        }
+    }
+
+    fn act(
+        &mut self,
+        cfg: &Config,
+        t: &Terrain,
+        hydro: &mut HydroState,
+        eco: &mut Eco,
+        idx: usize,
+        hour: usize,
+    ) {
+        // Interrupts: strong thirst overrides everything (a felt change —
+        // the same trigger class the model phase will use).
+        if self.persons[idx].body.thirst_feel() > 1.2 && self.persons[idx].goal != Goal::Drink {
+            self.persons[idx].goal = Goal::Drink;
+        }
+        if self.persons[idx].goal == Goal::Idle {
+            self.persons[idx].goal = self.decide(cfg, hydro, t, idx, hour);
+        }
+
+        let goal = self.persons[idx].goal;
+        let tribe_idx = self.persons[idx].tribe as usize;
+        let camp = self.tribes[tribe_idx].camp;
+        let speed = move_speed_cells_h(&self.persons[idx], t);
+
+        // Infants and toddlers: carried/at camp, fed by nursing mother or
+        // from soft store food; they do not pursue goals.
+        if self.persons[idx].body.age_days < 4 * 365 {
+            self.persons[idx].pos = camp;
+            self.persons[idx].goal = Goal::Idle;
+            if matches!(hour, 7 | 12 | 18) {
+                self.feed_child(cfg, idx);
+            }
+            return;
+        }
+
+        match goal {
+            Goal::Idle | Goal::Sleep => {
+                if !at(self.persons[idx].pos, camp) {
+                    self.persons[idx].pos = step_toward(t, self.persons[idx].pos, camp, speed);
+                } else {
+                    self.persons[idx].goal = Goal::Idle;
+                }
+            }
+            Goal::Drink => {
+                let target = self.tribes[tribe_idx].water_cell;
+                if !at(self.persons[idx].pos, target) {
+                    self.persons[idx].pos = step_toward(t, self.persons[idx].pos, target, speed);
+                } else {
+                    let i = target as usize;
+                    let need_l = self.persons[idx].body.water_deficit_l.max(0.5).min(3.0);
+                    let depth = need_l / 1000.0 / (t.cell_m * t.cell_m);
+                    if hydro.surface[i] >= depth {
+                        hydro.surface[i] -= depth;
+                        hydro.ledger.biota_out += depth;
+                        self.persons[idx]
+                            .body
+                            .drink(need_l, cfg.people.diet.water_pathogen_per_l, 0.0);
+                        self.persons[idx].goal = Goal::Idle;
+                    } else {
+                        // Dry: find new water and remember it for the tribe.
+                        if let Some(w) = nearest_matching(t, target, 150, |i| {
+                            !t.ocean[i] && hydro.surface[i] > 0.002
+                        }) {
+                            self.tribes[tribe_idx].water_cell = w;
+                        }
+                    }
+                }
+            }
+            Goal::Meal => {
+                if !at(self.persons[idx].pos, camp) {
+                    self.persons[idx].pos = step_toward(t, self.persons[idx].pos, camp, speed);
+                } else {
+                    // Take only what the body can absorb — nothing vanishes.
+                    let body = &self.persons[idx].body;
+                    let room = (body.reserve_cap(&cfg.people.body) - body.reserve_kcal).max(0.0);
+                    let want = cfg.people.diet.meal_kcal.min(room);
+                    let got = take_kcal(&mut self.tribes[tribe_idx].store, cfg, want);
+                    self.persons[idx].body.eat(got, &cfg.people.body, 0.005);
+                    self.persons[idx].goal = Goal::Idle;
+                }
+            }
+            Goal::Till(cell) | Goal::Plant(cell) | Goal::Harvest(cell) => {
+                self.do_farm(cfg, t, hydro, idx, cell, speed, goal);
+            }
+            Goal::Forage => {
+                // Walk to the richest wild-food cell in a wide radius (the
+                // forests with fruit are on the slopes, not by the camp).
+                let pos = self.persons[idx].pos;
+                let target = best_nearby(t, pos, 70, |i| eco.wild_food[i]);
+                if !at(pos, target) {
+                    self.persons[idx].pos = step_toward(t, pos, target, speed);
+                } else {
+                    let s = self.persons[idx].body.strength();
+                    let take = (cfg.people.work.forage_kg_h * s).min(eco.wild_food[target as usize]);
+                    eco.wild_food[target as usize] -= take;
+                    self.tribes[tribe_idx].store.wild_kg += take;
+                    if eco.wild_food[target as usize] < 0.2 || hour >= 17 {
+                        self.persons[idx].goal = Goal::Idle;
+                    }
+                }
+            }
+            Goal::Fish => {
+                let pos = self.persons[idx].pos;
+                let coast = nearest_matching(t, camp, 60, |i| {
+                    t.ocean[i]
+                })
+                .unwrap_or(camp);
+                if !at(pos, coast) {
+                    self.persons[idx].pos = step_toward(t, pos, coast, speed);
+                } else {
+                    let q = quadrant_of(t, coast);
+                    let stock = eco.fish_kg[q];
+                    let k = cfg.eco.fish.k_kg_per_quadrant;
+                    let s = &self.persons[idx].skills;
+                    let catch = cfg.people.work.fish_kg_h
+                        * s.fish
+                        * (stock / k).clamp(0.0, 1.0)
+                        * self.persons[idx].body.strength();
+                    let catch = catch.min(stock);
+                    eco.fish_kg[q] -= catch;
+                    self.tribes[tribe_idx].store.fish_kg += catch;
+                    if hour >= 16 {
+                        self.persons[idx].goal = Goal::Idle;
+                    }
+                }
+            }
+            Goal::Hunt => {
+                let pos = self.persons[idx].pos;
+                // Nearest deer within range.
+                let mut best: Option<(usize, f64)> = None;
+                for (di, d) in eco.deer.iter().enumerate() {
+                    let dist = dist_cells(t, pos, d.pos);
+                    if dist < cfg.people.work.hunt_range_cells
+                        && best.map(|(_, bd)| dist < bd).unwrap_or(true)
+                    {
+                        best = Some((di, dist));
+                    }
+                }
+                match best {
+                    Some((di, dist)) if dist < 3.0 => {
+                        let p_kill = 0.12 * self.persons[idx].body.strength();
+                        if self.rng.chance(p_kill) {
+                            let deer = eco.deer.remove(di);
+                            self.tribes[tribe_idx].store.meat_kg += deer.weight * 0.45;
+                            self.persons[idx].goal = Goal::Idle;
+                        }
+                    }
+                    Some((di, _)) => {
+                        let dp = eco.deer[di].pos;
+                        self.persons[idx].pos = step_toward(t, pos, dp, speed);
+                    }
+                    None => {
+                        self.persons[idx].goal = Goal::Idle;
+                    }
+                }
+                if hour >= 17 {
+                    self.persons[idx].goal = Goal::Idle;
+                }
+            }
+        }
+    }
+
+    fn do_farm(
+        &mut self,
+        cfg: &Config,
+        t: &Terrain,
+        hydro: &HydroState,
+        idx: usize,
+        cell: u32,
+        speed: f64,
+        goal: Goal,
+    ) {
+        let pos = self.persons[idx].pos;
+        if !at(pos, cell) {
+            self.persons[idx].pos = step_toward(t, pos, cell, speed);
+            return;
+        }
+        let tribe_idx = self.persons[idx].tribe as usize;
+        let strength = self.persons[idx].body.strength() * self.persons[idx].skills.farm;
+        let Some(f) = self.fields.iter_mut().find(|f| f.cell == cell) else {
+            self.persons[idx].goal = Goal::Idle;
+            return;
+        };
+        match (&mut f.state, goal) {
+            (FieldState::Fallow, Goal::Till(_)) => {
+                f.state = FieldState::Tilling {
+                    work_h_left: cfg.people.work.till_h_per_cell,
+                };
+            }
+            (FieldState::Tilling { work_h_left }, Goal::Till(_)) => {
+                *work_h_left -= strength;
+                if *work_h_left <= 0.0 {
+                    f.state = FieldState::Tilled;
+                    self.persons[idx].goal = Goal::Idle;
+                }
+            }
+            (FieldState::Tilled, Goal::Plant(_)) => {
+                let store = &mut self.tribes[tribe_idx].store;
+                // The farmer feels the soil: wet ground takes rice, half-dry
+                // ground takes the hardier sweet potato.
+                let i = cell as usize;
+                let moist = if t.soil_cap[i] > 0.0 { hydro.soil[i] / t.soil_cap[i] } else { 0.0 };
+                let want_rice = moist > 0.7;
+                let rice_ok = store.rice_seed_kg >= cfg.crops.rice.seed_kg_cell;
+                let tuber_ok = store.tuber_seed_kg >= cfg.crops.sweet_potato.seed_kg_cell;
+                let crop = if want_rice && rice_ok {
+                    Some((Crop::Rice, cfg.crops.rice.seed_kg_cell))
+                } else if tuber_ok {
+                    Some((Crop::SweetPotato, cfg.crops.sweet_potato.seed_kg_cell))
+                } else if rice_ok {
+                    Some((Crop::Rice, cfg.crops.rice.seed_kg_cell))
+                } else {
+                    None
+                };
+                if let Some((crop, seed)) = crop {
+                    match crop {
+                        Crop::Rice => self.tribes[tribe_idx].store.rice_seed_kg -= seed,
+                        Crop::SweetPotato => self.tribes[tribe_idx].store.tuber_seed_kg -= seed,
+                    }
+                    f.state = FieldState::Planted { crop, growth: 0.0, stress_days: 0.0 };
+                }
+                self.persons[idx].goal = Goal::Idle;
+            }
+            (FieldState::Ready { crop, yield_kg, .. }, Goal::Harvest(_)) => {
+                let crop = *crop;
+                let mut take = *yield_kg;
+                f.state = FieldState::Fallow;
+                let store = &mut self.tribes[tribe_idx].store;
+                match crop {
+                    Crop::Rice => {
+                        // Keep seed for next season first.
+                        let seed = (take * 0.12).min(60.0);
+                        store.rice_seed_kg += seed;
+                        take -= seed;
+                        store.rice_kg += take;
+                        self.harvest_rice_kg += take;
+                    }
+                    Crop::SweetPotato => {
+                        let seed = (take * 0.08).min(40.0);
+                        store.tuber_seed_kg += seed;
+                        take -= seed;
+                        store.tuber_kg += take;
+                        self.harvest_tuber_kg += take;
+                    }
+                }
+                self.persons[idx].goal = Goal::Idle;
+            }
+            _ => {
+                self.persons[idx].goal = Goal::Idle;
+            }
+        }
+    }
+
+    /// Clear a new plot: the nearest plain cell by the camp that is not
+    /// already somebody's field. Returns its cell for tilling.
+    fn claim_new_field(&mut self, t: &Terrain, tribe_idx: usize) -> Option<u32> {
+        let camp = self.tribes[tribe_idx].camp;
+        let cell = nearest_matching(t, camp, 60, |i| {
+            !t.ocean[i]
+                && t.zone[i] == 2
+                && !self.fields.iter().any(|f| f.cell == i as u32)
+        })?;
+        self.fields.push(Field {
+            cell,
+            tribe: tribe_idx as u8,
+            state: FieldState::Fallow,
+        });
+        Some(cell)
+    }
+
+    fn feed_child(&mut self, cfg: &Config, idx: usize) {
+        let infant = self.persons[idx].body.age_days < 550;
+        // Water first: milk covers an infant; a weaned toddler is given camp
+        // water, pathogens included.
+        let mid = self.persons[idx].mother;
+        let nursed = infant
+            && mid
+                .and_then(|m| self.persons.iter().find(|q| q.id == m))
+                .map(|m| m.body.alive && m.body.nursing)
+                .unwrap_or(false);
+        if nursed {
+            self.persons[idx].body.water_deficit_l = 0.0;
+        } else if self.persons[idx].body.water_deficit_l > 0.2 {
+            let l = self.persons[idx].body.water_deficit_l.min(1.2);
+            self.persons[idx]
+                .body
+                .drink(l, cfg.people.diet.water_pathogen_per_l, 0.0);
+        }
+        let cap = self.persons[idx].body.reserve_cap(&cfg.people.body);
+        let need = cap * 0.7 - self.persons[idx].body.reserve_kcal;
+        if need <= 0.0 {
+            return;
+        }
+        if nursed {
+            // Energy from the mother (her burn already covers it).
+            self.persons[idx].body.reserve_kcal += need.min(500.0);
+            return;
+        }
+        let tribe_idx = self.persons[idx].tribe as usize;
+        let got = take_kcal(&mut self.tribes[tribe_idx].store, cfg, need.min(900.0));
+        // Weaning food carries camp water pathogens — this is where infant
+        // and toddler mortality mostly comes from.
+        let pathogen = if self.persons[idx].body.age_days < 4 * 365 { 0.025 } else { 0.01 };
+        self.persons[idx].body.eat(got, &cfg.people.body, pathogen);
+    }
+
+    /// The scripted survival policy (NOT character behaviour — see module doc).
+    fn decide(&mut self, cfg: &Config, hydro: &HydroState, t: &Terrain, idx: usize, hour: usize) -> Goal {
+        let p = &self.persons[idx];
+        let tribe_idx = p.tribe as usize;
+        let night = !(6..19).contains(&hour);
+        if p.body.thirst_feel() > 0.8 {
+            return Goal::Drink;
+        }
+        // Feeling ill: lie down at camp (rest raises immune clearance).
+        if p.body.pathogen > 1.2 {
+            return Goal::Sleep;
+        }
+        if night || p.body.fatigue > 0.85 {
+            return Goal::Sleep;
+        }
+        if p.body.hunger_feel(&cfg.people.body) > 0.35
+            && self.tribes[tribe_idx].store.food_kcal(cfg) > 0.0
+        {
+            return Goal::Meal;
+        }
+        if p.body.is_child() {
+            return Goal::Sleep; // children stay around camp
+        }
+
+        // Work: harvest > plant/till > food-getting by skill.
+        let mut ready: Option<u32> = None;
+        let mut tilled: Option<u32> = None;
+        let mut fallow: Option<u32> = None;
+        let mut tilling: Option<u32> = None;
+        for f in &self.fields {
+            if f.tribe as usize != tribe_idx {
+                continue;
+            }
+            match f.state {
+                FieldState::Ready { .. } if ready.is_none() => ready = Some(f.cell),
+                FieldState::Tilled if tilled.is_none() => tilled = Some(f.cell),
+                FieldState::Tilling { .. } if tilling.is_none() => tilling = Some(f.cell),
+                FieldState::Fallow if fallow.is_none() => fallow = Some(f.cell),
+                _ => {}
+            }
+        }
+        if let Some(c) = ready {
+            return Goal::Harvest(c);
+        }
+        let store = &self.tribes[tribe_idx].store;
+        let days_of_food =
+            store.food_kcal(cfg) / (2000.0 * self.tribes[tribe_idx].alive.max(1) as f64);
+        let has_seed = store.rice_seed_kg >= cfg.crops.rice.seed_kg_cell
+            || store.tuber_seed_kg >= cfg.crops.sweet_potato.seed_kg_cell;
+        let meat_low = store.meat_kg < 80.0;
+        // Skilled farmers always farm; when the granary thins, every able
+        // hand joins the fields.
+        if (p.skills.farm > 1.2 || days_of_food < 60.0) && has_seed {
+            // Plant only into moist soil — a farmer can feel that the ground
+            // is still dust; seeds sown into dust are wasted.
+            if let Some(c) = tilled {
+                let i = c as usize;
+                let moist = if t.soil_cap[i] > 0.0 { hydro.soil[i] / t.soil_cap[i] } else { 0.0 };
+                // Sweet potato tolerates half-dry ground; rice needs wet soil
+                // (the choice itself happens at planting, do_farm).
+                if moist > 0.2 {
+                    return Goal::Plant(c);
+                }
+            }
+            if let Some(c) = tilling {
+                return Goal::Till(c);
+            }
+            if let Some(c) = fallow {
+                return Goal::Till(c);
+            }
+            // All fields busy and the granary is thinning: clear new land.
+            if days_of_food < 150.0 {
+                if let Some(c) = self.claim_new_field(t, tribe_idx) {
+                    return Goal::Till(c);
+                }
+            }
+        }
+        let fisher = self.persons[idx].skills.fish > 1.2;
+        if days_of_food < 40.0 {
+            if fisher {
+                return Goal::Fish;
+            }
+            // Deep famine: everyone who can, fishes.
+            if days_of_food < 15.0 && self.rng.chance(0.5) {
+                return Goal::Fish;
+            }
+            if meat_low && self.rng.chance(0.25) {
+                return Goal::Hunt;
+            }
+            return Goal::Forage;
+        }
+        // Comfortable: light upkeep.
+        if fisher {
+            return Goal::Fish;
+        }
+        Goal::Forage
+    }
+}
+
+fn at(a: u32, b: u32) -> bool {
+    a == b
+}
+
+fn activity_of(p: &Person) -> Activity {
+    match p.goal {
+        Goal::Sleep => Activity::Sleep,
+        Goal::Idle => Activity::Rest,
+        Goal::Meal | Goal::Drink => Activity::Light,
+        Goal::Forage | Goal::Fish | Goal::Plant(_) | Goal::Harvest(_) => Activity::Work,
+        Goal::Till(_) | Goal::Hunt => Activity::Heavy,
+    }
+}
+
+/// Tobler-ish walking speed in cells/hour (10 m cells), off-path factor 0.6,
+/// modified by age and condition.
+fn move_speed_cells_h(p: &Person, _t: &Terrain) -> f64 {
+    let base_kmh = 5.0 * 0.6;
+    let s = p.body.strength().clamp(0.3, 1.0);
+    base_kmh * 100.0 * (0.5 + 0.5 * s)
+}
+
+/// Draw `want` kcal from the store, perishables first, grain last.
+fn take_kcal(store: &mut Store, cfg: &Config, want: f64) -> f64 {
+    let d = &cfg.people.diet;
+    let mut got = 0.0;
+    let mut eat = |slot: &mut f64, kcal_per_kg: f64| {
+        if got < want && kcal_per_kg > 0.0 {
+            let take = ((want - got) / kcal_per_kg).min(*slot);
+            *slot -= take;
+            got += take * kcal_per_kg;
+        }
+    };
+    eat(&mut store.fish_kg, d.kcal_fish);
+    eat(&mut store.meat_kg, d.kcal_meat);
+    eat(&mut store.wild_kg, d.kcal_wild);
+    eat(&mut store.tuber_kg, d.kcal_tuber);
+    eat(&mut store.rice_kg, d.kcal_rice);
+    got
+}
+
+fn quadrant_of(t: &Terrain, cell: u32) -> usize {
+    let n = t.n as i32;
+    let (x, y) = ((cell as i32) % n - n / 2, (cell as i32) / n - n / 2);
+    match (x + y >= 0, x - y >= 0) {
+        (true, true) => 1,  // east
+        (true, false) => 2, // south
+        (false, false) => 3, // west
+        (false, true) => 0, // north
+    }
+}
+
+fn nearest_matching<F: Fn(usize) -> bool>(
+    t: &Terrain,
+    from: u32,
+    max_r: i32,
+    pred: F,
+) -> Option<u32> {
+    let n = t.n as i32;
+    let (cx, cy) = ((from as i32) % n, (from as i32) / n);
+    for r in 0..=max_r {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if dx.abs().max(dy.abs()) != r {
+                    continue;
+                }
+                let (x, y) = (cx + dx, cy + dy);
+                if x < 0 || y < 0 || x >= n || y >= n {
+                    continue;
+                }
+                let i = (y * n + x) as usize;
+                if pred(i) {
+                    return Some(i as u32);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn best_nearby<F: Fn(usize) -> f64>(t: &Terrain, from: u32, r: i32, score: F) -> u32 {
+    let n = t.n as i32;
+    let (cx, cy) = ((from as i32) % n, (from as i32) / n);
+    let mut best = from;
+    let mut best_s = f64::NEG_INFINITY;
+    let step = 3;
+    let mut dy = -r;
+    while dy <= r {
+        let mut dx = -r;
+        while dx <= r {
+            let (x, y) = (cx + dx, cy + dy);
+            if x >= 0 && y >= 0 && x < n && y < n {
+                let i = (y * n + x) as usize;
+                if !t.ocean[i] {
+                    let s = score(i);
+                    if s > best_s {
+                        best_s = s;
+                        best = i as u32;
+                    }
+                }
+            }
+            dx += step;
+        }
+        dy += step;
+    }
+    best
+}
+
+fn crop_cfg(cfg: &Config, crop: Crop) -> &CropCfg {
+    match crop {
+        Crop::Rice => &cfg.crops.rice,
+        Crop::SweetPotato => &cfg.crops.sweet_potato,
+    }
+}

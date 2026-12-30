@@ -42,6 +42,10 @@ pub struct Deer {
 pub struct Eco {
     pub grass: Vec<f64>,
     pub tree: Vec<f64>,
+    /// Edible wild food (fruit, shoots) per cell, kg; replenished by trees.
+    pub wild_food: Vec<f64>,
+    /// Coastal fish stock per quadrant (N, E, S, W), kg.
+    pub fish_kg: [f64; 4],
     pub deer: Vec<Deer>,
     next_deer_id: u64,
     rng: Rng,
@@ -75,6 +79,8 @@ impl Eco {
         let mut eco = Self {
             grass,
             tree,
+            wild_food: vec![0.0; n],
+            fish_kg: [cfg.fish.k_kg_per_quadrant; 4],
             deer: Vec::new(),
             next_deer_id: 1,
             rng,
@@ -213,6 +219,20 @@ impl Eco {
         self.rebuild_water_blocks(t, hydro);
         self.grow_plants(cfg, t, hydro, temp_c);
         self.step_deer(cfg, t, hydro, doy);
+
+        // Wild food from trees; fish stocks regrow logistically.
+        for &iu in &t.by_elev_desc {
+            let i = iu as usize;
+            if self.tree[i] > 0.0 {
+                self.wild_food[i] = (self.wild_food[i]
+                    + self.tree[i] * cfg.wild.from_tree_day)
+                    .min(cfg.wild.cap_kg);
+            }
+        }
+        for s in self.fish_kg.iter_mut() {
+            let k = cfg.fish.k_kg_per_quadrant;
+            *s += cfg.fish.regen_day * *s * (1.0 - *s / k);
+        }
     }
 
     fn grow_plants(&mut self, cfg: &EcoCfg, t: &Terrain, hydro: &mut HydroState, temp_c: f64) {

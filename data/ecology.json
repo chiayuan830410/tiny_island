@@ -16,6 +16,16 @@
     "shade": 0.7,
     "transp_m_day": 0.0025
   },
+  "fish": {
+    "_note": "近岸漁場每象限承載量與再生率為假設值（r≈0.33/yr）。",
+    "k_kg_per_quadrant": 8000,
+    "regen_day": 0.0009
+  },
+  "wild": {
+    "_note": "野果野菜由樹生物量日產出，假設值。",
+    "from_tree_day": 0.00002,
+    "cap_kg": 6.0
+  },
   "deer": {
     "initial_count": 24,
     "adult_female_kg": 50,
