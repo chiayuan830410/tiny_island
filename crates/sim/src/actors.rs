@@ -1003,6 +1003,10 @@ fn describe_item(i: &Item) -> String {
     s
 }
 
+pub fn act_phrase_pub(a: &Act) -> String {
+    act_phrase(a)
+}
+
 fn act_phrase(a: &Act) -> String {
     match a {
         Act::Idle => "站著".into(),

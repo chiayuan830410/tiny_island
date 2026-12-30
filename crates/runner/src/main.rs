@@ -1,3 +1,4 @@
+mod brain;
 mod db;
 mod serve;
 
@@ -139,6 +140,83 @@ fn main() {
                 get("--port", 8080) as u16,
                 get("--start-day", 0),
                 get("--mps", 1440),
+                false,
+                None,
+                0,
+            );
+        }
+        "slice" => {
+            let cfg = load_cfg();
+            let get_s = |name: &str, default: &str| -> String {
+                args.iter()
+                    .position(|a| a == name)
+                    .and_then(|p| args.get(p + 1))
+                    .cloned()
+                    .unwrap_or_else(|| default.to_string())
+            };
+            let model = get_s("--model", "claude-haiku-5-5");
+            let b: Box<dyn brain::Brain + Send> = if args.iter().any(|a| a == "--script-brain") {
+                Box::new(brain::ScriptBrain::new())
+            } else {
+                Box::new(brain::ClaudeBridgeBrain::new("bridge".into(), model))
+            };
+            serve::run(
+                cfg,
+                get("--seed", 42),
+                None,
+                get("--port", 8080) as u16,
+                get("--start-day", 99),
+                get("--mps", 30),
+                true,
+                Some(b),
+                get("--max-calls", 400),
+            );
+        }
+        "slice-test" => {
+            let cfg = load_cfg();
+            let mut w = World::new(cfg, get("--seed", 42));
+            for _ in 0..get("--start-day", 99) * 24 {
+                w.step_hour();
+            }
+            w.spawn_slice_actors();
+            let mut b = brain::ScriptBrain::new();
+            for _ in 0..get("--minutes", 720) {
+                w.step_minute();
+                for aid in w.actors.pending_wakes() {
+                    let today = w.today;
+                    let snap = w.actors.snapshot_json(
+                        &w.cfg, &w.terrain, &w.hydro, &w.entities, aid, w.clock_min, &today,
+                    );
+                    let name = w.actors.list[aid as usize].name.clone();
+                    let wake = w.actors.list[aid as usize].wake.clone().unwrap_or_default();
+                    let r = brain::Brain::decide(
+                        &mut b,
+                        &name,
+                        "",
+                        &serde_json::to_string(&snap).unwrap(),
+                    )
+                    .unwrap();
+                    println!(
+                        "{:02}:{:02} {}（{}）→ {} {}",
+                        w.clock_min / 60 % 24,
+                        w.clock_min % 60,
+                        name,
+                        wake,
+                        r.intent.action,
+                        r.intent.target
+                    );
+                    w.actors.apply_intent(
+                        &w.cfg, &w.terrain, &w.hydro, &w.entities, aid, &r.intent, w.clock_min,
+                    );
+                }
+            }
+            let felled = w.entities.trees.iter().filter(|t| !t.standing).count();
+            println!(
+                "摘要：倒樹 {}、地上物 {}、發言 {}、存活 {}/2",
+                felled,
+                w.entities.items.iter().filter(|i| matches!(i.place, sim::entity::ItemPlace::Ground{..})).count(),
+                w.actors.speech_log.len(),
+                w.actors.alive()
             );
         }
         "batch" => {

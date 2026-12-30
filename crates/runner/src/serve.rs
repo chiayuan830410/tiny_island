@@ -54,6 +54,19 @@ struct VEvent {
 }
 
 #[derive(Serialize, Clone)]
+struct VActor {
+    id: u32,
+    name: String,
+    x: f32,
+    z: f32,
+    act: String,
+    say: String,
+    sleeping: bool,
+    sick: bool,
+    held: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
 struct ViewState {
     clock_h: u64,
     clock_min: u64,
@@ -65,6 +78,11 @@ struct ViewState {
     typhoon: bool,
     water: Vec<(u32, f32)>,
     people: Vec<VPerson>,
+    actors: Vec<VActor>,
+    ground_items: Vec<(f32, f32, String, u64)>,
+    fires: Vec<(f32, f32, bool, u64)>,
+    tree_updates: Vec<(u64, bool, f32)>,
+    speech_tail: Vec<(u64, String, String)>,
     deer: Vec<u32>,
     tribes: Vec<VTribe>,
     fields: Vec<(u32, u8)>,
@@ -79,6 +97,7 @@ struct ViewState {
 struct Shared {
     latest: tokio::sync::watch::Sender<String>,
     meta_json: String,
+    trees_json: String,
     paused: AtomicBool,
     mins_per_sec: AtomicU64,
 }
@@ -151,6 +170,64 @@ fn build_view(
             (f.cell, s)
         })
         .collect();
+    let actors_v: Vec<VActor> = w
+        .actors
+        .list
+        .iter()
+        .filter(|a| a.body.alive)
+        .map(|a| VActor {
+            id: a.id,
+            name: a.name.clone(),
+            x: a.x as f32,
+            z: a.z as f32,
+            act: sim::actors::act_phrase_pub(&a.act),
+            say: match &a.act {
+                sim::actors::Act::Speak { text, .. } => text.clone(),
+                _ => String::new(),
+            },
+            sleeping: matches!(a.act, sim::actors::Act::Sleep),
+            sick: a.body.pathogen > 1.0,
+            held: a
+                .held
+                .iter()
+                .filter_map(|&iid| w.entities.item(iid))
+                .map(|i| sim::actors::item_name(i.kind).to_string())
+                .collect(),
+        })
+        .collect();
+    let ground_items: Vec<(f32, f32, String, u64)> = w
+        .entities
+        .items
+        .iter()
+        .filter_map(|i| match i.place {
+            sim::entity::ItemPlace::Ground { x, z } => {
+                Some((x as f32, z as f32, sim::actors::item_name(i.kind).to_string(), i.id))
+            }
+            _ => None,
+        })
+        .collect();
+    let fires_v: Vec<(f32, f32, bool, u64)> = w
+        .entities
+        .fires
+        .iter()
+        .map(|f| (f.x as f32, f.z as f32, f.lit, f.id))
+        .collect();
+    let tree_updates: Vec<(u64, bool, f32)> = w
+        .entities
+        .trees
+        .iter()
+        .filter(|t| !t.standing || t.chop > 0.001)
+        .map(|t| (t.id, t.standing, t.chop as f32))
+        .collect();
+    let speech_tail: Vec<(u64, String, String)> = w
+        .actors
+        .speech_log
+        .iter()
+        .rev()
+        .take(12)
+        .map(|e| (e.clock_min, e.speaker.clone(), e.text.clone()))
+        .collect();
+
     let mut events_tail: Vec<VEvent> = Vec::new();
     for d in w.people.deaths.iter().rev().take(25) {
         events_tail.push(VEvent {
@@ -182,6 +259,11 @@ fn build_view(
         typhoon: w.today.typhoon,
         water,
         people,
+        actors: actors_v,
+        ground_items,
+        fires: fires_v,
+        tree_updates,
+        speech_tail,
         deer: w.eco.deer.iter().map(|d| d.pos).collect(),
         tribes,
         fields,
@@ -194,7 +276,17 @@ fn build_view(
     }
 }
 
-pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16, start_day: u64, default_mps: u64) {
+pub fn run(
+    cfg: Config,
+    seed: u64,
+    db_path: Option<String>,
+    port: u16,
+    start_day: u64,
+    default_mps: u64,
+    slice: bool,
+    brain: Option<Box<dyn crate::brain::Brain + Send>>,
+    max_calls: u64,
+) {
     // Build or resume the world.
     let world = match &db_path {
         Some(p) if std::path::Path::new(p).exists() => {
@@ -219,6 +311,11 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16, start_day
         }
         println!("fast-forwarded to day {start_day}");
     }
+    let mut world = world;
+    if slice {
+        world.spawn_slice_actors();
+        println!("切片模式：{} 位角色已上岸", world.actors.list.len());
+    }
     let world = world;
 
     #[derive(Serialize)]
@@ -236,10 +333,39 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16, start_day
     })
     .unwrap();
 
+    #[derive(Serialize)]
+    struct TreeStatic {
+        id: u64,
+        x: f32,
+        z: f32,
+        sp: u8,
+        d: f32,
+    }
+    let trees_json = serde_json::to_string(
+        &world
+            .entities
+            .trees
+            .iter()
+            .map(|t| TreeStatic {
+                id: t.id,
+                x: t.x as f32,
+                z: t.z as f32,
+                sp: match t.species {
+                    sim::entity::TreeSpecies::Hardwood => 0,
+                    sim::entity::TreeSpecies::Fruit => 1,
+                    sim::entity::TreeSpecies::Bamboo => 2,
+                },
+                d: t.diameter_cm as f32,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+
     let (tx, _rx) = tokio::sync::watch::channel(String::from("{}"));
     let shared = Arc::new(Shared {
         latest: tx,
         meta_json,
+        trees_json,
         paused: AtomicBool::new(false),
         mins_per_sec: AtomicU64::new(default_mps.clamp(1, 1_000_000)),
     });
@@ -247,7 +373,7 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16, start_day
     // Sim thread: owns the world exclusively.
     {
         let shared = Arc::clone(&shared);
-        std::thread::spawn(move || sim_loop(world, shared, db_path));
+        std::thread::spawn(move || sim_loop(world, shared, db_path, brain, max_calls));
     }
 
     // HTTP server.
@@ -255,6 +381,7 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16, start_day
     rt.block_on(async move {
         let app = Router::new()
             .route("/api/meta", get(meta))
+            .route("/api/trees", get(trees))
             .route("/api/state", get(state_now))
             .route("/api/control", get(control))
             .route("/ws", get(ws_upgrade))
@@ -267,7 +394,16 @@ pub fn run(cfg: Config, seed: u64, db_path: Option<String>, port: u16, start_day
     });
 }
 
-fn sim_loop(mut world: World, shared: Arc<Shared>, db_path: Option<String>) {
+fn sim_loop(
+    mut world: World,
+    shared: Arc<Shared>,
+    db_path: Option<String>,
+    mut brain: Option<Box<dyn crate::brain::Brain + Send>>,
+    max_calls: u64,
+) {
+    let mut calls_made: u64 = 0;
+    let system_template =
+        std::fs::read_to_string("data/prompts/character_system.txt").unwrap_or_default();
     let store = db_path.map(|p| Db::open(&p));
     if let Some(s) = &store {
         s.put_meta("seed", &world.seed.to_string());
@@ -293,6 +429,68 @@ fn sim_loop(mut world: World, shared: Arc<Shared>, db_path: Option<String>) {
         let step_budget = ((mps as f64) * 0.09).ceil() as u64; // ~90 ms worth
         for _ in 0..step_budget.max(1) {
             world.step_minute();
+            // 有人需要決定：世界時間凍結，等模型回覆（SPEC §6）。
+            if let Some(b) = brain.as_mut() {
+                let wakes = world.actors.pending_wakes();
+                for aid in wakes {
+                    if calls_made >= max_calls {
+                        continue; // 上限到了：角色維持待決狀態，世界照走物理
+                    }
+                    let name = world.actors.list[aid as usize].name.clone();
+                    let wake_reason = world.actors.list[aid as usize]
+                        .wake
+                        .clone()
+                        .unwrap_or_default();
+                    let snap = world.actors.snapshot_json(
+                        &world.cfg,
+                        &world.terrain,
+                        &world.hydro,
+                        &world.entities,
+                        aid,
+                        world.clock_min,
+                        &world.today,
+                    );
+                    let snap_str = serde_json::to_string_pretty(&snap).unwrap();
+                    let sys = system_template.replace("{NAME}", &name);
+                    calls_made += 1;
+                    let t_call = std::time::Instant::now();
+                    match b.decide(&name, &sys, &snap_str) {
+                        Ok(reply) => {
+                            println!(
+                                "[{}] {}（{}）→ {} {} ｜{}ms ${:.4}",
+                                world.clock_min,
+                                name,
+                                wake_reason,
+                                reply.intent.action,
+                                reply.intent.target,
+                                reply.duration_ms,
+                                reply.cost_usd
+                            );
+                            log_call(&name, world.clock_min, &wake_reason, &snap_str, &reply);
+                            world.actors.apply_intent(
+                                &world.cfg,
+                                &world.terrain,
+                                &world.hydro,
+                                &world.entities,
+                                aid,
+                                &reply.intent,
+                                world.clock_min,
+                            );
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "[{}] {} 腦呼叫失敗（{}ms）：{}",
+                                world.clock_min,
+                                name,
+                                t_call.elapsed().as_millis(),
+                                e
+                            );
+                            // 失敗不視為角色「沒反應」：保留待決，下一輪重試。
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                        }
+                    }
+                }
+            }
             if world.clock_min % (sim::world::HOURS_PER_YEAR * 60) == 0 {
                 pop_curve.push(world.people.alive_count() as u32);
                 deer_curve.push(world.eco.deer.len() as u32);
@@ -332,8 +530,32 @@ fn sim_loop(mut world: World, shared: Arc<Shared>, db_path: Option<String>) {
     }
 }
 
+fn log_call(name: &str, clock_min: u64, wake: &str, snap: &str, reply: &crate::brain::BrainReply) {
+    std::fs::create_dir_all("runs").ok();
+    let rec = serde_json::json!({
+        "clock_min": clock_min, "actor": name, "wake": wake,
+        "action": reply.intent.action, "target": reply.intent.target,
+        "say": reply.intent.say, "reason": reply.intent.reason,
+        "remember": reply.intent.remember,
+        "duration_ms": reply.duration_ms, "cost_usd": reply.cost_usd,
+        "snapshot": snap,
+    });
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("runs/slice_calls.jsonl")
+    {
+        writeln!(f, "{rec}").ok();
+    }
+}
+
 async fn meta(State(s): State<Arc<Shared>>) -> impl IntoResponse {
     ([("content-type", "application/json")], s.meta_json.clone())
+}
+
+async fn trees(State(s): State<Arc<Shared>>) -> impl IntoResponse {
+    ([("content-type", "application/json")], s.trees_json.clone())
 }
 
 async fn state_now(State(s): State<Arc<Shared>>) -> impl IntoResponse {
