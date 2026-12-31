@@ -64,6 +64,9 @@ function island_actors.spawn(name, pos, skin)
 	}
 	local lua = obj:get_luaentity()
 	lua._st = st
+	-- 角色不依賴玩家而活：強制保持所在 mapblock 活躍（無人伺服器的關鍵）
+	st.fl_block = vector.apply(vector.divide(pos, 16), math.floor)
+	core.forceload_block(pos, true)
 	obj:set_properties({
 		textures = { "island_person_" .. (skin or "blue") .. ".png",
 			"island_person_" .. (skin or "blue") .. ".png" },
@@ -154,6 +157,14 @@ end
 function island_actors.step(st, lua, dtime)
 	local a = st.act
 	local obj = st.obj
+	-- 跨 mapblock 就換 forceload（舊的釋放、新的鎖上）
+	local pos = obj:get_pos()
+	local blk = vector.apply(vector.divide(pos, 16), math.floor)
+	if not vector.equals(blk, st.fl_block) then
+		core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+		core.forceload_block(pos, true)
+		st.fl_block = blk
+	end
 	if a.kind == "idle" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		return
