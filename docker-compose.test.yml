@@ -2,7 +2,7 @@
 services:
   luanti-test:
     image: ghcr.io/luanti-org/luanti:latest
-    command: ["--world", "/var/lib/minetest/world", "--gameid", "island_1700"]
+    command: ["--config", "/etc/minetest/minetest.conf", "--world", "/var/lib/minetest/world", "--gameid", "island_1700"]
     volumes:
       - ./server/testdata:/var/lib/minetest/
       - ./server/testconf:/etc/minetest/
