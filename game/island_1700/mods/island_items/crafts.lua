@@ -31,4 +31,32 @@ island_items.RECIPES = {
 		secs = 40,
 		known = true,
 	},
+	{
+		id = "stone_pick",
+		zh = "石鎬",
+		product = "island_items:stone_pick", count = 1,
+		ingredients = { ["island_items:handle"] = 1, ["island_items:sharp_stone"] = 1,
+			["island_items:rope"] = 1 },
+		secs = 40,
+		known = true,
+	},
+	{
+		id = "stone_sword",
+		zh = "石劍",
+		product = "island_items:stone_sword", count = 1,
+		ingredients = { ["island_items:handle"] = 1, ["island_items:sharp_stone"] = 2,
+			["island_items:rope"] = 1 },
+		secs = 45,
+		known = true,
+	},
+	{
+		id = "roast_venison",
+		zh = "烤鹿肉",
+		product = "island_items:venison_cooked", count = 1,
+		ingredients = { ["island_items:venison_raw"] = 1 },
+		secs = 20,
+		known = true,
+		near_node = "island_nodes:campfire", -- 場所條件：要在火邊
+		near_zh = "附近要有燒著的火",
+	},
 }

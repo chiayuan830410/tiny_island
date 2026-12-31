@@ -179,6 +179,21 @@ function island_actors.holds(st, itemname)
 	return false
 end
 
+-- 揮擊殺傷力：手上最好的傢伙（weapon 群組值＝殺傷力；斧頭勉強能用；徒手很弱）
+function island_actors.strike_damage(st)
+	local best = 0.4
+	for _, it in ipairs(st.held) do
+		local def = core.registered_craftitems[it.name]
+		local g = def and def.groups or {}
+		if (g.weapon or 0) > best then
+			best = g.weapon
+		elseif (g.axe or 0) > 0 then
+			best = math.max(best, 1.2)
+		end
+	end
+	return best
+end
+
 -- 依物品群組判定（例如 axe＝任何能當斧頭用的工具；屬性在物品定義裡）
 function island_actors.holds_group(st, group)
 	for _, it in ipairs(st.held) do
@@ -332,6 +347,53 @@ function island_actors.step(st, lua, dtime)
 				st.wake = "那棵樹不見了"
 			end
 			st.act = { kind = "idle" }
+		end
+		return
+	end
+
+	if a.kind == "hunt" then
+		local tp = a.prey and a.prey:get_pos()
+		if not tp then
+			st.act = { kind = "idle" }
+			st.wake = "獵物不見了"
+			return
+		end
+		a.t = (a.t or 0) + dtime
+		local d = vector.distance(pos, tp)
+		if a.t > 90 then
+			st.act = { kind = "idle" }
+			st.wake = "追了半天追不上，讓牠跑了"
+			return
+		end
+		if d > 50 then
+			st.act = { kind = "idle" }
+			st.wake = "獵物跑遠了，追丟了"
+			return
+		end
+		local dirh = vector.direction(pos, { x = tp.x, y = pos.y, z = tp.z })
+		obj:set_yaw(core.dir_to_yaw(dirh))
+		if d < 1.9 then
+			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			a.cool = (a.cool or 0) - dtime
+			if a.cool <= 0 then
+				a.cool = 1.2
+				local dead, zh = island_animals.hurt(a.prey, island_actors.strike_damage(st))
+				if dead then
+					island_actors.log_event(st, "獵倒了一隻" .. (zh or "動物"))
+					st.wake = (zh or "獵物") .. "倒下了，東西散落在地上"
+					st.act = { kind = "idle" }
+					return
+				end
+			end
+		else
+			-- 追獵用跑的（約步行的 1.5 倍）；體力差跑不快
+			local stam = st.body and island_body.stamina_factor(st.body) or 1
+			local spd = WALK_SPEED * 1.5 * island_speed.movemult() * stam
+			local v = obj:get_velocity()
+			obj:set_velocity({ x = dirh.x * spd, y = v.y, z = dirh.z * spd })
+			if vector.length({ x = v.x, y = 0, z = v.z }) < 0.2 and math.abs(v.y) < 0.1 then
+				obj:set_velocity({ x = dirh.x * spd, y = 5.2, z = dirh.z * spd })
+			end
 		end
 		return
 	end

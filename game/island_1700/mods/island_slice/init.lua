@@ -85,8 +85,15 @@ end)
 -- 附加提示，驗證 大腦→合成→用新工具砍樹 的全鏈路。只進這個測試角色，
 -- 不碰正式提示詞。
 -- ------------------------------------------------------------------
-local CHEAT = "【測試】你會做石斧：先用刀把枝柴削成木柄；再用繩把尖石綁上木柄，就是一把石斧。"
-	.. "你現在最想做的事：做出一把石斧，然後用它砍倒一棵樹。"
+local CHEAT = "【測試】你心裡有一張清單，要依序完成："
+	.. "①用刀把枝柴削成木柄，一共要三根（每根用兩把枝柴）；"
+	.. "②用繩把尖石綁上木柄，做成石斧；"
+	.. "③用石斧砍倒一棵樹，撿起地上掉的東西；"
+	.. "④再做一把石鎬（木柄加尖石用繩綁）；"
+	.. "⑤再做一把石劍（木柄加兩個尖石用繩綁）；"
+	.. "⑥帶著石劍去攻擊一隻梅花鹿，追到牠倒下，撿起地上的鹿肉；"
+	.. "⑦用火石和枝柴生火；⑧在火邊烤鹿肉；⑨吃熟鹿肉。"
+	.. "一步完成就接著做下一步，不用休息也不用管別的。"
 
 function island_slice_crafttest(pos)
 	local y
@@ -107,9 +114,10 @@ function island_slice_crafttest(pos)
 	island_actors.attach_body(st, 60, 30)
 	st.held = {
 		{ name = "island_items:knife", count = 1 },
-		{ name = "island_items:branches", count = 2 },
-		{ name = "island_items:sharp_stone", count = 1 },
-		{ name = "island_items:rope", count = 1 },
+		{ name = "island_items:flint_steel", count = 1 },
+		{ name = "island_items:branches", count = 7 },
+		{ name = "island_items:sharp_stone", count = 4 },
+		{ name = "island_items:rope", count = 3 },
 	}
 	st.wake = "想起要辦的事"
 	st.brain_extra = CHEAT
@@ -133,8 +141,16 @@ core.after(30, function()
 	if not core.settings:get_bool("island_crafttest_auto", false) then
 		return
 	end
-	local origin = { x = 430, y = 40, z = 20 }
-	core.emerge_area(vector.offset(origin, -24, -40, -24), vector.offset(origin, 24, 40, 24),
+	-- 出生在一隻鹿附近（獵鹿測試要有鹿可追）
+	local origin = { x = 260, y = 60, z = 60 }
+	for _, ent in pairs(core.luaentities) do
+		if ent.name == "island_animals:deer" and ent.object:get_pos() then
+			local dp = ent.object:get_pos()
+			origin = { x = math.floor(dp.x) + 15, y = 60, z = math.floor(dp.z) }
+			break
+		end
+	end
+	core.emerge_area(vector.offset(origin, -24, -70, -24), vector.offset(origin, 24, 60, 24),
 		function(bpos, action, remaining)
 			if remaining == 0 then
 				core.log("action", "[crafttest] " .. island_slice_crafttest(origin))

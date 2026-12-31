@@ -402,6 +402,30 @@ function island_actors.apply_intent(st, intent)
 		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""))
 		return
 	end
+	if act == "attack" then
+		-- 先只獵動物（人與人的攻擊之後做）；目標＝最近的、名字對得上的動物
+		local prey, pd, pzh
+		for _, ent in pairs(core.luaentities) do
+			local zh = island_animals and island_animals.zh_of
+				and island_animals.zh_of(ent.name or "")
+			local op = zh and ent.object:get_pos()
+			if op and (target == "" or target:find(zh, 1, true)
+				or target:find(zh:sub(-3), 1, true)) then
+				local d = vector.distance(pos, op)
+				if d <= 40 and (not pd or d < pd) then
+					prey, pd, pzh = ent.object, d, zh
+				end
+			end
+		end
+		if prey then
+			st.act = { kind = "hunt", prey = prey }
+			island_actors.log_event(st, "開始追獵" .. pzh)
+		else
+			st.wake = "附近沒看到能下手的獵物"
+			st.act = { kind = "idle" }
+		end
+		return
+	end
 	if act == "rest" or act == "observe" then
 		-- pose 讓別人看到的是「坐著休息」／「在張望」，不是籠統的「在忙」
 		st.act = { kind = "busy", left = 20 + (st.idle_streak or 0) * 20,

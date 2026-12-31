@@ -29,8 +29,23 @@ local function now_us()
 	return core.get_us_time()
 end
 
+-- 截到 n 個「字」（UTF-8 安全；中文一字一算）
+local function utf8_trunc(s, n)
+	local count, bytes = 0, 0
+	for ch in s:gmatch("[\1-\127\194-\244][\128-\191]*") do
+		count = count + 1
+		bytes = bytes + #ch
+		if count >= n then
+			break
+		end
+	end
+	return (#s > bytes) and (s:sub(1, bytes) .. "…") or s
+end
+
+-- 記憶有限（SPEC §4.2）：最多 40 條、單條 80 字，先進先出。
+-- 重要的事角色自己會複誦重寫，自然記得牢；沒再想的自然淡出。
 function island_actors.remember(st, text)
-	st.memory[#st.memory + 1] = text
+	st.memory[#st.memory + 1] = utf8_trunc(text, 80)
 	if #st.memory > 40 then
 		table.remove(st.memory, 1)
 	end
@@ -64,7 +79,7 @@ core.register_globalstep(function(dtime)
 			local k = st.act.kind
 			local activity = (k == "sleep") and "sleep"
 				or (k == "idle" or k == "rest" or k == "observe") and "rest"
-				or (k == "chop") and "heavy"
+				or (k == "chop" or k == "hunt") and "heavy"
 				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
 				or (k == "walk") and "light" or "work"
 			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.simmult() / 3600)
@@ -200,9 +215,15 @@ function island_actors.do_eat(st)
 	if island_actors.take_from_held(st, "island_items:cooked_rice", 1) then
 		island_body.eat(st.body, 650, 0.005)
 		st.wake = "吃了一餐飯"
+	elseif island_actors.take_from_held(st, "island_items:venison_cooked", 1) then
+		island_body.eat(st.body, 600, 0.005)
+		st.wake = "吃了一塊烤鹿肉"
 	elseif island_actors.take_from_held(st, "island_items:fruit", 1) then
 		island_body.eat(st.body, 150, 0.02)
 		st.wake = "吃了一顆野果"
+	elseif island_actors.take_from_held(st, "island_items:venison_raw", 1) then
+		island_body.eat(st.body, 550, 0.25) -- 生肉：病原風險高
+		st.wake = "生吞了一塊生鹿肉，腥味很重"
 	elseif island_actors.holds(st, "island_items:waterskin_full") then
 		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
 		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
@@ -231,6 +252,9 @@ function island_actors.do_speak(st, text, to_name, claimed)
 				local label = other.known[st.id] or "一個陌生人"
 				other.heard = other.heard or {}
 				other.heard[#other.heard + 1] = label .. "說：「" .. text .. "」"
+				if #other.heard > 10 then -- 一次最多記 10 句，舊話被新話擠掉
+					table.remove(other.heard, 1)
+				end
 				other.wake = other.wake or "有人對我說話"
 			end
 		end
@@ -344,6 +368,12 @@ function island_actors.do_craft(st, text)
 	end
 	if recipe.tool and not island_actors.holds(st, recipe.tool) then
 		st.wake = "沒有趁手的工具，做不了"
+		st.act = { kind = "idle" }
+		return
+	end
+	if recipe.near_node
+		and not core.find_node_near(st.obj:get_pos(), 3, { recipe.near_node }) then
+		st.wake = "這裡做不了——" .. (recipe.near_zh or "少了合適的場所")
 		st.act = { kind = "idle" }
 		return
 	end

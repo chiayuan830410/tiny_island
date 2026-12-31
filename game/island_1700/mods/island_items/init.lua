@@ -15,6 +15,8 @@ end
 -- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）
 item("axe", "斧頭", "axe", 1, { axe = 1 })
 item("stone_axe", "石斧", "stone_axe", 1, { axe = 1 })
+item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
+item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe")
 item("iron_pot", "鐵鍋", "pot")
 item("knife", "刀", "knife")
@@ -39,6 +41,8 @@ item("rope", "繩子", "rope", 20)
 item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10)
 item("handle", "木柄", "handle", 10)
 item("sharp_stone", "尖石", "sharp_stone", 10)
+item("venison_raw", "生鹿肉（一塊）", "venison_raw", 20)
+item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 20)
 
 -- ------------------------------------------------------------------
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，
