@@ -153,10 +153,17 @@ local function build()
 		local more = {}
 		local lf = sp.life
 		if lf then
-			more[#more + 1] = ("約 %d 年長成；%d 月到 %d 月是交配季，懷 %d 天生一胎；最多活約 %d 年"):format(
-				lf.maturity_days / 365 + 0.5, month_of(lf.mating_doy[1]), month_of(lf.mating_doy[2]),
-				lf.gestation_days, lf.max_age_days / 365)
-			more[#more + 1] = "草不夠吃會瘦、會餓死；母的夠肥才懷得上"
+			local season = (lf.mating_doy[2] - lf.mating_doy[1] >= 360) and "整年都能懷"
+				or (month_of(lf.mating_doy[1]) .. " 月到 " .. month_of(lf.mating_doy[2]) .. " 月是交配季")
+			more[#more + 1] = ("約 %d 天長成；%s，懷 %d 天；最多活約 %d 年"):format(
+				lf.maturity_days, season, lf.gestation_days, lf.max_age_days / 365)
+			if (lf.litter or 1) > 1 then
+				more[#more + 1] = "一胎生 " .. lf.litter .. " 隻"
+			end
+			if lf.eggs_per_year then
+				more[#more + 1] = "母的一年下約 " .. lf.eggs_per_year .. " 顆蛋"
+			end
+			more[#more + 1] = "草不夠吃會瘦、會餓死；母的夠肥、附近有公的才懷得上"
 		end
 		if sp.school then
 			more[#more + 1] = "用漁網捕得最多，削尖的竹竿其次，徒手最少"

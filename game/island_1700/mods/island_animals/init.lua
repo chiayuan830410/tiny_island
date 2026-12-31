@@ -16,7 +16,7 @@ local SPECIES = {
 		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
-		drops = { ["island_items:venison_raw"] = 4 }, -- 一頭成年母鹿的量；依體重與肥瘦增減
+		drops = { ["island_items:venison_raw"] = 50 }, -- 一頭成年母鹿：50 公斤 × 可食 45% ÷ 一塊 0.45 公斤；依體重與肥瘦增減
 		-- 一生的參數（SPEC 附錄 C；【假設】＝查無文獻）
 		life = {
 			adult_kg = { f = 50, m = 75 }, -- 成體重（臺北動物園：母 51.3、公 73.7）
@@ -35,6 +35,81 @@ local SPECIES = {
 			move_below_frac = 0.3,    -- 腳下的草剩不到幾成就往鄰格搬【假設】
 		},
 		count = 9, band = { 200, 380 }, ground = { grass = true, grass_dark = true } },
+	-- 野生（島上原有）。數字出處見 SPEC 附錄 C；【假設】＝查無文獻
+	boar = { zh = "山豬", guide = "吃草根野果，也吃田裡的作物；白天夜裡都出來",
+		mesh = "deer", tex = "boar", size = 0.8, medium = "ground", active = "always",
+		cbox = { -0.45, 0, -0.45, 0.45, 0.9, 0.45 },
+		wander = 1.1, flee_dist = 10, flee_speed = 4.0, hp = 6, sprint = 9,
+		drops = { ["island_items:pork_raw"] = 60 }, -- 60 公斤 × 可食 45%【假設】÷ 0.45
+		life = {
+			adult_kg = { f = 60, m = 90 }, fawn_kg = 0.9, intake_frac = 0.025,
+			maturity_days = 334, gestation_days = 115, mating_doy = { 1, 365 }, litter = 3,
+			conceive_per_day = 0.004, mate_range = 300, mate_min_cond = 0.5, birth_min_cond = 0.3,
+			max_age_days = 10 * 365, starve_days = 40, recover_days = 20, move_below_frac = 0.3,
+		},
+		count = 6, band = { 150, 400 }, ground = { grass = true, grass_dark = true } },
+	muntjac = { zh = "山羌", guide = "吃嫩葉嫩草；個子小，很會躲",
+		mesh = "deer", tex = "muntjac", size = 0.45, medium = "ground", active = "night",
+		cbox = { -0.3, 0, -0.3, 0.3, 0.6, 0.3 },
+		wander = 1.2, flee_dist = 12, flee_speed = 4.0, hp = 2.5, sprint = 6,
+		drops = { ["island_items:muntjac_meat_raw"] = 10 }, -- 去內臟重 6.8 公斤 × 0.6 ÷ 0.45
+		life = {
+			adult_kg = { f = 8, m = 10 }, fawn_kg = 0.6, intake_frac = 0.035,
+			maturity_days = 150, gestation_days = 210, mating_doy = { 1, 365 }, litter = 1,
+			conceive_per_day = 0.01, mate_range = 300, mate_min_cond = 0.5, birth_min_cond = 0.3,
+			max_age_days = 10 * 365, starve_days = 30, recover_days = 20, move_below_frac = 0.3,
+		},
+		count = 8, band = { 120, 380 }, ground = { grass = true, grass_dark = true } },
+	-- 家畜家禽（船上帶來的，count=0：島上原本沒有）。不怕人；吃草，也吃田裡的作物
+	chicken = { zh = "雞", guide = "不怕人；母雞會下蛋，掉在牠附近的地上；也吃田裡的作物",
+		mesh = "bird", tex = "chicken", size = 1.4, medium = "ground", active = "day",
+		cbox = { -0.2, 0, -0.2, 0.2, 0.45, 0.2 },
+		wander = 0.8, flee_dist = 0, flee_speed = 0, hp = 1,
+		drops = { ["island_items:chicken_meat_raw"] = 2 }, -- 1.5 公斤 × 可食 50% ÷ 0.45
+		life = {
+			adult_kg = { f = 1.5, m = 2.5 }, fawn_kg = 0.03, intake_frac = 0.06,
+			maturity_days = 153, gestation_days = 21, mating_doy = { 1, 365 }, litter = 4,
+			conceive_per_day = 0.005, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
+			max_age_days = 10 * 365, starve_days = 15, recover_days = 10, move_below_frac = 0.3,
+			eggs_per_year = 40, -- 傳統放養母雞（FAO：20–60）
+		},
+		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
+	pig = { zh = "豬", guide = "不怕人；一胎生得多；也吃田裡的作物",
+		mesh = "deer", tex = "pig", size = 0.75, medium = "ground", active = "day",
+		cbox = { -0.45, 0, -0.45, 0.45, 0.85, 0.45 },
+		wander = 0.7, flee_dist = 0, flee_speed = 0, hp = 6,
+		drops = { ["island_items:pork_raw"] = 105 }, -- 95 公斤 × 可食 50% ÷ 0.45
+		life = {
+			adult_kg = { f = 95, m = 110 }, fawn_kg = 0.9, intake_frac = 0.025,
+			maturity_days = 240, gestation_days = 116, mating_doy = { 1, 365 }, litter = 9,
+			conceive_per_day = 0.008, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
+			max_age_days = 10 * 365, starve_days = 40, recover_days = 20, move_below_frac = 0.3,
+		},
+		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
+	goat = { zh = "山羊", guide = "不怕人；吃草和嫩葉，也吃田裡的作物",
+		mesh = "deer", tex = "goat", size = 0.6, medium = "ground", active = "day",
+		cbox = { -0.35, 0, -0.35, 0.35, 0.8, 0.35 },
+		wander = 0.9, flee_dist = 0, flee_speed = 0, hp = 3,
+		drops = { ["island_items:goat_meat_raw"] = 25 }, -- 28 公斤 × 可食 40% ÷ 0.45
+		life = {
+			adult_kg = { f = 28, m = 35 }, fawn_kg = 1.8, intake_frac = 0.03,
+			maturity_days = 242, gestation_days = 147, mating_doy = { 1, 365 }, litter = 2,
+			conceive_per_day = 0.007, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
+			max_age_days = 12 * 365, starve_days = 40, recover_days = 20, move_below_frac = 0.3,
+		},
+		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
+	buffalo = { zh = "水牛", guide = "不怕人；吃草，吃得多，長得慢",
+		mesh = "deer", tex = "buffalo", size = 1.4, medium = "ground", active = "day",
+		cbox = { -0.6, 0, -0.6, 0.6, 1.5, 0.6 },
+		wander = 0.6, flee_dist = 0, flee_speed = 0, hp = 12,
+		drops = { ["island_items:beef_raw"] = 257 }, -- 350 公斤 × 可食 33% ÷ 0.45
+		life = {
+			adult_kg = { f = 350, m = 450 }, fawn_kg = 30, intake_frac = 0.022,
+			maturity_days = 1000, gestation_days = 330, mating_doy = { 1, 365 }, litter = 1,
+			conceive_per_day = 0.004, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
+			max_age_days = 20 * 365, starve_days = 50, recover_days = 30, move_below_frac = 0.3,
+		},
+		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	bird = { zh = "鳥", medium = "air", active = "day",
 		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
 		wander = 3.0, flee_dist = 6, flee_speed = 5.0,
@@ -216,6 +291,11 @@ end
 function island_animals.restore(rec)
 	local obj = core.add_entity(rec.pos, "island_animals:" .. rec.sp, core.write_json(rec))
 	return obj and obj:get_luaentity()
+end
+
+-- 在 pos 放一隻（船上帶來的家畜用）：k 奇數是母的、偶數是公的，年紀是成年的
+function island_animals.spawn_at(sp, pos, k)
+	return SPECIES[sp] and island_animals.restore({ sp = sp, pos = pos, k = k, home = pos })
 end
 
 -- 等那一帶地圖載好再放回去
@@ -454,7 +534,7 @@ for name, def in pairs(SPECIES) do
 			visual = "mesh",
 			mesh = "island_" .. (def.mesh or name) .. ".obj",
 			visual_size = { x = def.size or 1, y = def.size or 1, z = def.size or 1 },
-			textures = { "island_" .. (def.mesh or name) .. ".png" },
+			textures = { "island_" .. (def.tex or def.mesh or name) .. ".png" },
 			physical = true,
 			collisionbox = def.cbox,
 			stepheight = def.medium == "ground" and 2.3 or 0,
@@ -474,7 +554,8 @@ for name, def in pairs(SPECIES) do
 				local now_day = island_clock.now() / 86400
 				self._sex = rec.sex or (k % 2 == 0 and "m" or "f")
 				-- 開局的鹿群：2–8 歲不等（固定、與第幾隻有關）【假設】
-				self._born = rec.born or (now_day - (2 + (k * 3) % 7) * 365)
+				-- 長得慢的（水牛）至少放成年的進來
+				self._born = rec.born or (now_day - math.max((2 + (k * 3) % 7) * 365, def.life.maturity_days + 100))
 				self._cond = rec.cond or 0.8
 				self._due = rec.due
 				self._life_h = rec.life_h

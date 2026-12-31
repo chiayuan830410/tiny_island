@@ -41,8 +41,8 @@ item("rope", "繩子", "rope", 20)
 item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- 能當魚叉
 item("handle", "木柄", "handle", 10)
 item("sharp_stone", "尖石", "sharp_stone", 10)
-item("venison_raw", "生鹿肉（一塊）", "venison_raw", 20)
-item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 20)
+item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
+item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 60)
 item("dirt_pile", "土堆", "dirt_pile", 30)
 
 -- 生產鏈（SPEC §3.5 農耕、§4.3 捕魚）。稻穀、地瓜既是收成也是種：拿去種或拿去吃是同一袋
@@ -88,6 +88,33 @@ island_items.KG = {
 	["island_items:fish_cooked"] = 0.45, ["island_items:mortar"] = 15,
 	["island_nodes:wooden_post"] = 20, ["island_nodes:bamboo_wall"] = 13, ["island_nodes:bamboo_roof"] = 10,
 }
+-- 各種肉（SPEC 附錄 C「肉與蛋」）：一塊＝生 0.45 公斤、烤過 0.35 公斤。
+-- kcal100：生肉每 100 克的熱量；生的、熟的、火邊烤的做法都由這張表產生（鹿肉沿用上面的舊定義）
+local MEAT_RAW_KG, MEAT_COOKED_KG = 0.45, 0.35
+local MEAT_COOK_GAIN = 600 / 550 -- 烤過好消化一些：跟鹿肉同一個比例
+island_items.MEATS = {
+	{ id = "pork", zh = "豬肉", kcal100 = 200, from = "豬、山豬" },      -- 食藥署資料庫 123–212，取 200
+	{ id = "goat_meat", zh = "羊肉", kcal100 = 140, from = "山羊" },    -- 109–170
+	{ id = "beef", zh = "牛肉", kcal100 = 99, from = "水牛" },          -- 水牛肉 99（USDA）
+	{ id = "chicken_meat", zh = "雞肉", kcal100 = 196, from = "雞" },   -- 土雞 196
+	{ id = "muntjac_meat", zh = "山羌肉", kcal100 = 120, from = "山羌" }, -- 查無，用鹿肉 120 代【假設】
+}
+for _, m in ipairs(island_items.MEATS) do
+	local raw, cooked = "island_items:" .. m.id .. "_raw", "island_items:" .. m.id .. "_cooked"
+	item(m.id .. "_raw", "生" .. m.zh .. "（一塊）", "venison_raw", 60)
+	item(m.id .. "_cooked", "熟" .. m.zh .. "（一塊）", "venison_cooked", 60)
+	island_items.KG[raw], island_items.KG[cooked] = MEAT_RAW_KG, MEAT_COOKED_KG
+	local kcal = math.floor(m.kcal100 * MEAT_RAW_KG * 10 + 0.5)
+	table.insert(island_items.FOOD, 2, { name = cooked, kcal = math.floor(kcal * MEAT_COOK_GAIN + 0.5),
+		pathogen = 0.005, done = "吃了一塊烤" .. m.zh })
+	island_items.FOOD[#island_items.FOOD + 1] = { name = raw, kcal = kcal, pathogen = 0.25,
+		done = "生吞了一塊生" .. m.zh .. "，腥味很重" }
+end
+-- 雞蛋：母雞下的。一顆 40 克、約 46 大卡（土雞蛋 129 kcal/100 g，扣殼）
+item("egg", "雞蛋", "fruit", 60)
+island_items.KG["island_items:egg"] = 0.04
+table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, pathogen = 0.02, done = "吃了一顆雞蛋" })
+
 -- 每樣東西的用法（SPEC §0 常識、附錄 G 通則）：只講它是什麼、拿它做某個動作會怎樣。
 -- 做法（配方）、重量、能不能吃由 island_guide 從上面的資料自動補，這裡不重寫。
 island_items.USE = {
@@ -114,10 +141,15 @@ island_items.USE = {
 	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
 	["island_items:venison_raw"] = "打倒梅花鹿得到",
+	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
 	["island_nodes:wooden_post"] = "可以立起來（place，要寫方位）；搭好的拆得回來（pick_up）",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；擋風",
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；頭上有它就淋不到雨",
 }
+
+for _, m in ipairs(island_items.MEATS) do
+	island_items.USE["island_items:" .. m.id .. "_raw"] = "打倒" .. m.from .. "得到（attack）"
+end
 
 function island_items.kg(name)
 	return island_items.KG[name] or 1

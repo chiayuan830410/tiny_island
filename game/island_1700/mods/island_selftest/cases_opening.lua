@@ -106,7 +106,7 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡", "第一句剛剛")
 	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
 	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
-		and self_txt:find(plan.cargo[1].good.zh .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
+		and self_txt:find(island_actors.item_zh(plan.cargo[1].good.item) .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
 	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "人在貨箱旁邊，不給方向")
 	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
 	local seen = table.concat(snap["看到"], "｜")

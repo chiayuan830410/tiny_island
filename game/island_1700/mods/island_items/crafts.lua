@@ -129,3 +129,18 @@ island_items.RECIPES = {
 		near_zh = "附近要有燒著的火",
 	},
 }
+
+-- 各種肉在火邊烤熟（一種肉一條，從肉的資料表產生）
+for _, m in ipairs(island_items.MEATS) do
+	island_items.RECIPES[#island_items.RECIPES + 1] = {
+		id = "roast_" .. m.id,
+		zh = "烤" .. m.zh,
+		also = { "熟" .. m.zh },
+		product = "island_items:" .. m.id .. "_cooked", count = 1,
+		ingredients = { ["island_items:" .. m.id .. "_raw"] = 1 },
+		secs = 20,
+		known = true,
+		near_node = "island_nodes:campfire",
+		near_zh = "附近要有燒著的火",
+	}
+end

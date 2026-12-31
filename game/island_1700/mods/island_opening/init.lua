@@ -39,10 +39,15 @@ local GOODS = {
 	{ zh = "繩子", unit = "捆", item = "island_items:rope", price = 0.1 },
 	{ zh = "布", unit = "匹", item = "island_items:cloth", price = 0.2 },
 	{ zh = "神像", unit = "尊", item = "island_items:god_statue", price = 1.0 },
+	-- 活的牲口（animal＝物種；上岸後放在貨箱旁，不進貨箱）。價錢、上船時的重量查無【假設】
+	{ zh = "雞", unit = "隻", animal = "chicken", price = 0.05, kg = 2 },
+	{ zh = "豬", unit = "頭", animal = "pig", price = 1.5, kg = 95 },
+	{ zh = "山羊", unit = "頭", animal = "goat", price = 0.8, kg = 28 },
+	{ zh = "水牛", unit = "頭", animal = "buffalo", price = 8, kg = 350 },
 }
 local GOODS_BY_ZH = {}
 for _, g in ipairs(GOODS) do
-	g.kg = island_items.kg(g.item)
+	g.kg = g.kg or island_items.kg(g.item)
 	GOODS_BY_ZH[g.zh] = g
 end
 -- 模型兩次都不合時用的清單（也是自動測試用的）
@@ -245,8 +250,18 @@ function island_opening.land(ship, plan, model)
 	end
 	local items, known = {}, {}
 	for i, c in ipairs(plan.cargo) do
-		items[i] = { name = c.good.item, count = c.count }
-		known[i] = c.good.zh .. "×" .. c.count
+		if c.good.animal then
+			-- 活的牲口放在貨箱旁（一母一公輪流），之後牠們自己過日子
+			for k = 1, c.count do
+				local ang = (i * 7 + k) * 2.399963
+				island_animals.spawn_at(c.good.animal,
+					vector.offset(crate_pos, math.cos(ang) * 3, 0.5, math.sin(ang) * 3), k)
+			end
+		else
+			items[#items + 1] = { name = c.good.item, count = c.count }
+		end
+		-- 講東西的全名（「水囊（滿）」不是「水囊」：有人以為帶的是空的）
+		known[i] = (c.good.item and island_actors.item_zh(c.good.item) or c.good.zh) .. "×" .. c.count
 	end
 	island_crate.place(crate_pos, items)
 

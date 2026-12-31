@@ -1,6 +1,6 @@
 -- 動物的一生（SPEC §3.6）：找食物 → 吃掉實際存在的草或作物 → 有餘力就長大、生育 →
 -- 吃不夠就變瘦 → 撐不住就死。沒有數量上限，沒有暴增／崩潰的判斷。
--- 只有物種表裡帶 life 欄位的動物跑這個循環（目前：梅花鹿）；其餘是外觀級（SPEC §0.2）。
+-- 只有物種表裡帶 life 欄位的動物跑這個循環（梅花鹿、山豬、山羌與船上帶來的家畜家禽）；其餘是外觀級（SPEC §0.2）。
 
 local LIFE_STEP_H = 1       -- 每幾個模擬小時結算一次
 -- 一次最多補算幾步。鹿一直是載入狀態，正常不會落後；落後太多（自動測試把時鐘
@@ -80,13 +80,23 @@ local function life_step(self, def, hour)
 		return "老死"
 	end
 
+	-- 下蛋：成年的母雞、身體夠好，蛋掉在腳邊（一年 eggs_per_year 顆，攤到每一步去擲）
+	if life.eggs_per_year and self._sex == "f" and now_day - self._born >= life.maturity_days
+		and self._cond > life.mate_min_cond
+		and island_clock.rand(self._id * 100003 + math.floor(hour), 4713)
+			< life.eggs_per_year / 365 / 24 * LIFE_STEP_H then
+		core.add_item(pos, "island_items:egg")
+	end
+
 	-- 生育：成年的母的、身體夠好、在交配季、附近有成年的公的
 	if self._sex == "f" then
 		local day = math.floor(now_day)
 		if self._due and now_day >= self._due then
 			self._due = nil
 			if self._cond > life.birth_min_cond then
-				island_animals.birth(self, def)
+				for _ = 1, life.litter or 1 do
+					island_animals.birth(self, def)
+				end
 			end
 		elseif not self._due and now_day - self._born >= life.maturity_days
 			and self._cond > life.mate_min_cond

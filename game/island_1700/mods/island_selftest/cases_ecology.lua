@@ -198,3 +198,60 @@ case("鹿的生死：沒草吃會變瘦、四十天餓死、留下的肉比壯�
 	island_grass.barren = false
 	core.log("action", ("[selftest] 　全島沒草 45 天：%d 隻鹿全數餓死"):format(n0))
 end)
+
+case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬打倒有豬肉、通則查得到", function()
+	local g = T.flat(-300, 200, 16)
+	T.set_day(1)
+	-- 船貨裡的牲口：一母一公
+	local hen = island_animals.spawn_at("chicken", vector.offset(g, 2, 0.5, 0), 1)
+	local cock = island_animals.spawn_at("chicken", vector.offset(g, -2, 0.5, 0), 2)
+	T.check(hen and cock, "雞放得上去")
+	T.eq(hen._sex, "f", "第一隻是母的")
+	T.eq(cock._sex, "m", "第二隻是公的")
+	local def = island_animals.SPECIES.chicken
+	T.check(island_clock.now() / 86400 - hen._born >= def.life.maturity_days, "上岸的是成年的")
+	T.eq(def.flee_dist, 0, "家禽不怕人")
+	-- 一年大約四十顆蛋：過六十天應該看得到蛋
+	T.pass_days(60)
+	T.sleep(2)
+	local eggs = 0
+	for _, o in ipairs(core.get_objects_inside_radius(g, 60)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring:find("island_items:egg", 1, true) then
+			eggs = eggs + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
+		end
+	end
+	T.check(eggs >= 1 and eggs <= 20, "六十天下了幾顆蛋（" .. eggs .. " 顆；一年四十顆的話約六七顆）")
+
+	-- 山豬：打倒了掉豬肉，數量跟體重有關
+	local boar = island_animals.spawn_at("boar", vector.offset(g, 6, 0.5, 6), 1)
+	T.check(boar, "山豬放得上去")
+	local bp = boar.object:get_pos()
+	island_animals.die(boar, island_animals.SPECIES.boar, "被獵")
+	T.sleep(1)
+	local pork = 0
+	for _, o in ipairs(core.get_objects_inside_radius(bp, 4)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring:find("pork_raw", 1, true) then
+			pork = pork + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
+		end
+	end
+	T.check(pork >= 20 and pork <= 70, "一頭山豬的肉（" .. pork .. " 塊，一塊約 0.45 公斤）")
+
+	-- 通則：每一種有一生的動物、每一種肉都查得到
+	for id, sp in pairs(island_animals.SPECIES) do
+		T.check(island_guide.lookup(sp.zh), "通則有：" .. sp.zh)
+	end
+	local pig = island_guide.lookup("豬")
+	T.check(pig and pig:find("一胎", 1, true), "豬的條目講一胎幾隻：" .. tostring(pig))
+	T.check(island_guide.lookup("烤豬肉"):find("生豬肉×1", 1, true), "查得到烤豬肉的做法")
+	local st = T.actor(vector.offset(g, 0, 0, -4), { { name = "island_items:egg", count = 2 } })
+	T.intent(st, { action = "eat", target = "雞蛋" }, 30)
+	T.eq(T.count(st, "island_items:egg"), 1, "雞蛋能吃")
+	T.remove(st)
+	for _, a in ipairs({ hen, cock }) do
+		if a.object:get_pos() then
+			island_animals.die(a, def, "測試結束")
+		end
+	end
+end)
