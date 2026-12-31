@@ -34,10 +34,21 @@ local SPECIES = {
 		cbox = { -0.3, 0, -0.3, 0.3, 0.3, 0.3 },
 		wander = 0.7, flee_dist = 2, flee_speed = 1.2,
 		count = 6, band = { 430, 470 }, ground = { sand = true, gravel = true } },
-	fish = { zh = "魚", medium = "water", active = "always",
+	-- 魚以「群」為單位（SPEC §3.6：小動物以群為單位）：一個實體＝一群，帶著現存量（公斤）。
+	-- school.k_kg：這群的環境容量；r_year：族群內稟成長率（logistic）；
+	-- q：每小時能撈走現存量的比例（網／魚叉／徒手）。出處與【假設】見 SPEC 附錄 C。
+	fish = { zh = "溪魚", unit = "群", medium = "water", active = "always",
 		cbox = { -0.12, 0, -0.12, 0.12, 0.25, 0.12 },
 		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
-		count = 8, diag = true }, -- 出生在對角線溪流的水裡
+		count = 8, diag = true, -- 出生在對角線溪流的水裡
+		school = { k_kg = 5, r_year = 0.2, q = { net = 0.5, spear = 0.15, hand = 0.03 } } },
+	seafish = { zh = "魚", unit = "群", medium = "water", active = "always",
+		mesh = "fish", size = 1.6,
+		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
+		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
+		count = 24, band = { 508, 525 }, water = "island_nodes:sea_water_source", -- 近岸淺水一圈
+		-- 全島近岸約 32 公噸（未開發礁區約 1,000 kg/公頃 × 約 32 公頃）÷ 24 群
+		school = { k_kg = 1333, r_year = 0.2, q = { net = 0.0009, spear = 0.0003, hand = 0.00003 } } },
 	bat = { zh = "狐蝠", medium = "air", active = "night",
 		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
 		wander = 3.5, flee_dist = 0, flee_speed = 0,
@@ -47,6 +58,57 @@ local SPECIES = {
 function island_animals.zh_of(entname)
 	local sp = SPECIES[entname:match("^island_animals:(%w+)$") or ""]
 	return sp and sp.zh
+end
+
+-- 魚群現在有多少（公斤）：照 logistic 把上次到現在這段時間補算
+local function school_kg(le)
+	local sc = SPECIES[le._sp].school
+	local now = island_clock.now() / 86400
+	local dt = now - (le._kg_day or now)
+	if dt > 0 and le._kg > 0 then
+		local k = sc.k_kg
+		le._kg = k / (1 + (k / le._kg - 1) * math.exp(-sc.r_year / 365 * dt))
+	end
+	le._kg_day = now
+	return le._kg
+end
+
+-- 外觀描述（感知快照用）：「一隻梅花鹿」「一群魚，密密麻麻」
+function island_animals.describe(le)
+	local sp = SPECIES[le._sp or ""]
+	if not sp then
+		return nil
+	end
+	local text = "一" .. (sp.unit or "隻") .. sp.zh
+	if sp.school then
+		local frac = school_kg(le) / sp.school.k_kg
+		text = text .. (frac > 0.6 and "，密密麻麻" or frac < 0.25 and "，稀稀落落" or "")
+	end
+	return text
+end
+
+-- 離 pos 最近、還有魚的魚群（r 公尺內）
+function island_animals.school_near(pos, r)
+	local best, bd
+	for _, o in ipairs(core.get_objects_inside_radius(pos, r)) do
+		local le = o:get_luaentity()
+		local sp = le and SPECIES[le._sp or ""]
+		if sp and sp.school and school_kg(le) > 0.01 then
+			local d = vector.distance(pos, o:get_pos())
+			if not bd or d < bd then
+				best, bd = le, d
+			end
+		end
+	end
+	return best
+end
+
+-- 捕魚的世界端：用某種方法撈 hours 小時，回傳撈到幾公斤（從這群扣掉）
+function island_animals.fish(le, method, hours, skill)
+	local sc = SPECIES[le._sp].school
+	local kg = math.min(school_kg(le), le._kg * (sc.q[method] or sc.q.hand) * hours * (skill or 1))
+	le._kg = le._kg - kg
+	return kg
 end
 
 -- 受擊（狩獵／攻擊的世界端）：扣血、必逃；倒下＝屍體化為肉等掉落物
@@ -215,9 +277,9 @@ for name, def in pairs(SPECIES) do
 	core.register_entity("island_animals:" .. name, {
 		initial_properties = {
 			visual = "mesh",
-			mesh = "island_" .. name .. ".obj",
-			visual_size = { x = 1, y = 1, z = 1 },
-			textures = { "island_" .. name .. ".png" },
+			mesh = "island_" .. (def.mesh or name) .. ".obj",
+			visual_size = { x = def.size or 1, y = def.size or 1, z = def.size or 1 },
+			textures = { "island_" .. (def.mesh or name) .. ".png" },
 			physical = true,
 			collisionbox = def.cbox,
 			stepheight = def.medium == "ground" and 2.3 or 0,
@@ -226,6 +288,7 @@ for name, def in pairs(SPECIES) do
 		},
 		on_activate = function(self)
 			self._sp = name
+			self._kg = def.school and def.school.k_kg or nil -- 沒人捕過的水域：滿載
 			self._timer = 0
 			self._flee = 0
 			local p = self.object:get_pos()
@@ -253,10 +316,10 @@ local CANOPY = {
 }
 
 local function try_column(name, def, cx, cz, relaxed)
-	for y = 120, 1, -1 do
+	for y = 120, -2, -1 do -- 海面在 y=0，要掃到海平面以下
 		local n = core.get_node({ x = cx, y = y, z = cz }).name
 		if def.medium == "water" then
-			if n == "island_nodes:water_source" then
+			if n == (def.water or "island_nodes:water_source") then
 				local p = { x = cx, y = y, z = cz }
 				core.forceload_block(p, true)
 				if core.add_entity(p, "island_animals:" .. name) then

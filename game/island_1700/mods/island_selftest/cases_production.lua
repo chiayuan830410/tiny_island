@@ -1,0 +1,186 @@
+-- 生產鏈（SPEC §3.5 農耕、§4.3 捕魚／D33）。
+
+local case, T = island_selftest.case, island_selftest.T
+
+local DAY = 86400
+
+case("農耕：整地→播種→（雨季）生長→收成；鋤頭比徒手快", function()
+	-- 登島日是 4 月中、雨季前夕。第 45 天＝5 月下旬，雨季開始才下種
+	T.set_day(45)
+	local p = T.flat(300, 80)
+	local st = T.actor(p, { { name = "island_items:hoe", count = 1 }, { name = "island_items:paddy", count = 2 } },
+		{ skill = "farmer" })
+	T.sleep(1)
+	local w = T.intent(st, { action = "till" }, 120)
+	T.eq(w, "把身邊這一塊地翻鬆、整成田了", "整地")
+	local fields = core.find_nodes_in_area(vector.offset(p, -5, -3, -5), vector.offset(p, 5, 3, 5), { "group:field" })
+	T.check(#fields >= 20, "整出一塊田（" .. #fields .. " 格）")
+
+	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(snap:find("整好的空田", 1, true), "快照看得到空田：" .. snap)
+
+	w = T.intent(st, { action = "sow", target = "稻穀" }, 120)
+	T.eq(w, "把一斤稻穀種進田裡了", "播種")
+	T.eq(T.count(st, "island_items:paddy"), 1, "用掉一斤種")
+	local crops = core.find_nodes_in_area(vector.offset(p, -5, -3, -5), vector.offset(p, 5, 3, 5), { "group:crop" })
+	T.eq(#crops, #fields, "每格田都種下了")
+	T.eq(core.get_node(crops[1]).name, "island_farm:rice_1", "剛種下是青苗")
+
+	-- 還沒熟：收不得
+	T.eq(T.intent(st, { action = "harvest" }), "田裡的還沒熟，收不得", "沒熟不能收")
+
+	island_clock.advance(60 * DAY)
+	local mid = island_farm.inspect(crops[1])
+	T.check(mid.growth > 20 and mid.growth < 115, "60 天：長到一半（" .. mid.growth .. " 天）")
+	island_clock.advance(75 * DAY)
+	local ripe = island_farm.inspect(crops[1])
+	T.eq(ripe.node, "island_farm:rice_4", "135 天：黃熟（生長 " .. ripe.growth .. "、缺水 " .. ripe.stress .. " 天）")
+	snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(snap:find("穗子黃熟", 1, true), "快照看得到黃熟：" .. snap)
+
+	w = T.intent(st, { action = "harvest" }, 120)
+	T.eq(w, "把身邊熟了的稻子收下來了", "收成")
+	local got = T.count(st, "island_items:paddy") - 1
+	-- 每格 0.25 斤，缺水的日子打折：28 格上下應收 3–7 斤
+	T.check(got >= 3 and got <= #fields * 0.25 + 1, "收到 " .. got .. " 斤（" .. #fields .. " 格）")
+	T.eq(#core.find_nodes_in_area(vector.offset(p, -5, -3, -5), vector.offset(p, 5, 3, 5), { "group:crop" }), 0, "田收空了")
+	core.log("action", ("[selftest] 　一斤稻種 → %d 格 → 收 %d 斤（缺水 %d 天）"):format(#fields, got, ripe.stress))
+
+	-- 徒手整地慢得多
+	local q = T.flat(320, 100)
+	local bare = T.actor(q, {})
+	T.sleep(1)
+	island_actors.apply_intent(bare, { action = "till" })
+	T.eq(bare.act.kind, "work", "徒手也能整")
+	local hoe_per = 2 * 60 / 72 / 1.5
+	T.check(bare.act.per > hoe_per * 5, "徒手每格耗時遠多於有鋤頭的農夫")
+	T.remove(st)
+	T.remove(bare)
+end)
+
+case("作物：旱季沒水會枯死、靠著淡水的不會、靠海水的被鹽害死", function()
+	-- 登島第 235 天＝12 月初，旱季
+	T.set_day(235)
+	local today = island_clock.day()
+	local m = island_clock.month_of(today)
+	local p = T.flat(280, 60)
+	local function plant(at, crop)
+		core.set_node(vector.offset(at, 0, -1, 0), { name = "island_nodes:dirt" })
+		T.check(island_farm.till(vector.offset(at, 0, -1, 0)), "整地")
+		T.check(island_farm.sow(vector.offset(at, 0, -1, 0), crop), "播種")
+		return at
+	end
+	local dry = plant(vector.offset(p, 2, 0, 0), "rice")
+	local wet = plant(vector.offset(p, -2, 0, 0), "rice")
+	core.set_node(vector.offset(wet, -1, -1, 0), { name = "island_nodes:water_source" })
+	local salty = plant(vector.offset(p, 0, 0, 2), "rice")
+	core.set_node(vector.offset(salty, 0, -1, 1), { name = "island_nodes:sea_water_source" })
+	local tuber = plant(vector.offset(p, 0, 0, -2), "sweet_potato")
+
+	-- 找一段真的連續沒雨的日子（旱季幾乎都是）
+	island_clock.advance(40 * DAY)
+	local d = island_farm.inspect(dry)
+	local w = island_farm.inspect(wet)
+	local s = island_farm.inspect(salty)
+	local t = island_farm.inspect(tuber)
+	core.log("action", ("[selftest] 　%d 月起 40 天：旱田=%s(%s) 水邊=%s 生長%d 海邊=%s(%s) 地瓜=%s 缺水%d")
+		:format(m, d.node, d.why, w.node, w.growth, s.node, s.why, t.node, t.stress))
+	T.eq(d.node, "island_farm:crop_dead", "旱季沒水的稻子枯死")
+	T.eq(d.why, "缺水", "死因")
+	T.check(w.node ~= "island_farm:crop_dead" and w.growth >= 39, "靠著淡水的稻子天天在長")
+	T.eq(s.node, "island_farm:crop_dead", "靠著海水的稻子死了")
+	T.eq(s.why, "海水的鹽", "死因")
+	T.check(t.node ~= "island_farm:crop_dead", "地瓜耐旱，40 天還活著")
+	core.remove_node(vector.offset(wet, -1, -1, 0))
+	core.remove_node(vector.offset(salty, 0, -1, 1))
+end)
+
+case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃指名的東西", function()
+	local p = T.flat(300, 120)
+	local st = T.actor(p, {
+		{ name = "island_items:paddy", count = 5 }, { name = "island_items:axe", count = 1 },
+		{ name = "island_items:log", count = 1 }, { name = "island_items:iron_pot", count = 1 },
+		{ name = "island_items:sweet_potato", count = 2 }, { name = "island_items:fruit", count = 1 },
+	})
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "舂米" }), "沒有趁手的工具，做不了", "沒有臼舂不了")
+	T.eq(T.intent(st, { action = "craft", target = "木臼" }), "做好了：木臼", "做木臼")
+	T.eq(T.intent(st, { action = "craft", target = "把稻穀舂成米" }), "做好了：舂米", "舂米")
+	T.eq(T.count(st, "island_items:rice"), 4, "得四斤米")
+	T.eq(T.count(st, "island_items:paddy"), 0, "稻穀用完")
+
+	core.set_node(vector.offset(p, 1, 0, 1), { name = "island_nodes:campfire" })
+	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了", "煮飯")
+	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
+	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }), "做好了：烤地瓜", "烤地瓜")
+
+	-- 指名吃野果：不會先去拿排在前面的熟飯
+	local before = st.body.reserve
+	T.eq(T.intent(st, { action = "eat", target = "野果" }), "吃了一顆野果", "吃指名的")
+	T.eq(T.count(st, "island_items:cooked_rice"), 3, "飯沒動")
+	T.check(st.body.reserve > before, "吃了有熱量")
+	T.eq(T.intent(st, { action = "eat" }), "吃了一餐飯", "沒指名先吃熟飯")
+	core.remove_node(vector.offset(p, 1, 0, 1))
+	T.remove(st)
+end)
+
+case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少、會慢慢長回來", function()
+	T.ground(515, 0)
+	-- 等近岸魚群就位（開機 15 秒後才放動物）
+	T.set_day(10)
+	local school = T.wait(function()
+		for _, le in pairs(core.luaentities) do
+			if le.name == "island_animals:seafish" and le.object:get_pos() then
+				return le
+			end
+		end
+	end, 60, "近岸有魚群")
+	local sp = school.object:get_pos()
+	T.ground(math.floor(sp.x), math.floor(sp.z))
+	-- 站在魚群旁邊的淺水裡（往岸邊退 4 公尺）
+	local len = math.sqrt(sp.x * sp.x + sp.z * sp.z)
+	local stand = { x = sp.x - sp.x / len * 4, y = 1.5, z = sp.z - sp.z / len * 4 }
+	local full = school._kg
+
+	-- 動作層：站在魚群旁撒網半小時，魚群少了、少掉的量對得上手上的魚＋零頭
+	local net = T.actor(stand, { { name = "island_items:fishing_net", count = 1 } })
+	T.sleep(1)
+	local w = T.intent(net, { action = "fish" }, 120)
+	local taken = full - school._kg
+	T.check(taken > 0, "網撈走了魚（" .. taken .. " kg）")
+	local in_hand = T.count(net, "island_items:fish_raw") * 0.6 + net.fish_frac
+	-- 這半小時裡魚群自己也長回一點點，所以容許千分之一公斤的差
+	T.check(math.abs(in_hand - taken) < 1e-3, "守恆：手上的魚＋零頭＝魚群少掉的（" .. in_hand .. " vs " .. taken .. "）")
+	T.remove(net)
+
+	-- 世界端：同一群魚、同樣半小時，網＞尖竹竿＞徒手（魚會游動，動作層的量會浮動，這裡直接驗函數）
+	local b0 = school._kg
+	local net_kg = island_animals.fish(school, "net", 0.5, 1)
+	school._kg = b0
+	local spear_kg = island_animals.fish(school, "spear", 0.5, 1)
+	school._kg = b0
+	local hand_kg = island_animals.fish(school, "hand", 0.5, 1)
+	school._kg = b0
+	local skilled = island_animals.fish(school, "net", 0.5, 1.5)
+	school._kg = b0
+	T.check(net_kg > spear_kg and spear_kg > hand_kg and hand_kg > 0, "網＞尖竹竿＞徒手")
+	T.check(skilled > net_kg, "打魚的人撈得多")
+	local net_frac, spear_frac = net_kg, spear_kg
+
+	-- 長回來：一年後比現在多，但不超過容量
+	local low = school._kg
+	school._kg = low * 0.5
+	local half = school._kg
+	island_clock.advance(365 * DAY)
+	local later = T.wait(function()
+		return island_animals.school_near(school.object:get_pos(), 3)
+	end, 10, "魚群還在")._kg
+	T.check(later > half and later <= full + 1e-6, "一年後長回一些（" .. half .. " → " .. later .. "）")
+
+	-- 岸上遠離水：捕不了
+	local land = T.actor(T.flat(330, 40), { { name = "island_items:fishing_net", count = 1 } })
+	T.sleep(1)
+	T.eq(T.intent(land, { action = "fish" }), "這裡沒有水，捕不了魚", "沒水")
+	T.remove(land)
+	core.log("action", ("[selftest] 　一群 %.0f kg：網半小時 %.2f kg、尖竹竿 %.2f kg（結果：%s）"):format(full, net_frac, spear_frac, tostring(w)))
+end)

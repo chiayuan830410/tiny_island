@@ -277,7 +277,7 @@ local function hand_item_now(st)
 	elseif a.kind == "hunt" then
 		local _, name = island_actors.strike_damage(st)
 		return name
-	elseif a.kind == "busy" then
+	elseif a.kind == "busy" or a.kind == "work" then
 		return a.hand
 	end
 end
@@ -530,6 +530,29 @@ function island_actors.step(st, lua, dtime)
 			elseif a.done_wake then
 				st.wake = a.done_wake
 			end
+		end
+		return
+	end
+
+	-- 一格一格做的活（整地、播種、收割、撒網）：每做完一格世界就變一點，
+	-- 中途被打斷，做完的部分留在世界裡（SPEC §4.3「動作可以中途放棄」）
+	if a.kind == "work" then
+		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+		local tp = a.todo[a.i]
+		if not tp then
+			st.act = { kind = "idle" }
+			st.wake = a.finish(st, a)
+			return
+		end
+		if tp.x then
+			obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = tp.x, y = pos.y, z = tp.z })))
+		end
+		a.left = a.left - dtime * island_speed.simmult()
+			* (st.body and island_body.stamina_factor(st.body) or 1)
+		if a.left <= 0 then
+			a.each(st, tp, a)
+			a.i = a.i + 1
+			a.left = a.per
 		end
 		return
 	end

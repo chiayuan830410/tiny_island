@@ -46,6 +46,11 @@ function T.wait(cond, timeout, what)
 	end
 end
 
+-- 把模擬時鐘撥到登島後第 day 天的清晨（案例之間互不影響季節）
+function T.set_day(day)
+	island_clock.advance(day * 86400 + 6 * 3600 - island_clock.now())
+end
+
 function T.sleep(secs)
 	local t0 = core.get_us_time()
 	T.wait(function()

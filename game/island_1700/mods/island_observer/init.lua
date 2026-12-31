@@ -37,7 +37,7 @@ function island_observer_show(player, st)
 	end
 	local ACT_ZH = {
 		idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
-		busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵",
+		busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵", work = "幹活",
 	}
 	local li = st.last_intent or {}
 	local lines = {

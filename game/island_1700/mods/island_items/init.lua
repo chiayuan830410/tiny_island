@@ -17,13 +17,13 @@ item("axe", "斧頭", "axe", 1, { axe = 1 })
 item("stone_axe", "石斧", "stone_axe", 1, { axe = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
-item("hoe", "鋤頭", "hoe")
+item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
 item("knife", "刀", "knife", 1, { weapon = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
-item("fishing_net", "漁網", "net")
+item("fishing_net", "漁網", "net", 1, { net = 1 })
 item("god_statue", "神像", "statue")
 
 -- 材料與糧（可疊；1 個＝1 份，份量定義見 SPEC）
@@ -38,12 +38,59 @@ item("cloth", "布", "cloth", 20)
 item("rope", "繩子", "rope", 20)
 
 -- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
-item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10)
+item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- 能當魚叉
 item("handle", "木柄", "handle", 10)
 item("sharp_stone", "尖石", "sharp_stone", 10)
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 20)
 item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 20)
 item("dirt_pile", "土堆", "dirt_pile", 30)
+
+-- 生產鏈（SPEC §3.5 農耕、§4.3 捕魚）。稻穀、地瓜既是收成也是種：拿去種或拿去吃是同一袋
+item("paddy", "稻穀（一斤裝）", "paddy", 99)
+item("sweet_potato", "地瓜（一斤裝）", "sweet_potato", 99)
+item("sweet_potato_cooked", "烤地瓜", "sweet_potato_cooked", 30)
+item("fish_raw", "生魚（一斤）", "fish_raw", 30)
+item("fish_cooked", "烤魚", "fish_cooked", 30)
+item("mortar", "木臼", "mortar", 1, { mortar = 1 }) -- 木臼和杵：舂米去殼用
+
+-- ------------------------------------------------------------------
+-- 物品屬性資料（集中一處；單位寫在欄位名上）
+-- ------------------------------------------------------------------
+-- 能吃的東西。順序＝沒指名要吃什麼時先拿哪一樣（熟的先）。
+-- kcal：一份的熱量；pathogen：吃下去的病原量（生食高）。
+-- 熱量出處見 SPEC 附錄 E：糙米 354、甘藷 86、魚可食部 100 kcal/100g、魚可食率 55%
+island_items.FOOD = {
+	{ name = "island_items:cooked_rice", kcal = 700, pathogen = 0.005, done = "吃了一餐飯" },
+	{ name = "island_items:venison_cooked", kcal = 600, pathogen = 0.005, done = "吃了一塊烤鹿肉" },
+	{ name = "island_items:fish_cooked", kcal = 330, pathogen = 0.005, done = "吃了一條烤魚" },
+	{ name = "island_items:sweet_potato_cooked", kcal = 516, pathogen = 0.005, done = "吃了一份烤地瓜" },
+	{ name = "island_items:fruit", kcal = 150, pathogen = 0.02, done = "吃了一顆野果" },
+	{ name = "island_items:sweet_potato", kcal = 516, pathogen = 0.02, done = "啃了一份生地瓜，又硬又澀" },
+	{ name = "island_items:fish_raw", kcal = 330, pathogen = 0.2, done = "生吃了一條魚，腥味很重" },
+	{ name = "island_items:venison_raw", kcal = 550, pathogen = 0.25, done = "生吞了一塊生鹿肉，腥味很重" },
+}
+
+-- 一個單位的重量（公斤）。出處：SPEC 附錄 E 船貨表；沒有史料的是合理估計【假設】
+island_items.KG = {
+	["island_items:axe"] = 1.5, ["island_items:stone_axe"] = 1.2, ["island_items:stone_pick"] = 1.5,
+	["island_items:stone_sword"] = 1.0, ["island_items:hoe"] = 2.0, ["island_items:iron_pot"] = 5.0,
+	["island_items:knife"] = 0.5, ["island_items:flint_steel"] = 0.2,
+	["island_items:waterskin_empty"] = 0.3, ["island_items:waterskin_full"] = 2.1,
+	["island_items:fishing_net"] = 8.0, ["island_items:god_statue"] = 8.0,
+	["island_items:rice"] = 0.6, ["island_items:cooked_rice"] = 0.5, ["island_items:log"] = 20,
+	["island_items:branches"] = 2, ["island_items:bamboo_pole"] = 3, ["island_items:fruit"] = 0.2,
+	["island_items:salt"] = 0.6, ["island_items:cloth"] = 1.5, ["island_items:rope"] = 5,
+	["island_items:sharp_bamboo"] = 3, ["island_items:handle"] = 0.5, ["island_items:sharp_stone"] = 0.5,
+	["island_items:venison_raw"] = 0.45, ["island_items:venison_cooked"] = 0.35,
+	["island_items:dirt_pile"] = 20, -- 一擔土；不照一立方公尺的真實重量【假設】
+	["island_items:paddy"] = 0.6, ["island_items:sweet_potato"] = 0.6,
+	["island_items:sweet_potato_cooked"] = 0.5, ["island_items:fish_raw"] = 0.6,
+	["island_items:fish_cooked"] = 0.45, ["island_items:mortar"] = 15,
+	["island_nodes:wooden_post"] = 20, ["island_nodes:bamboo_wall"] = 13, ["island_nodes:bamboo_roof"] = 10,
+}
+function island_items.kg(name)
+	return island_items.KG[name] or 1
+end
 
 -- ------------------------------------------------------------------
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，

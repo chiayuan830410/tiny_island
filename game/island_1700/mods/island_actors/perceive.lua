@@ -113,7 +113,7 @@ function island_actors.snapshot(st)
 			if visible(pos, op, 24, vf) then
 				local who = st.known[other.id] or "一個陌生人"
 				local doing = ({
-					idle = "站著", sleep = "躺著睡覺", walk = "正在走路",
+					idle = "站著", sleep = "躺著睡覺", walk = "正在走路", work = other.act.zh,
 					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
 					rest = "坐著休息", observe = "在張望",
 				})[other.act.kind] or "站著"
@@ -143,15 +143,14 @@ function island_actors.snapshot(st)
 	-- 動物（外觀級：角色看到的是「一隻鹿」，不是物種資料）
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 20)) do
 		local le = o:get_luaentity()
-		local zh = le and island_animals and island_animals.zh_of
-			and island_animals.zh_of(le.name or "")
-		if zh then
+		local what = le and island_animals and island_animals.describe(le)
+		if what then
 			local op = o:get_pos()
 			if op and visible(pos, op, 20, vf) then
 				local d = vector.distance(pos, op)
 				local vel = o:get_velocity() or { x = 0, y = 0, z = 0 }
 				local doing = vector.length(vel) > 0.3 and "在動" or "停著不動"
-				seen[#seen + 1] = { d, "一隻" .. zh .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
+				seen[#seen + 1] = { d, what .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
 					.. dist_word(d) .. "）" .. doing }
 			end
 		end
@@ -169,6 +168,14 @@ function island_actors.snapshot(st)
 			seen[#seen + 1] = { d, "地上有" .. island_actors.item_zh(iname)
 				.. (cnt > 1 and ("×" .. cnt) or "")
 				.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. dist_word(d) .. "）" }
+		end
+	end
+
+	-- 田（整好的地、作物長到哪了）
+	if island_farm then
+		for _, f in ipairs(island_farm.look(pos, math.max(6, math.floor(14 * vf)))) do
+			seen[#seen + 1] = { f[1], f[3] .. "，" .. dir_word(f[2].x - pos.x, f[2].z - pos.z)
+				.. dist_word(f[1]) .. "）" }
 		end
 	end
 
@@ -496,7 +503,7 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "eat" then
-		island_actors.do_eat(st)
+		island_actors.do_eat(st, target)
 		return
 	end
 	if act == "start_fire" then
@@ -509,6 +516,22 @@ dispatch = function(st, intent)
 	end
 	if act == "sleep" then
 		island_actors.do_sleep(st)
+		return
+	end
+	if act == "till" then
+		island_actors.do_till(st, intent.target, intent.reason)
+		return
+	end
+	if act == "sow" then
+		island_actors.do_sow(st, intent.target, intent.reason)
+		return
+	end
+	if act == "harvest" then
+		island_actors.do_harvest(st)
+		return
+	end
+	if act == "fish" then
+		island_actors.do_fish(st)
 		return
 	end
 	if act == "craft" then
