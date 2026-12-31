@@ -21,4 +21,14 @@ island_items.RECIPES = {
 		secs = 25,
 		known = true,
 	},
+	{
+		id = "stone_axe",
+		zh = "石斧",
+		product = "island_items:stone_axe", count = 1,
+		-- 石斧＝尖石綁上木柄（繩綁紮，消耗）
+		ingredients = { ["island_items:handle"] = 1, ["island_items:sharp_stone"] = 1,
+			["island_items:rope"] = 1 },
+		secs = 40,
+		known = true,
+	},
 }

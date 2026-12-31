@@ -306,11 +306,12 @@ end
 
 function island_actors.do_craft(st, text)
 	text = text or ""
-	local recipe
+	-- 指名產物：取「最先出現」的配方名（「石斧：綁上木柄」要對到石斧，不是木柄）
+	local recipe, best_pos
 	for _, r in ipairs(island_items.RECIPES) do
-		if text:find(r.zh, 1, true) then -- 直接指名產物
-			recipe = r
-			break
+		local p = text:find(r.zh, 1, true)
+		if p and (not best_pos or p < best_pos) then
+			recipe, best_pos = r, p
 		end
 	end
 	if not recipe then

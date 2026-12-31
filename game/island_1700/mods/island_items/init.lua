@@ -3,16 +3,18 @@
 
 island_items = {}
 
-local function item(name, desc, tex, stackmax)
+local function item(name, desc, tex, stackmax, groups)
 	core.register_craftitem("island_items:" .. name, {
 		description = desc,
 		inventory_image = "island_item_" .. tex .. ".png",
 		stack_max = stackmax or 1,
+		groups = groups,
 	})
 end
 
--- 工具（不可疊）
-item("axe", "斧頭", "axe")
+-- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）
+item("axe", "斧頭", "axe", 1, { axe = 1 })
+item("stone_axe", "石斧", "stone_axe", 1, { axe = 1 })
 item("hoe", "鋤頭", "hoe")
 item("iron_pot", "鐵鍋", "pot")
 item("knife", "刀", "knife")
@@ -36,6 +38,7 @@ item("rope", "繩子", "rope", 20)
 -- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
 item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10)
 item("handle", "木柄", "handle", 10)
+item("sharp_stone", "尖石", "sharp_stone", 10)
 
 -- ------------------------------------------------------------------
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，

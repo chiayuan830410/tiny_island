@@ -80,6 +80,68 @@ core.after(25, function()
 		end)
 end)
 
+-- ------------------------------------------------------------------
+-- 工具製作測試（Ken 指定的作弊測試）：給測試角色一段「怎麼做石斧」的
+-- 附加提示，驗證 大腦→合成→用新工具砍樹 的全鏈路。只進這個測試角色，
+-- 不碰正式提示詞。
+-- ------------------------------------------------------------------
+local CHEAT = "【測試】你會做石斧：先用刀把枝柴削成木柄；再用繩把尖石綁上木柄，就是一把石斧。"
+	.. "你現在最想做的事：做出一把石斧，然後用它砍倒一棵樹。"
+
+function island_slice_crafttest(pos)
+	local y
+	for yy = 120, 1, -1 do
+		local n = core.get_node({ x = math.floor(pos.x), y = yy, z = math.floor(pos.z) }).name
+		if n ~= "air" and n ~= "ignore" then
+			y = yy + 1
+			break
+		end
+	end
+	if not y then
+		return "地還沒長出來"
+	end
+	local st = island_actors.spawn("測試丁", { x = math.floor(pos.x), y = y, z = math.floor(pos.z) }, "orange")
+	if not st then
+		return "spawn 失敗"
+	end
+	island_actors.attach_body(st, 60, 30)
+	st.held = {
+		{ name = "island_items:knife", count = 1 },
+		{ name = "island_items:branches", count = 2 },
+		{ name = "island_items:sharp_stone", count = 1 },
+		{ name = "island_items:rope", count = 1 },
+	}
+	st.wake = "想起要辦的事"
+	st.brain_extra = CHEAT
+	island_brain.enable(st, core.settings:get("island_brain_model") or "claude-haiku-5-5")
+	return "工具測試開始：測試丁（有作弊提示）"
+end
+
+core.register_chatcommand("crafttest", {
+	description = "工具製作測試：作弊提示→做石斧→砍樹",
+	privs = { server = true },
+	func = function(pname)
+		local player = core.get_player_by_name(pname)
+		if not player then
+			return false
+		end
+		return true, island_slice_crafttest(player:get_pos())
+	end,
+})
+
+core.after(30, function()
+	if not core.settings:get_bool("island_crafttest_auto", false) then
+		return
+	end
+	local origin = { x = 430, y = 40, z = 20 }
+	core.emerge_area(vector.offset(origin, -24, -40, -24), vector.offset(origin, 24, 40, 24),
+		function(bpos, action, remaining)
+			if remaining == 0 then
+				core.log("action", "[crafttest] " .. island_slice_crafttest(origin))
+			end
+		end)
+end)
+
 core.register_chatcommand("slice", {
 	description = "開始垂直切片：兩人清晨在東灘上岸",
 	privs = { server = true },

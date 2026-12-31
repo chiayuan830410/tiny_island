@@ -141,7 +141,7 @@ function island_actors.chop(st, tree_base)
 		st.act = { kind = "idle" }
 		return
 	end
-	local has_axe = island_actors.holds(st, "island_items:axe")
+	local has_axe = island_actors.holds_group(st, "axe")
 	if not has_axe then
 		st.wake = "手上沒有斧頭，砍不了樹"
 		st.act = { kind = "idle" }
@@ -173,6 +173,17 @@ end
 function island_actors.holds(st, itemname)
 	for _, it in ipairs(st.held) do
 		if it.name == itemname then
+			return true
+		end
+	end
+	return false
+end
+
+-- 依物品群組判定（例如 axe＝任何能當斧頭用的工具；屬性在物品定義裡）
+function island_actors.holds_group(st, group)
+	for _, it in ipairs(st.held) do
+		local def = core.registered_craftitems[it.name]
+		if def and def.groups and (def.groups[group] or 0) > 0 then
 			return true
 		end
 	end

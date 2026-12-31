@@ -46,7 +46,8 @@ core.register_globalstep(function(dtime)
 				method = "POST",
 				timeout = 190,
 				extra_headers = { "Content-Type: application/json" },
-				data = core.write_json({ name = st.name, input = core.write_json(snap), model = st.brain }),
+				data = core.write_json({ name = st.name, input = core.write_json(snap),
+					model = st.brain, system_extra = st.brain_extra }),
 			}, function(res)
 				st.awaiting = false
 				if st.dead or not st.obj:get_pos() then
