@@ -63,7 +63,7 @@ local function die(st, cause)
 	for _, it in ipairs(st.held) do
 		core.add_item(pos, it.name .. " " .. (it.count or 1))
 	end
-	core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+	island_actors.release_loaded(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
 		st.hand_ent:remove()
 	end
@@ -74,7 +74,7 @@ island_actors.die = die -- init.lua 的水物理（溺水）也要用
 
 -- 把角色從世界拿掉但不算死亡（自動測試收場用；東西不掉落）
 function island_actors.despawn(st)
-	core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+	island_actors.release_loaded(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
 		st.hand_ent:remove()
 	end
@@ -102,7 +102,13 @@ core.register_globalstep(function(dtime)
 				or (k == "chop" or k == "hunt") and "heavy"
 				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
 				or (k == "walk") and "light" or "work"
-			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.simmult() / 3600)
+			local env
+			if island_weather then
+				env = island_weather.env_at(st.obj:get_pos())
+				env.in_water = st.in_water
+			end
+			local cause = island_body.tick(st.body, activity,
+				step * SIM_RATE * island_speed.simmult() / 3600, env)
 			if cause then
 				die(st, cause)
 			else
@@ -127,6 +133,20 @@ core.register_globalstep(function(dtime)
 					st.wake = st.wake or "累得眼皮直打架，很想睡"
 				elseif st.body.fatigue < 0.5 then
 					st.sleep_alerted = false
+				end
+				-- 寒冷警報（遲滯帶）
+				if st.body.cold > 8 and not st.cold_alerted then
+					st.cold_alerted = true
+					st.wake = st.wake or "冷得直發抖"
+				elseif st.body.cold < 4 then
+					st.cold_alerted = false
+				end
+				-- 露天睡覺被雨淋醒（SPEC §4.3 休息/睡：露天睡受天氣影響）
+				if k == "sleep" and env and env.rain > 0 then
+					st.act = { kind = "idle" }
+					st.obj:set_properties({ nametag = st.name })
+					st.wake = "被雨淋醒了"
+					k = "idle"
 				end
 				-- 睡到天亮
 				if k == "sleep" then

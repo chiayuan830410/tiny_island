@@ -91,8 +91,17 @@ local function visible(pos, target_pos, base_range, f)
 	return false
 end
 
+-- 眼睛看得到的範圍（公尺）：感知與找路之前先把這個範圍從磁碟載進來，
+-- 沒有玩家在線時遠處的區塊不會自己載入（還沒生成過的地不會因此生成）
+local SIGHT_LOAD = 64
+function island_actors.load_sight(pos)
+	core.load_area(vector.offset(pos, -SIGHT_LOAD, -24, -SIGHT_LOAD),
+		vector.offset(pos, SIGHT_LOAD, 24, SIGHT_LOAD))
+end
+
 function island_actors.snapshot(st)
 	local pos = st.obj:get_pos()
+	island_actors.load_sight(pos)
 	local seen = {}
 	local vf = vision_factor()
 
@@ -241,6 +250,7 @@ function island_actors.snapshot(st)
 	end
 	local snap = {
 		["時刻"] = time_phrase(),
+		["天氣"] = island_weather and island_weather.describe(pos) or nil,
 		["身體"] = body_feel,
 		["身上"] = or_none(held),
 		["看到"] = or_none(seen_txt),
@@ -317,6 +327,7 @@ dispatch = function(st, intent)
 	if not pos then
 		return -- 實體不在（剛死、區塊卸載）：意圖作廢，絕不能讓它炸掉 server
 	end
+	island_actors.load_sight(pos)
 	local act = intent.action or ""
 	local target = intent.target or ""
 

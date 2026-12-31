@@ -70,6 +70,52 @@ core.register_entity("island_actors:held_item", {
 })
 
 -- ------------------------------------------------------------------
+-- 角色不依賴玩家而活（無人伺服器的關鍵）：鎖住身邊 3×3×3 個 mapblock。
+-- 只鎖腳下那一塊不夠——隔壁沒載入的區塊對引擎來說是一堵牆（走不過去），
+-- 讀出來是 ignore（擺不了東西、看不到樹和水）。
+-- ------------------------------------------------------------------
+local function block_of(pos)
+	return vector.apply(vector.divide(pos, 16), math.floor)
+end
+
+local function keep_loaded(st, pos)
+	local blk = block_of(pos)
+	if st.fl_block and vector.equals(blk, st.fl_block) then
+		return
+	end
+	local want = {}
+	for dx = -1, 1 do
+		for dy = -1, 1 do
+			for dz = -1, 1 do
+				local b = vector.offset(blk, dx, dy, dz)
+				want[core.hash_node_position(b)] = b
+			end
+		end
+	end
+	local have = st.fl_set or {}
+	for h, b in pairs(want) do
+		if not have[h] and not core.forceload_block(vector.multiply(b, 16), true) then
+			-- 鎖不住＝這個人會卡在看不見的牆裡，一定要讓人知道
+			core.log("error", "[island_actors] 區塊鎖定失敗，請調高 max_forceloaded_blocks")
+		end
+	end
+	for h, b in pairs(have) do
+		if not want[h] then
+			core.forceload_free_block(vector.multiply(b, 16), true)
+		end
+	end
+	st.fl_set = want
+	st.fl_block = blk
+end
+
+function island_actors.release_loaded(st)
+	for _, b in pairs(st.fl_set or {}) do
+		core.forceload_free_block(vector.multiply(b, 16), true)
+	end
+	st.fl_set = {}
+end
+
+-- ------------------------------------------------------------------
 -- 建立角色
 -- ------------------------------------------------------------------
 function island_actors.spawn(name, pos, skin)
@@ -93,9 +139,7 @@ function island_actors.spawn(name, pos, skin)
 	}
 	local lua = obj:get_luaentity()
 	lua._st = st
-	-- 角色不依賴玩家而活：強制保持所在 mapblock 活躍（無人伺服器的關鍵）
-	st.fl_block = vector.apply(vector.divide(pos, 16), math.floor)
-	core.forceload_block(pos, true)
+	keep_loaded(st, pos)
 	obj:set_properties({
 		textures = { "island_person_" .. (skin or "blue") .. ".png" },
 		nametag = name,
@@ -275,14 +319,9 @@ function island_actors.step(st, lua, dtime)
 		st.lying = false
 	end
 	update_hand(st) -- 手上的東西跟著動作換
-	-- 跨 mapblock 就換 forceload（舊的釋放、新的鎖上）
+	-- 跨 mapblock 就換一批鎖住的區塊
 	local pos = obj:get_pos()
-	local blk = vector.apply(vector.divide(pos, 16), math.floor)
-	if not vector.equals(blk, st.fl_block) then
-		core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
-		core.forceload_block(pos, true)
-		st.fl_block = blk
-	end
+	keep_loaded(st, pos)
 
 	-- 水的物理（SPEC §4.1）：浮力、划水、憋氣與溺水
 	local function is_liquid(dy)
