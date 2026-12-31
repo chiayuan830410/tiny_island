@@ -353,10 +353,34 @@ function island_actors.apply_intent(st, intent)
 		local where = nearest_item_drop(pos, target)
 		if where then
 			island_actors.walk_to(st, where, { kind = "pickup", left = 1.5 })
-		else
-			st.wake = "地上找不到那樣東西"
-			st.act = { kind = "idle" }
+			return
 		end
+		-- 地上沒有：指名的是裝好的構件就拆回來（SPEC §4.5 構件可加拆換）
+		local parts = core.find_nodes_in_area(
+			vector.offset(pos, -4, -2, -4), vector.offset(pos, 4, 4, 4),
+			{ "island_nodes:wooden_post", "island_nodes:bamboo_wall", "island_nodes:bamboo_roof" })
+		table.sort(parts, function(a, b)
+			return vector.distance(pos, a) < vector.distance(pos, b)
+		end)
+		for _, p in ipairs(parts) do
+			local n = core.get_node(p).name
+			local desc = core.registered_nodes[n].description
+			if target == "" or target:find(desc, 1, true) then
+				st.act = { kind = "busy", left = 10, done = function(st2)
+					local n2 = core.get_node(p).name
+					local def2 = core.registered_nodes[n2]
+					if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
+						core.remove_node(p)
+						island_actors.add_to_held(st2, n2, 1)
+						st2.wake = "把" .. def2.description .. "拆了下來"
+						island_actors.log_event(st2, "拆回" .. def2.description)
+					end
+				end }
+				return
+			end
+		end
+		st.wake = "地上找不到那樣東西"
+		st.act = { kind = "idle" }
 		return
 	end
 
