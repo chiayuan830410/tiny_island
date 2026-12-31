@@ -130,6 +130,25 @@ island_items.RECIPES = {
 	},
 }
 
+for _, r in ipairs({
+	{ id = "twine_fiber", zh = "搓繩", also = { "繩子", "搓繩子" }, product = "island_items:rope", count = 1,
+		ingredients = { ["island_items:fiber"] = 3 }, secs = 60 }, -- 三束纖維搓一捆【假設：搓繩速度查無】
+	{ id = "twine_rattan", zh = "藤繩", product = "island_items:rope", count = 1,
+		ingredients = { ["island_items:rattan"] = 2 }, secs = 30 },
+	{ id = "knap", zh = "打石", also = { "尖石", "敲石", "打製石器" }, product = "island_items:sharp_stone", count = 1,
+		ingredients = { ["island_items:stone"] = 2 }, secs = 90 }, -- 一塊當錘、一塊敲出刃【假設：1–2 小時/件】
+	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,
+		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, secs = 45 },
+	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
+		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60 },
+	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
+		ingredients = { ["island_items:taro"] = 1 }, secs = 30,
+		near_node = "island_nodes:campfire", near_zh = "附近要有燒著的火" },
+}) do
+	r.known = true
+	island_items.RECIPES[#island_items.RECIPES + 1] = r
+end
+
 -- 各種肉在火邊烤熟（一種肉一條，從肉的資料表產生）
 for _, m in ipairs(island_items.MEATS) do
 	island_items.RECIPES[#island_items.RECIPES + 1] = {

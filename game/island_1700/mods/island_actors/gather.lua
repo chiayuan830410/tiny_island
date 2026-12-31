@@ -1,0 +1,170 @@
+-- 採集（SPEC §4.3 採集）：從還長著的東西上拿——摘果、撕纖維、割茅草、撿石塊。
+-- 樹不必砍倒；採過的要過一陣子才再有（記在存檔裡）。
+
+local storage = core.get_mod_storage()
+local GATHER_SECS = 30      -- 採一次花多久（真實秒，受倍速影響；約半個模擬小時）
+local GATHER_SEE_M = 20     -- 這麼近的才會自己走過去（公尺）
+local THATCH_KG = 3         -- 一捆茅草幾公斤（從那一格草地的草量扣）
+local THATCH_MAX = 4        -- 一次最多割幾捆
+local STONE_N = 2           -- 一次撿幾塊石頭
+local WILD_FRUIT = { item = "island_items:fruit", n = 6, months = { 1, 12 }, regrow_days = 120 } -- 掛著果子的樹【假設】
+local FIBER_FROM_TREE = { n = 3, regrow_days = 120 } -- 林投葉【假設】
+
+local function key(kind, p)
+	return ("gather:%s:%d,%d"):format(kind, p.x, p.z)
+end
+
+-- 上次採過之後過了夠久沒有
+local function regrown(kind, p, regrow_days)
+	local last = tonumber(storage:get_string(key(kind, p)))
+	return not last or island_clock.day() - last >= regrow_days
+end
+
+local function in_season(months)
+	local m = island_clock.month_of(island_clock.day())
+	return m >= months[1] and m <= months[2]
+end
+
+-- 這棵樹現在摘得到什麼果（沒有就 nil）
+local function fruit_of(base)
+	local sp = island_items.tree_species(base)
+	local f = sp and sp.fruit
+	if not f then
+		-- 樹冠掛著果子的雜樹：野果
+		local tree = island_items.collect_tree(base)
+		for _, lp in ipairs(tree and tree.leaves or {}) do
+			if core.get_node(lp).name == "island_nodes:leaves_fruit" then
+				f = WILD_FRUIT
+				break
+			end
+		end
+	end
+	return f and in_season(f.months) and regrown("fruit", base, f.regrow_days) and f or nil
+end
+island_actors.fruit_of = fruit_of
+
+-- 快照用：這棵樹叫什麼、現在結著什麼
+function island_actors.tree_text(base)
+	local sp = island_items.tree_species(base)
+	local f = fruit_of(base)
+	return "一棵" .. (sp and sp.zh or "樹") .. (f and ("，結著" .. island_actors.item_zh(f.item):gsub("（.*）", "")) or "")
+end
+
+-- 附近叫得出名字的灌叢（月桃、黃藤）：{ pos, zh, sp }，由近到遠
+function island_actors.named_bushes(pos, r)
+	local out = {}
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -r, -6, -r), vector.offset(pos, r, 6, r),
+		{ "island_nodes:bush" })) do
+		local sp = island_items.bush_species(p)
+		if sp then
+			out[#out + 1] = { pos = p, zh = sp.zh, sp = sp }
+		end
+	end
+	table.sort(out, function(a, b) return vector.distance(pos, a.pos) < vector.distance(pos, b.pos) end)
+	return out
+end
+
+local function zh(item)
+	return (island_actors.item_zh(item):gsub("（.*）", ""))
+end
+
+-- 走到 p 旁邊、花一點時間，然後 fn(st)
+local function go_and(st, pos, p, fn)
+	local act = { kind = "busy", left = GATHER_SECS, done = fn }
+	local d = vector.distance(pos, p)
+	if d > 2 then
+		local dir = vector.direction(p, { x = pos.x, y = p.y, z = pos.z })
+		island_actors.walk_to(st, { x = p.x + dir.x * 1.2, y = pos.y, z = p.z + dir.z * 1.2 }, act)
+	else
+		st.act = act
+	end
+end
+
+-- 拿得動幾個就說幾個：多的 add_to_held 會放在腳邊
+-- （測試抓到：身上太重、石塊一塊都沒拿到，卻回報「撿了石塊 2 塊」）
+local function take(st, item, n, said)
+	local fit = math.min(n, island_actors.fits(st, item))
+	island_actors.add_to_held(st, item, n)
+	if fit >= n then
+		st.wake = said
+	elseif fit > 0 then
+		st.wake = said .. "；身上只拿得動 " .. fit .. "，其餘的放在腳邊"
+	else
+		st.wake = said .. "；可是身上已經重得拿不動，都放在腳邊"
+	end
+end
+
+function island_actors.do_gather(st, target)
+	target = target or ""
+	local pos = st.obj:get_pos()
+	-- 附近採得到的東西：{ names＝對象裡提到哪些字算是指它, at＝位置, run＝到了之後做什麼 }
+	local cands = {}
+	for _, base in ipairs(island_actors.tree_bases_near(pos, GATHER_SEE_M)) do
+		if core.get_node(base).name == "island_nodes:tree" then
+			local sp = island_items.tree_species(base)
+			local f = fruit_of(base)
+			if f then
+				cands[#cands + 1] = { names = { zh(f.item), sp and sp.zh or "樹", "果", "摘" }, at = base, run = function(st2)
+					storage:set_string(key("fruit", base), tostring(island_clock.day()))
+					take(st2, f.item, f.n, "摘了" .. zh(f.item) .. " " .. f.n .. " 個")
+				end }
+			end
+			if sp and sp.fiber and regrown("fiber", base, FIBER_FROM_TREE.regrow_days) then
+				cands[#cands + 1] = { names = { "纖維", sp.zh, "葉" }, at = base, run = function(st2)
+					storage:set_string(key("fiber", base), tostring(island_clock.day()))
+					take(st2, "island_items:fiber", FIBER_FROM_TREE.n, "撕了" .. sp.zh .. "的葉子，得到纖維 " .. FIBER_FROM_TREE.n .. " 束")
+				end }
+			end
+		end
+	end
+	for _, b in ipairs(island_actors.named_bushes(pos, GATHER_SEE_M)) do
+		if regrown("bush", b.pos, b.sp.regrow_days) then
+			cands[#cands + 1] = { names = { b.zh, zh(b.sp.gives), "藤", "纖維" }, at = b.pos, run = function(st2)
+				storage:set_string(key("bush", b.pos), tostring(island_clock.day()))
+				take(st2, b.sp.gives, b.sp.n, "採了" .. b.zh .. "，得到" .. zh(b.sp.gives) .. " " .. b.sp.n)
+			end }
+		end
+	end
+	-- 茅草：腳下或身邊的草地，割多少從那一格的草量扣（鹿吃的是同一份草）
+	local grass = core.find_node_near(pos, 3, { "island_nodes:grass", "island_nodes:grass_dark" }, true)
+	if grass and island_grass then
+		cands[#cands + 1] = { names = { "茅草", "草", "割" }, at = vector.offset(grass, 0, 1, 0), run = function(st2)
+			local p2 = st2.obj:get_pos()
+			local n = math.min(THATCH_MAX, math.floor(island_grass.kg(p2.x, p2.z, p2.y) / THATCH_KG))
+			if n < 1 then
+				st2.wake = "這裡的草太稀，割不成捆"
+				return
+			end
+			island_grass.eat(p2.x, p2.z, p2.y, n * THATCH_KG)
+			take(st2, "island_items:thatch", n, "割了茅草 " .. n .. " 捆")
+		end }
+	end
+	local gravel = core.find_node_near(pos, GATHER_SEE_M, { "island_nodes:gravel" }, true)
+	if gravel then
+		cands[#cands + 1] = { names = { "石", "卵石" }, at = vector.offset(gravel, 0, 1, 0), run = function(st2)
+			take(st2, "island_items:stone", STONE_N, "撿了石塊 " .. STONE_N .. " 塊")
+		end }
+	end
+
+	-- 指名的先對名字；沒指名就採最近的
+	local pick, pd
+	for _, c in ipairs(cands) do
+		local hit = target == ""
+		for _, n in ipairs(c.names) do
+			hit = hit or target:find(n, 1, true) ~= nil
+		end
+		local d = vector.distance(pos, c.at)
+		if hit and (not pd or d < pd) then
+			pick, pd = c, d
+		end
+	end
+	if not pick then
+		st.wake = target ~= "" and ("這附近沒有採得到的" .. target) or "這附近沒有採得到的東西"
+		st.act = { kind = "idle" }
+		return
+	end
+	go_and(st, pos, pick.at, function(st2)
+		pick.run(st2)
+		-- 拿不動的那些 add_to_held 已經放在腳邊並回報了
+	end)
+end

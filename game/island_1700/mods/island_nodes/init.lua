@@ -196,6 +196,16 @@ core.register_node("island_nodes:bamboo_wall", {
 	tiles = { "island_bamboo_wall.png" },
 	groups = { choppy = 3, buildpart = 1 },
 })
+core.register_node("island_nodes:thatch_roof", {
+	description = "茅草頂",
+	tiles = { "island_grass_dark.png^[colorize:#b89a4a:150" },
+	groups = { snappy = 3, buildpart = 1 },
+})
+core.register_node("island_nodes:earth_wall", {
+	description = "土牆",
+	tiles = { "island_dirt.png^[colorize:#9a7a50:90" },
+	groups = { crumbly = 2, buildpart = 1 },
+})
 core.register_node("island_nodes:bamboo_roof", {
 	description = "竹頂",
 	tiles = { "island_bamboo_roof.png" },

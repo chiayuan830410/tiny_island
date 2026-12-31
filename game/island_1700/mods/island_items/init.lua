@@ -88,6 +88,71 @@ island_items.KG = {
 	["island_items:fish_cooked"] = 0.45, ["island_items:mortar"] = 15,
 	["island_nodes:wooden_post"] = 20, ["island_nodes:bamboo_wall"] = 13, ["island_nodes:bamboo_roof"] = 10,
 }
+-- 採集得到的東西、新作物（SPEC §3.5.3；出處見附錄 B「島上的植物」）
+item("fiber", "纖維（一束）", "rope", 60)          -- 月桃葉鞘、林投葉撕下來的
+item("rattan", "藤條", "rope", 30)                 -- 黃藤
+item("thatch", "茅草（一捆）", "branches", 30)     -- 白茅
+item("stone", "石塊", "sharp_stone", 20)           -- 溪床、碎石地撿的卵石
+item("coconut", "椰子", "fruit", 20)
+item("terminalia_nut", "欖仁果（一把）", "fruit", 60)
+item("pandanus_fruit", "林投果", "fruit", 30)
+item("taro", "芋頭（一斤裝）", "sweet_potato", 99)
+item("taro_cooked", "烤芋頭", "sweet_potato_cooked", 30)
+item("peanut", "花生（一斤裝）", "paddy", 99)
+for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut = 1.5, terminalia_nut = 0.1,
+	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6 }) do
+	island_items.KG["island_items:" .. name] = kg
+end
+island_items.KG["island_nodes:thatch_roof"] = 12
+island_items.KG["island_nodes:earth_wall"] = 40
+-- 熱量：芋 123、花生仁 544（一斤帶殼約七成是仁）、椰肉 354（一顆約 300 克肉）、欖仁種仁 549（一把約 30 克仁）kcal/100 g；
+-- 林投果可食部分少【假設：一顆 300 大卡】。water_l＝吃下去同時補多少水（椰子水）
+table.insert(island_items.FOOD, 2, { name = "island_items:taro_cooked", kcal = 738, pathogen = 0.005, done = "吃了一份烤芋頭" })
+for _, f in ipairs({
+	{ name = "island_items:coconut", kcal = 1060, pathogen = 0.005, water_l = 0.3, done = "剖開椰子，喝了椰子水、吃了椰肉" },
+	{ name = "island_items:peanut", kcal = 2285, pathogen = 0.01, done = "剝了一斤花生吃" },
+	{ name = "island_items:terminalia_nut", kcal = 165, pathogen = 0.01, done = "敲開欖仁果吃了裡面的仁" },
+	{ name = "island_items:pandanus_fruit", kcal = 300, pathogen = 0.02, done = "啃了一顆林投果，纖維很粗" },
+}) do
+	island_items.FOOD[#island_items.FOOD + 1] = f
+end
+
+-- 樹種（SPEC §3.5.3）：地圖上的樹是同一種方塊，是哪一種由位置決定（海邊、平地、山坡各有幾種）。
+-- fruit：結的果（item、一次摘幾個 n、月份 months、摘過幾天後再有 regrow_days）；fiber：葉子能撕成纖維
+island_items.TREE_SPECIES = {
+	coconut = { zh = "椰子樹", fruit = { item = "island_items:coconut", n = 4, months = { 1, 12 }, regrow_days = 90 } },
+	terminalia = { zh = "欖仁樹", fruit = { item = "island_items:terminalia_nut", n = 8, months = { 7, 10 }, regrow_days = 300 } },
+	pandanus = { zh = "林投", fiber = true,
+		fruit = { item = "island_items:pandanus_fruit", n = 2, months = { 5, 6 }, regrow_days = 300 } },
+	camphor = { zh = "樟樹" },
+	melia = { zh = "苦楝" },
+	acacia = { zh = "相思樹" },
+	jiuqiong = { zh = "九芎" },
+}
+-- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
+local ZONE_COAST_M, ZONE_SLOPE_M = 430, 250
+local ZONES = {
+	coast = { "coconut", "terminalia", "pandanus" },
+	lowland = { "camphor", "melia", "acacia" },
+	slope = { "acacia", "jiuqiong" },
+}
+function island_items.tree_species(pos)
+	local r = math.sqrt(pos.x * pos.x + pos.z * pos.z)
+	local list = r >= ZONE_COAST_M and ZONES.coast or r >= ZONE_SLOPE_M and ZONES.lowland or ZONES.slope
+	local id = list[(pos.x * 7 + pos.z * 13) % #list + 1]
+	return island_items.TREE_SPECIES[id], id
+end
+-- 灌叢也分種：月桃（葉鞘撕成纖維）、黃藤（藤條；林子裡才有）、其餘是一般的灌叢
+island_items.BUSH_SPECIES = {
+	alpinia = { zh = "月桃", gives = "island_items:fiber", n = 3, regrow_days = 120 },
+	rattan = { zh = "黃藤", gives = "island_items:rattan", n = 2, regrow_days = 180 },
+}
+function island_items.bush_species(pos)
+	local k = (pos.x * 11 + pos.z * 5) % 3
+	local id = k == 0 and "alpinia" or (k == 1 and math.sqrt(pos.x * pos.x + pos.z * pos.z) < ZONE_COAST_M and "rattan") or nil
+	return id and island_items.BUSH_SPECIES[id], id
+end
+
 -- 各種肉（SPEC 附錄 C「肉與蛋」）：一塊＝生 0.45 公斤、烤過 0.35 公斤。
 -- kcal100：生肉每 100 克的熱量；生的、熟的、火邊烤的做法都由這張表產生（鹿肉沿用上面的舊定義）
 local MEAT_RAW_KG, MEAT_COOKED_KG = 0.45, 0.35
@@ -141,6 +206,18 @@ island_items.USE = {
 	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
 	["island_items:venison_raw"] = "打倒梅花鹿得到",
+	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子",
+	["island_items:rattan"] = "從黃藤採來（gather）；可以當繩子用",
+	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆",
+	["island_items:stone"] = "在碎石地、溪床撿來（gather）；敲成尖石",
+	["island_items:sharp_stone"] = "石塊敲出來的；綁上木柄就是石斧、石劍",
+	["island_items:coconut"] = "從椰子樹摘來（gather）；吃的時候連椰子水一起喝，解一點渴",
+	["island_items:terminalia_nut"] = "夏秋從欖仁樹摘來（gather）",
+	["island_items:pandanus_fruit"] = "五六月從林投摘來（gather）",
+	["island_items:taro"] = "能種在整好的田裡（sow）；生的不能吃，要在火邊烤過",
+	["island_items:peanut"] = "能種在整好的田裡（sow）；剝了殼就能吃",
+	["island_nodes:thatch_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有柱子或牆撐著；頭上有它就淋不到雨",
+	["island_nodes:earth_wall"] = "可以砌起來當牆（place，要寫方位）；擋風",
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；擋風",

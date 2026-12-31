@@ -28,6 +28,8 @@ local GOODS = {
 	{ zh = "米", unit = "斤", item = "island_items:rice", price = 0.0049 },
 	{ zh = "稻穀", unit = "斤", item = "island_items:paddy", price = 0.0072 },
 	{ zh = "地瓜", unit = "斤", item = "island_items:sweet_potato", price = 0.0024 },
+	{ zh = "芋頭", unit = "斤", item = "island_items:taro", price = 0.003 },   -- 價錢查無【假設】
+	{ zh = "花生", unit = "斤", item = "island_items:peanut", price = 0.01 },  -- 價錢查無【假設】
 	{ zh = "鹽", unit = "斤", item = "island_items:salt", price = 0.009 },
 	{ zh = "斧頭", unit = "把", item = "island_items:axe", price = 0.07 },
 	{ zh = "鋤頭", unit = "把", item = "island_items:hoe", price = 0.09 },

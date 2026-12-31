@@ -18,9 +18,10 @@ local WORLD = {
 	{ "stream", "流水", "淡水，可以喝（drink）、可以裝水囊（fill_waterskin）；溪裡有魚；旁邊兩步內的田土一直是濕的",
 		{ "溪", "溪水", "淡水", "湖", "河" } },
 	{ "deep", "深水", "腳踩不到底；頭泡在水裡太久會溺死", {} },
-	{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴，有的還掉野果；樹葉擋不了雨", { "樹木" } },
+	{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹葉擋不了雨", { "樹木" } },
 	{ "bamboo", "竹子", "用斧頭砍倒（chop_tree）得到竹竿", { "竹", "竹叢" } },
-	{ "grass", "草地", "可以整成田（till）；鹿在這裡吃草", { "草", "深草地" } },
+	{ "grass", "草地", "可以整成田（till）；可以割茅草（gather），割多了草就少；鹿和牲口在這裡吃草", { "草", "深草地" } },
+	{ "gravel", "碎石地", "溪床和山上有；可以撿石塊（gather）", { "碎石", "溪床" } },
 	{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快", { "沙", "沙灘" } },
 	{ "field", "田", "整好的空田可以撒種（sow）；作物靠雨水或旁邊的淡水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯",
 		{ "空田", "作物", "田土" } },
@@ -169,6 +170,26 @@ local function build()
 			more[#more + 1] = "用漁網捕得最多，削尖的竹竿其次，徒手最少"
 		end
 		add("animal:" .. id, "動物", sp.zh, brief, more, {})
+	end
+
+	-- 樹種、叫得出名字的灌叢：從資料印
+	local function months(m)
+		return (m[1] == 1 and m[2] == 12) and "整年" or (m[1] .. " 到 " .. m[2] .. " 月")
+	end
+	for id, sp in pairs(island_items.TREE_SPECIES) do
+		local parts = { "用斧頭砍倒（chop_tree）得到原木和枝柴" }
+		if sp.fruit then
+			parts[#parts + 1] = ("%s結%s，不必砍樹就摘得到（gather），一次約 %d 個，摘過要等約 %d 天才再有"):format(
+				months(sp.fruit.months), item_zh(sp.fruit.item):gsub("（.*）", ""), sp.fruit.n, sp.fruit.regrow_days)
+		end
+		if sp.fiber then
+			parts[#parts + 1] = "葉子撕得出纖維（gather）"
+		end
+		add("tree:" .. id, "樹木與野生植物", sp.zh, table.concat(parts, "；"), {}, {})
+	end
+	for id, sp in pairs(island_items.BUSH_SPECIES) do
+		add("bush:" .. sp.zh, "樹木與野生植物", sp.zh, ("一叢一叢長在地上；採了（gather）得到%s，一次約 %d，採過要等約 %d 天才再長"):format(
+			item_zh(sp.gives):gsub("（.*）", ""), sp.n, sp.regrow_days), {}, {})
 	end
 
 	for _, w in ipairs(WORLD) do

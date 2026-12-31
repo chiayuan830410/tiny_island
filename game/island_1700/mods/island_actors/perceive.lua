@@ -342,10 +342,23 @@ function island_actors.snapshot(st)
 		local p = bases[i]
 		local d = vector.distance(pos, p)
 		local is_bamboo = core.get_node(p).name == "island_nodes:bamboo"
-		local kind = is_bamboo and "一叢竹子" or "一棵樹"
+		local kind = is_bamboo and "一叢竹子" or island_actors.tree_text(p)
+		local _, sp_id = island_items.tree_species(p)
 		gkeys[#gkeys + 1] = is_bamboo and "bamboo" or "tree"
+		if not is_bamboo then
+			gkeys[#gkeys + 1] = "tree:" .. sp_id
+		end
 		seen[#seen + 1] = { d, string.format("樹#%d,%d：%s，在%s%s",
 			p.x, p.z, kind, dir_word(p.x - pos.x, p.z - pos.z), dist_word(d)) }
+	end
+
+	-- 叫得出名字的灌叢（月桃、黃藤）：最近兩叢
+	local bushes = island_actors.named_bushes(pos, math.max(6, math.floor(ITEM_RANGE * vf)))
+	for i = 1, math.min(2, #bushes) do
+		local b = bushes[i]
+		local d = vector.distance(pos, b.pos)
+		gkeys[#gkeys + 1] = "bush:" .. b.zh
+		seen[#seen + 1] = { d, "一叢" .. b.zh .. "（" .. dir_word(b.pos.x - pos.x, b.pos.z - pos.z) .. "，" .. dist_word(d) .. "）" }
 	end
 
 	-- 動物（外觀級：角色看到的是「一隻鹿」，不是物種資料）
@@ -912,7 +925,7 @@ dispatch = function(st, intent)
 		-- 地上沒有：指名的是裝好的構件就拆回來（SPEC §4.5 構件可加拆換）
 		local parts = core.find_nodes_in_area(
 			vector.offset(pos, -4, -2, -4), vector.offset(pos, 4, 4, 4),
-			{ "island_nodes:wooden_post", "island_nodes:bamboo_wall", "island_nodes:bamboo_roof" })
+			{ "group:buildpart" })
 		table.sort(parts, function(a, b)
 			return vector.distance(pos, a) < vector.distance(pos, b)
 		end)
@@ -1012,6 +1025,10 @@ dispatch = function(st, intent)
 	end
 	if act == "cook_rice" then
 		island_actors.do_cook(st)
+		return
+	end
+	if act == "gather" then
+		island_actors.do_gather(st, target)
 		return
 	end
 	if act == "consult" then

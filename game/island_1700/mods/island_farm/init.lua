@@ -34,6 +34,31 @@ island_farm.CROPS = {
 		harvest_min_per_m2 = 3, -- 要用挖的【假設】
 		stage_zh = { "剛冒出幾片小葉", "藤蔓爬開了", "葉子長得很茂密", "葉子開始轉黃，底下的塊根該是長成了" },
 	},
+	-- 2027-01-01 加：芋、花生（康熙年間台灣都有：番俗六考「斫樹燔根以種芋」、諸羅縣志「落花生」）
+	taro = {
+		zh = "芋頭", tex = "sweet_potato",
+		seed = "island_items:taro", product = "island_items:taro",
+		days = 210,           -- 旱芋約 180 天成熟；全期 180–270【假設取 210】
+		yield_per_m2 = 1.0,   -- 斤/格＝6,000 kg/公頃【假設：傳統產量查無，世界平均 6,900】
+		m2_per_seed = 3,      -- 每公頃 45,000 株、一顆種芋約 50 克 → 一斤種約 3 格
+		kc = 1.15,            -- 轉引自 Fares 2008
+		wilt_days = 15,       -- 喜濕、不耐旱【假設】
+		overripe_days = 60,   -- 【假設】
+		harvest_min_per_m2 = 3,
+		stage_zh = { "剛冒出一兩片小葉", "葉子撐開像小傘", "葉子又大又密", "葉子開始垂下轉黃，底下的芋頭該是長成了" },
+	},
+	peanut = {
+		zh = "花生", tex = "sweet_potato",
+		seed = "island_items:peanut", product = "island_items:peanut",
+		days = 135,           -- 130–140
+		yield_per_m2 = 0.13,  -- 斤/格＝莢果 800 kg/公頃【假設】
+		m2_per_seed = 10,     -- 種仁約 60 kg/公頃（現代建議值）＝一斤帶殼約 10 格
+		kc = 1.15,            -- FAO-56 表 12
+		wilt_days = 20,       -- 【假設】
+		overripe_days = 30,   -- 【假設】
+		harvest_min_per_m2 = 2,
+		stage_zh = { "剛冒出幾片小圓葉", "一叢一叢貼著地長", "開過小黃花，枝葉很密", "葉子轉黃，土裡的莢該是飽了" },
+	},
 }
 local SOIL_CAP_MM = 60      -- 根層能存多少水（壤土約 150 mm/m × 根深 0.4 m）
 local SOIL_CAP_SAND_MM = 15 -- 沙地留不住水【假設】
@@ -82,7 +107,7 @@ local function crop_node(name, tex, crop, stage)
 end
 for crop in pairs(island_farm.CROPS) do
 	for stage = 1, 4 do
-		crop_node("island_farm:" .. crop .. "_" .. stage, "island_" .. crop .. "_" .. stage .. ".png", crop, stage)
+		crop_node("island_farm:" .. crop .. "_" .. stage, "island_" .. (island_farm.CROPS[crop].tex or crop) .. "_" .. stage .. ".png", crop, stage)
 	end
 end
 crop_node(DEAD, "island_crop_dead.png", nil, 0)

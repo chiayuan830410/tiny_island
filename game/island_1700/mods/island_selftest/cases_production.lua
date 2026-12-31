@@ -189,3 +189,86 @@ case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少�
 	T.remove(land)
 	core.log("action", ("[selftest] 　一群 %.0f kg：網半小時 %.2f kg、尖竹竿 %.2f kg（結果：%s）"):format(full, net_frac, spear_frac, tostring(w)))
 end)
+
+case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做石斧、割茅草蓋茅草頂、種芋頭", function()
+	-- 海邊那一帶（離島心 430 公尺以上）：找一個位置算出來是椰子樹的地方立一棵樹
+	local g = T.flat(440, -60, 14)
+	T.set_day(1)
+	local base
+	for dx = 3, 9 do
+		local p = vector.offset(g, dx, 1, 2)
+		local _, id = island_items.tree_species(p)
+		if id == "coconut" then
+			base = p
+			break
+		end
+	end
+	T.check(base, "附近有位置算出來是椰子樹")
+	for dy = 0, 3 do
+		core.set_node(vector.offset(base, 0, dy, 0), { name = "island_nodes:tree" })
+	end
+	core.set_node(vector.offset(base, 0, 4, 0), { name = "island_nodes:leaves" })
+	-- 月桃：找一格算出來是月桃的地方放灌叢
+	local bush
+	for dx = -9, -3 do
+		local p = vector.offset(g, dx, 1, -2)
+		local _, id = island_items.bush_species(p)
+		if id == "alpinia" then
+			bush = p
+			break
+		end
+	end
+	T.check(bush, "附近有位置算出來是月桃")
+	core.set_node(bush, { name = "island_nodes:bush" })
+	core.set_node(vector.offset(g, 0, 0, 6), { name = "island_nodes:gravel" })
+
+	local st = T.actor(g, {})
+	T.sleep(1)
+	local snap = island_actors.snapshot(st)
+	local seen = table.concat(snap["看到"], "｜")
+	T.check(seen:find("椰子樹，結著椰子", 1, true), "看到欄寫出樹名和結的果：" .. seen)
+	T.check(seen:find("一叢月桃", 1, true), "看到欄寫出月桃：" .. seen)
+	T.check(table.concat(snap["通則"] or {}, "｜"):find("椰子樹", 1, true), "看到椰子樹就附上椰子樹那一條通則")
+
+	T.eq(T.intent(st, { action = "gather", target = "椰子" }, 90), "摘了椰子 4 個", "摘椰子")
+	T.eq(T.count(st, "island_items:coconut"), 4, "椰子在身上")
+	T.eq(T.intent(st, { action = "gather", target = "椰子" }, 90), "這附近沒有採得到的椰子", "剛摘過的樹不會馬上再有")
+	st.body.water_deficit = 1.0
+	T.intent(st, { action = "eat", target = "椰子" }, 30)
+	T.check(st.body.water_deficit < 1.0, "吃椰子也解一點渴")
+
+	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "採月桃得到纖維")
+	T.eq(T.intent(st, { action = "craft", target = "搓繩" }, 120), "做好了：搓繩", "三束纖維搓一捆繩子")
+	T.eq(T.count(st, "island_items:rope"), 1, "繩子在身上")
+
+	T.eq(T.intent(st, { action = "gather", target = "石塊" }, 90), "撿了石塊 2 塊", "到碎石地撿石塊")
+	T.eq(T.intent(st, { action = "craft", target = "尖石" }, 150), "做好了：打石", "兩塊石頭敲出尖石")
+	T.eq(T.count(st, "island_items:sharp_stone"), 1, "尖石在身上")
+
+	T.eq(T.intent(st, { action = "gather", target = "沒這種東西" }, 30), "這附近沒有採得到的沒這種東西", "採不到的回報")
+	T.remove(st)
+
+	-- 茅草與茅草頂：草地上割、蓋在柱子旁
+	local g2 = T.flat(300, -160, 10)
+	local st2 = T.actor(g2, {
+		{ name = "island_items:bamboo_pole", count = 2 }, { name = "island_items:rope", count = 1 },
+		{ name = "island_items:taro", count = 2 }, { name = "island_items:hoe", count = 1 },
+	})
+	T.sleep(1)
+	local said = T.intent(st2, { action = "gather", target = "茅草" }, 90)
+	T.check(said and said:find("割了茅草", 1, true), "割茅草：" .. tostring(said))
+	T.check(T.count(st2, "island_items:thatch") >= 1, "茅草在身上")
+	if T.count(st2, "island_items:thatch") < 4 then
+		island_actors.add_to_held(st2, "island_items:thatch", 4 - T.count(st2, "island_items:thatch"))
+	end
+	T.eq(T.intent(st2, { action = "craft", target = "茅草頂" }, 100), "做好了：茅草頂", "做茅草頂")
+	T.check(island_guide.lookup("茅草頂"):find("茅草×4", 1, true), "通則查得到茅草頂的做法")
+	T.check(island_guide.lookup("椰子樹"):find("gather", 1, true), "通則查得到椰子樹")
+	T.check(island_guide.lookup("芋頭"), "通則查得到芋頭")
+
+	-- 芋頭種得下去
+	T.intent(st2, { action = "till" }, 200)
+	local said2 = T.intent(st2, { action = "sow", target = "芋頭" }, 200)
+	T.check(said2 and said2:find("種", 1, true) and not said2:find("沒有", 1, true), "芋頭種得下去：" .. tostring(said2))
+	T.remove(st2)
+end)
