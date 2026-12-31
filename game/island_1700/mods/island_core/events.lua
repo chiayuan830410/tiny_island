@@ -8,7 +8,7 @@ function island_core.event(kind, data)
 	data = data or {}
 	data.k = kind
 	data.day = island_clock.day()
-	data.hour = math.floor(island_clock.hour() * 10) / 10
+	data.hour = math.floor(island_clock.hour())
 	data.t = os.time()
 	fh = fh or io.open(path, "a")
 	if fh then

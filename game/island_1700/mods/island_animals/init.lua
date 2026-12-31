@@ -4,6 +4,9 @@
 -- 接在身體倍速統一後補【假設期】。
 
 island_animals = {}
+local MP = core.get_modpath("island_animals")
+dofile(MP .. "/grass.lua")
+dofile(MP .. "/life.lua")
 
 -- 單位：速度 m/s、警戒距離 m。active：day／night／always。
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
@@ -12,7 +15,24 @@ local SPECIES = {
 		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
-		drops = { ["island_items:venison_raw"] = 4 },
+		drops = { ["island_items:venison_raw"] = 4 }, -- 一頭成年母鹿的量；依體重與肥瘦增減
+		-- 一生的參數（SPEC 附錄 C；【假設】＝查無文獻）
+		life = {
+			adult_kg = { f = 50, m = 75 }, -- 成體重（臺北動物園：母 51.3、公 73.7）
+			fawn_kg = 5,              -- 初生重（4.5–7）
+			intake_frac = 0.02,       -- 每天吃體重幾成的乾物（北海道梅花鹿 1.5–2.2%）
+			maturity_days = 730,      -- 幾天長成、能生育（約 2 歲首胎）
+			gestation_days = 225,     -- 懷孕天數（215–235）
+			mating_doy = { 244, 334 }, -- 交配季：9–11 月
+			conceive_per_day = 0.05,  -- 交配季裡每天懷上的機率【假設】
+			mate_range = 300,         -- 公鹿要在幾公尺內（發情期公鹿會四處找母鹿）【假設】
+			mate_min_cond = 0.5,      -- 身體狀況幾成以上才懷得上【假設】
+			birth_min_cond = 0.3,     -- 臨盆時低於這個就保不住【假設】
+			max_age_days = 12 * 365,  -- 野外壽命約 10–12 年（弱出處）
+			starve_days = 40,         -- 完全沒得吃，幾天餓死【假設】
+			recover_days = 20,        -- 吃飽幾天養回來【假設】
+			move_below_frac = 0.3,    -- 腳下的草剩不到幾成就往鄰格搬【假設】
+		},
 		count = 9, band = { 200, 380 }, ground = { grass = true, grass_dark = true } },
 	bird = { zh = "鳥", medium = "air", active = "day",
 		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
@@ -111,6 +131,127 @@ function island_animals.fish(le, method, hours, skill)
 	return kg
 end
 
+-- ------------------------------------------------------------------
+-- 有狀態的動物（會生老病死的、魚群）：每隻有編號，狀態定期存檔，重開機照存檔放回去。
+-- 外觀級的動物（鳥、蜥蜴……）沒有狀態，每次開機照固定點位重放。
+-- ------------------------------------------------------------------
+local storage = core.get_mod_storage()
+local tracked = {} -- id → luaentity
+local next_id = tonumber(storage:get_string("next_id")) or 0
+
+local function new_id()
+	next_id = next_id + 1
+	return next_id
+end
+
+function island_animals.tracked()
+	return tracked
+end
+island_animals.SPECIES = SPECIES
+
+local function record_of(le)
+	local p = le.object:get_pos()
+	return p and {
+		sp = le._sp, id = le._id, pos = vector.round(p), home = le._home,
+		kg = le._kg, kg_day = le._kg_day,
+		sex = le._sex, born = le._born, cond = le._cond, due = le._due, life_h = le._life_h,
+	}
+end
+island_animals.record_of = record_of
+
+function island_animals.save()
+	local list = {}
+	for _, le in pairs(tracked) do
+		list[#list + 1] = record_of(le) or le._last
+	end
+	storage:set_string("animals", core.write_json(list))
+	storage:set_string("next_id", tostring(next_id))
+end
+
+-- 照一筆紀錄把動物放回世界
+function island_animals.restore(rec)
+	local obj = core.add_entity(rec.pos, "island_animals:" .. rec.sp, core.write_json(rec))
+	return obj and obj:get_luaentity()
+end
+
+-- 等那一帶地圖載好再放回去
+local function restore_when_loaded(rec)
+	core.emerge_area(vector.offset(rec.pos, -8, -8, -8), vector.offset(rec.pos, 8, 8, 8),
+		function(_, _, remaining)
+			if remaining == 0 and SPECIES[rec.sp] then
+				island_animals.restore(rec)
+			end
+		end)
+end
+
+-- 保險：有狀態的動物只能死於世界裡的原因（餓、老、被獵）。引擎偶爾會把剛跨進
+-- 還沒啟用的區塊的實體收掉（實測：一年半裡 11 隻鹿無聲消失 4 隻，沒有任何死亡紀錄）；
+-- 發現實體不見了就照最後的紀錄放回原地。
+local GUARD_EVERY = 5 -- 秒
+island_animals.lost = 0 -- 開機以來放回過幾次（自動測試盯這個數字）
+island_animals.deaths = {} -- 開機以來各種死因的次數
+local guard_t = 0
+core.register_globalstep(function(dtime)
+	guard_t = guard_t + dtime
+	if guard_t < GUARD_EVERY then
+		return
+	end
+	guard_t = 0
+	for id, le in pairs(tracked) do
+		local rec = record_of(le)
+		if rec then
+			le._last = rec
+		elseif le._last then
+			island_animals.lost = island_animals.lost + 1
+			tracked[id] = nil -- 放回去的那隻會用同一個編號重新登記
+			island_core.release_loaded(le)
+			local lp = le._last.pos
+			core.log("warning", ("[island_animals] %s #%d 的實體不見了，照紀錄放回（%d,%d,%d 區塊 loaded=%s active=%s）")
+				:format(le._sp, id, lp.x, lp.y, lp.z,
+					tostring(core.compare_block_status(lp, "loaded")), tostring(core.compare_block_status(lp, "active"))))
+			restore_when_loaded(le._last)
+		else
+			tracked[id] = nil
+		end
+	end
+end)
+
+-- 死亡：留下肉（依體重與肥瘦）、從世界移除
+function island_animals.die(le, def, cause)
+	local p = le.object:get_pos()
+	local factor = 1
+	if def.life then
+		local w = island_animals.weight_of(def.life, le, island_clock.now() / 86400)
+		factor = w / def.life.adult_kg.f * (0.5 + 0.5 * math.max(0, le._cond))
+	end
+	for iname, cnt in pairs(def.drops or {}) do
+		core.add_item(p, iname .. " " .. math.max(1, math.floor(cnt * factor + 0.5)))
+	end
+	island_core.release_loaded(le)
+	if le._id then
+		tracked[le._id] = nil
+		island_animals.deaths[cause] = (island_animals.deaths[cause] or 0) + 1
+		island_core.event("animal_death", { sp = le._sp, cause = cause, x = math.floor(p.x), z = math.floor(p.z) })
+	end
+	le.object:remove()
+end
+
+-- 生產：小的出生在母親身邊
+function island_animals.birth(mother, def)
+	local p = mother.object:get_pos()
+	local id = new_id()
+	local now_day = island_clock.now() / 86400
+	local le = island_animals.restore({
+		sp = mother._sp, id = id, pos = vector.offset(p, 1, 0.5, 0), home = mother._home,
+		sex = island_clock.rand(id, 4712) < 0.5 and "f" or "m", born = now_day, cond = 0.8,
+		life_h = now_day * 24,
+	})
+	if le then
+		island_core.event("animal_birth", { sp = mother._sp, x = math.floor(p.x), z = math.floor(p.z) })
+	end
+	return le
+end
+
 -- 受擊（狩獵／攻擊的世界端）：扣血、必逃；倒下＝屍體化為肉等掉落物
 function island_animals.hurt(objref, dmg)
 	local le = objref and objref:get_luaentity()
@@ -121,14 +262,7 @@ function island_animals.hurt(objref, dmg)
 	le._hp = (le._hp or def.hp or 1.5) - dmg
 	le._flee = 3.0
 	if le._hp <= 0 then
-		local p = objref:get_pos()
-		for iname, cnt in pairs(def.drops or {}) do
-			core.add_item(p, iname .. " " .. cnt)
-		end
-		if le._blk then
-			core.forceload_free_block(vector.multiply(le._blk, 16), true)
-		end
-		objref:remove()
+		island_animals.die(le, def, "被獵殺")
 		return true, def.zh
 	end
 	return false, def.zh
@@ -152,12 +286,9 @@ local function animal_step(self, dtime)
 	if not pos then
 		return
 	end
-	-- 跨 mapblock 換 forceload（動物不靠玩家也要活著）
-	local blk = vector.apply(vector.divide(pos, 16), math.floor)
-	if not vector.equals(blk, self._blk) then
-		core.forceload_free_block(vector.multiply(self._blk, 16), true)
-		core.forceload_block(pos, true)
-		self._blk = blk
+	island_core.keep_loaded(self, pos)
+	if def.life and not island_animals.life_tick(self, def) then
+		return -- 這一步裡死了
 	end
 	self._timer = (self._timer or 0) - dtime * island_speed.simmult()
 	self._flee = math.max(0, (self._flee or 0) - dtime * island_speed.simmult())
@@ -286,14 +417,33 @@ for name, def in pairs(SPECIES) do
 			static_save = false,
 			nametag = "",
 		},
-		on_activate = function(self)
+		on_activate = function(self, staticdata)
+			-- staticdata＝存檔紀錄（重開機、出生）或 {k=第幾隻}（開局）
+			local rec = staticdata and staticdata ~= "" and core.parse_json(staticdata) or {}
 			self._sp = name
-			self._kg = def.school and def.school.k_kg or nil -- 沒人捕過的水域：滿載
+			if def.school then
+				self._kg = rec.kg or def.school.k_kg -- 沒人捕過的水域：滿載
+				self._kg_day = rec.kg_day
+			end
+			if def.life then
+				local k = rec.k or 1
+				local now_day = island_clock.now() / 86400
+				self._sex = rec.sex or (k % 2 == 0 and "m" or "f")
+				-- 開局的鹿群：2–8 歲不等（固定、與第幾隻有關）【假設】
+				self._born = rec.born or (now_day - (2 + (k * 3) % 7) * 365)
+				self._cond = rec.cond or 0.8
+				self._due = rec.due
+				self._life_h = rec.life_h
+			end
+			if def.life or def.school then
+				self._id = rec.id or new_id()
+				tracked[self._id] = self
+			end
 			self._timer = 0
 			self._flee = 0
 			local p = self.object:get_pos()
-			self._home = p
-			self._blk = vector.apply(vector.divide(p, 16), math.floor)
+			self._home = rec.home or p
+			island_core.keep_loaded(self, p)
 			if def.medium == "ground" then
 				self.object:set_acceleration({ x = 0, y = -9.8, z = 0 })
 			end
@@ -321,8 +471,8 @@ local function try_column(name, def, cx, cz, relaxed)
 		if def.medium == "water" then
 			if n == (def.water or "island_nodes:water_source") then
 				local p = { x = cx, y = y, z = cz }
-				core.forceload_block(p, true)
-				if core.add_entity(p, "island_animals:" .. name) then
+				if core.add_entity(p, "island_animals:" .. name,
+					core.write_json({ k = (placed[name] or 0) + 1 })) then
 					placed[name] = (placed[name] or 0) + 1
 				end
 				return true
@@ -339,8 +489,8 @@ local function try_column(name, def, cx, cz, relaxed)
 			end
 			if ok then
 				local p = { x = cx, y = y + 1 + (def.medium == "air" and 4 or 0), z = cz }
-				core.forceload_block(p, true)
-				if core.add_entity(p, "island_animals:" .. name) then
+				if core.add_entity(p, "island_animals:" .. name,
+					core.write_json({ k = (placed[name] or 0) + 1 })) then
 					placed[name] = (placed[name] or 0) + 1
 				end
 				return true
@@ -374,9 +524,18 @@ local function spawn_one(name, def, x, z)
 		end)
 end
 
+-- 存檔裡有紀錄＝這個世界開過局：有狀態的動物照紀錄放回去，不重新發一批
+local saved = core.parse_json(storage:get_string("animals") ~= "" and storage:get_string("animals") or "null")
+
 core.after(15, function()
+	if saved then
+		for _, rec in ipairs(saved) do
+			restore_when_loaded(rec)
+		end
+	end
 	for name, def in pairs(SPECIES) do
-		for k = 1, def.count do
+		local stateful = def.life or def.school
+		for k = 1, (saved and stateful) and 0 or def.count do
 			if def.diag then
 				-- 對角線溪流上的點：四條溪輪流、距離交錯
 				local d = 110 + (k * 37) % 120
@@ -398,3 +557,32 @@ core.after(15, function()
 		core.log("action", "[island_animals] 就位：" .. table.concat(parts, "、"))
 	end)
 end)
+
+-- 定期存檔（有狀態的動物）
+local save_t = 0
+core.register_globalstep(function(dtime)
+	save_t = save_t + dtime
+	if save_t > 60 then
+		save_t = 0
+		island_animals.save()
+	end
+end)
+core.register_on_shutdown(island_animals.save)
+
+-- 觀察者：鹿群概況（角色看不到數字）
+core.register_chatcommand("herd", {
+	description = "鹿群概況（只給觀察者）",
+	func = function()
+		local n, f, young, preg = 0, 0, 0, 0
+		local now_day = island_clock.now() / 86400
+		for _, le in pairs(tracked) do
+			if le._sp == "deer" then
+				n = n + 1
+				f = f + (le._sex == "f" and 1 or 0)
+				young = young + ((now_day - le._born) < SPECIES.deer.life.maturity_days and 1 or 0)
+				preg = preg + (le._due and 1 or 0)
+			end
+		end
+		return true, ("梅花鹿 %d 隻（母 %d、未成年 %d、懷孕 %d）"):format(n, f, young, preg)
+	end,
+})

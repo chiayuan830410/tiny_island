@@ -5,6 +5,7 @@ island_core = {}
 local MP = core.get_modpath("island_core")
 dofile(MP .. "/clock.lua")
 dofile(MP .. "/events.lua")
+dofile(MP .. "/loaded.lua")
 
 
 local http = core.request_http_api()

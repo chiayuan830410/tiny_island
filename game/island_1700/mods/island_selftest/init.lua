@@ -51,6 +51,14 @@ function T.set_day(day)
 	island_clock.advance(day * 86400 + 6 * 3600 - island_clock.now())
 end
 
+-- 一天一天往前推（會走動、要吃東西的動物用這個；一次撥太多牠們來不及活）
+function T.pass_days(n)
+	for _ = 1, n do
+		island_clock.advance(86400)
+		T.sleep(0.12)
+	end
+end
+
 function T.sleep(secs)
 	local t0 = core.get_us_time()
 	T.wait(function()

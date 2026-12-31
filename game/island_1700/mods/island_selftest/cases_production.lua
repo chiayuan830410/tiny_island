@@ -109,6 +109,8 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	T.eq(T.count(st, "island_items:rice"), 4, "得四斤米")
 	T.eq(T.count(st, "island_items:paddy"), 0, "稻穀用完")
 
+	-- 案例進行中模擬時間照走，哪一天下雨會跟著執行快慢變；這裡要的是火，固定成晴天
+	island_weather.force = { rate = 0, temp = 26, wind = 3 }
 	core.set_node(vector.offset(p, 1, 0, 1), { name = "island_nodes:campfire" })
 	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了", "煮飯")
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
@@ -120,6 +122,7 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "飯沒動")
 	T.check(st.body.reserve > before, "吃了有熱量")
 	T.eq(T.intent(st, { action = "eat" }), "吃了一餐飯", "沒指名先吃熟飯")
+	island_weather.force = nil
 	core.remove_node(vector.offset(p, 1, 0, 1))
 	T.remove(st)
 end)
@@ -137,9 +140,10 @@ case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少�
 	end, 60, "近岸有魚群")
 	local sp = school.object:get_pos()
 	T.ground(math.floor(sp.x), math.floor(sp.z))
-	-- 站在魚群旁邊的淺水裡（往岸邊退 4 公尺）
-	local len = math.sqrt(sp.x * sp.x + sp.z * sp.z)
-	local stand = { x = sp.x - sp.x / len * 4, y = 1.5, z = sp.z - sp.z / len * 4 }
+	-- 人就泡在魚群正中間的水裡，魚群的活動圈也釘在這裡（牠最多游開 8 公尺，
+	-- 捕得到的距離是 10 公尺）——不然魚游開了這一輪就落空，測試時過時不過
+	local stand = { x = sp.x, y = 0.5, z = sp.z }
+	school._home = vector.new(sp)
 	local full = school._kg
 
 	-- 動作層：站在魚群旁撒網半小時，魚群少了、少掉的量對得上手上的魚＋零頭
