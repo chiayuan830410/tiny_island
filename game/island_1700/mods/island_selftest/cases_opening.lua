@@ -98,10 +98,11 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	local age = 27 + island_clock.years_since_landing()
 	local snap = island_actors.snapshot(me)
 	local self_txt = table.concat(snap["自己"], "｜")
-	T.check(self_txt:find("林阿水，男，" .. age .. " 歲，種田的", 1, true), "自己：" .. self_txt)
+	T.check(self_txt:find("林阿水，男，" .. age .. " 歲", 1, true), "自己：" .. self_txt)
 	T.check(self_txt:find("陳石的哥哥", 1, true), "出發前的關係原文照給")
-	T.check(self_txt:find("同船來的人：陳石（種田的）", 1, true), "同船的人和本行：" .. self_txt)
-	T.check(self_txt:find("鄭火（打鐵的）", 1, true) and not self_txt:find("林阿水（", 1, true), "名單不含自己")
+	T.check(self_txt:find("同船來的人：陳石", 1, true), "同船的人：" .. self_txt)
+	local mates_txt = self_txt:match("同船來的人：(.*)") or ""
+	T.check(mates_txt:find("鄭火", 1, true) and not mates_txt:find("林阿水", 1, true), "名單不含自己：" .. mates_txt)
 	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡", "第一句剛剛")
 	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
 	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
@@ -149,7 +150,6 @@ case("存檔接續：人的身體、身上的東西、記憶、認識的人原�
 	T.eq(back.body.water_deficit, 1.25, "身體狀態")
 	T.eq(back.memory[#back.memory], "溪在西邊", "記憶")
 	T.eq(back.sex, st.sex, "性別")
-	T.eq(back.skill, st.skill, "本行")
 	T.eq(back.ship, st.ship, "哪艘船")
 	T.eq(back.act.kind, "idle", "站著，等重新想")
 	local mate = island_opening._test_landed[1]

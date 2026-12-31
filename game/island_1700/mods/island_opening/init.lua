@@ -23,14 +23,6 @@ island_opening.set_people(core.settings:get("island_opening_people"))
 local SEX_QUOTA = { ["男"] = 5, ["女"] = 5 }
 local AGE_MIN, AGE_MAX = 16, 50
 local BODY_KG = { ["男"] = 58, ["女"] = 50 } -- 體重（公斤），不由模型決定
--- 本行：模型寫的中文 → 世界裡的 id、名額
-local SKILLS = {
-	{ zh = "種田", id = "farmer", quota = 6 },
-	{ zh = "打魚", id = "fisher", quota = 1 },
-	{ zh = "木工", id = "carpenter", quota = 1 },
-	{ zh = "打鐵", id = "smith", quota = 1 },
-	{ zh = "草藥", id = "herbalist", quota = 1 },
-}
 -- 貨架：價＝銀兩／單位；重量取自物品本身（island_items.KG，單一來源）
 local GOODS = {
 	{ zh = "米", unit = "斤", item = "island_items:rice", price = 0.0049 },
@@ -111,16 +103,9 @@ function island_opening.prepare_input(errors)
 	for i, g in ipairs(GOODS) do
 		shelf[i] = { ["品項"] = g.zh, ["單位"] = g.unit, ["每單位價（兩）"] = g.price, ["每單位重（公斤）"] = g.kg }
 	end
-	local quota, options = {}, {}
-	for i, s in ipairs(SKILLS) do
-		quota[s.zh] = s.quota
-		options[i] = s.zh
-	end
 	return {
 		["人數"] = PEOPLE,
 		["男女"] = QUOTAS and ("男 " .. SEX_QUOTA["男"] .. " 人、女 " .. SEX_QUOTA["女"] .. " 人") or "不限",
-		["本行名額"] = QUOTAS and quota or nil,
-		["本行"] = not QUOTAS and (table.concat(options, "、") .. "（每人一種，各幾人不限）") or nil,
 		["年紀"] = AGE_MIN .. " 到 " .. AGE_MAX .. " 歲",
 		["船的載重（公斤）"] = LIMIT_KG,
 		["手上的白銀（兩）"] = LIMIT_SILVER,
@@ -156,11 +141,7 @@ function island_opening.validate(plan)
 	if #plan.people ~= PEOPLE then
 		errs[#errs + 1] = ("要 %d 個人，清單裡有 %d 個"):format(PEOPLE, #plan.people)
 	end
-	local names, sexes, skills = {}, {}, {}
-	local skill_by_zh = {}
-	for _, s in ipairs(SKILLS) do
-		skill_by_zh[s.zh] = s
-	end
+	local names, sexes = {}, {}
 	for i, p in ipairs(plan.people) do
 		local name = type(p.name) == "string" and p.name:gsub("%s", "") or ""
 		if name == "" then
@@ -179,23 +160,12 @@ function island_opening.validate(plan)
 		if not is_int(p.age) or p.age < AGE_MIN or p.age > AGE_MAX then
 			errs[#errs + 1] = ("%s 的年紀要是 %d 到 %d 的整數"):format(name, AGE_MIN, AGE_MAX)
 		end
-		local sk = skill_by_zh[p.skill]
-		if not sk then
-			errs[#errs + 1] = name .. " 的本行不在名單上：" .. tostring(p.skill)
-		else
-			skills[sk.zh] = (skills[sk.zh] or 0) + 1
-		end
-		people[i] = { name = name, sex = p.sex, age = p.age, skill = sk and sk.id,
+		people[i] = { name = name, sex = p.sex, age = p.age,
 			relation = type(p.relation) == "string" and p.relation or "" }
 	end
 	for sex, want in pairs(SEX_QUOTA) do
 		if QUOTAS and (sexes[sex] or 0) ~= want then
 			errs[#errs + 1] = ("%s要 %d 人，清單裡有 %d 人"):format(sex, want, sexes[sex] or 0)
-		end
-	end
-	for _, s in ipairs(SKILLS) do
-		if QUOTAS and (skills[s.zh] or 0) ~= s.quota then
-			errs[#errs + 1] = ("%s要 %d 人，清單裡有 %d 人"):format(s.zh, s.quota, skills[s.zh] or 0)
 		end
 	end
 
@@ -229,21 +199,10 @@ end
 -- 預設清單（寫成模型會回的樣子，走同一條核對）
 function island_opening.default_plan(ship_id)
 	local plan = { people = {}, cargo = {} }
-	local skill_of = {}
-	for _, s in ipairs(SKILLS) do
-		for _ = 1, s.quota do
-			skill_of[#skill_of + 1] = s.zh
-		end
-	end
-	if not QUOTAS then -- 試跑人少：每種本行輪著來，不要全是種田的
-		for i = 1, PEOPLE do
-			skill_of[i] = SKILLS[(i - 1) % #SKILLS + 1].zh
-		end
-	end
 	for i = 1, PEOPLE do
 		local name = DEFAULT_NAMES[ship_id][i]
 		plan.people[i] = { name = name, sex = i % 2 == 1 and "男" or "女", age = 20 + (i * 7) % 25,
-			skill = skill_of[i], relation = "跟船上的人都不相識" }
+			relation = "跟船上的人都不相識" }
 	end
 	for _, g in ipairs(GOODS) do
 		if DEFAULT_CARGO[g.zh] then
@@ -300,7 +259,7 @@ function island_opening.land(ship, plan, model)
 			return nil, ship.zh .. " 的 " .. p.name .. " 放不上沙灘"
 		end
 		island_actors.attach_body(st, BODY_KG[p.sex], p.age)
-		st.sex, st.age, st.skill, st.relation, st.ship = p.sex, p.age, p.skill, p.relation, ship.id
+		st.sex, st.age, st.relation, st.ship = p.sex, p.age, p.relation, ship.id
 		st.wake = WAKE
 		st.origin = { x = pos.x, y = pos.y, z = pos.z } -- 人認得自己從哪裡上岸（SPEC §4.2「方位」欄）
 		-- 東西是他們自己裝上船的：知道貨箱在哪、出發時帶了什麼（SPEC §8.3）
@@ -308,13 +267,13 @@ function island_opening.land(ship, plan, model)
 		st.cargo_known = table.concat(known, "、")
 		landed[i] = st
 	end
-	-- 同船的人彼此知道名字和本行（初始事實，不是行為）
+	-- 同船的人彼此知道名字（初始事實，不是行為）
 	for _, a in ipairs(landed) do
 		a.mates = {}
 		for _, b in ipairs(landed) do
 			if a.id ~= b.id then
 				a.known[b.id] = b.name
-				a.mates[#a.mates + 1] = b.name .. "（" .. island_actors.SKILL_ZH[b.skill] .. "）"
+				a.mates[#a.mates + 1] = b.name
 			end
 		end
 	end

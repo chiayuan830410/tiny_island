@@ -192,8 +192,8 @@ function island_items.fell_tree(tree)
 end
 
 -- 地上的東西：觀察者按右鍵看是什麼、幾個、多重；左鍵不會撿走（觀察者不碰世界，SPEC §10）
-do
-	local ent = core.registered_entities["__builtin:item"]
+local ent = core.registered_entities["__builtin:item"]
+if ent then -- 純計算測試的環境沒有引擎內建的實體
 	ent.on_rightclick = function(self, clicker)
 		if not (clicker and clicker:is_player()) then
 			return

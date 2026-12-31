@@ -498,8 +498,7 @@ function island_actors.snapshot(st)
 	-- 「自己」欄（SPEC §4.2）：初始事實。沒有這些資料的（測試假人）就沒有這一欄
 	local me
 	if st.sex then
-		me = { ("%s，%s，%d 歲，%s"):format(st.name, st.sex, st.age + island_clock.years_since_landing(),
-			island_actors.SKILL_ZH[st.skill] or "") }
+		me = { ("%s，%s，%d 歲"):format(st.name, st.sex, st.age + island_clock.years_since_landing()) }
 		if st.relation and st.relation ~= "" then
 			me[#me + 1] = st.relation
 		end

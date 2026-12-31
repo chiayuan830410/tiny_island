@@ -139,7 +139,6 @@ function T.actor(pos, held, opts)
 	T.check(st, "spawn 角色")
 	island_actors.attach_body(st, opts.weight or 60, opts.age or 30)
 	st.held = held or {}
-	st.skill = opts.skill
 	return st
 end
 

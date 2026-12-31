@@ -40,7 +40,7 @@ case("氣溫：一月比七月冷、清晨比午後冷", function()
 	T.check(jan.temp < jul.temp - 5, "一月均溫比七月低")
 end)
 
-case("出發前的清單：核對人數、男女、本行、年紀、名字、載重、白銀", function()
+case("出發前的清單：核對人數、男女、年紀、名字、載重、白銀", function()
 	local v = island_opening.validate
 	local function base()
 		return island_opening.default_plan("east")
@@ -61,8 +61,6 @@ case("出發前的清單：核對人數、男女、本行、年紀、名字、�
 	end
 	bad(function(p) table.remove(p.people) end, "要 10 個人")
 	bad(function(p) p.people[2].sex = "男" end, "女要 5 人")
-	bad(function(p) p.people[1].skill = "打魚" end, "種田要 6 人")
-	bad(function(p) p.people[1].skill = "獵人" end, "本行不在名單上")
 	bad(function(p) p.people[3].age = 12 end, "年紀要是 16 到 50 的整數")
 	bad(function(p) p.people[3].age = 20.5 end, "年紀要是 16 到 50 的整數")
 	bad(function(p) p.people[4].name = p.people[5].name end, "名字重複")
@@ -83,16 +81,16 @@ case("出發前的清單：核對人數、男女、本行、年紀、名字、�
 	end
 end)
 
-case("試跑人數：每船三個人時不核對男女與本行名額，其餘照舊", function()
+case("試跑人數：每船三個人時不核對男女名額，其餘照舊", function()
 	island_opening.set_people(3)
 	local ok, err = pcall(function()
 		local plan, errs = island_opening.validate(island_opening.default_plan("west"))
 		T.check(plan and not errs, "三人的預設清單合格")
 		T.eq(#plan.people, 3, "三個人")
 		local three = { people = {
-			{ name = "甲", sex = "男", age = 30, skill = "打鐵", relation = "" },
-			{ name = "乙", sex = "男", age = 22, skill = "打鐵", relation = "甲的弟弟" },
-			{ name = "丙", sex = "男", age = 41, skill = "草藥", relation = "" },
+			{ name = "甲", sex = "男", age = 30, relation = "" },
+			{ name = "乙", sex = "男", age = 22, relation = "甲的弟弟" },
+			{ name = "丙", sex = "男", age = 41, relation = "" },
 		}, cargo = { { item = "米", count = 300 } } }
 		T.check(island_opening.validate(three), "三個都是男的、兩個打鐵的也合格")
 		three.people[3].age = 70
@@ -101,11 +99,11 @@ case("試跑人數：每船三個人時不核對男女與本行名額，其餘�
 		three.cargo[1].count = 99999
 		T.check(not island_opening.validate(three), "載重照樣要核對")
 		three.cargo[1].count = 300
-		three.people[4] = { name = "丁", sex = "女", age = 20, skill = "種田", relation = "" }
+		three.people[4] = { name = "丁", sex = "女", age = 20, relation = "" }
 		local _, e = island_opening.validate(three)
 		T.check(e and table.concat(e):find("要 3 個人", 1, true), "人數要對")
 		local input = core.write_json(island_opening.prepare_input())
-		T.check(input:find("不限", 1, true) and not input:find("本行名額", 1, true), "輸入不提名額：" .. input)
+		T.check(input:find("不限", 1, true) and not input:find("本行", 1, true), "輸入不提名額、沒有本行：" .. input)
 	end)
 	island_opening.set_people(10)
 	T.check(ok, tostring(err))

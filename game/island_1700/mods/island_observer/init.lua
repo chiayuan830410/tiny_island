@@ -46,7 +46,7 @@ function island_observer_show(player, st)
 		"【" .. st.name .. "】　現在：" .. (ACT_ZH[st.act and st.act.kind] or "？")
 			.. (st.act and st.act.thinking and "（想事情）" or ""),
 		st.sex and ("　" .. st.sex .. "，" .. (st.age + island_clock.years_since_landing()) .. " 歲，"
-			.. (island_actors.SKILL_ZH[st.skill] or "") .. "｜#" .. st.id .. "｜"
+			.. "#" .. st.id .. "｜"
 			.. (island_actors.ship_label(st.ship or "") or "沒有船") .. "｜模型 "
 			.. (st.brain or "（沒接）")
 			.. ((st.relation or "") ~= "" and ("｜" .. st.relation) or "")) or "",
@@ -285,7 +285,7 @@ local function overview_formspec()
 			fs[#fs + 1] = ("button[%g,%g;2.3,0.5;goto_%d;%s]"):format(x, y, st.id, esc(island_actors.label(st)))
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 2.45, y + 0.12, esc(
 				(st.sex and (st.sex .. (st.age + island_clock.years_since_landing()) .. " "
-					.. (island_actors.SKILL_ZH[st.skill] or "") .. "｜") or "")
+					.. "") or "")
 				.. (ACT_ZH[st.act.kind] or "？")))
 			-- 身體狀況另起一行、從欄的最左邊開始：接在名字右邊會壓到隔壁那一欄
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.78, esc(feel_line(st)))

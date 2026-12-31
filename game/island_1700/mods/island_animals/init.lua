@@ -129,9 +129,9 @@ function island_animals.school_near(pos, r)
 end
 
 -- 捕魚的世界端：用某種方法撈 hours 小時，回傳撈到幾公斤（從這群扣掉）
-function island_animals.fish(le, method, hours, skill)
+function island_animals.fish(le, method, hours)
 	local sc = SPECIES[le._sp].school
-	local kg = math.min(school_kg(le), le._kg * (sc.q[method] or sc.q.hand) * hours * (skill or 1))
+	local kg = math.min(school_kg(le), le._kg * (sc.q[method] or sc.q.hand) * hours)
 	le._kg = le._kg - kg
 	return kg
 end

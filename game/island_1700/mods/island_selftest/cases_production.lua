@@ -8,8 +8,7 @@ case("農耕：整地→播種→（雨季）生長→收成；鋤頭比徒手�
 	-- 登島日是 4 月中、雨季前夕。第 45 天＝5 月下旬，雨季開始才下種
 	T.set_day(45)
 	local p = T.flat(300, 80)
-	local st = T.actor(p, { { name = "island_items:hoe", count = 1 }, { name = "island_items:paddy", count = 2 } },
-		{ skill = "farmer" })
+	local st = T.actor(p, { { name = "island_items:hoe", count = 1 }, { name = "island_items:paddy", count = 2 } })
 	T.sleep(1)
 	local w = T.intent(st, { action = "till" }, 120)
 	T.eq(w, "把身邊這一塊地翻鬆、整成田了", "整地")
@@ -52,8 +51,8 @@ case("農耕：整地→播種→（雨季）生長→收成；鋤頭比徒手�
 	T.sleep(1)
 	island_actors.apply_intent(bare, { action = "till" })
 	T.eq(bare.act.kind, "work", "徒手也能整")
-	local hoe_per = 2 * 60 / 72 / 1.5
-	T.check(bare.act.per > hoe_per * 5, "徒手每格耗時遠多於有鋤頭的農夫")
+	local hoe_per = 2 * 60 / 72
+	T.check(bare.act.per > hoe_per * 3.5, "徒手每格耗時是有鋤頭的四倍左右")
 	T.remove(st)
 	T.remove(bare)
 end)
@@ -166,14 +165,11 @@ case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少�
 	local b0 = school._kg
 	local net_kg = island_animals.fish(school, "net", 0.5, 1)
 	school._kg = b0
-	local spear_kg = island_animals.fish(school, "spear", 0.5, 1)
+	local spear_kg = island_animals.fish(school, "spear", 0.5)
 	school._kg = b0
-	local hand_kg = island_animals.fish(school, "hand", 0.5, 1)
-	school._kg = b0
-	local skilled = island_animals.fish(school, "net", 0.5, 1.5)
+	local hand_kg = island_animals.fish(school, "hand", 0.5)
 	school._kg = b0
 	T.check(net_kg > spear_kg and spear_kg > hand_kg and hand_kg > 0, "網＞尖竹竿＞徒手")
-	T.check(skilled > net_kg, "打魚的人撈得多")
 	local net_frac, spear_frac = net_kg, spear_kg
 
 	-- 長回來：一年後比現在多，但不超過容量

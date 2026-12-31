@@ -743,23 +743,6 @@ end
 -- 生產鏈（SPEC §4.3：整地／播種／收成／捕魚）。都是一格一格、看得見的活。
 -- ------------------------------------------------------------------
 
--- 本行的熟練度：同一類的活做得比較快（SPEC §4.6「熟練度改變速率」）。
--- 開局同本行的人倍率相同；鐵匠、草藥目前沒有對應的活【假設：1.5 倍】
-local SKILL_RATE = {
-	farmer = { farm = 1.5 },
-	fisher = { fish = 1.5 },
-	carpenter = { wood = 1.5 },
-	smith = {},
-	herbalist = {},
-}
-island_actors.SKILL_RATE = SKILL_RATE
--- 本行在快照裡的講法（「自己」欄、同船的人）
-island_actors.SKILL_ZH = {
-	farmer = "種田的", fisher = "打魚的", carpenter = "做木工的", smith = "打鐵的", herbalist = "懂草藥的",
-}
-function island_actors.skill_mult(st, kind)
-	return (SKILL_RATE[st.skill or ""] or {})[kind] or 1
-end
 
 -- 模擬分鐘 → 動作計時用的秒（計時再乘模擬倍速）
 local function sim_min(m)
@@ -809,7 +792,6 @@ function island_actors.do_till(st, target_text, reason_text)
 	end
 	local has_hoe = island_actors.holds_group(st, "hoe")
 	local per = sim_min(island_farm.TILL_MIN_PER_M2) * (has_hoe and 1 or island_farm.TILL_NO_HOE_FACTOR)
-		/ island_actors.skill_mult(st, "farm")
 	st.act = {
 		kind = "work", zh = "在翻土整地", todo = todo, i = 1, per = per, left = per, n = 0,
 		hand = has_hoe and "island_items:hoe" or nil,
@@ -860,7 +842,7 @@ function island_actors.do_sow(st, target_text, reason_text)
 	end
 	-- 一斤種子撒這一片；地不夠大就是撒得密，不會多收
 	island_actors.take_from_held(st, crop.seed, 1)
-	local per = sim_min(island_farm.SOW_MIN_PER_M2) / island_actors.skill_mult(st, "farm")
+	local per = sim_min(island_farm.SOW_MIN_PER_M2)
 	st.act = {
 		kind = "work", zh = "在田裡下種", todo = todo, i = 1, per = per, left = per, n = 0,
 		hand = crop.seed,
@@ -902,7 +884,7 @@ function island_actors.do_harvest(st)
 	end
 	local first = core.registered_nodes[core.get_node(todo[1]).name]
 	local crop = first._crop and island_farm.CROPS[first._crop]
-	local per = sim_min(crop and crop.harvest_min_per_m2 or 1) / island_actors.skill_mult(st, "farm")
+	local per = sim_min(crop and crop.harvest_min_per_m2 or 1)
 	st.harvest_frac = st.harvest_frac or {}
 	st.act = {
 		kind = "work", zh = "在田裡收成", todo = todo, i = 1, per = per, left = per, n = 0, got = 0,
@@ -974,7 +956,7 @@ function island_actors.do_fish(st)
 				return
 			end
 			st2.fish_frac = st2.fish_frac + island_animals.fish(school, method,
-				FISH_CAST_MIN / 60, island_actors.skill_mult(st2, "fish"))
+				FISH_CAST_MIN / 60)
 			local n = math.floor(st2.fish_frac / FISH_KG_EACH + 1e-9)
 			if n > 0 then
 				st2.fish_frac = st2.fish_frac - n * FISH_KG_EACH
