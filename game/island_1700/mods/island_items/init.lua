@@ -33,6 +33,10 @@ item("salt", "鹽（一斤裝）", "salt", 99)
 item("cloth", "布", "cloth", 20)
 item("rope", "繩子", "rope", 20)
 
+-- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
+item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10)
+item("handle", "木柄", "handle", 10)
+
 -- ------------------------------------------------------------------
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，
 -- 倒下＝節點消失、掉落物落地（SPEC §4.3 砍伐）。
@@ -100,3 +104,5 @@ function island_items.fell_tree(tree)
 		end
 	end
 end
+
+dofile(core.get_modpath("island_items") .. "/crafts.lua")

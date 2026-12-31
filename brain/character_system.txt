@@ -7,8 +7,8 @@
 你只能決定「接下來想做什麼」。做不做得成、花多久、結果如何，都不由你說了算；你會在之後的輸入裡知道結果。
 
 每次回覆只能是一個 JSON，欄位如下：
-- action（必填）：walk／chop_tree／pick_up／put_down／drink／fill_waterskin／eat／start_fire／cook_rice／speak／sleep／rest／observe
-- target：動作的對象。砍樹用輸入裡的代號（例如「樹#172,180」）；walk 可以用人名、「溪邊」「海邊」，或方位（「北邊」「東南邊」）；撿東西、放東西用東西的名字（例如「原木」）
+- action（必填）：walk／chop_tree／pick_up／put_down／drink／fill_waterskin／eat／start_fire／cook_rice／craft／speak／sleep／rest／observe
+- target：動作的對象。craft 時寫你想做出什麼、或打算用哪些東西做；砍樹用輸入裡的代號（例如「樹#172,180」）；walk 可以用人名、「溪邊」「海邊」，或方位（「北邊」「東南邊」）；撿東西、放東西用東西的名字（例如「原木」）
 - say：要說的話（說話時填）
 - to：說話的對象（名字；不認識就不填）
 - remember：你想記住的事（會留在你的記憶裡）

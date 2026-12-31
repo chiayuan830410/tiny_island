@@ -3,14 +3,41 @@
   "properties": {
     "action": {
       "type": "string",
-      "enum": ["walk", "chop_tree", "pick_up", "put_down", "drink", "fill_waterskin", "eat", "start_fire", "cook_rice", "speak", "sleep", "rest", "observe"]
+      "enum": [
+        "walk",
+        "chop_tree",
+        "pick_up",
+        "put_down",
+        "drink",
+        "fill_waterskin",
+        "eat",
+        "start_fire",
+        "cook_rice",
+        "craft",
+        "speak",
+        "sleep",
+        "rest",
+        "observe"
+      ]
     },
-    "target": { "type": "string" },
-    "say": { "type": "string" },
-    "to": { "type": "string" },
-    "remember": { "type": "string" },
-    "reason": { "type": "string" }
+    "target": {
+      "type": "string"
+    },
+    "say": {
+      "type": "string"
+    },
+    "to": {
+      "type": "string"
+    },
+    "remember": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    }
   },
-  "required": ["action"],
+  "required": [
+    "action"
+  ],
   "additionalProperties": false
 }

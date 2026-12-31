@@ -51,16 +51,42 @@ local function tree_bases_near(pos, r)
 end
 island_actors.tree_bases_near = tree_bases_near
 
+-- 視野隨光照（SPEC §4.2）：夜裡視距約三成、晨昏六成；
+-- 被光源照亮的位置（營火旁）照距離看得見。
+local function vision_factor()
+	local t = core.get_timeofday() * 24
+	if t > 6.5 and t < 17.5 then
+		return 1.0
+	elseif t > 5 and t < 19.5 then
+		return 0.6
+	end
+	return 0.3
+end
+
+-- 這個位置「看不看得到」：距離在視距內，或該處被光照亮（光級≥9）
+local function visible(pos, target_pos, base_range, f)
+	local d = vector.distance(pos, target_pos)
+	if d <= base_range * f then
+		return true
+	end
+	if d <= base_range then
+		local light = core.get_node_light(vector.round(target_pos))
+		return light and light >= 9 and f < 1
+	end
+	return false
+end
+
 function island_actors.snapshot(st)
 	local pos = st.obj:get_pos()
 	local seen = {}
+	local vf = vision_factor()
 
 	-- 人（其他角色；玩家＝觀察者，一律不可見）
 	for _, other in pairs(island_actors.all()) do
 		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
 			local op = other.obj:get_pos()
 			local d = vector.distance(pos, op)
-			if d <= 24 then
+			if visible(pos, op, 24, vf) then
 				local who = st.known[other.name] and other.name or "一個陌生人"
 				local doing = ({
 					idle = "站著", sleep = "躺著睡覺", walk = "正在走路",
@@ -81,7 +107,7 @@ function island_actors.snapshot(st)
 	end
 
 	-- 樹（最近 4 棵，含座標代號供指認）
-	local bases = tree_bases_near(pos, 20)
+	local bases = tree_bases_near(pos, math.max(6, math.floor(20 * vf)))
 	for i = 1, math.min(4, #bases) do
 		local p = bases[i]
 		local d = vector.distance(pos, p)
@@ -97,18 +123,21 @@ function island_actors.snapshot(st)
 			and island_animals.zh_of(le.name or "")
 		if zh then
 			local op = o:get_pos()
-			local d = vector.distance(pos, op)
-			local vel = o:get_velocity() or { x = 0, y = 0, z = 0 }
-			local doing = vector.length(vel) > 0.3 and "在動" or "停著不動"
-			seen[#seen + 1] = { d, "一隻" .. zh .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
-				.. dist_word(d) .. "）" .. doing }
+			if op and visible(pos, op, 20, vf) then
+				local d = vector.distance(pos, op)
+				local vel = o:get_velocity() or { x = 0, y = 0, z = 0 }
+				local doing = vector.length(vel) > 0.3 and "在動" or "停著不動"
+				seen[#seen + 1] = { d, "一隻" .. zh .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
+					.. dist_word(d) .. "）" .. doing }
+			end
 		end
 	end
 
 	-- 地上的東西
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 14)) do
 		local le = o:get_luaentity()
-		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
+		if le and le.name == "__builtin:item" and le.itemstring ~= ""
+			and o:get_pos() and visible(pos, o:get_pos(), 14, vf) then
 			local iname = le.itemstring:match("^(%S+)")
 			local cnt = tonumber(le.itemstring:match("%s(%d+)$")) or 1
 			local op = o:get_pos()
@@ -119,18 +148,19 @@ function island_actors.snapshot(st)
 		end
 	end
 
-	-- 水與火
-	local fw = island_actors.water_near(pos, 20, island_actors.FRESH)
+	-- 水與火（夜裡水難辨，火光反而遠遠可見）
+	local wr = math.max(6, math.floor(20 * vf))
+	local fw = island_actors.water_near(pos, wr, island_actors.FRESH)
 	if fw then
 		local d = vector.distance(pos, fw)
 		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
 	end
-	local sw = island_actors.water_near(pos, 20, island_actors.SEAW)
+	local sw = island_actors.water_near(pos, wr, island_actors.SEAW)
 	if sw then
 		local d = vector.distance(pos, sw)
 		seen[#seen + 1] = { d, dir_word(sw.x - pos.x, sw.z - pos.z) .. dist_word(d) .. "是大海" }
 	end
-	local fire = core.find_node_near(pos, 20, { "island_nodes:campfire" })
+	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "island_nodes:campfire" })
 	if fire then
 		local d = vector.distance(pos, fire)
 		seen[#seen + 1] = { d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
@@ -358,6 +388,10 @@ function island_actors.apply_intent(st, intent)
 		island_actors.do_sleep(st)
 		return
 	end
+	if act == "craft" then
+		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		return
+	end
 	if act == "rest" or act == "observe" then
 		-- pose 讓別人看到的是「坐著休息」／「在張望」，不是籠統的「在忙」
 		st.act = { kind = "busy", left = 20 + (st.idle_streak or 0) * 20,
@@ -381,6 +415,8 @@ function island_actors.run_demo(origin)
 	st.body.water_deficit = 1.6 -- 開場就渴，逼出喝水行為鏈
 	st.held = {
 		{ name = "island_items:axe", count = 1 },
+		{ name = "island_items:knife", count = 1 },
+		{ name = "island_items:bamboo_pole", count = 1 },
 		{ name = "island_items:flint_steel", count = 1 },
 		{ name = "island_items:iron_pot", count = 1 },
 		{ name = "island_items:rice", count = 3 },
@@ -388,6 +424,8 @@ function island_actors.run_demo(origin)
 	}
 	local steps = {
 		{ action = "drink" },
+		{ action = "craft", target = "削尖的竹竿" },
+		{ action = "craft", target = "把石頭磨成鏡子" }, -- 試做失敗路徑
 		{ action = "fill_waterskin" },
 		{ action = "chop_tree" },
 		{ action = "pick_up" },

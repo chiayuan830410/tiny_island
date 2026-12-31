@@ -86,6 +86,13 @@ core.register_globalstep(function(dtime)
 				elseif hu < 0.35 then
 					st.hunger_alerted = false
 				end
+				-- 睏意警報（遲滯帶）
+				if st.body.fatigue > 0.8 and not st.sleep_alerted then
+					st.sleep_alerted = true
+					st.wake = st.wake or "累得眼皮直打架，很想睡"
+				elseif st.body.fatigue < 0.5 then
+					st.sleep_alerted = false
+				end
 				-- 睡到天亮
 				if k == "sleep" then
 					local tod = core.get_timeofday()
@@ -278,6 +285,69 @@ function island_actors.do_cook(st)
 		island_actors.add_to_held(st2, "island_items:cooked_rice", 2)
 		st2.wake = "飯煮好了"
 		island_actors.remember(st2, "我煮了一鍋飯")
+	end }
+end
+
+-- 加工（SPEC §4.3.1 試做制）：查封閉配方表；對不上＝試做，花時間、外觀級失敗。
+local function holds_count(st, itemname, count)
+	for _, it in ipairs(st.held) do
+		if it.name == itemname and (it.count or 1) >= count then
+			return true
+		end
+	end
+	return false
+end
+
+function island_actors.do_craft(st, text)
+	text = text or ""
+	local recipe
+	for _, r in ipairs(island_items.RECIPES) do
+		if text:find(r.zh, 1, true) then -- 直接指名產物
+			recipe = r
+			break
+		end
+	end
+	if not recipe then
+		for _, r in ipairs(island_items.RECIPES) do -- 或指出了全部材料
+			local all = true
+			for iname in pairs(r.ingredients) do
+				local zh = island_actors.item_zh(iname):gsub("（.*）", "")
+				if not text:find(zh, 1, true) then
+					all = false
+					break
+				end
+			end
+			if all then
+				recipe = r
+				break
+			end
+		end
+	end
+	if not recipe then
+		-- 試做：世界不解釋，只給外觀級結果（探索的成本是時間）
+		st.act = { kind = "busy", left = 20, done_wake = "弄了半天，不成個樣子" }
+		return
+	end
+	for iname, cnt in pairs(recipe.ingredients) do
+		if not holds_count(st, iname, cnt) then
+			st.wake = "材料不夠，缺" .. island_actors.item_zh(iname):gsub("（.*）", "")
+			st.act = { kind = "idle" }
+			return
+		end
+	end
+	if recipe.tool and not island_actors.holds(st, recipe.tool) then
+		st.wake = "沒有趁手的工具，做不了"
+		st.act = { kind = "idle" }
+		return
+	end
+	st.act = { kind = "busy", left = recipe.secs, done = function(st2)
+		for iname, cnt in pairs(recipe.ingredients) do
+			island_actors.take_from_held(st2, iname, cnt)
+		end
+		island_actors.add_to_held(st2, recipe.product, recipe.count)
+		st2.wake = "做好了：" .. recipe.zh
+		island_actors.remember(st2, "我做了" .. recipe.zh)
+		island_actors.log_event(st2, "做了" .. recipe.zh)
 	end }
 end
 

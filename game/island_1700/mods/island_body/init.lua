@@ -40,7 +40,9 @@ end
 
 -- activity: "sleep" | "rest" | "light" | "work" | "heavy"
 local ACT_KCAL = { sleep = 1.0, rest = 1.3, light = 1.7, work = 2.3, heavy = 2.9 }
-local ACT_FATIGUE = { sleep = -0.09, rest = -0.02, light = 0.015, work = 0.035, heavy = 0.06 }
+-- 醒著一律累積睡眠壓力（每個人都需要睡，SPEC §4.1）；
+-- 16h 普通活動約 +0.45、一夜 8h 睡約 -0.8 → 正常作息可持平，熬夜必然垮
+local ACT_FATIGUE = { sleep = -0.10, rest = 0.008, light = 0.025, work = 0.05, heavy = 0.08 }
 
 -- 推進 sim_hours 模擬小時；回傳死因或 nil
 function island_body.tick(b, activity, sim_hours)
@@ -112,7 +114,9 @@ function island_body.feelings(b)
 		or th > 0.6 and "有點渴" or "不渴"
 	local hu = 1 - b.reserve / b.cap
 	out[#out + 1] = hu > 0.7 and "餓得發慌" or hu > 0.45 and "肚子餓了" or "不太餓"
-	if b.fatigue > 0.75 then
+	if b.fatigue > 0.9 then
+		out[#out + 1] = "睏得快睜不開眼"
+	elseif b.fatigue > 0.75 then
 		out[#out + 1] = "非常疲倦"
 	elseif b.fatigue > 0.5 then
 		out[#out + 1] = "有些累"
@@ -129,4 +133,9 @@ end
 
 function island_body.hunger_level(b)
 	return 1 - b.reserve / b.cap
+end
+
+-- 體力係數：疲勞拖慢走路與工時（0.4 以下不扣，累到頂剩一半）
+function island_body.stamina_factor(b)
+	return 1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6
 end

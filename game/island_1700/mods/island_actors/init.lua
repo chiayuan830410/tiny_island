@@ -274,7 +274,9 @@ function island_actors.step(st, lua, dtime)
 		end
 		local dir = vector.direction(pos, { x = wp.x, y = pos.y, z = wp.z })
 		local v = obj:get_velocity()
-		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED) * island_speed.movemult()
+		local stam = st.body and island_body.stamina_factor(st.body) or 1
+		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED)
+			* island_speed.movemult() * stam
 		obj:set_yaw(core.dir_to_yaw(dir)) -- 面向走的方向
 		obj:set_velocity({ x = dir.x * speed, y = v.y, z = dir.z * speed })
 		-- 卡住偵測：貼著障礙就小跳
@@ -288,6 +290,7 @@ function island_actors.step(st, lua, dtime)
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
 		a.left = a.left - dtime * island_speed.simmult()
+			* (st.body and island_body.stamina_factor(st.body) or 1) -- 累了掄斧變慢
 		-- 揮斧的可見回饋：木屑粒子
 		a.ptimer = (a.ptimer or 0) - dtime
 		if a.ptimer <= 0 then
