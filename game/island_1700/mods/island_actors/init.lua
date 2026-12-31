@@ -36,7 +36,10 @@ local function steep_ahead(pos, target)
 		local x, z = math.floor(pos.x + dir.x * d + 0.5), math.floor(pos.z + dir.z * d + 0.5)
 		for y = math.floor(pos.y) + 12, math.floor(pos.y) + 1, -1 do
 			local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
-			if def and def.walkable and not (def.groups.tree or def.groups.leaves) then
+			-- 竹叢、貨箱、搭起來的構件是擋路的東西，不是陡坡：交給繞路處理
+			-- （測試局：前面是竹叢，地勢欄寫緩坡，卻連續回報「太陡爬不上去」三十幾次）
+			if def and def.walkable and not (def.groups.tree or def.groups.leaves or def.groups.bamboo
+				or def.groups.crate or def.groups.buildpart) then
 				if y + 0.5 - pos.y > CLIMB_M then
 					return true
 				end

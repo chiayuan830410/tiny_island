@@ -142,9 +142,9 @@ island_items.USE = {
 	["island_items:fish_raw"] = "捕魚得到（fish）",
 	["island_items:venison_raw"] = "打倒梅花鹿得到",
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
-	["island_nodes:wooden_post"] = "可以立起來（place，要寫方位）；搭好的拆得回來（pick_up）",
+	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；擋風",
-	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；頭上有它就淋不到雨",
+	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
 }
 
 for _, m in ipairs(island_items.MEATS) do
