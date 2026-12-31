@@ -154,9 +154,11 @@ function island_actors.chop(st, tree_base)
 	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
 		local p = vector.offset(tree.base, d[1], 0, d[2])
 		local here = core.get_node(p).name
+		local above = core.get_node(vector.offset(p, 0, 1, 0)).name
 		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
 		local bdef = core.registered_nodes[below]
-		if (here == "air") and bdef and bdef.walkable then
+		-- 站位要容得下一個人：腳、頭兩格都是空的
+		if here == "air" and above == "air" and bdef and bdef.walkable then
 			stand = p
 			break
 		end
@@ -283,9 +285,16 @@ function island_actors.step(st, lua, dtime)
 		end
 		if a.t > 12 then
 			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
+			if st.queue and st.queue.kind == "chop"
+				and vector.distance(pos, st.queue.base) < 2.6 then
+				st.act = st.queue
+				st.queue = nil
+				return
+			end
 			st.queue = nil
 			st.act = { kind = "idle" }
-			st.wake = "被擋住了，走不過去"
+			st.wake = "被樹木草叢擋著，擠不過去"
 			return
 		end
 		local wp = st.path and st.path[st.path_i]
@@ -431,10 +440,10 @@ function island_actors.step(st, lua, dtime)
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
 					got[#got + 1] = le.itemstring
-					table.insert(st.held, {
-						name = le.itemstring:match("^(%S+)"),
-						count = tonumber(le.itemstring:match("%s(%d+)$")) or 1,
-					})
+					-- 併進既有堆疊（不然同一種東西會分成好幾行）
+					island_actors.add_to_held(st,
+						le.itemstring:match("^(%S+)"),
+						tonumber(le.itemstring:match("%s(%d+)$")) or 1)
 					o:remove()
 				end
 			end
