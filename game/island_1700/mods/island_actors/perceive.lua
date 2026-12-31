@@ -67,6 +67,13 @@ function island_actors.snapshot(st)
 					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
 					rest = "坐著休息", observe = "在張望",
 				})[other.act.kind] or "站著"
+				if other.act.thinking then
+					doing = "站著" -- 思考中的人，外觀就是站著
+				elseif other.act.pose == "rest" then
+					doing = "坐著休息"
+				elseif other.act.pose == "observe" then
+					doing = "在張望"
+				end
 				seen[#seen + 1] = { d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
 					.. "，" .. dist_word(d) .. "）" .. doing }
 			end
@@ -312,7 +319,9 @@ function island_actors.apply_intent(st, intent)
 		return
 	end
 	if act == "rest" or act == "observe" then
-		st.act = { kind = "busy", left = 20 + (st.idle_streak or 0) * 20, done_wake = "歇了一會" }
+		-- pose 讓別人看到的是「坐著休息」／「在張望」，不是籠統的「在忙」
+		st.act = { kind = "busy", left = 20 + (st.idle_streak or 0) * 20,
+			done_wake = "歇了一會", pose = act }
 		return
 	end
 	st.wake = "不知道怎麼做這件事"
