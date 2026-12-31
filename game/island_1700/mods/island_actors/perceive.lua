@@ -90,6 +90,21 @@ function island_actors.snapshot(st)
 			p.x, p.z, kind, dir_word(p.x - pos.x, p.z - pos.z), dist_word(d)) }
 	end
 
+	-- 動物（外觀級：角色看到的是「一隻鹿」，不是物種資料）
+	for _, o in ipairs(core.get_objects_inside_radius(pos, 20)) do
+		local le = o:get_luaentity()
+		local zh = le and island_animals and island_animals.zh_of
+			and island_animals.zh_of(le.name or "")
+		if zh then
+			local op = o:get_pos()
+			local d = vector.distance(pos, op)
+			local vel = o:get_velocity() or { x = 0, y = 0, z = 0 }
+			local doing = vector.length(vel) > 0.3 and "在動" or "停著不動"
+			seen[#seen + 1] = { d, "一隻" .. zh .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
+				.. dist_word(d) .. "）" .. doing }
+		end
+	end
+
 	-- 地上的東西
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 14)) do
 		local le = o:get_luaentity()
@@ -138,9 +153,15 @@ function island_actors.snapshot(st)
 	local function or_none(list)
 		return (list and #list > 0) and list or { "（無）" }
 	end
+	local body_feel = island_body.feelings(st.body)
+	if st.head_under then
+		body_feel[#body_feel + 1] = "整個人沒進水裡，喘不過氣"
+	elseif st.in_water then
+		body_feel[#body_feel + 1] = "泡在水裡，腳踩不太到底"
+	end
 	local snap = {
 		["時刻"] = time_phrase(),
-		["身體"] = island_body.feelings(st.body),
+		["身體"] = body_feel,
 		["身上"] = or_none(held),
 		["看到"] = or_none(seen_txt),
 		["聽到"] = or_none(st.heard),
@@ -187,6 +208,9 @@ function island_actors.apply_intent(st, intent)
 		island_actors.remember(st, intent.remember)
 	end
 	local pos = st.obj:get_pos()
+	if not pos then
+		return -- 實體不在（剛死、區塊卸載）：意圖作廢，絕不能讓它炸掉 server
+	end
 	local act = intent.action or ""
 	local target = intent.target or ""
 
@@ -210,8 +234,18 @@ function island_actors.apply_intent(st, intent)
 		end
 		for _, other in pairs(island_actors.all()) do
 			if other.name == target or target:find(other.name, 1, true) then
-				island_actors.walk_to(st, other.obj:get_pos(), nil)
-				return
+				local op = other.obj:get_pos()
+				if op then
+					-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）
+					if vector.distance(pos, op) > 1.6 then
+						local stop_at = vector.add(op, vector.multiply(vector.direction(op, pos), 1.4))
+						island_actors.walk_to(st, stop_at, nil)
+					else
+						st.wake = "就在" .. other.name .. "身邊"
+						st.act = { kind = "idle" }
+					end
+					return
+				end
 			end
 		end
 		if target:find("溪") or target:find("水") then

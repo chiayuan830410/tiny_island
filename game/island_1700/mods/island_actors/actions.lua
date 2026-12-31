@@ -48,6 +48,7 @@ local function die(st, cause)
 	st.obj:remove()
 	st.dead = cause
 end
+island_actors.die = die -- init.lua 的水物理（溺水）也要用
 
 -- 身體時鐘：每真實秒推 SIM_RATE 模擬秒
 local acc = 0

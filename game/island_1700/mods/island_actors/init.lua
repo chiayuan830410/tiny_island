@@ -14,9 +14,10 @@ local CHOP_SEC_PER_CM = 1.0 -- 每公分胸徑揮斧秒數的占位值【假設�
 -- ------------------------------------------------------------------
 core.register_entity("island_actors:person", {
 	initial_properties = {
-		visual = "upright_sprite",
-		visual_size = { x = 0.9, y = 1.8 },
-		textures = { "island_person_blue.png", "island_person_blue.png" },
+		visual = "mesh",
+		mesh = "island_person.obj", -- 方塊人（10 單位＝1 格，人高 18 單位）
+		visual_size = { x = 1, y = 1, z = 1 },
+		textures = { "island_person_blue.png" },
 		physical = true,
 		collide_with_objects = true,
 		collisionbox = { -0.3, 0.0, -0.3, 0.3, 1.7, 0.3 },
@@ -68,8 +69,7 @@ function island_actors.spawn(name, pos, skin)
 	st.fl_block = vector.apply(vector.divide(pos, 16), math.floor)
 	core.forceload_block(pos, true)
 	obj:set_properties({
-		textures = { "island_person_" .. (skin or "blue") .. ".png",
-			"island_person_" .. (skin or "blue") .. ".png" },
+		textures = { "island_person_" .. (skin or "blue") .. ".png" },
 		nametag = name,
 	})
 	actors[st.id] = st
@@ -177,6 +177,40 @@ function island_actors.step(st, lua, dtime)
 		core.forceload_block(pos, true)
 		st.fl_block = blk
 	end
+
+	-- 水的物理（SPEC §4.1）：浮力、划水、憋氣與溺水
+	local function is_liquid(dy)
+		local def = core.registered_nodes[core.get_node(vector.offset(pos, 0, dy, 0)).name]
+		return def and def.liquidtype and def.liquidtype ~= "none"
+	end
+	local head_in = is_liquid(1.4)
+	local body_in = head_in or is_liquid(0.6)
+	st.in_water = body_in
+	st.head_under = head_in
+	if head_in then
+		obj:set_acceleration({ x = 0, y = 4.0, z = 0 }) -- 浮力推回水面
+	elseif body_in then
+		obj:set_acceleration({ x = 0, y = -1.0, z = 0 }) -- 踩水：緩沉
+	else
+		obj:set_acceleration({ x = 0, y = -9.8, z = 0 })
+	end
+	if head_in then
+		st.submerged = (st.submerged or 0) + dtime
+		if st.submerged > 4 and not st.breath_alerted then
+			st.breath_alerted = true
+			st.wake = "頭浸在水裡，喘不過氣"
+			st.queue = nil
+			st.act = { kind = "idle" } -- 中斷手上的事，讓大腦立刻反應
+			return
+		end
+		if st.submerged > 40 then
+			island_actors.die(st, "溺水")
+			return
+		end
+	else
+		st.submerged = 0
+		st.breath_alerted = false
+	end
 	if a.kind == "idle" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		return
@@ -215,7 +249,9 @@ function island_actors.step(st, lua, dtime)
 		end
 		local dir = vector.direction(pos, { x = wp.x, y = pos.y, z = wp.z })
 		local v = obj:get_velocity()
-		obj:set_velocity({ x = dir.x * WALK_SPEED, y = v.y, z = dir.z * WALK_SPEED })
+		local speed = st.in_water and WALK_SPEED * 0.5 or WALK_SPEED -- 划水半速
+		obj:set_yaw(core.dir_to_yaw(dir)) -- 面向走的方向
+		obj:set_velocity({ x = dir.x * speed, y = v.y, z = dir.z * speed })
 		-- 卡住偵測：貼著障礙就小跳
 		if vector.length({ x = v.x, y = 0, z = v.z }) < 0.2 and math.abs(v.y) < 0.1 then
 			obj:set_velocity({ x = dir.x * WALK_SPEED, y = 5.2, z = dir.z * WALK_SPEED })
@@ -225,6 +261,7 @@ function island_actors.step(st, lua, dtime)
 
 	if a.kind == "chop" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
 		a.left = a.left - dtime
 		-- 揮斧的可見回饋：木屑粒子
 		a.ptimer = (a.ptimer or 0) - dtime

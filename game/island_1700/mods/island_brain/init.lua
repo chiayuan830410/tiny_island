@@ -34,7 +34,8 @@ core.register_globalstep(function(dtime)
 		return
 	end
 	for _, st in pairs(island_actors.all()) do
-		if st.brain and not st.dead and st.act.kind == "idle" and not st.awaiting then
+		if st.brain and not st.dead and st.act.kind == "idle" and not st.awaiting
+			and st.obj:get_pos() then
 			st.awaiting = true
 			-- 站著想事情（D28：非同步等待）。thinking 標記讓別人看到的是「站著」，
 			-- 不是「在忙著做事」——視覺上他本來就只是站著。
@@ -48,7 +49,7 @@ core.register_globalstep(function(dtime)
 				data = core.write_json({ name = st.name, input = core.write_json(snap), model = st.brain }),
 			}, function(res)
 				st.awaiting = false
-				if st.dead then
+				if st.dead or not st.obj:get_pos() then
 					return
 				end
 				st.act = { kind = "idle" }
