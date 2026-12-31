@@ -48,8 +48,15 @@ end
 
 -- 記憶有限（SPEC §4.2）：最多 40 條、單條 80 字，先進先出。
 -- 重要的事角色自己會複誦重寫，自然記得牢；沒再想的自然淡出。
+local MEMORY_DEDUP = 8 -- 跟最近這幾條一模一樣的就不重記（同一句話喊了五遍，記一遍就夠）
 function island_actors.remember(st, text)
-	st.memory[#st.memory + 1] = utf8_trunc(text, 80)
+	text = utf8_trunc(text, 80)
+	for i = math.max(1, #st.memory - MEMORY_DEDUP + 1), #st.memory do
+		if st.memory[i] == text then
+			return
+		end
+	end
+	st.memory[#st.memory + 1] = text
 	if #st.memory > 40 then
 		table.remove(st.memory, 1)
 	end
@@ -940,7 +947,7 @@ function island_actors.do_fish(st)
 		return
 	end
 	if not island_animals.school_near(pos, FISH_REACH) then
-		st.wake = "水裡沒看到魚"
+		st.wake = island_animals.school_near(pos, FISH_REACH * 3) and "魚群離岸太遠，搆不到" or "水裡沒看到魚"
 		st.act = { kind = "idle" }
 		return
 	end

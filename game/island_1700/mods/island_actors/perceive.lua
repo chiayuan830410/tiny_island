@@ -101,6 +101,8 @@ local CRATE_LOOK_M = 6      -- 走到貨箱這麼近才看得到裡面（公尺�
 local CRATE_HERE_M = 10     -- 人在自己的貨箱這麼近，方位欄就講「就在旁邊」不給方向（公尺）
 local CRATE_REACH_M = 16    -- 拿、放東西時，這麼近的貨箱會自己走過去（公尺；跟地上的東西一樣）
 local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺）
+local KNOWN_WALK_MIN_GAIN = 5 -- 往認得的地方走，一段（25 m）至少要靠近這麼多才接著走（公尺）
+local FISH_SEE_M = 25       -- 這麼近的魚群，下 fish 會自己走到水邊（公尺）
 local GROUND_KINDS_MAX = 4  -- 「地勢」欄最多列幾種別的地面
 local TERRAIN_MIN_RANGE = 6 -- 再黑也看得到腳邊這麼遠的地勢（公尺）
 local SCAN_M = 40           -- 找地面時往上、往下最多看多遠（公尺）
@@ -148,7 +150,9 @@ end
 -- 是不是「地」：站得住、而且不是樹（樹和葉子不算地形）
 local function is_ground(x, y, z)
 	local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
-	return def and def.walkable and not (def.groups.tree or def.groups.leaves) or false
+	-- 竹叢、貨箱也不是地形（以前竹叢被講成「地勢陡升，爬不上去」、貨箱被當成一種地面）
+	return def and def.walkable and not (def.groups.tree or def.groups.leaves
+		or def.groups.bamboo or def.groups.crate) or false
 end
 -- (x,z) 這一柱的地面高度；從 near_y 附近找起（相鄰兩柱的高度通常差不多）。找不到回 nil
 local function ground_y(x, z, near_y)
@@ -220,7 +224,7 @@ local function terrain(pos, vf)
 				if not kinds[kind] then
 					kind_list[#kind_list + 1] = kind
 				end
-				kinds[kind] = { d, dir[1] }
+				kinds[kind] = { d, dir[1], x, z }
 			end
 			prev = h
 		end
@@ -252,7 +256,13 @@ local function terrain(pos, vf)
 	for _, line in ipairs(out) do
 		ground[#ground + 1] = line
 	end
-	return ground
+	-- 第二個回傳值：講到的每種地面在哪（走路說「沙地」「草地」時用）
+	local where = {}
+	for i = 1, math.min(#kind_list, GROUND_KINDS_MAX) do
+		local k = kinds[kind_list[i]]
+		where[kind_list[i]] = { x = k[3], z = k[4] }
+	end
+	return ground, where
 end
 island_actors.terrain = terrain
 
@@ -504,6 +514,11 @@ function island_actors.snapshot(st)
 	if st.note and not danger then
 		wake = (st.wake and (st.wake .. "；") or "") .. st.note
 	end
+	local ground_txt, ground_where
+	if not st.in_water or st.on_bottom then
+		ground_txt, ground_where = terrain(pos, vf)
+	end
+	st.ground_seen = ground_where
 	local snap = {
 		["自己"] = me,
 		["時刻"] = time_phrase(),
@@ -511,7 +526,7 @@ function island_actors.snapshot(st)
 		["身體"] = body_feel,
 		["身上"] = or_none(held),
 		["看到"] = or_none(seen_txt),
-		["地勢"] = (not st.in_water or st.on_bottom) and terrain(pos, vf) or nil,
+		["地勢"] = ground_txt,
 		["貨箱裡"] = crate_inside,
 		["通則"] = island_guide and island_guide.briefs(gkeys),
 		["查到的通則"] = st.guide_answer,
@@ -746,7 +761,8 @@ dispatch = function(st, intent)
 		-- 已經在水裡的、或明講要「游」的不擋（SPEC §4.3）
 		local function walk_toward(ux, uz, maxd, short_wake)
 			local reach, hit_water = maxd, false
-			if not st.in_water and not target:find("游", 1, true) then
+			-- 站在淺水裡（踩得到底）的人一樣要擋；只有已經在游的、或明講要游的不擋
+			if not (st.in_water and not st.on_bottom) and not target:find("游", 1, true) then
 				for d = 1, math.floor(maxd) do
 					if deep_water(math.floor(pos.x + ux * d + 0.5), math.floor(pos.z + uz * d + 0.5), pos.y) then
 						reach, hit_water = d - EDGE_MARGIN, true
@@ -790,9 +806,31 @@ dispatch = function(st, intent)
 			elseif d <= WALK_STEP then
 				island_actors.walk_to(st, { x = known.x, y = pos.y, z = known.z }, nil)
 			else
+				-- 那是他認得的地方：一段一段接著走到為止，不必每一段都回頭問大腦（SPEC §4.3 移動）。
+				-- 一段走下來沒靠近多少＝被擋住了，停下來回報
 				walk_toward(ox / d, oz / d, WALK_STEP, "往" .. known_zh .. "走了一段，還沒到")
+				local go_on = st.act.kind == "walk" and st.queue
+				if go_on then
+					go_on.done_wake = nil
+					go_on.done = function(st2)
+						local p2 = st2.obj:get_pos()
+						local d2 = p2 and math.sqrt((known.x - p2.x) ^ 2 + (known.z - p2.z) ^ 2)
+						if not d2 or st2.wake or d - d2 < KNOWN_WALK_MIN_GAIN then
+							st2.wake = st2.wake or ("往" .. known_zh .. "走了一段，前面不好走，還沒到")
+							return
+						end
+						island_actors.apply_intent(st2, { action = "walk", target = target, after_speaking = true })
+					end
+				end
 			end
 			return
+		end
+		-- 「沙地」「草地」這類地勢欄講過的地面：走到最近的那一塊
+		for zh, gp in pairs(st.ground_seen or {}) do
+			if target:find(zh, 1, true) then
+				island_actors.walk_to(st, { x = gp.x, y = pos.y, z = gp.z }, nil)
+				return
+			end
 		end
 		local dx, dz = island_actors.dir_vec(target)
 		if dx then
@@ -896,7 +934,8 @@ dispatch = function(st, intent)
 				return
 			end
 		end
-		st.wake = target ~= "" and ("這附近沒看到" .. target) or "這附近地上沒有東西可以撿"
+		st.wake = target ~= "" and ((island_crate.near(pos, CRATE_REACH_M) and "貨箱裡和附近的地上都沒有" or "這附近沒看到")
+			.. target) or "這附近地上沒有東西可以撿"
 		if st.crate and vector.distance(pos, st.crate) > CRATE_REACH_M then
 			st.wake = st.wake .. "（我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z)
 				.. "，" .. far_word(vector.distance(pos, st.crate)) .. "，太遠拿不到）"
@@ -1000,6 +1039,27 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "fish" then
+		-- 看得到的魚群：先走到離牠最近的水邊再下手（以前站在幾步外就回報「水裡沒看到魚」）
+		local school = island_animals.school_near(pos, FISH_SEE_M)
+		local sp = school and school.object:get_pos()
+		if sp and not st.in_water then
+			local dx, dz = sp.x - pos.x, sp.z - pos.z
+			local d = math.sqrt(dx * dx + dz * dz)
+			local edge
+			for step = 1, math.floor(d) do
+				local q = { x = pos.x + dx / d * step, y = pos.y, z = pos.z + dz / d * step }
+				if island_actors.water_near(q, 1.2, island_actors.FRESH)
+					or island_actors.water_near(q, 1.2, island_actors.SEAW) then
+					edge = step - 1
+					break
+				end
+			end
+			if edge and edge > 2 then
+				island_actors.walk_to(st, { x = pos.x + dx / d * edge, y = pos.y, z = pos.z + dz / d * edge },
+					{ kind = "busy", left = 0.5, done = island_actors.do_fish })
+				return
+			end
+		end
 		island_actors.do_fish(st)
 		return
 	end

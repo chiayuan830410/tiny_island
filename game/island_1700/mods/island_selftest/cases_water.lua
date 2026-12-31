@@ -180,16 +180,17 @@ case("方位：認得上岸的地方在哪，說得出口就走得回去；陸�
 	st.origin = { x = g.x + 60, y = g.y, z = g.z }
 	local txt = island_actors.snapshot(st)["方位"][1]
 	T.check(txt == "上岸的地方在東幾十步外", "快照講出方向和遠近：" .. txt)
-	local wake = T.intent(st, { action = "walk", target = "上岸的地方" }, 120)
+	-- 認得的地方說一次就一路走到（以前每 25 公尺要回頭問一次）
+	local wake = T.intent(st, { action = "walk", target = "上岸的地方" }, 240)
 	local d1 = vector.distance(st.obj:get_pos(), st.origin)
-	T.check(d1 < 45, "走近了一段（還差 " .. d1 .. "，剛剛：" .. tostring(wake) .. "）")
-	T.check(tostring(wake):find("還沒到", 1, true), "沒到會講：" .. tostring(wake))
-	T.intent(st, { action = "walk", target = "海邊" }, 120)
-	local d2 = vector.distance(st.obj:get_pos(), st.origin)
-	T.check(d2 < d1 - 10, "說海邊也是往那裡走（還差 " .. d2 .. "，剛剛：" .. tostring(st.wake) .. "）")
-	T.intent(st, { action = "walk", target = "沙灘" }, 120)
-	local d3 = vector.distance(st.obj:get_pos(), st.origin)
-	T.check(d3 < d2 - 3, "說沙灘也是往那裡走（還差 " .. d3 .. "，剛剛：" .. tostring(st.wake) .. "）")
+	T.check(d1 < 3, "說一次就走到上岸的地方（還差 " .. d1 .. "，剛剛：" .. tostring(wake) .. "）")
+	for _, word in ipairs({ "海邊", "沙灘" }) do
+		st.obj:set_pos(vector.offset(g, 0, 0.5, 0))
+		T.sleep(1)
+		T.intent(st, { action = "walk", target = word }, 240)
+		local d = vector.distance(st.obj:get_pos(), st.origin)
+		T.check(d < 3, "說" .. word .. "也是走回那裡（還差 " .. d .. "，剛剛：" .. tostring(st.wake) .. "）")
+	end
 	T.remove(st)
 end)
 
@@ -214,7 +215,7 @@ case("看到：成堆的大東西遠遠看得到，零散的要走近；腳下�
 end)
 
 case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人也開得了、走遠了知道箱子在哪", function()
-	local g = T.flat(300, 360, 40)
+	local g = T.flat(300, 360, 80)
 	T.set_day(1)
 	island_clock.advance(6 * 3600) -- 正午
 	local cpos = vector.offset(g, 0, 0, 0)
@@ -265,6 +266,14 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	T.intent(st, { action = "walk", target = "貨箱" }, 120)
 	T.intent(st, { action = "walk", target = "貨箱" }, 120)
 	T.check(vector.distance(st.obj:get_pos(), cpos) < 3, "走回箱邊（還差 " .. vector.distance(st.obj:get_pos(), cpos) .. "）")
+	-- 認得的地方一路走到：七十公尺外說一次「貨箱」就走回來，不必一段一段問
+	st.obj:set_pos(vector.offset(g, -70, 0.5, 0))
+	T.sleep(1)
+	T.intent(st, { action = "walk", target = "貨箱" }, 240)
+	T.check(vector.distance(st.obj:get_pos(), cpos) < 3, "說一次就走到箱邊（還差 "
+		.. vector.distance(st.obj:get_pos(), cpos) .. "，剛剛：" .. tostring(st.wake) .. "）")
+	-- 箱裡沒有的東西：講清楚是箱裡和地上都沒有
+	T.eq(T.intent(st, { action = "pick_up", target = "神像" }, 30), "貨箱裡和附近的地上都沒有神像", "箱裡沒有那樣東西")
 	T.remove(st)
 	T.remove(other)
 end)
