@@ -164,6 +164,29 @@ function island_weather.sheltered(pos)
 	return false
 end
 
+-- 身邊四面有幾分之幾沒被擋住（1＝四面透風、0＝四面都有牆）。SPEC §3.3 擋風
+local WALL_SCAN = 2 -- 牆在幾格內才算擋得到（格）
+local SIDES = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
+function island_weather.open_sides(pos)
+	local p = vector.round(pos)
+	local open = 4
+	for _, d in ipairs(SIDES) do
+		local blocked = false
+		for k = 1, WALL_SCAN do
+			for dy = 0, 1 do -- 腳邊那一格或頭那一格，有一格實心就算
+				local def = core.registered_nodes[core.get_node(
+					{ x = p.x + d[1] * k, y = p.y + dy, z = p.z + d[2] * k }).name]
+				blocked = blocked or (def and def.walkable and (def.groups.leaves or 0) == 0
+					and (def.groups.porous or 0) == 0)
+			end
+		end
+		if blocked then
+			open = open - 1
+		end
+	end
+	return open / 4
+end
+
 -- 給身體模型的環境（island_body.tick 的 env）
 function island_weather.env_at(pos)
 	local rate = island_weather.rain_rate()
@@ -171,7 +194,7 @@ function island_weather.env_at(pos)
 	return {
 		temp = island_weather.temp(),
 		rain = (rate > 0 and not sheltered) and rate or 0,
-		wind = sheltered and 0 or island_weather.wind(),
+		wind = island_weather.wind() * island_weather.open_sides(pos),
 		sheltered = sheltered,
 		fire = core.find_node_near(pos, 3, { "island_nodes:campfire" }) ~= nil,
 	}

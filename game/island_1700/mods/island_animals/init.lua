@@ -12,7 +12,7 @@ dofile(MP .. "/life.lua")
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
 local SPECIES = {
 	deer = { zh = "梅花鹿", guide = "吃草，也吃田裡的作物；跑得快但沒耐力，追久了會累垮",
-		medium = "ground", active = "day",
+		medium = "ground", active = "day", step = 2.3,
 		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
@@ -153,6 +153,7 @@ local SPECIES = {
 		count = 6, band = { 150, 350 }, ground = { grass_dark = true, grass = true } },
 }
 
+local STEP_LOW = 1.1 -- 一般走獸跨得過的高度（格）
 island_animals.SPECIES = SPECIES -- 通則（island_guide）從這份資料產生每種動物的說明
 
 function island_animals.zh_of(entname)
@@ -513,9 +514,13 @@ local function animal_step(self, dtime)
 		local vel = vector.multiply(self._dir, def.wander * mv)
 		if def.medium == "ground" then
 			vel.y = v.y
-			-- 卡住就小跳
+			-- 卡住：跳得高的（鹿）小跳過去；其餘的掉頭（不然一跳就翻過竹籬，SPEC §3.6 跨得過多高）
 			if vector.length({ x = v.x, y = 0, z = v.z }) < 0.1 then
-				vel.y = 4.5
+				if def.step then
+					vel.y = 4.5
+				else
+					self._dir = vector.multiply(self._dir, -1)
+				end
 			end
 		end
 		obj:set_velocity(vel)
@@ -537,7 +542,8 @@ for name, def in pairs(SPECIES) do
 			textures = { "island_" .. (def.tex or def.mesh or name) .. ".png" },
 			physical = true,
 			collisionbox = def.cbox,
-			stepheight = def.medium == "ground" and 2.3 or 0,
+			-- 跨得過多高：鹿跟人一樣 2.3；其餘 STEP_LOW（一格半的竹籬過不去）。SPEC §3.6
+			stepheight = def.medium == "ground" and (def.step or STEP_LOW) or 0,
 			static_save = false,
 			nametag = "",
 		},

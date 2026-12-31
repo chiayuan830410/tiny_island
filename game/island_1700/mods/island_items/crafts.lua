@@ -139,6 +139,8 @@ for _, r in ipairs({
 		ingredients = { ["island_items:stone"] = 2 }, secs = 90 }, -- 一塊當錘、一塊敲出刃【假設：1–2 小時/件】
 	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, secs = 45 },
+	{ id = "bamboo_fence", zh = "竹籬", also = { "籬笆", "圍籬", "竹籬笆" }, product = "island_nodes:bamboo_fence", count = 1,
+		ingredients = { ["island_items:bamboo_pole"] = 2 }, secs = 30 }, -- 【假設：工時查無】
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
 		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60 },
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,

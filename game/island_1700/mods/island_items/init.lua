@@ -105,6 +105,7 @@ for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut 
 end
 island_items.KG["island_nodes:thatch_roof"] = 12
 island_items.KG["island_nodes:earth_wall"] = 40
+island_items.KG["island_nodes:bamboo_fence"] = 6
 -- 熱量：芋 123、花生仁 544（一斤帶殼約七成是仁）、椰肉 354（一顆約 300 克肉）、欖仁種仁 549（一把約 30 克仁）kcal/100 g；
 -- 林投果可食部分少【假設：一顆 300 大卡】。water_l＝吃下去同時補多少水（椰子水）
 table.insert(island_items.FOOD, 2, { name = "island_items:taro_cooked", kcal = 738, pathogen = 0.005, done = "吃了一份烤芋頭" })
@@ -217,10 +218,11 @@ island_items.USE = {
 	["island_items:taro"] = "能種在整好的田裡（sow）；生的不能吃，要在火邊烤過",
 	["island_items:peanut"] = "能種在整好的田裡（sow）；剝了殼就能吃",
 	["island_nodes:thatch_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有柱子或牆撐著；頭上有它就淋不到雨",
-	["island_nodes:earth_wall"] = "可以砌起來當牆（place，要寫方位）；擋風",
+	["island_nodes:earth_wall"] = "可以砌起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",
-	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；擋風",
+	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
 }
 

@@ -74,3 +74,59 @@ case("水裡：看得到岸在哪、說『岸邊』游得回去", function()
 	T.check(not st.in_water, "上岸了（剛剛：" .. tostring(st.wake) .. "）")
 	T.remove(st)
 end)
+
+case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
+	local g = T.flat(-150, -350, 10)
+	island_weather.force = { rate = 10, temp = 20, wind = 8 }
+	local feet = g -- T.flat 回的是站的那一格（地面上第一格空氣）
+	local env = island_weather.env_at(feet)
+	T.eq(env.wind, 8, "四面空曠：風全吹在身上")
+	T.check(env.rain > 0, "露天：淋雨")
+	-- 只有頂：不淋雨，風照吹
+	core.set_node(vector.offset(g, 0, 3, 0), { name = "island_nodes:thatch_roof" })
+	env = island_weather.env_at(feet)
+	T.eq(env.rain, 0, "茅草頂擋雨")
+	T.eq(env.wind, 8, "只有頂擋不了風")
+	-- 北面砌在腳邊那一格、西面砌在頭那麼高：都算擋住一面，風剩一半
+	core.set_node(vector.offset(g, 0, 0, -1), { name = "island_nodes:earth_wall" })
+	core.set_node(vector.offset(g, -1, 1, 0), { name = "island_nodes:bamboo_wall" })
+	T.eq(island_weather.env_at(feet).wind, 4, "兩面有牆：風剩一半")
+	-- 籬笆、柱子透風
+	core.set_node(vector.offset(g, 1, 0, 0), { name = "island_nodes:bamboo_fence" })
+	core.set_node(vector.offset(g, 0, 0, 1), { name = "island_nodes:wooden_post" })
+	T.eq(island_weather.env_at(feet).wind, 4, "籬笆和柱子不擋風")
+	core.set_node(vector.offset(g, 1, 0, 0), { name = "island_nodes:earth_wall" })
+	core.set_node(vector.offset(g, 0, 0, 1), { name = "island_nodes:earth_wall" })
+	T.eq(island_weather.env_at(feet).wind, 0, "四面有牆：沒有風")
+	island_weather.force = nil
+
+	-- 竹籬：做得出來、放得下去
+	local g2 = T.flat(-150, -320, 10)
+	local st = T.actor(g2, { { name = "island_items:bamboo_pole", count = 2 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "籬笆" }, 60), "做好了：竹籬", "兩根竹竿做一段竹籬")
+	T.eq(T.intent(st, { action = "place", target = "竹籬 東邊" }, 40), "把竹籬安好了", "竹籬立在東邊")
+	local fpos = vector.offset(vector.round(st.obj:get_pos()), 1, 0, 0)
+	T.eq(core.get_node(fpos).name, "island_nodes:bamboo_fence", "那一格是竹籬")
+	T.remove(st)
+	-- 圍一圈（5×5 的框），豬放在裡面：過一陣子還在圈裡；鹿跨得過的高度比籬笆高
+	local c = vector.offset(g2, 0, 0, 5)
+	for dx = -2, 2 do
+		for dz = -2, 2 do
+			if math.abs(dx) == 2 or math.abs(dz) == 2 then
+				core.set_node(vector.offset(c, dx, 0, dz), { name = "island_nodes:bamboo_fence" })
+			end
+		end
+	end
+	local pig = island_animals.spawn_at("pig", vector.offset(c, 0, 0.5, 0), 1)
+	T.sleep(25)
+	local pp = pig.object:get_pos()
+	T.check(pp and math.abs(pp.x - c.x) < 2 and math.abs(pp.z - c.z) < 2,
+		"豬還在籬笆圈裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")
+	local props = pig.object:get_properties()
+	T.check(props.stepheight < 1.5, "豬跨不過一格半")
+	local deer = island_animals.spawn_at("deer", vector.offset(g2, -6, 0.5, 0), 1)
+	T.check(deer.object:get_properties().stepheight > 1.5, "鹿跳得過籬笆")
+	island_animals.die(pig, island_animals.SPECIES.pig, "測試結束")
+	island_animals.die(deer, island_animals.SPECIES.deer, "測試結束")
+end)

@@ -93,7 +93,7 @@ core.register_node("island_nodes:bamboo", {
 	drawtype = "nodebox", -- 細竹竿，不是整格方塊
 	node_box = { type = "fixed", fixed = { -0.16, -0.5, -0.16, 0.16, 0.5, 0.16 } },
 	paramtype = "light",
-	groups = { choppy = 3, bamboo = 1 },
+	groups = { choppy = 3, bamboo = 1, porous = 1 }, -- porous＝透風，不算擋風的牆
 })
 core.register_node("island_nodes:bush", {
 	description = "灌叢",
@@ -189,7 +189,19 @@ core.register_node("island_nodes:wooden_post", {
 	drawtype = "nodebox",
 	node_box = { type = "fixed", fixed = { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 } },
 	paramtype = "light",
-	groups = { choppy = 2, buildpart = 1 },
+	groups = { choppy = 2, buildpart = 1, porous = 1 },
+})
+-- 竹籬：一格半高（碰撞箱比方塊高半格），最多跨一格的動物過不去
+core.register_node("island_nodes:bamboo_fence", {
+	description = "竹籬",
+	tiles = { "island_bamboo_wall.png" },
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = {
+		{ -0.5, -0.5, -0.06, 0.5, 0.5, 0.06 }, { -0.06, -0.5, -0.5, 0.06, 0.5, 0.5 },
+	} },
+	collision_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 1.0, 0.5 } },
+	paramtype = "light",
+	groups = { choppy = 3, buildpart = 1, porous = 1 },
 })
 core.register_node("island_nodes:bamboo_wall", {
 	description = "竹牆",
