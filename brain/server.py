@@ -11,15 +11,18 @@ EMPTY = '/tmp/island-empty'
 LOG = os.path.join(ROOT, 'calls.jsonl')
 os.makedirs(EMPTY, exist_ok=True)
 
-def decide(name, snapshot, model):
+def decide(name, snapshot, model, system_extra=None):
     env = dict(os.environ)
     env.pop('ANTHROPIC_API_KEY', None)
     env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
     env['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] = '1'
+    system = SYSTEM_T.replace('{NAME}', name)
+    if system_extra:  # 測試場景用的附加提示（正式局不帶）
+        system += '\n\n' + system_extra
     t0 = time.time()
     p = subprocess.run(
         ['claude', '-p', '--model', model,
-         '--system-prompt', SYSTEM_T.replace('{NAME}', name),
+         '--system-prompt', system,
          '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config',
          '--setting-sources', '', '--disable-slash-commands',
          '--no-session-persistence',
@@ -31,8 +34,13 @@ def decide(name, snapshot, model):
         raise RuntimeError(str(out.get('result'))[:300])
     res = out.get('result')
     intent = json.loads(res) if isinstance(res, str) else res
+    usage = out.get('usage') or {}
     rec = {'t': time.time(), 'name': name, 'model': model, 'dur_ms': dur,
-           'cost': out.get('total_cost_usd', 0), 'intent': intent, 'input': snapshot}
+           'cost': out.get('total_cost_usd', 0),
+           'tokens_in': usage.get('input_tokens'),
+           'tokens_out': usage.get('output_tokens'),
+           'cache_read': usage.get('cache_read_input_tokens'),
+           'intent': intent, 'input': snapshot}
     with open(LOG, 'a') as f:
         f.write(json.dumps(rec, ensure_ascii=False) + '\n')
     return {'intent': intent, 'duration_ms': dur, 'cost_usd': out.get('total_cost_usd', 0)}
@@ -46,7 +54,8 @@ class H(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length', 0))
             req = json.loads(self.rfile.read(n))
-            resp = decide(req['name'], req['input'], req.get('model', 'claude-haiku-5-5'))
+            resp = decide(req['name'], req['input'], req.get('model', 'claude-haiku-5-5'),
+                          req.get('system_extra'))
             body = json.dumps(resp, ensure_ascii=False).encode()
             self.send_response(200)
         except Exception as e:

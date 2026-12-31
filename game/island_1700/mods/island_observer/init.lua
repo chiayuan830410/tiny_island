@@ -35,10 +35,14 @@ function island_observer_show(player, st)
 	elseif st.in_water then
 		feel[#feel + 1] = "泡在水裡"
 	end
+	local ACT_ZH = {
+		idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
+		busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵",
+	}
 	local li = st.last_intent or {}
 	local lines = {
-		"【" .. st.name .. "】　現在：" .. (st.act and st.act.kind or "?")
-			.. (st.act and st.act.thinking and "（思考中）" or ""),
+		"【" .. st.name .. "】　現在：" .. (ACT_ZH[st.act and st.act.kind] or "？")
+			.. (st.act and st.act.thinking and "（想事情）" or ""),
 		"",
 		"■ 身體：" .. join(feel),
 		"■ 身上：" .. join(held),
@@ -70,15 +74,15 @@ function island_observer_show(player, st)
 	-- 身上的東西：一格一格帶圖示（觀察者看得到數量；角色自己看不到數字）
 	local slots = ""
 	for i, it in ipairs(st.held or {}) do
-		local x = 0.4 + ((i - 1) % 11) * 1.2
-		local y = 1.2 + math.floor((i - 1) / 11) * 1.5
+		local x = 0.4 + ((i - 1) % 6) * 2.25
+		local y = 1.2 + math.floor((i - 1) / 6) * 1.6
 		slots = slots
 			.. ("item_image[%g,%g;1,1;%s]"):format(x, y, it.name)
-			.. ("label[%g,%g;%s]"):format(x + 0.1, y + 1.15,
+			.. ("label[%g,%g;%s]"):format(x, y + 1.25,
 				core.formspec_escape(island_actors.item_zh(it.name)
 					.. ((it.count or 1) > 1 and (" ×" .. it.count) or "")))
 	end
-	local rows = math.max(1, math.ceil(#(st.held or {}) / 11))
+	local rows = math.max(1, math.ceil(#(st.held or {}) / 6))
 	local grid_h = 1.0 + rows * 1.5
 	core.show_formspec(player:get_player_name(), "island_observer:inspect",
 		"formspec_version[4]size[14," .. (11.2 + grid_h) .. "]"

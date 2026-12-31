@@ -29,8 +29,23 @@ local function now_us()
 	return core.get_us_time()
 end
 
+-- 截到 n 個「字」（UTF-8 安全；中文一字一算）
+local function utf8_trunc(s, n)
+	local count, bytes = 0, 0
+	for ch in s:gmatch("[\1-\127\194-\244][\128-\191]*") do
+		count = count + 1
+		bytes = bytes + #ch
+		if count >= n then
+			break
+		end
+	end
+	return (#s > bytes) and (s:sub(1, bytes) .. "…") or s
+end
+
+-- 記憶有限（SPEC §4.2）：最多 40 條、單條 80 字，先進先出。
+-- 重要的事角色自己會複誦重寫，自然記得牢；沒再想的自然淡出。
 function island_actors.remember(st, text)
-	st.memory[#st.memory + 1] = text
+	st.memory[#st.memory + 1] = utf8_trunc(text, 80)
 	if #st.memory > 40 then
 		table.remove(st.memory, 1)
 	end
@@ -45,6 +60,9 @@ local function die(st, cause)
 		core.add_item(pos, it.name .. " " .. (it.count or 1))
 	end
 	core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+	if st.hand_ent and st.hand_ent:get_pos() then
+		st.hand_ent:remove()
+	end
 	st.obj:remove()
 	st.dead = cause
 end
@@ -64,7 +82,7 @@ core.register_globalstep(function(dtime)
 			local k = st.act.kind
 			local activity = (k == "sleep") and "sleep"
 				or (k == "idle" or k == "rest" or k == "observe") and "rest"
-				or (k == "chop") and "heavy"
+				or (k == "chop" or k == "hunt") and "heavy"
 				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
 				or (k == "walk") and "light" or "work"
 			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.simmult() / 3600)
@@ -85,6 +103,13 @@ core.register_globalstep(function(dtime)
 					st.wake = st.wake or "肚子很餓"
 				elseif hu < 0.35 then
 					st.hunger_alerted = false
+				end
+				-- 睏意警報（遲滯帶）
+				if st.body.fatigue > 0.8 and not st.sleep_alerted then
+					st.sleep_alerted = true
+					st.wake = st.wake or "累得眼皮直打架，很想睡"
+				elseif st.body.fatigue < 0.5 then
+					st.sleep_alerted = false
 				end
 				-- 睡到天亮
 				if k == "sleep" then
@@ -190,13 +215,25 @@ function island_actors.do_fill_skin(st)
 end
 
 function island_actors.do_eat(st)
-	if island_actors.take_from_held(st, "island_items:cooked_rice", 1) then
-		island_body.eat(st.body, 650, 0.005)
-		st.wake = "吃了一餐飯"
-	elseif island_actors.take_from_held(st, "island_items:fruit", 1) then
-		island_body.eat(st.body, 150, 0.02)
-		st.wake = "吃了一顆野果"
-	elseif island_actors.holds(st, "island_items:waterskin_full") then
+	-- 吃是看得見的過程（約 5 秒），手上拿著正在吃的東西
+	local menu = {
+		{ "island_items:cooked_rice", 650, 0.005, "吃了一餐飯" },
+		{ "island_items:venison_cooked", 600, 0.005, "吃了一塊烤鹿肉" },
+		{ "island_items:fruit", 150, 0.02, "吃了一顆野果" },
+		{ "island_items:venison_raw", 550, 0.25, "生吞了一塊生鹿肉，腥味很重" }, -- 病原風險高
+	}
+	for _, m in ipairs(menu) do
+		if island_actors.holds(st, m[1]) then
+			st.act = { kind = "busy", left = 5, hand = m[1], done = function(st2)
+				if island_actors.take_from_held(st2, m[1], 1) then
+					island_body.eat(st2.body, m[2], m[3])
+					st2.wake = m[4]
+				end
+			end }
+			return
+		end
+	end
+	if island_actors.holds(st, "island_items:waterskin_full") then
 		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
 		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
 		island_body.drink(st.body, 1.8, false)
@@ -207,17 +244,26 @@ function island_actors.do_eat(st)
 	st.act = { kind = "idle" }
 end
 
-function island_actors.do_speak(st, text, to_name)
+-- 說話。claimed＝這句話裡自報的稱呼（可以不報；報什麼世界不驗證——
+-- 聽的人記住的就是那串字，真名假名是他們之間的事，SPEC §4.2）。
+function island_actors.do_speak(st, text, to_name, claimed)
 	local pos = st.obj:get_pos()
 	island_actors.say(st, text)
 	island_actors.remember(st, "我說：「" .. text .. "」")
-	core.chat_send_all(st.name .. "：「" .. text .. "」") -- 觀察者字幕（單向）
+	core.chat_send_all(st.name .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名）
 	for _, other in pairs(island_actors.all()) do
 		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
-			if vector.distance(pos, other.obj:get_pos()) <= 15 then
+			if vector.distance(pos, other.obj:get_pos()) <= 15
+				and other.act.kind ~= "sleep" then -- 睡著的人聽不到
+				if claimed and claimed ~= "" then
+					other.known[st.id] = claimed -- 記住的是他自報的稱呼
+				end
+				local label = other.known[st.id] or "一個陌生人"
 				other.heard = other.heard or {}
-				other.heard[#other.heard + 1] = st.name .. "說：「" .. text .. "」"
-				other.known[st.name] = true -- 聽到名字…先簡化為互報家門後互識
+				other.heard[#other.heard + 1] = label .. "說：「" .. text .. "」"
+				if #other.heard > 10 then -- 一次最多記 10 句，舊話被新話擠掉
+					table.remove(other.heard, 1)
+				end
 				other.wake = other.wake or "有人對我說話"
 			end
 		end
@@ -237,7 +283,7 @@ function island_actors.do_start_fire(st)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = 12, done = function(st2)
+	st.act = { kind = "busy", left = 12, hand = "island_items:flint_steel", done = function(st2)
 		local pos = st2.obj:get_pos()
 		local at = vector.round(vector.offset(pos, 1, 0, 0))
 		if core.get_node(at).name ~= "air" then
@@ -273,11 +319,82 @@ function island_actors.do_cook(st)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = 25, done = function(st2)
+	st.act = { kind = "busy", left = 25, hand = "island_items:iron_pot", done = function(st2)
 		island_actors.take_from_held(st2, "island_items:rice", 1)
 		island_actors.add_to_held(st2, "island_items:cooked_rice", 2)
 		st2.wake = "飯煮好了"
 		island_actors.remember(st2, "我煮了一鍋飯")
+	end }
+end
+
+-- 加工（SPEC §4.3.1 試做制）：查封閉配方表；對不上＝試做，花時間、外觀級失敗。
+local function holds_count(st, itemname, count)
+	for _, it in ipairs(st.held) do
+		if it.name == itemname and (it.count or 1) >= count then
+			return true
+		end
+	end
+	return false
+end
+
+function island_actors.do_craft(st, text)
+	text = text or ""
+	-- 指名產物：取「最先出現」的配方名（「石斧：綁上木柄」要對到石斧，不是木柄）
+	local recipe, best_pos
+	for _, r in ipairs(island_items.RECIPES) do
+		local p = text:find(r.zh, 1, true)
+		if p and (not best_pos or p < best_pos) then
+			recipe, best_pos = r, p
+		end
+	end
+	if not recipe then
+		for _, r in ipairs(island_items.RECIPES) do -- 或指出了全部材料
+			local all = true
+			for iname in pairs(r.ingredients) do
+				local zh = island_actors.item_zh(iname):gsub("（.*）", "")
+				if not text:find(zh, 1, true) then
+					all = false
+					break
+				end
+			end
+			if all then
+				recipe = r
+				break
+			end
+		end
+	end
+	if not recipe then
+		-- 試做：世界不解釋，只給外觀級結果（探索的成本是時間）
+		st.act = { kind = "busy", left = 20, done_wake = "弄了半天，不成個樣子" }
+		return
+	end
+	for iname, cnt in pairs(recipe.ingredients) do
+		if not holds_count(st, iname, cnt) then
+			st.wake = "材料不夠，缺" .. island_actors.item_zh(iname):gsub("（.*）", "")
+			st.act = { kind = "idle" }
+			return
+		end
+	end
+	if recipe.tool and not island_actors.holds(st, recipe.tool) then
+		st.wake = "沒有趁手的工具，做不了"
+		st.act = { kind = "idle" }
+		return
+	end
+	if recipe.near_node
+		and not core.find_node_near(st.obj:get_pos(), 3, { recipe.near_node }) then
+		st.wake = "這裡做不了——" .. (recipe.near_zh or "少了合適的場所")
+		st.act = { kind = "idle" }
+		return
+	end
+	st.act = { kind = "busy", left = recipe.secs,
+		hand = recipe.tool or next(recipe.ingredients), done = function(st2)
+		for iname, cnt in pairs(recipe.ingredients) do
+			island_actors.take_from_held(st2, iname, cnt)
+		end
+		island_actors.add_to_held(st2, recipe.product, recipe.count)
+		st2.wake = "做好了：" .. recipe.zh
+		island_actors.remember(st2, "我做了" .. recipe.zh)
+		island_actors.log_event(st2, "做了" .. recipe.zh)
 	end }
 end
 
@@ -298,4 +415,7 @@ end
 function island_actors.do_sleep(st)
 	st.act = { kind = "sleep" }
 	st.obj:set_properties({ nametag = st.name .. "（睡著）" })
+	-- 躺平（臉朝上）；醒來由 step() 恢復站姿
+	st.obj:set_rotation({ x = -math.pi / 2, y = st.obj:get_yaw() or 0, z = 0 })
+	st.lying = true
 end

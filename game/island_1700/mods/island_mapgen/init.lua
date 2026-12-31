@@ -44,7 +44,8 @@ end
 -- 基準剖面：火口緣＝峰頂，往外經山坡、丘陵緩降到海岸。
 local function base_profile(t)
 	if t >= 1.0 then
-		return SEA - 8 - min(40, (t - 1.0) * 120)
+		-- 岸外緩坡沙灘（約 12% 坡）：人走進海裡還走得回來，不是懸崖
+		return max(SEA - 48, 1 - (t - 1.0) * 60)
 	end
 	if t < RIM_T then
 		local u = t / RIM_T
@@ -144,7 +145,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 					id = (t < 1.0) and c_dirt or c_stone
 				elseif y == h then
 					if t >= 1.0 then
-						id = (y <= SEA - 2) and c_gravel or c_sand
+						id = (y <= SEA - 4) and c_gravel or c_sand -- 淺水鋪沙
 					elseif channel then
 						id = c_gravel -- 溪床
 					elseif h <= SEA + 2 and t > 0.90 then
@@ -264,6 +265,25 @@ core.after(8, function()
 						core.get_node({ x = 23, y = dy, z = 10 }).name:gsub("island_nodes:", "") .. " "
 				end
 			core.log("action", out)
+			end
+		end)
+	-- 岸坡自檢：東岸往外每 10m 的海床高度（應緩降，不是斷崖）
+	core.emerge_area({ x = 490, y = -60, z = -8 }, { x = 580, y = 40, z = 8 },
+		function(bpos, action, remaining)
+			if remaining == 0 then
+				local out = "[shoreprobe] "
+				for x = 495, 575, 10 do
+					for y = 20, -50, -1 do
+						local n = core.get_node({ x = x, y = y, z = 0 }).name
+						if n ~= "air" and n ~= "ignore"
+							and n ~= "island_nodes:sea_water_source"
+							and n ~= "island_nodes:sea_water_flowing" then
+							out = out .. x .. "→" .. y .. " "
+							break
+						end
+					end
+				end
+				core.log("action", out)
 			end
 		end)
 	-- 溪道自檢：對角線中段一點

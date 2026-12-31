@@ -3,19 +3,23 @@
 
 island_items = {}
 
-local function item(name, desc, tex, stackmax)
+local function item(name, desc, tex, stackmax, groups)
 	core.register_craftitem("island_items:" .. name, {
 		description = desc,
 		inventory_image = "island_item_" .. tex .. ".png",
 		stack_max = stackmax or 1,
+		groups = groups,
 	})
 end
 
--- 工具（不可疊）
-item("axe", "斧頭", "axe")
+-- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）
+item("axe", "斧頭", "axe", 1, { axe = 1 })
+item("stone_axe", "石斧", "stone_axe", 1, { axe = 1 })
+item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
+item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe")
 item("iron_pot", "鐵鍋", "pot")
-item("knife", "刀", "knife")
+item("knife", "刀", "knife", 1, { weapon = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -32,6 +36,13 @@ item("fruit", "野果", "fruit", 30)
 item("salt", "鹽（一斤裝）", "salt", 99)
 item("cloth", "布", "cloth", 20)
 item("rope", "繩子", "rope", 20)
+
+-- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
+item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10)
+item("handle", "木柄", "handle", 10)
+item("sharp_stone", "尖石", "sharp_stone", 10)
+item("venison_raw", "生鹿肉（一塊）", "venison_raw", 20)
+item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 20)
 
 -- ------------------------------------------------------------------
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，
@@ -100,3 +111,5 @@ function island_items.fell_tree(tree)
 		end
 	end
 end
+
+dofile(core.get_modpath("island_items") .. "/crafts.lua")

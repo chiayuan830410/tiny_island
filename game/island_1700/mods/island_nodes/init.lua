@@ -82,7 +82,7 @@ core.register_node("island_nodes:bush", {
 core.register_node("island_nodes:water_source", {
 	description = "水",
 	drawtype = "liquid",
-	tiles = { "island_water.png" },
+	tiles = { { name = "island_water.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } } },
 	paramtype = "light",
 	liquidtype = "source",
 	liquid_alternative_flowing = "island_nodes:water_flowing",
@@ -100,8 +100,8 @@ core.register_node("island_nodes:water_source", {
 core.register_node("island_nodes:water_flowing", {
 	description = "流水",
 	drawtype = "flowingliquid",
-	tiles = { "island_water.png" },
-	special_tiles = { "island_water.png", "island_water.png" },
+	tiles = { { name = "island_water.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } } },
+	special_tiles = { { name = "island_water.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } }, { name = "island_water.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } } },
 	paramtype = "light",
 	paramtype2 = "flowingliquid",
 	liquidtype = "flowing",
@@ -121,7 +121,7 @@ core.register_node("island_nodes:water_flowing", {
 core.register_node("island_nodes:sea_water_source", {
 	description = "海水",
 	drawtype = "liquid",
-	tiles = { "island_sea.png" },
+	tiles = { { name = "island_sea.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } } },
 	paramtype = "light",
 	liquidtype = "source",
 	liquid_alternative_flowing = "island_nodes:sea_water_flowing",
@@ -139,8 +139,8 @@ core.register_node("island_nodes:sea_water_source", {
 core.register_node("island_nodes:sea_water_flowing", {
 	description = "流動海水",
 	drawtype = "flowingliquid",
-	tiles = { "island_sea.png" },
-	special_tiles = { "island_sea.png", "island_sea.png" },
+	tiles = { { name = "island_sea.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } } },
+	special_tiles = { { name = "island_sea.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } }, { name = "island_sea.png", animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 1.6 } } },
 	paramtype = "light",
 	paramtype2 = "flowingliquid",
 	liquidtype = "flowing",
@@ -160,7 +160,10 @@ core.register_node("island_nodes:sea_water_flowing", {
 -- 營火：有光、會燒完（node timer）。雨熄之後接天氣系統再做【假設】。
 core.register_node("island_nodes:campfire", {
 	description = "營火",
-	tiles = { "island_campfire.png" },
+	tiles = { {
+		name = "island_campfire.png",
+		animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 0.9 },
+	} },
 	drawtype = "firelike", -- 火焰造型，不是一顆方塊
 	paramtype = "light",
 	light_source = 12,

@@ -11,6 +11,8 @@ local SPECIES = {
 	deer = { zh = "梅花鹿", medium = "ground", active = "day",
 		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
+		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
+		drops = { ["island_items:venison_raw"] = 4 },
 		count = 9, band = { 200, 380 }, ground = { grass = true, grass_dark = true } },
 	bird = { zh = "鳥", medium = "air", active = "day",
 		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
@@ -45,6 +47,29 @@ local SPECIES = {
 function island_animals.zh_of(entname)
 	local sp = SPECIES[entname:match("^island_animals:(%w+)$") or ""]
 	return sp and sp.zh
+end
+
+-- 受擊（狩獵／攻擊的世界端）：扣血、必逃；倒下＝屍體化為肉等掉落物
+function island_animals.hurt(objref, dmg)
+	local le = objref and objref:get_luaentity()
+	local def = le and SPECIES[le._sp or ""]
+	if not def then
+		return false
+	end
+	le._hp = (le._hp or def.hp or 1.5) - dmg
+	le._flee = 3.0
+	if le._hp <= 0 then
+		local p = objref:get_pos()
+		for iname, cnt in pairs(def.drops or {}) do
+			core.add_item(p, iname .. " " .. cnt)
+		end
+		if le._blk then
+			core.forceload_free_block(vector.multiply(le._blk, 16), true)
+		end
+		objref:remove()
+		return true, def.zh
+	end
+	return false, def.zh
 end
 
 local function is_liquid_at(p)
@@ -124,7 +149,11 @@ local function animal_step(self, dtime)
 			local away = vector.direction(threat, pos)
 			away.y = (def.medium == "air") and 0.5 or 0
 			obj:set_yaw(core.dir_to_yaw(away))
-			local vel = vector.multiply(vector.normalize(away), def.flee_speed * mv)
+			-- 衝刺體力：用完只能小跑（被追垮的那一刻）
+			self._wind = math.max(0, (self._wind or def.sprint or 6)
+				- dtime * island_speed.simmult())
+			local spd = (self._wind > 0 and def.flee_speed or def.flee_speed * 0.4) * mv
+			local vel = vector.multiply(vector.normalize(away), spd)
 			if def.medium == "ground" then
 				vel.y = v.y
 			end
@@ -133,6 +162,9 @@ local function animal_step(self, dtime)
 			return
 		end
 	end
+	-- 沒在逃就回氣
+	self._wind = math.min(def.sprint or 6,
+		(self._wind or def.sprint or 6) + 0.3 * dtime * island_speed.simmult())
 	if self._flee > 0 then
 		return
 	end

@@ -51,17 +51,43 @@ local function tree_bases_near(pos, r)
 end
 island_actors.tree_bases_near = tree_bases_near
 
+-- 視野隨光照（SPEC §4.2）：夜裡視距約三成、晨昏六成；
+-- 被光源照亮的位置（營火旁）照距離看得見。
+local function vision_factor()
+	local t = core.get_timeofday() * 24
+	if t > 6.5 and t < 17.5 then
+		return 1.0
+	elseif t > 5 and t < 19.5 then
+		return 0.6
+	end
+	return 0.3
+end
+
+-- 這個位置「看不看得到」：距離在視距內，或該處被光照亮（光級≥9）
+local function visible(pos, target_pos, base_range, f)
+	local d = vector.distance(pos, target_pos)
+	if d <= base_range * f then
+		return true
+	end
+	if d <= base_range then
+		local light = core.get_node_light(vector.round(target_pos))
+		return light and light >= 9 and f < 1
+	end
+	return false
+end
+
 function island_actors.snapshot(st)
 	local pos = st.obj:get_pos()
 	local seen = {}
+	local vf = vision_factor()
 
 	-- 人（其他角色；玩家＝觀察者，一律不可見）
 	for _, other in pairs(island_actors.all()) do
 		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
 			local op = other.obj:get_pos()
 			local d = vector.distance(pos, op)
-			if d <= 24 then
-				local who = st.known[other.name] and other.name or "一個陌生人"
+			if visible(pos, op, 24, vf) then
+				local who = st.known[other.id] or "一個陌生人"
 				local doing = ({
 					idle = "站著", sleep = "躺著睡覺", walk = "正在走路",
 					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
@@ -81,7 +107,7 @@ function island_actors.snapshot(st)
 	end
 
 	-- 樹（最近 4 棵，含座標代號供指認）
-	local bases = tree_bases_near(pos, 20)
+	local bases = tree_bases_near(pos, math.max(6, math.floor(20 * vf)))
 	for i = 1, math.min(4, #bases) do
 		local p = bases[i]
 		local d = vector.distance(pos, p)
@@ -97,18 +123,21 @@ function island_actors.snapshot(st)
 			and island_animals.zh_of(le.name or "")
 		if zh then
 			local op = o:get_pos()
-			local d = vector.distance(pos, op)
-			local vel = o:get_velocity() or { x = 0, y = 0, z = 0 }
-			local doing = vector.length(vel) > 0.3 and "在動" or "停著不動"
-			seen[#seen + 1] = { d, "一隻" .. zh .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
-				.. dist_word(d) .. "）" .. doing }
+			if op and visible(pos, op, 20, vf) then
+				local d = vector.distance(pos, op)
+				local vel = o:get_velocity() or { x = 0, y = 0, z = 0 }
+				local doing = vector.length(vel) > 0.3 and "在動" or "停著不動"
+				seen[#seen + 1] = { d, "一隻" .. zh .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
+					.. dist_word(d) .. "）" .. doing }
+			end
 		end
 	end
 
 	-- 地上的東西
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 14)) do
 		local le = o:get_luaentity()
-		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
+		if le and le.name == "__builtin:item" and le.itemstring ~= ""
+			and o:get_pos() and visible(pos, o:get_pos(), 14, vf) then
 			local iname = le.itemstring:match("^(%S+)")
 			local cnt = tonumber(le.itemstring:match("%s(%d+)$")) or 1
 			local op = o:get_pos()
@@ -119,18 +148,19 @@ function island_actors.snapshot(st)
 		end
 	end
 
-	-- 水與火
-	local fw = island_actors.water_near(pos, 20, island_actors.FRESH)
+	-- 水與火（夜裡水難辨，火光反而遠遠可見）
+	local wr = math.max(6, math.floor(20 * vf))
+	local fw = island_actors.water_near(pos, wr, island_actors.FRESH)
 	if fw then
 		local d = vector.distance(pos, fw)
 		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
 	end
-	local sw = island_actors.water_near(pos, 20, island_actors.SEAW)
+	local sw = island_actors.water_near(pos, wr, island_actors.SEAW)
 	if sw then
 		local d = vector.distance(pos, sw)
 		seen[#seen + 1] = { d, dir_word(sw.x - pos.x, sw.z - pos.z) .. dist_word(d) .. "是大海" }
 	end
-	local fire = core.find_node_near(pos, 20, { "island_nodes:campfire" })
+	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "island_nodes:campfire" })
 	if fire then
 		local d = vector.distance(pos, fire)
 		seen[#seen + 1] = { d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
@@ -226,8 +256,14 @@ function island_actors.apply_intent(st, intent)
 		st.idle_streak = 0
 	end
 
+	-- 行動紀錄（觀察者面板用）：每個意圖落地都記一行
+	island_actors.log_event(st, "打算：" .. act
+		.. ((intent.target or "") ~= "" and ("→" .. intent.target) or "")
+		.. ((intent.say or "") ~= "" and "（開口說話）" or ""))
+
 	if (intent.say or "") ~= "" or act == "speak" then
-		island_actors.do_speak(st, intent.say ~= "" and intent.say or "……", intent.to)
+		island_actors.do_speak(st, intent.say ~= "" and intent.say or "……",
+			intent.to, intent.introduce_as)
 		return
 	end
 
@@ -238,7 +274,11 @@ function island_actors.apply_intent(st, intent)
 			return
 		end
 		for _, other in pairs(island_actors.all()) do
-			if other.name == target or target:find(other.name, 1, true) then
+			-- 只能用「自己記得的稱呼」指認人；不認識的用「陌生人」指最近那位
+			local label = st.known[other.id]
+			local hit = (label and (label == target or target:find(label, 1, true)))
+				or (not label and other.id ~= st.id and target:find("陌生人", 1, true))
+			if hit then
 				local op = other.obj:get_pos()
 				if op then
 					-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）
@@ -246,7 +286,7 @@ function island_actors.apply_intent(st, intent)
 						local stop_at = vector.add(op, vector.multiply(vector.direction(op, pos), 1.4))
 						island_actors.walk_to(st, stop_at, nil)
 					else
-						st.wake = "就在" .. other.name .. "身邊"
+						st.wake = "就在" .. (st.known[other.id] or "那個陌生人") .. "身邊"
 						st.act = { kind = "idle" }
 					end
 					return
@@ -358,6 +398,34 @@ function island_actors.apply_intent(st, intent)
 		island_actors.do_sleep(st)
 		return
 	end
+	if act == "craft" then
+		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		return
+	end
+	if act == "attack" then
+		-- 先只獵動物（人與人的攻擊之後做）；目標＝最近的、名字對得上的動物
+		local prey, pd, pzh
+		for _, ent in pairs(core.luaentities) do
+			local zh = island_animals and island_animals.zh_of
+				and island_animals.zh_of(ent.name or "")
+			local op = zh and ent.object:get_pos()
+			if op and (target == "" or target:find(zh, 1, true)
+				or target:find(zh:sub(-3), 1, true)) then
+				local d = vector.distance(pos, op)
+				if d <= 40 and (not pd or d < pd) then
+					prey, pd, pzh = ent.object, d, zh
+				end
+			end
+		end
+		if prey then
+			st.act = { kind = "hunt", prey = prey }
+			island_actors.log_event(st, "開始追獵" .. pzh)
+		else
+			st.wake = "附近沒看到能下手的獵物"
+			st.act = { kind = "idle" }
+		end
+		return
+	end
 	if act == "rest" or act == "observe" then
 		-- pose 讓別人看到的是「坐著休息」／「在張望」，不是籠統的「在忙」
 		st.act = { kind = "busy", left = 20 + (st.idle_streak or 0) * 20,
@@ -381,6 +449,8 @@ function island_actors.run_demo(origin)
 	st.body.water_deficit = 1.6 -- 開場就渴，逼出喝水行為鏈
 	st.held = {
 		{ name = "island_items:axe", count = 1 },
+		{ name = "island_items:knife", count = 1 },
+		{ name = "island_items:bamboo_pole", count = 1 },
 		{ name = "island_items:flint_steel", count = 1 },
 		{ name = "island_items:iron_pot", count = 1 },
 		{ name = "island_items:rice", count = 3 },
@@ -388,6 +458,8 @@ function island_actors.run_demo(origin)
 	}
 	local steps = {
 		{ action = "drink" },
+		{ action = "craft", target = "削尖的竹竿" },
+		{ action = "craft", target = "把石頭磨成鏡子" }, -- 試做失敗路徑
 		{ action = "fill_waterskin" },
 		{ action = "chop_tree" },
 		{ action = "pick_up" },

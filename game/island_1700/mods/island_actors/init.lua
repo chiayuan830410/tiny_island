@@ -57,6 +57,18 @@ core.register_entity("island_actors:person", {
 	end,
 })
 
+-- 手上的東西（純視覺）：隨當下動作顯示在右手
+core.register_entity("island_actors:held_item", {
+	initial_properties = {
+		visual = "wielditem",
+		textures = { "island_items:axe" },
+		visual_size = { x = 0.3, y = 0.3, z = 0.3 },
+		physical = false,
+		pointable = false,
+		static_save = false,
+	},
+})
+
 -- ------------------------------------------------------------------
 -- 建立角色
 -- ------------------------------------------------------------------
@@ -88,6 +100,13 @@ function island_actors.spawn(name, pos, skin)
 		textures = { "island_person_" .. (skin or "blue") .. ".png" },
 		nametag = name,
 	})
+	-- 右手的持物顯示（視覺）：掛在手的位置，平常隱形
+	local he = core.add_entity(pos, "island_actors:held_item")
+	if he then
+		he:set_attach(obj, "", { x = 4.2, y = 9.5, z = 2.0 }, { x = -40, y = 0, z = 0 })
+		he:set_properties({ is_visible = false })
+		st.hand_ent = he
+	end
 	actors[st.id] = st
 	return st
 end
@@ -141,7 +160,7 @@ function island_actors.chop(st, tree_base)
 		st.act = { kind = "idle" }
 		return
 	end
-	local has_axe = island_actors.holds(st, "island_items:axe")
+	local has_axe = island_actors.holds_group(st, "axe")
 	if not has_axe then
 		st.wake = "手上沒有斧頭，砍不了樹"
 		st.act = { kind = "idle" }
@@ -154,9 +173,11 @@ function island_actors.chop(st, tree_base)
 	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
 		local p = vector.offset(tree.base, d[1], 0, d[2])
 		local here = core.get_node(p).name
+		local above = core.get_node(vector.offset(p, 0, 1, 0)).name
 		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
 		local bdef = core.registered_nodes[below]
-		if (here == "air") and bdef and bdef.walkable then
+		-- 站位要容得下一個人：腳、頭兩格都是空的
+		if here == "air" and above == "air" and bdef and bdef.walkable then
 			stand = p
 			break
 		end
@@ -179,12 +200,77 @@ function island_actors.holds(st, itemname)
 	return false
 end
 
+-- 揮擊殺傷力：手上最好的傢伙（weapon 群組值＝殺傷力；斧頭勉強能用；徒手很弱）
+-- 回傳 殺傷力, 物品名（物品名給手持顯示用）
+function island_actors.strike_damage(st)
+	local best, best_name = 0.4, nil
+	for _, it in ipairs(st.held) do
+		local def = core.registered_craftitems[it.name]
+		local g = def and def.groups or {}
+		if (g.weapon or 0) > best then
+			best, best_name = g.weapon, it.name
+		elseif (g.axe or 0) > 0 and 1.2 > best then
+			best, best_name = 1.2, it.name
+		end
+	end
+	return best, best_name
+end
+
+-- 這一刻手上該亮出什麼（純視覺，由動作決定）
+local function hand_item_now(st)
+	local a = st.act
+	if a.kind == "chop" then
+		for _, it in ipairs(st.held) do
+			local def = core.registered_craftitems[it.name]
+			if def and def.groups and (def.groups.axe or 0) > 0 then
+				return it.name
+			end
+		end
+	elseif a.kind == "hunt" then
+		local _, name = island_actors.strike_damage(st)
+		return name
+	elseif a.kind == "busy" then
+		return a.hand
+	end
+end
+
+local function update_hand(st)
+	if not st.hand_ent or not st.hand_ent:get_pos() then
+		return
+	end
+	local want = hand_item_now(st)
+	if want ~= st.hand_shown then
+		st.hand_shown = want
+		st.hand_ent:set_properties({
+			is_visible = want ~= nil,
+			textures = { want or "island_items:axe" },
+		})
+	end
+end
+
+-- 依物品群組判定（例如 axe＝任何能當斧頭用的工具；屬性在物品定義裡）
+function island_actors.holds_group(st, group)
+	for _, it in ipairs(st.held) do
+		local def = core.registered_craftitems[it.name]
+		if def and def.groups and (def.groups[group] or 0) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
 -- ------------------------------------------------------------------
 -- 逐步執行
 -- ------------------------------------------------------------------
 function island_actors.step(st, lua, dtime)
 	local a = st.act
 	local obj = st.obj
+	-- 不在睡就恢復站姿（睡覺時是躺平的）
+	if st.lying and a.kind ~= "sleep" then
+		obj:set_rotation({ x = 0, y = obj:get_yaw() or 0, z = 0 })
+		st.lying = false
+	end
+	update_hand(st) -- 手上的東西跟著動作換
 	-- 跨 mapblock 就換 forceload（舊的釋放、新的鎖上）
 	local pos = obj:get_pos()
 	local blk = vector.apply(vector.divide(pos, 16), math.floor)
@@ -252,9 +338,32 @@ function island_actors.step(st, lua, dtime)
 		end
 		if a.t > 12 then
 			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
+			if st.queue and st.queue.kind == "chop"
+				and vector.distance(pos, st.queue.base) < 2.6 then
+				st.act = st.queue
+				st.queue = nil
+				return
+			end
+			-- 被擋住先別放棄：左右繞一段再走（人在林子裡本來就會繞樹）
+			a.detour = (a.detour or 0) + 1
+			if a.detour <= 2 then
+				local dir = vector.direction(pos, a.target)
+				local side = (a.detour % 2 == 1) and 1 or -1
+				local via = {
+					x = pos.x - dir.z * 7 * side,
+					y = pos.y,
+					z = pos.z + dir.x * 7 * side,
+				}
+				st.path = { via, a.target }
+				st.path_i = 1
+				a.t = 0
+				a.best = nil
+				return
+			end
 			st.queue = nil
 			st.act = { kind = "idle" }
-			st.wake = "被擋住了，走不過去"
+			st.wake = "被樹木草叢擋著，繞了幾次都擠不過去"
 			return
 		end
 		local wp = st.path and st.path[st.path_i]
@@ -274,7 +383,9 @@ function island_actors.step(st, lua, dtime)
 		end
 		local dir = vector.direction(pos, { x = wp.x, y = pos.y, z = wp.z })
 		local v = obj:get_velocity()
-		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED) * island_speed.movemult()
+		local stam = st.body and island_body.stamina_factor(st.body) or 1
+		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED)
+			* island_speed.movemult() * stam
 		obj:set_yaw(core.dir_to_yaw(dir)) -- 面向走的方向
 		obj:set_velocity({ x = dir.x * speed, y = v.y, z = dir.z * speed })
 		-- 卡住偵測：貼著障礙就小跳
@@ -288,6 +399,7 @@ function island_actors.step(st, lua, dtime)
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
 		a.left = a.left - dtime * island_speed.simmult()
+			* (st.body and island_body.stamina_factor(st.body) or 1) -- 累了掄斧變慢
 		-- 揮斧的可見回饋：木屑粒子
 		a.ptimer = (a.ptimer or 0) - dtime
 		if a.ptimer <= 0 then
@@ -313,6 +425,53 @@ function island_actors.step(st, lua, dtime)
 				st.wake = "那棵樹不見了"
 			end
 			st.act = { kind = "idle" }
+		end
+		return
+	end
+
+	if a.kind == "hunt" then
+		local tp = a.prey and a.prey:get_pos()
+		if not tp then
+			st.act = { kind = "idle" }
+			st.wake = "獵物不見了"
+			return
+		end
+		a.t = (a.t or 0) + dtime
+		local d = vector.distance(pos, tp)
+		if a.t > 90 then
+			st.act = { kind = "idle" }
+			st.wake = "追了半天追不上，讓牠跑了"
+			return
+		end
+		if d > 50 then
+			st.act = { kind = "idle" }
+			st.wake = "獵物跑遠了，追丟了"
+			return
+		end
+		local dirh = vector.direction(pos, { x = tp.x, y = pos.y, z = tp.z })
+		obj:set_yaw(core.dir_to_yaw(dirh))
+		if d < 1.9 then
+			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			a.cool = (a.cool or 0) - dtime
+			if a.cool <= 0 then
+				a.cool = 1.2
+				local dead, zh = island_animals.hurt(a.prey, island_actors.strike_damage(st))
+				if dead then
+					island_actors.log_event(st, "獵倒了一隻" .. (zh or "動物"))
+					st.wake = (zh or "獵物") .. "倒下了，東西散落在地上"
+					st.act = { kind = "idle" }
+					return
+				end
+			end
+		else
+			-- 追獵用跑的（約步行的 1.5 倍）；體力差跑不快
+			local stam = st.body and island_body.stamina_factor(st.body) or 1
+			local spd = WALK_SPEED * 1.5 * island_speed.movemult() * stam
+			local v = obj:get_velocity()
+			obj:set_velocity({ x = dirh.x * spd, y = v.y, z = dirh.z * spd })
+			if vector.length({ x = v.x, y = 0, z = v.z }) < 0.2 and math.abs(v.y) < 0.1 then
+				obj:set_velocity({ x = dirh.x * spd, y = 5.2, z = dirh.z * spd })
+			end
 		end
 		return
 	end
@@ -350,10 +509,10 @@ function island_actors.step(st, lua, dtime)
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
 					got[#got + 1] = le.itemstring
-					table.insert(st.held, {
-						name = le.itemstring:match("^(%S+)"),
-						count = tonumber(le.itemstring:match("%s(%d+)$")) or 1,
-					})
+					-- 併進既有堆疊（不然同一種東西會分成好幾行）
+					island_actors.add_to_held(st,
+						le.itemstring:match("^(%S+)"),
+						tonumber(le.itemstring:match("%s(%d+)$")) or 1)
 					o:remove()
 				end
 			end
