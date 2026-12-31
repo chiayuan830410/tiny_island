@@ -14,6 +14,8 @@
         "start_fire",
         "cook_rice",
         "attack",
+        "dig",
+        "place",
         "craft",
         "speak",
         "sleep",

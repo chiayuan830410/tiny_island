@@ -148,6 +148,18 @@ function island_actors.snapshot(st)
 		end
 	end
 
+	-- 人造構件（看得見誰蓋了什麼）
+	local parts = core.find_nodes_in_area(
+		vector.offset(pos, -10, -3, -10), vector.offset(pos, 10, 5, 10),
+		{ "island_nodes:wooden_post", "island_nodes:bamboo_wall", "island_nodes:bamboo_roof" })
+	for i = 1, math.min(6, #parts) do
+		local p = parts[i]
+		local d = vector.distance(pos, p)
+		local ndef = core.registered_nodes[core.get_node(p).name]
+		seen[#seen + 1] = { d, "一" .. ((ndef.description == "木柱") and "根" or "面")
+			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d) .. "）" }
+	end
+
 	-- 水與火（夜裡水難辨，火光反而遠遠可見）
 	local wr = math.max(6, math.floor(20 * vf))
 	local fw = island_actors.water_near(pos, wr, island_actors.FRESH)
@@ -400,6 +412,14 @@ function island_actors.apply_intent(st, intent)
 	end
 	if act == "craft" then
 		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		return
+	end
+	if act == "place" then
+		island_actors.do_place(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		return
+	end
+	if act == "dig" then
+		island_actors.do_dig(st, (intent.target or "") .. " " .. (intent.reason or ""))
 		return
 	end
 	if act == "attack" then
