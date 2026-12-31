@@ -59,7 +59,10 @@ end
 local function die(st, cause)
 	island_actors.log_event(st, "死了（" .. cause .. "）")
 	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, age = st.age })
-	core.chat_send_all("※ " .. st.name .. " 死了（" .. cause .. "）")
+	core.chat_send_all("※ " .. island_actors.tag(st) .. " 死了（" .. cause .. "）")
+	for _, fn in ipairs(island_actors.death_hooks) do
+		fn(st, cause)
+	end
 	local pos = st.obj:get_pos()
 	for _, it in ipairs(st.held) do
 		core.add_item(pos, it.name .. " " .. (it.count or 1))
@@ -107,7 +110,9 @@ core.register_globalstep(function(dtime)
 			if island_weather then
 				env = island_weather.env_at(st.obj:get_pos())
 				env.in_water = st.in_water
+				env.light = island_actors.light_at(st.obj:get_pos())
 			end
+			local woke_before = st.wake
 			local cause = island_body.tick(st.body, activity,
 				step * SIM_RATE * island_speed.simmult() / 3600, env)
 			if cause then
@@ -129,7 +134,8 @@ core.register_globalstep(function(dtime)
 					st.hunger_alerted = false
 				end
 				-- 睏意警報（遲滯帶）
-				if st.body.fatigue > 0.8 and not st.sleep_alerted then
+				-- 已經睡著的人不必再被「很想睡」叫起來
+				if st.body.fatigue > 0.8 and not st.sleep_alerted and k ~= "sleep" then
 					st.sleep_alerted = true
 					st.wake = st.wake or "累得眼皮直打架，很想睡"
 				elseif st.body.fatigue < 0.5 then
@@ -143,20 +149,23 @@ core.register_globalstep(function(dtime)
 					st.cold_alerted = false
 				end
 				-- 露天睡覺被雨淋醒（SPEC §4.3 休息/睡：露天睡受天氣影響）
-				if k == "sleep" and env and env.rain > 0 then
+				local function wake_up(why)
 					st.act = { kind = "idle" }
-					st.obj:set_properties({ nametag = st.name })
-					st.wake = "被雨淋醒了"
+					st.obj:set_properties({ nametag = island_actors.label(st) })
+					st.wake = why
 					k = "idle"
 				end
-				-- 睡到天亮
-				if k == "sleep" then
-					local tod = core.get_timeofday()
-					if tod > 0.22 and tod < 0.75 then
-						st.act = { kind = "idle" }
-						st.obj:set_properties({ nametag = st.name })
-						st.wake = "天亮了，醒來"
-					end
+				if k == "sleep" and env and env.rain > 0 then
+					wake_up("被雨淋醒了")
+				end
+				-- 這一輪剛響的身體警報（渴、餓、冷）會把人弄醒
+				if k == "sleep" and st.wake and st.wake ~= woke_before then
+					wake_up("睡到一半醒了：" .. st.wake)
+				end
+				-- 越暗越好睡（SPEC §4.1）：睏意降到這個亮度的那條線以下就醒，不看時鐘
+				if k == "sleep" and st.body.fatigue <= island_body.sleep_wake_at(env and env.light or 0) then
+					wake_up((st.body.fatigue <= island_actors.RESTED and "睡飽了，醒來" or "四周亮了，醒過來，還沒睡飽")
+						.. "，現在是" .. island_actors.time_phrase())
 				end
 			end
 		end
@@ -166,6 +175,13 @@ end)
 -- ------------------------------------------------------------------
 -- 持有物操作
 -- ------------------------------------------------------------------
+island_actors.RESTED = 0.15 -- 睏意低於這個，醒來算「睡飽了」（身體感覺的「不累」）
+
+-- 人所在那一格的亮度 0..1（引擎光級 0–15；太陽、火光、頭上有沒有遮都算在內）
+function island_actors.light_at(pos)
+	return (core.get_node_light(vector.round(vector.offset(pos, 0, 0.5, 0))) or 0) / 15
+end
+
 function island_actors.take_from_held(st, itemname, count)
 	for i, it in ipairs(st.held) do
 		if it.name == itemname and (it.count or 1) >= count then
@@ -338,7 +354,7 @@ function island_actors.do_speak(st, text, to_name, claimed)
 	local pos = st.obj:get_pos()
 	island_actors.say(st, text)
 	island_actors.remember(st, "我說：「" .. text .. "」")
-	core.chat_send_all(st.name .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名）
+	core.chat_send_all(island_actors.tag(st) .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名與編號）
 	for _, other in pairs(island_actors.all()) do
 		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
 			if vector.distance(pos, other.obj:get_pos()) <= 15
@@ -662,6 +678,27 @@ function island_actors.do_dig(st, target_text, reason_text)
 	st.act = { kind = "idle" }
 end
 
+-- 把身上的東西放進貨箱（人已經站在箱邊）
+function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
+	if not island_crate.is_crate(crate_pos) then
+		st.wake = "貨箱不在那裡了"
+		return
+	end
+	for i, it in ipairs(st.held) do
+		if it.name == itemname then
+			local n = math.min(count or (it.count or 1), it.count or 1)
+			island_crate.put(crate_pos, it.name, n)
+			it.count = (it.count or 1) - n
+			if it.count <= 0 then
+				table.remove(st.held, i)
+			end
+			st.wake = "把" .. (ITEM_ZH[itemname] or itemname) .. "放進了貨箱"
+			return
+		end
+	end
+	st.wake = "身上沒有那樣東西"
+end
+
 function island_actors.do_put_down(st, itemname, count)
 	for i, it in ipairs(st.held) do
 		if it.name == itemname then
@@ -681,8 +718,13 @@ function island_actors.do_put_down(st, itemname, count)
 end
 
 function island_actors.do_sleep(st)
+	if st.body and st.body.fatigue <= island_body.sleep_wake_at(island_actors.light_at(st.obj:get_pos())) then
+		st.wake = "不夠睏，躺下也睡不著"
+		st.act = { kind = "idle" }
+		return
+	end
 	st.act = { kind = "sleep" }
-	st.obj:set_properties({ nametag = st.name .. "（睡著）" })
+	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）" })
 	-- 躺平（臉朝上）；醒來由 step() 恢復站姿
 	st.obj:set_rotation({ x = -math.pi / 2, y = st.obj:get_yaw() or 0, z = 0 })
 	st.lying = true

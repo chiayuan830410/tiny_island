@@ -88,6 +88,37 @@ island_items.KG = {
 	["island_items:fish_cooked"] = 0.45, ["island_items:mortar"] = 15,
 	["island_nodes:wooden_post"] = 20, ["island_nodes:bamboo_wall"] = 13, ["island_nodes:bamboo_roof"] = 10,
 }
+-- 每樣東西的用法（SPEC §0 常識、附錄 G 通則）：只講它是什麼、拿它做某個動作會怎樣。
+-- 做法（配方）、重量、能不能吃由 island_guide 從上面的資料自動補，這裡不重寫。
+island_items.USE = {
+	["island_items:axe"] = "砍樹用（chop_tree）",
+	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
+	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
+	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
+	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
+	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
+	["island_items:flint_steel"] = "生火用（start_fire），每次燒掉一根枝柴",
+	["island_items:waterskin_full"] = "裡面是淡水，可以喝（drink），喝完變成空水囊",
+	["island_items:waterskin_empty"] = "站在淡水邊可以裝滿（fill_waterskin）",
+	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
+	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
+	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米煮成三餐飯",
+	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
+	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
+	["island_items:log"] = "砍倒樹得到的木料",
+	["island_items:branches"] = "生火的柴；砍倒樹會有",
+	["island_items:bamboo_pole"] = "砍倒竹子得到",
+	["island_items:fruit"] = "有的樹砍倒了會掉",
+	["island_items:rope"] = "綁東西用，用一次少一條",
+	["island_items:mortar"] = "舂米的工具",
+	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
+	["island_items:fish_raw"] = "捕魚得到（fish）",
+	["island_items:venison_raw"] = "打倒梅花鹿得到",
+	["island_nodes:wooden_post"] = "可以立起來（place，要寫方位）；搭好的拆得回來（pick_up）",
+	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；擋風",
+	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；頭上有它就淋不到雨",
+}
+
 function island_items.kg(name)
 	return island_items.KG[name] or 1
 end
@@ -161,3 +192,4 @@ function island_items.fell_tree(tree)
 end
 
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
+dofile(core.get_modpath("island_items") .. "/crate.lua")

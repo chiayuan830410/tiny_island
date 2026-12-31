@@ -61,6 +61,7 @@ island_items.RECIPES = {
 	{
 		id = "bamboo_wall",
 		zh = "竹牆片",
+		also = { "竹牆" },
 		product = "island_nodes:bamboo_wall", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 4, ["island_items:rope"] = 1 },
 		secs = 45,
@@ -69,6 +70,7 @@ island_items.RECIPES = {
 	{
 		id = "bamboo_roof",
 		zh = "竹頂片",
+		also = { "竹頂", "屋頂" },
 		product = "island_nodes:bamboo_roof", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 3, ["island_items:rope"] = 1 },
 		secs = 40,
@@ -118,6 +120,7 @@ island_items.RECIPES = {
 	{
 		id = "roast_venison",
 		zh = "烤鹿肉",
+		also = { "熟鹿肉" },
 		product = "island_items:venison_cooked", count = 1,
 		ingredients = { ["island_items:venison_raw"] = 1 },
 		secs = 20,

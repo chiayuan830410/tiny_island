@@ -86,7 +86,8 @@ local function ask(st)
 	st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true }
 	local snap = island_actors.snapshot(st)
 	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
-		model = st.brain, system_extra = st.brain_extra }, function(res)
+		model = st.brain, system_extra = st.brain_extra,
+		guide_index = island_guide and island_guide.index() or nil }, function(res)
 		st.awaiting = false
 		if st.dead or not st.obj:get_pos() then
 			return
@@ -112,6 +113,20 @@ local function ask(st)
 		island_actors.apply_intent(st, resp.intent)
 	end)
 end
+
+-- 今天的總量在大腦服務那邊（跨重開機累計）；定時抄一份給觀察者的面板
+local TODAY_EVERY = 15
+island_brain.today = nil -- { calls_today, cost_today, ok, reason }
+local today_t = TODAY_EVERY
+core.register_globalstep(function(dtime)
+	today_t = today_t + dtime
+	if today_t >= TODAY_EVERY then
+		today_t = 0
+		http.fetch({ url = BASE .. "/status", timeout = 10 }, function(res)
+			island_brain.today = res.succeeded and res.code == 200 and core.parse_json(res.data) or nil
+		end)
+	end
+end)
 
 local timer, probe_t = 0, 0
 core.register_globalstep(function(dtime)

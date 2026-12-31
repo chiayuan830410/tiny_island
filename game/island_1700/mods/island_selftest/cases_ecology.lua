@@ -40,7 +40,7 @@ case("草：吃多少少多少、雨季長回來、旱季幾乎不長、不超�
 	local beach = T.ground(505, 0)
 	T.eq(island_grass.cell(beach.x, beach.z, beach.y).k, 0, "沙灘那一格沒有草")
 	T.eq(island_grass.eat(beach.x, beach.z, beach.y, 5), 0, "沙灘上吃不到草")
-	T.eq(island_grass.eat(260, 100, 5000, 5), 0, "還沒載入的地方先當作吃不到")
+	T.eq(island_grass.eat(-300, -300, 5000, 5), 0, "還沒載入的地方先當作吃不到")
 	core.log("action", ("[selftest] 　草：雨季 120 天 2%% → %.0f%%；旱季 60 天 2%% → %.1f%%"):format(wet * 100, dry * 100))
 end)
 
@@ -79,9 +79,28 @@ end)
 
 case("鹿啃田：餓的鹿會吃掉腳邊的作物", function()
 	T.set_day(30)
-	local deer = T.wait(function() return deer_list()[1] end, 60, "有鹿")
-	local dp = vector.round(deer.object:get_pos())
-	T.ground(dp.x, dp.z)
+	T.wait(function() return deer_list()[1] end, 60, "有鹿")
+	-- 鹿會到處走，站的地方不一定能整地（林下、陡坡）：挑四周能整的地最多的那一隻
+	local deer, dp, most = nil, nil, -1
+	for _, le in ipairs(deer_list()) do
+		local p = vector.round(le.object:get_pos())
+		T.ground(p.x, p.z)
+		local can = 0
+		for dx = -4, 4 do
+			for dz = -4, 4 do
+				for dy = 2, -3, -1 do
+					if island_farm.can_till({ x = p.x + dx, y = p.y + dy, z = p.z + dz }) then
+						can = can + 1
+						break
+					end
+				end
+			end
+		end
+		if can > most then
+			deer, dp, most = le, p, can
+		end
+	end
+	dp = vector.round(deer.object:get_pos()) -- 挑的這段時間牠又走了幾步，照現在的位置種
 	local n = 0
 	for dx = -4, 4 do
 		for dz = -4, 4 do

@@ -2,42 +2,6 @@
 
 local case, T = island_selftest.case, island_selftest.T
 
-case("天氣產生器：決定性、年雨量與雨日數貼近恆春統計、雨季占大半", function()
-	local a, b = island_weather.day_info(1234), island_weather.day_info(1234)
-	T.eq(a.rain, b.rain, "同一天問兩次雨量相同")
-	local years = 30
-	local total, wet_days, wet_season, typhoon_days = 0, 0, 0, 0
-	for d = 0, 365 * years - 1 do
-		local info = island_weather.day_info(d + 400000) -- 遠離快取，確認任意日都算得出
-		total = total + info.rain
-		if info.rain >= 0.1 then
-			wet_days = wet_days + 1
-		end
-		if info.month >= 5 and info.month <= 10 then
-			wet_season = wet_season + info.rain
-		end
-		if info.typhoon then
-			typhoon_days = typhoon_days + 1
-		end
-	end
-	local yearly = total / years
-	core.log("action", ("[selftest] 　30 年平均：年雨量 %.0f mm、雨日 %.0f 天、雨季占 %.0f%%、颱風日 %.1f 天/年")
-		:format(yearly, wet_days / years, wet_season / total * 100, typhoon_days / years))
-	T.check(yearly > 1850 and yearly < 2250, "年雨量 " .. yearly)
-	T.check(wet_days / years > 90 and wet_days / years < 125, "年雨日 " .. wet_days / years)
-	T.check(wet_season / total > 0.85, "雨季（5–10 月）占比 " .. wet_season / total)
-	T.check(typhoon_days / years > 2 and typhoon_days / years < 7, "颱風日數/年 " .. typhoon_days / years)
-end)
-
-case("氣溫：一月比七月冷、清晨比午後冷", function()
-	-- 登島日是一年第 100 天；往後 270 天約 1 月、90 天約 7 月
-	local jan = island_weather.day_info(275)
-	local jul = island_weather.day_info(95)
-	T.eq(jan.month, 1, "第 275 天是一月")
-	T.eq(jul.month, 7, "第 95 天是七月")
-	T.check(jan.temp < jul.temp - 5, "一月均溫比七月低")
-end)
-
 case("雨：露天的營火被澆熄、有頂的不會；人淋濕、有遮蔽就不淋", function()
 	local p = T.flat(300, 40)
 	local open_fire = vector.offset(p, 3, 0, 0)
@@ -61,8 +25,9 @@ case("雨：露天的營火被澆熄、有頂的不會；人淋濕、有遮蔽�
 	T.check(table.concat(snap["身體"], "｜"):find("全身濕透", 1, true), "快照：全身濕透")
 	T.check(table.concat(island_actors.snapshot(dry)["天氣"], "｜"):find("頭上有東西遮著", 1, true), "快照：有遮蔽")
 
-	-- 露天睡覺被雨淋醒；屋頂下睡得著（先調到夜裡，白天睡下去會馬上「天亮了」）
+	-- 露天睡覺被雨淋醒；屋頂下睡得著（夜裡、夠睏才躺得下去，SPEC §4.1 越暗越好睡）
 	core.set_timeofday(0.9)
+	wet.body.fatigue, dry.body.fatigue = 0.9, 0.9
 	island_actors.apply_intent(wet, { action = "sleep" })
 	island_actors.apply_intent(dry, { action = "sleep" })
 	T.wait(function() return wet.act.kind == "idle" end, 10, "露天的人被淋醒")

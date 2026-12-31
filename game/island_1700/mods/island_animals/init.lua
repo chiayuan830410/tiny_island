@@ -11,7 +11,8 @@ dofile(MP .. "/life.lua")
 -- 單位：速度 m/s、警戒距離 m。active：day／night／always。
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
 local SPECIES = {
-	deer = { zh = "梅花鹿", medium = "ground", active = "day",
+	deer = { zh = "梅花鹿", guide = "吃草，也吃田裡的作物；跑得快但沒耐力，追久了會累垮",
+		medium = "ground", active = "day",
 		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
@@ -57,12 +58,14 @@ local SPECIES = {
 	-- 魚以「群」為單位（SPEC §3.6：小動物以群為單位）：一個實體＝一群，帶著現存量（公斤）。
 	-- school.k_kg：這群的環境容量；r_year：族群內稟成長率（logistic）；
 	-- q：每小時能撈走現存量的比例（網／魚叉／徒手）。出處與【假設】見 SPEC 附錄 C。
-	fish = { zh = "溪魚", unit = "群", medium = "water", active = "always",
+	fish = { zh = "溪魚", guide = "住在溪裡；一群不多，捕了很久才長得回來",
+		unit = "群", medium = "water", active = "always",
 		cbox = { -0.12, 0, -0.12, 0.12, 0.25, 0.12 },
 		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
 		count = 8, diag = true, -- 出生在對角線溪流的水裡
 		school = { k_kg = 5, r_year = 0.2, q = { net = 0.5, spear = 0.15, hand = 0.03 } } },
-	seafish = { zh = "魚", unit = "群", medium = "water", active = "always",
+	seafish = { zh = "魚", guide = "在近岸的淺海裡；捕多了會變少，慢慢才長得回來",
+		unit = "群", medium = "water", active = "always",
 		mesh = "fish", size = 1.6,
 		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
 		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
@@ -74,6 +77,8 @@ local SPECIES = {
 		wander = 3.5, flee_dist = 0, flee_speed = 0,
 		count = 6, band = { 150, 350 }, ground = { grass_dark = true, grass = true } },
 }
+
+island_animals.SPECIES = SPECIES -- 通則（island_guide）從這份資料產生每種動物的說明
 
 function island_animals.zh_of(entname)
 	local sp = SPECIES[entname:match("^island_animals:(%w+)$") or ""]
@@ -158,6 +163,45 @@ local function record_of(le)
 	}
 end
 island_animals.record_of = record_of
+
+-- 全島動物清點（給觀察者的面板；角色看不到）。
+-- 有狀態的（鹿、魚群）照名冊算，是全島的數；外觀級的只數得到目前載入區域裡的
+function island_animals.census()
+	local out, order = {}, {}
+	local function row(key)
+		if not out[key] then
+			out[key] = { zh = SPECIES[key].zh, unit = SPECIES[key].unit or "隻", n = 0, whole_island = false }
+			order[#order + 1] = key
+		end
+		return out[key]
+	end
+	local today = island_clock.day()
+	for _, le in pairs(tracked) do
+		local sp = SPECIES[le._sp]
+		local r = row(le._sp)
+		r.n = r.n + 1
+		r.whole_island = true
+		if sp.school then
+			r.kg = (r.kg or 0) + school_kg(le)
+			r.cap_kg = (r.cap_kg or 0) + sp.school.k_kg
+		elseif sp.life then
+			r.female = (r.female or 0) + (le._sex == "f" and 1 or 0)
+			r.young = (r.young or 0) + ((today - (le._born or today)) < sp.life.maturity_days and 1 or 0)
+			r.pregnant = (r.pregnant or 0) + (le._due and 1 or 0)
+		end
+	end
+	for _, le in pairs(core.luaentities) do
+		if le._sp and SPECIES[le._sp] and not le._id and le.object:get_pos() then
+			row(le._sp).n = row(le._sp).n + 1
+		end
+	end
+	table.sort(order)
+	local list = {}
+	for _, key in ipairs(order) do
+		list[#list + 1] = out[key]
+	end
+	return list
+end
 
 function island_animals.save()
 	local list = {}

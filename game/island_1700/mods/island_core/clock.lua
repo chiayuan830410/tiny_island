@@ -83,12 +83,20 @@ end)
 -- 決定性亂數（SPEC 第二原則：外來輸入只有天氣和固定種子的亂數）：
 -- 同一個 (a, b) 永遠得到同一個 0..1 的數，與呼叫順序、存讀檔無關。
 local SEED = tonumber(core.settings:get("fixed_map_seed")) or 20261231
+-- 32 位元乘法（只留低 32 位）。直接 h * 大數 會超過 double 的精確範圍，
+-- 再轉成整數的結果各家 LuaJIT 不一樣（換一版引擎，同一天的天氣就變了）；拆成兩半乘才是確定的
+local function mul32(x, y)
+	local xl, xh = bit.band(x, 0xffff), bit.rshift(x, 16)
+	local yl, yh = bit.band(y, 0xffff), bit.rshift(y, 16)
+	return bit.tobit(xl * yl + bit.lshift(bit.band(xh * yl + xl * yh, 0xffff), 16))
+end
+
 function island_clock.rand(a, b)
 	local h = bit.bxor(a * 73856093, (b or 0) * 19349663, SEED * 83492791)
 	h = bit.bxor(h, bit.rshift(h, 13))
-	h = bit.tobit(h * 1274126177)
+	h = mul32(h, 1274126177)
 	h = bit.bxor(h, bit.rshift(h, 16))
-	h = bit.tobit(h * 668265263)
+	h = mul32(h, 668265263)
 	h = bit.bxor(h, bit.rshift(h, 15))
 	return bit.band(h, 0x7fffffff) / 0x80000000
 end

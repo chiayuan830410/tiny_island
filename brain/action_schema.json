@@ -24,7 +24,8 @@
         "speak",
         "sleep",
         "rest",
-        "observe"
+        "observe",
+        "consult"
       ]
     },
     "target": {

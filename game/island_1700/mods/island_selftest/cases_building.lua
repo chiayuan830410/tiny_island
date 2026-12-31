@@ -2,50 +2,6 @@
 
 local case, T = island_selftest.case, island_selftest.T
 
--- 找一塊平地：腳下與四鄰同高、四鄰與頭上都是空的
-function T.flat(cx, cz)
-	T.ground(cx, cz)
-	for r = 0, 20 do
-		for dx = -r, r do
-			for dz = -r, r do
-				local x, z = cx + dx, cz + dz
-				local p
-				for y = 160, 1, -1 do
-					local n = core.get_node({ x = x, y = y, z = z }).name
-					if n ~= "air" then
-						local def = core.registered_nodes[n]
-						if def and def.walkable and (n == "island_nodes:grass"
-							or n == "island_nodes:grass_dark") then
-							p = { x = x, y = y + 1, z = z }
-						end
-						break
-					end
-				end
-				if p then
-					local ok = true
-					for ax = -2, 2 do
-						for az = -2, 2 do
-							for ay = 0, 3 do
-								if core.get_node({ x = x + ax, y = p.y + ay, z = z + az }).name ~= "air" then
-									ok = false
-								end
-							end
-							local g = core.get_node({ x = x + ax, y = p.y - 1, z = z + az }).name
-							if g ~= "island_nodes:grass" and g ~= "island_nodes:grass_dark" then
-								ok = false
-							end
-						end
-					end
-					if ok then
-						return p
-					end
-				end
-			end
-		end
-	end
-	error("找不到平地 " .. cx .. "," .. cz)
-end
-
 local WALL, ROOF = "island_nodes:bamboo_wall", "island_nodes:bamboo_roof"
 
 case("建造：方位以對象欄為準、往上疊、沒支撐擺不住、可拆回", function()

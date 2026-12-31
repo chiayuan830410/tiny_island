@@ -68,12 +68,21 @@ local DEFAULT_NAMES = {
 local SHIPS = {
 	{ id = "east", zh = "東船", x = 450, z = 0, skin = "blue" },
 	{ id = "west", zh = "西船", x = -450, z = 0, skin = "orange" },
-	{ id = "south", zh = "南船", x = 0, z = -450, skin = "green" },
-	{ id = "north", zh = "北船", x = 0, z = 450, skin = "purple" },
+	-- 這個世界的「北」是 −z（角色看到的方位詞就是這樣定的）
+	{ id = "south", zh = "南船", x = 0, z = 450, skin = "green" },
+	{ id = "north", zh = "北船", x = 0, z = -450, skin = "purple" },
 }
+local SHIP_ZH = {}
+for _, ship in ipairs(SHIPS) do
+	SHIP_ZH[ship.id] = ship.zh
+end
+island_actors.ship_label = function(id)
+	return SHIP_ZH[id]
+end
 local DEFAULT_MODEL = "claude-haiku-5-5"
 local LANDING_TIMEOFDAY = 0.24 -- 天剛亮
-local WAKE = "船靠了岸，剛踏上這座島的沙灘；船上的東西都卸在身邊的沙灘上"
+local WAKE = "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡"
+local CRATE_INWARD_M = 5 -- 貨箱放在人往島內幾公尺的地方（浪打不到）
 local ISLAND_RADIUS = 560      -- 預先生成的範圍（公尺），含近岸淺水
 local ISLAND_Y = { -32, 176 }
 
@@ -250,7 +259,8 @@ end
 local function ground_y(x, z)
 	for y = 60, -4, -1 do
 		local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
-		if def and def.walkable and not (def.groups.leaves or def.groups.tree) then
+		-- 貨箱不算地面：同一個沙灘再放一次時，新箱子要取代舊的，不是疊在上面
+		if def and def.walkable and not (def.groups.leaves or def.groups.tree or def.groups.crate) then
 			return y + 1
 		end
 	end
@@ -269,6 +279,18 @@ function island_opening.land(ship, plan, model)
 		return y and { x = x, y = y, z = z }
 	end
 
+	-- 貨箱：船上帶來的東西全部裝在裡面（SPEC §8.3）
+	local crate_pos = spot(CRATE_INWARD_M, 0)
+	if not crate_pos then
+		return nil, ship.zh .. " 的貨箱放不上沙灘"
+	end
+	local items, known = {}, {}
+	for i, c in ipairs(plan.cargo) do
+		items[i] = { name = c.good.item, count = c.count }
+		known[i] = c.good.zh .. "×" .. c.count
+	end
+	island_crate.place(crate_pos, items)
+
 	local landed = {}
 	for i, p in ipairs(plan.people) do
 		-- 兩排、每排五個人，間隔兩公尺
@@ -280,6 +302,10 @@ function island_opening.land(ship, plan, model)
 		island_actors.attach_body(st, BODY_KG[p.sex], p.age)
 		st.sex, st.age, st.skill, st.relation, st.ship = p.sex, p.age, p.skill, p.relation, ship.id
 		st.wake = WAKE
+		st.origin = { x = pos.x, y = pos.y, z = pos.z } -- 人認得自己從哪裡上岸（SPEC §4.2「方位」欄）
+		-- 東西是他們自己裝上船的：知道貨箱在哪、出發時帶了什麼（SPEC §8.3）
+		st.crate = { x = crate_pos.x, y = crate_pos.y, z = crate_pos.z }
+		st.cargo_known = table.concat(known, "、")
 		landed[i] = st
 	end
 	-- 同船的人彼此知道名字和本行（初始事實，不是行為）
@@ -291,14 +317,6 @@ function island_opening.land(ship, plan, model)
 				a.mates[#a.mates + 1] = b.name .. "（" .. island_actors.SKILL_ZH[b.skill] .. "）"
 			end
 		end
-	end
-	-- 船貨：每一種一堆，放在人往島內四公尺起的沙灘上，一排五堆
-	for i, c in ipairs(plan.cargo) do
-		local pos = spot(5 + math.floor((i - 1) / 5) * 2, ((i - 1) % 5 - 2) * 2)
-		if not pos then
-			return nil, ship.zh .. " 的 " .. c.good.zh .. " 放不上沙灘"
-		end
-		core.add_item(vector.offset(pos, 0, 0.3, 0), c.good.item .. " " .. c.count)
 	end
 	if model then
 		for _, st in ipairs(landed) do
@@ -357,7 +375,34 @@ local function ask_ship(ship, model, done)
 	attempt(1, nil)
 end
 
+local BEACH_LOAD_M = 32 -- 上岸前把登陸點四周這麼大的範圍讀進記憶體（公尺）
+
+-- 這艘船的人和貨要站的地方現在讀不讀得到。
+-- 生成全島之後沒人在的區塊會被卸掉，所以先同步讀回來再看
+function island_opening.beach_ready(ship)
+	core.load_area({ x = ship.x - BEACH_LOAD_M, y = -16, z = ship.z - BEACH_LOAD_M },
+		{ x = ship.x + BEACH_LOAD_M, y = 60, z = ship.z + BEACH_LOAD_M })
+	local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
+	for inward = 0, 12, 2 do
+		for along = -4, 4, 2 do
+			if not ground_y(math.floor(ship.x - ship.x / len * inward + ship.z / len * along + 0.5),
+				math.floor(ship.z - ship.z / len * inward - ship.x / len * along + 0.5)) then
+				return false
+			end
+		end
+	end
+	return true
+end
+
 local function land_all(plans, models)
+	-- 四艘船要嘛都上岸、要嘛都不上：先確認四個沙灘都放得上去，才開始放人
+	for _, ship in ipairs(SHIPS) do
+		if not island_opening.beach_ready(ship) then
+			state = ""
+			storage:set_string("state", "")
+			return announce("開局中止（還沒有人上岸，可以再下 /opening start）——" .. ship.zh .. " 的沙灘讀不到")
+		end
+	end
 	core.set_timeofday(LANDING_TIMEOFDAY)
 	island_clock.reset(LANDING_TIMEOFDAY)
 	for _, ship in ipairs(SHIPS) do
@@ -447,6 +492,36 @@ end
 
 function island_opening.state()
 	return state
+end
+
+-- 名冊：誰死了、怎麼死的（重開機後死人不在世界裡了，面板要靠這份）
+local deaths = core.deserialize(storage:get_string("deaths")) or {}
+table.insert(island_actors.death_hooks, function(st, cause)
+	if st.ship then
+		deaths[#deaths + 1] = { ship = st.ship, name = st.name, id = st.id, cause = cause, day = island_clock.day() }
+		storage:set_string("deaths", core.serialize(deaths))
+	end
+end)
+function island_opening.deaths()
+	return deaths
+end
+
+-- 2027-01-01 以前開的局把南北標反了（z=−450 的那艘叫 south）。已經上岸的人換回來，只做一次
+local SHIP_IDS_VERSION = "2"
+if storage:get_string("ship_ids") ~= SHIP_IDS_VERSION then
+	if state == "done" then
+		core.after(15, function()
+			local swap = { south = "north", north = "south" }
+			for _, st in pairs(island_actors.all()) do
+				st.ship = swap[st.ship] or st.ship
+			end
+			storage:set_string("ship_ids", SHIP_IDS_VERSION)
+			island_actors.save()
+			core.log("action", "[island_opening] 已更正南北船的標示")
+		end)
+	else
+		storage:set_string("ship_ids", SHIP_IDS_VERSION)
+	end
 end
 
 core.register_chatcommand("opening", {

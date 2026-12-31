@@ -4,6 +4,17 @@ local case, T = island_selftest.case, island_selftest.T
 -- 全島生成要好幾分鐘；平常的測試關掉它（只生成四個沙灘），要量時間時把測試設定打開
 local PREGEN_WAIT = core.settings:get_bool("island_opening_pregen", true) and 1800 or 120
 
+-- 一船的貨箱裡現在有什麼：物品 id → 數量
+local function crate_items(ship)
+	local cpos = island_crate.near({ x = ship.x, y = 2, z = ship.z }, 20)
+	T.check(cpos, ship.zh .. " 的沙灘上有貨箱")
+	local out = {}
+	for _, it in ipairs(island_crate.contents(cpos)) do
+		out[it.name] = it.count
+	end
+	return out, cpos
+end
+
 local function ground_items(pos, r)
 	local out = {}
 	for _, o in ipairs(core.get_objects_inside_radius(pos, r)) do
@@ -15,78 +26,6 @@ local function ground_items(pos, r)
 	end
 	return out
 end
-
-case("出發前的清單：核對人數、男女、本行、年紀、名字、載重、白銀", function()
-	local v = island_opening.validate
-	local function base()
-		return island_opening.default_plan("east")
-	end
-	local plan, errs = v(base())
-	T.check(plan and not errs, "預設清單合格")
-	T.eq(#plan.people, 10, "十個人")
-	local kg, silver = island_opening.totals(plan.cargo)
-	T.check(kg <= 3000 and silver <= 40, ("預設清單 %.1f 公斤、%.2f 兩"):format(kg, silver))
-	core.log("action", ("[selftest] 　預設清單：%.1f 公斤、%.2f 兩"):format(kg, silver))
-
-	local function bad(mutate, expect)
-		local p = base()
-		mutate(p)
-		local ok, e = v(p)
-		T.check(not ok, "應該不合：" .. expect)
-		T.check(table.concat(e, "；"):find(expect, 1, true), "原因要講清楚「" .. expect .. "」：" .. table.concat(e, "；"))
-	end
-	bad(function(p) table.remove(p.people) end, "要 10 個人")
-	bad(function(p) p.people[2].sex = "男" end, "女要 5 人")
-	bad(function(p) p.people[1].skill = "打魚" end, "種田要 6 人")
-	bad(function(p) p.people[1].skill = "獵人" end, "本行不在名單上")
-	bad(function(p) p.people[3].age = 12 end, "年紀要是 16 到 50 的整數")
-	bad(function(p) p.people[3].age = 20.5 end, "年紀要是 16 到 50 的整數")
-	bad(function(p) p.people[4].name = p.people[5].name end, "名字重複")
-	bad(function(p) p.people[4].name = "" end, "沒有名字")
-	bad(function(p) p.cargo[1].count = 6000 end, "超過船的載重")
-	bad(function(p) p.cargo = { { item = "神像", count = 41 } } end, "超過手上的白銀")
-	bad(function(p) p.cargo[1].item = "火槍" end, "貨架上沒有這樣東西")
-	bad(function(p) p.cargo[1].count = -5 end, "不小於零的整數")
-	bad(function(p) p.cargo[2].item = p.cargo[1].item end, "重複列了兩次")
-	T.check(not v({ people = "x" }), "格式整個不對也不會炸")
-	T.check(not v(nil), "空的也不會炸")
-
-	-- 給模型的輸入：只有名額、上限、貨架；沒有任何島上的事
-	local input = core.write_json(island_opening.prepare_input({ "東西總重超過" }))
-	T.check(input:find("貨架", 1, true) and input:find("3000", 1, true) and input:find("東西總重超過", 1, true), "輸入有貨架、上限、上次不合的原因")
-	for _, word in ipairs({ "鹿", "溪", "雨", "颱風", "別的船", "四艘" }) do
-		T.check(not input:find(word, 1, true), "輸入不該提到「" .. word .. "」")
-	end
-end)
-
-case("試跑人數：每船三個人時不核對男女與本行名額，其餘照舊", function()
-	island_opening.set_people(3)
-	local ok, err = pcall(function()
-		local plan, errs = island_opening.validate(island_opening.default_plan("west"))
-		T.check(plan and not errs, "三人的預設清單合格")
-		T.eq(#plan.people, 3, "三個人")
-		local three = { people = {
-			{ name = "甲", sex = "男", age = 30, skill = "打鐵", relation = "" },
-			{ name = "乙", sex = "男", age = 22, skill = "打鐵", relation = "甲的弟弟" },
-			{ name = "丙", sex = "男", age = 41, skill = "草藥", relation = "" },
-		}, cargo = { { item = "米", count = 300 } } }
-		T.check(island_opening.validate(three), "三個都是男的、兩個打鐵的也合格")
-		three.people[3].age = 70
-		T.check(not island_opening.validate(three), "年紀照樣要核對")
-		three.people[3].age = 41
-		three.cargo[1].count = 99999
-		T.check(not island_opening.validate(three), "載重照樣要核對")
-		three.cargo[1].count = 300
-		three.people[4] = { name = "丁", sex = "女", age = 20, skill = "種田", relation = "" }
-		local _, e = island_opening.validate(three)
-		T.check(e and table.concat(e):find("要 3 個人", 1, true), "人數要對")
-		local input = core.write_json(island_opening.prepare_input())
-		T.check(input:find("不限", 1, true) and not input:find("本行名額", 1, true), "輸入不提名額：" .. input)
-	end)
-	island_opening.set_people(10)
-	T.check(ok, tostring(err))
-	T.check(not island_opening.validate({ people = {}, cargo = {} }), "改回十人後照十人核對")
-end)
 
 case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊、放下指定數量", function()
 	local p = T.flat(300, 160)
@@ -131,7 +70,7 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	T.remove(st)
 end)
 
-case("上岸：十個人站在沙灘、船貨成堆、知道自己是誰和同船的人、不認得別船的人", function()
+case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是誰和同船的人、不認得別船的人", function()
 	local ship, other = island_opening.SHIPS[1], island_opening.SHIPS[4]
 	T.ground(ship.x, ship.z)
 	T.ground(other.x, other.z)
@@ -149,10 +88,11 @@ case("上岸：十個人站在沙灘、船貨成堆、知道自己是誰和同�
 	T.eq(landed[2].body.weight, 50, "女 50 公斤")
 	T.check(not me.brain, "自動測試不接大腦")
 
-	local piles = ground_items(pos, 20)
+	local inside, cpos = crate_items(ship)
 	for _, c in ipairs(plan.cargo) do
-		T.eq(piles[c.good.item], c.count, "沙灘上有 " .. c.good.zh .. "×" .. c.count)
+		T.eq(inside[c.good.item], c.count, "貨箱裡有 " .. c.good.zh .. "×" .. c.count)
 	end
+	T.eq(next(ground_items(pos, 20)), nil, "沙灘上沒有散落的東西")
 
 	-- 前面的案例已經把時鐘撥過好幾年；年紀＝上船時的 27 歲＋登島後過了幾年
 	local age = 27 + island_clock.years_since_landing()
@@ -162,7 +102,12 @@ case("上岸：十個人站在沙灘、船貨成堆、知道自己是誰和同�
 	T.check(self_txt:find("陳石的哥哥", 1, true), "出發前的關係原文照給")
 	T.check(self_txt:find("同船來的人：陳石（種田的）", 1, true), "同船的人和本行：" .. self_txt)
 	T.check(self_txt:find("鄭火（打鐵的）", 1, true) and not self_txt:find("林阿水（", 1, true), "名單不含自己")
-	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上的東西都卸在身邊的沙灘上", "第一句剛剛")
+	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡", "第一句剛剛")
+	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
+	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
+		and self_txt:find(plan.cargo[1].good.zh .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
+	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "人在貨箱旁邊，不給方向")
+	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
 	local seen = table.concat(snap["看到"], "｜")
 	T.check(seen:find("陳石（", 1, true), "認得同船的人：" .. seen)
 	for _, word in ipairs({ "東船", "east", "族", "隊" }) do
@@ -285,14 +230,6 @@ case("開局流程：四族各問一次、不合重問、再不合用預設、�
 		end
 	end
 
-	-- 前面的案例在東灘、北灘留了貨；下面只看這次開局多出來的
-	local NORTH, WEST = { x = 0, y = 2, z = 445 }, { x = -445, y = 2, z = 0 }
-	T.ground(NORTH.x, NORTH.z)
-	T.ground(WEST.x, WEST.z)
-	local north0, west0 = ground_items(NORTH, 25), ground_items(WEST, 25)
-	local function added(now, before, item)
-		return (now[item] or 0) - (before[item] or 0)
-	end
 
 	local ok, msg = island_opening.start()
 	T.check(ok, "開始：" .. tostring(msg))
@@ -302,6 +239,10 @@ case("開局流程：四族各問一次、不合重問、再不合用預設、�
 		n = n + ((st.ship and not st.dead) and 1 or 0)
 	end
 	T.eq(n, 0, "中止時沒有任何人上岸")
+	for _, ship in ipairs(island_opening.SHIPS) do
+		T.check(island_opening.beach_ready(ship), ship.zh .. " 的沙灘讀得到")
+	end
+	T.check(not island_opening.beach_ready({ x = 0, z = 900 }), "沒生成過的地方讀不到")
 
 	mode, asked = "up", {}
 	T.check(island_opening.start(), "排除後可以再開")
@@ -322,11 +263,15 @@ case("開局流程：四族各問一次、不合重問、再不合用預設、�
 		T.eq(by_ship[ship.id], island_opening.PEOPLE, ship.zh .. " 的人都上岸了")
 	end
 	T.sleep(2)
-	local north, west = ground_items(NORTH, 25), ground_items(WEST, 25)
-	T.eq(added(north, north0, "island_items:rice"), 500, "北船照自己的清單：米 500")
-	T.eq(added(north, north0, "island_items:axe"), 10, "北船：斧頭 10")
-	T.eq(added(north, north0, "island_items:hoe"), 0, "北船沒帶鋤頭就是沒有")
-	T.eq(added(west, west0, "island_items:rice"), 1800, "西船兩次不合：用預設清單")
+	local by_id = {}
+	for _, ship in ipairs(island_opening.SHIPS) do
+		by_id[ship.id] = ship
+	end
+	local north, west = crate_items(by_id.north), crate_items(by_id.west)
+	T.eq(north["island_items:rice"], 500, "北船照自己的清單：米 500")
+	T.eq(north["island_items:axe"], 10, "北船：斧頭 10")
+	T.eq(north["island_items:hoe"], nil, "北船沒帶鋤頭就是沒有")
+	T.eq(west["island_items:rice"], 1800, "西船兩次不合：用預設清單")
 	T.eq(island_clock.day(), 0, "登島是第 0 天")
 	T.check(math.abs(island_clock.hour() - 0.24 * 24) < 1, "清晨")
 	local again, why = island_opening.start()

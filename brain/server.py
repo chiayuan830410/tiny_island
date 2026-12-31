@@ -136,7 +136,7 @@ def note_error(kind, message, name):
         del ledger.errors[:-RECENT_KEEP]
 
 
-def call_model(kind, name, text, model, ship=None, system_extra=None):
+def call_model(kind, name, text, model, ship=None, system_extra=None, guide_index=None):
     if any(bad in model.lower() for bad in FORBIDDEN_MODELS):
         raise Refused(400, 'forbidden_model', '模擬角色不能用這個模型（D21）：' + model)
     with lock:
@@ -149,6 +149,8 @@ def call_model(kind, name, text, model, ship=None, system_extra=None):
     env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
     env['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] = '1'
     system = SYSTEM[kind].replace('{NAME}', name)
+    if guide_index:  # 通則的目錄（SPEC 附錄 G）：由遊戲從資料產生後帶過來，這裡不存第二份
+        system += '\n\n通則目錄（要看全文用 consult，對象寫條目名稱）：\n' + guide_index
     if system_extra:  # 測試場景用的附加提示（正式局不帶）
         system += '\n\n' + system_extra
     t0 = time.time()
@@ -268,7 +270,8 @@ class H(BaseHTTPRequestHandler):
                 raise Refused(400, 'bad_request', '沒有這個入口：' + path)
             name = req.get('name') or '？'
             result, dur, cost = call_model(kind, name, req['input'], req.get('model') or DEFAULT_MODEL,
-                                           req.get('ship'), req.get('system_extra'))
+                                           req.get('ship'), req.get('system_extra'),
+                                           req.get('guide_index'))
             key = 'intent' if kind == 'decide' else 'plan'
             self.send(200, {key: result, 'duration_ms': dur, 'cost_usd': cost})
         except Refused as e:

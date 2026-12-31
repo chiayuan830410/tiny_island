@@ -59,6 +59,15 @@ end
 local ACT_KCAL = { sleep = 1.0, rest = 1.3, light = 1.7, work = 2.3, heavy = 2.9 }
 -- 醒著一律累積睡眠壓力（每個人都需要睡，SPEC §4.1）；
 -- 16h 普通活動約 +0.45、一夜 8h 睡約 -0.8 → 正常作息可持平，熬夜必然垮
+-- 越暗越好睡（SPEC §4.1）；light＝人躺的地方的亮度 0..1
+local SLEEP_LIGHT_SLOW = 0.3  -- 全亮時睏意消得慢幾成【假設】
+local SLEEP_WAKE_BRIGHT = 0.5 -- 全亮時睏意剩多少就醒（全黑＝0，睡到飽）【假設】
+
+-- 這麼亮的地方，睏意降到多少就會醒；躺下時已經低於它就睡不著
+function island_body.sleep_wake_at(light)
+	return SLEEP_WAKE_BRIGHT * light
+end
+
 local ACT_FATIGUE = { sleep = -0.10, rest = 0.008, light = 0.025, work = 0.05, heavy = 0.08 }
 
 -- 寒冷：濕＋風＋低溫把「下臨界溫度」墊高；比它冷就得發抖（燒熱量），
@@ -114,7 +123,11 @@ function island_body.tick(b, activity, sim_hours, env)
 		b.pathogen = math.max(0, b.pathogen + (grow - clear) * h / 24)
 	end
 
-	b.fatigue = math.min(1, math.max(0, b.fatigue + (ACT_FATIGUE[activity] or 0) * h))
+	local df = ACT_FATIGUE[activity] or 0
+	if activity == "sleep" and env and env.light then
+		df = df * (1 - SLEEP_LIGHT_SLOW * env.light) -- 越亮睡得越淺（SPEC §4.1）
+	end
+	b.fatigue = math.min(1, math.max(0, b.fatigue + df * h))
 
 	if b.water_deficit > b.weight * CFG.dehydration_death_frac then
 		b.alive = false

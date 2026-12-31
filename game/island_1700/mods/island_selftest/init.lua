@@ -51,11 +51,16 @@ function T.set_day(day)
 	island_clock.advance(day * 86400 + 6 * 3600 - island_clock.now())
 end
 
--- 一天一天往前推（會走動、要吃東西的動物用這個；一次撥太多牠們來不及活）
+-- 一天一天往前推（會走動、要吃東西的動物用這個；一次撥太多牠們來不及活）。
+-- 每推一天讓伺服器走 PASS_DAY_STEPS 步：動物每一步結算一次、最多補算兩天，所以一天一步就夠。
+-- （伺服器的步長跟正式環境一樣是預設值；調小會讓水面浮沉等物理行為跟正式的不一樣）
+local PASS_DAY_STEPS = 1
 function T.pass_days(n)
 	for _ = 1, n do
 		island_clock.advance(86400)
-		T.sleep(0.12)
+		for _ = 1, PASS_DAY_STEPS do
+			coroutine.yield()
+		end
 	end
 end
 
@@ -66,10 +71,11 @@ function T.sleep(secs)
 	end, secs + 5, "sleep")
 end
 
--- 載入一塊地並回傳 (x,z) 的地表上方座標
-function T.ground(x, z)
+-- 載入一塊地（半徑 r，預設 24）並回傳 (x,z) 的地表上方座標
+function T.ground(x, z, r)
+	r = r or 24
 	local done = false
-	core.emerge_area({ x = x - 24, y = -20, z = z - 24 }, { x = x + 24, y = 170, z = z + 24 },
+	core.emerge_area({ x = x - r, y = -20, z = z - r }, { x = x + r, y = 170, z = z + r },
 		function(_, _, remaining)
 			if remaining == 0 then
 				done = true
@@ -84,6 +90,44 @@ function T.ground(x, z)
 		end
 	end
 	error("找不到地面 " .. x .. "," .. z)
+end
+
+-- 測試用的平台：以 (cx,cz) 為中心鋪一塊半徑 r 的草地，上面清空、下面填土，回傳中心的站立座標。
+-- 不靠天然地形剛好是平的、剛好沒有樹：那樣案例會因為選的座標而時好時壞
+local FLAT_R = 12        -- 預設半徑（公尺）
+local FLAT_CLEAR_UP = 24 -- 往上清多高（把樹連樹冠一起清掉）
+local FLAT_FILL_DOWN = 4 -- 往下填多厚的土
+function T.flat(cx, cz, r)
+	r = r or FLAT_R
+	local g = T.ground(cx, cz, r + 16)
+	local minp = { x = cx - r, y = g.y - 1 - FLAT_FILL_DOWN, z = cz - r }
+	local maxp = { x = cx + r, y = g.y + FLAT_CLEAR_UP, z = cz + r }
+	local vm = core.get_voxel_manip()
+	local e1, e2 = vm:read_from_map(minp, maxp)
+	local area = VoxelArea:new({ MinEdge = e1, MaxEdge = e2 })
+	local data = vm:get_data()
+	local c_air, c_dirt, c_grass = core.CONTENT_AIR,
+		core.get_content_id("island_nodes:dirt"), core.get_content_id("island_nodes:grass")
+	for z = minp.z, maxp.z do
+		for y = minp.y, maxp.y do
+			local vi = area:index(minp.x, y, z)
+			local c = y < g.y - 1 and c_dirt or y == g.y - 1 and c_grass or c_air
+			for _ = minp.x, maxp.x do
+				data[vi] = c
+				vi = vi + 1
+			end
+		end
+	end
+	vm:set_data(data)
+	vm:write_to_map(true)
+	-- 清掉這塊地上別的案例留下的東西（掉落物）
+	for _, o in ipairs(core.get_objects_in_area(minp, maxp)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" then
+			o:remove()
+		end
+	end
+	return g
 end
 
 local serial = 0
@@ -123,13 +167,16 @@ function T.remove(st)
 	end
 end
 
+-- 案例分組＝一個檔一組。island_selftest_groups（逗號分隔）指定只載入哪幾組；不設＝全部。
+-- 新增一組要同時加進 tools/selftest.sh 的 GROUPS
 local MP = core.get_modpath("island_selftest")
-for _, f in ipairs({ "building", "weather", "production", "ecology", "opening" }) do
-	local p = MP .. "/cases_" .. f .. ".lua"
-	local fh = io.open(p, "r")
-	if fh then
-		fh:close()
-		dofile(p)
+local want = {}
+for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
+	want[name] = true
+end
+for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water" }) do
+	if not next(want) or want[f] then
+		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
 end
 

@@ -4,10 +4,48 @@
 
 island_actors = {}
 local actors = {} -- id -> state
+
+-- 只給觀察者看的標示（SPEC §10）：頭頂名牌、字幕。角色的輸入只來自感知快照，看不到這些。
+function island_actors.label(st)
+	return st.name .. " #" .. st.id
+end
+-- 字幕用：名字#編號（哪艘船）。船名由開局 mod 提供
+island_actors.ship_label = function() return nil end
+function island_actors.tag(st)
+	local ship = st.ship and island_actors.ship_label(st.ship)
+	return st.name .. "#" .. st.id .. (ship and ("（" .. ship .. "）") or "")
+end
+island_actors.death_hooks = {} -- fn(st, cause)：有人死了（給開局 mod 記名冊）
 local next_id = 0
 
 local WALK_SPEED = 2.6 -- m/s（約時速 9.4 km 的 60%，Tobler 無路近似【假設】）
 local CHOP_SEC_PER_CM = 1.0 -- 每公分胸徑揮斧秒數的占位值【假設，之後接品質/熟練】
+
+local CLIMB_M = 2.3 -- 人手腳並用爬得上去的落差（公尺）；實體的 stepheight 用同一個數
+island_actors.CLIMB_M = CLIMB_M
+local FOOT_REACH_M = 0.6     -- 人在水裡，腳下這麼近有地就算踩得到底（公尺）
+local BLOCK_SEC = 6          -- 這麼久沒有往前進，算被擋住（秒）
+local STEEP_CHECK_SEC = 1.5  -- 沒往前進這麼久就先看是不是地勢太陡（秒）
+local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（公尺），左右輪流
+
+-- 往 target 的方向兩步之內，地面是不是一下子高出 CLIMB_M 以上（陡坡、崖壁）。
+-- 走不過去的時候要老實講是被什麼擋住：以前一律說成「樹木草叢」
+local function steep_ahead(pos, target)
+	local dir = vector.direction(pos, { x = target.x, y = pos.y, z = target.z })
+	for d = 1, 2 do
+		local x, z = math.floor(pos.x + dir.x * d + 0.5), math.floor(pos.z + dir.z * d + 0.5)
+		for y = math.floor(pos.y) + 12, math.floor(pos.y) + 1, -1 do
+			local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
+			if def and def.walkable and not (def.groups.tree or def.groups.leaves) then
+				if y + 0.5 - pos.y > CLIMB_M then
+					return true
+				end
+				break
+			end
+		end
+	end
+	return false
+end
 
 -- ------------------------------------------------------------------
 -- 實體
@@ -23,7 +61,7 @@ core.register_entity("island_actors:person", {
 		collisionbox = { -0.3, 0.0, -0.3, 0.3, 1.7, 0.3 },
 		selectionbox = { -0.4, 0.0, -0.4, 0.4, 1.8, 0.4 }, -- 點選範圍＝整個身體（預設只有腳底半格）
 		pointable = true,
-		stepheight = 2.3, -- 人能手腳並用爬上兩格落差（溪溝、矮坎），不然四條溪會把島切成四塊
+		stepheight = CLIMB_M, -- 人能手腳並用爬上兩格落差（溪溝、矮坎），不然四條溪會把島切成四塊
 		static_save = false, -- 角色由 actors 表管理與重生，不靠引擎存實體
 		nametag = "",
 		nametag_color = "#FFFFFF",
@@ -107,7 +145,7 @@ function island_actors.spawn(name, pos, skin, id)
 	keep_loaded(st, pos)
 	obj:set_properties({
 		textures = { "island_person_" .. (skin or "blue") .. ".png" },
-		nametag = name,
+		nametag = island_actors.label(st),
 	})
 	-- 右手的持物顯示（視覺）：掛在手的位置，平常隱形
 	local he = core.add_entity(pos, "island_actors:held_item")
@@ -134,10 +172,10 @@ end
 
 local function say_bubble(st, text)
 	-- 頭上氣泡＝nametag 第二行（簡版；之後換獨立文字實體）
-	st.obj:set_properties({ nametag = st.name .. "\n「" .. text .. "」" })
+	st.obj:set_properties({ nametag = island_actors.label(st) .. "\n「" .. text .. "」" })
 	core.after(math.max(2, #text * 0.15), function()
 		if st.obj and st.obj:get_pos() then
-			st.obj:set_properties({ nametag = st.name })
+			st.obj:set_properties({ nametag = island_actors.label(st) })
 		end
 	end)
 end
@@ -297,6 +335,9 @@ function island_actors.step(st, lua, dtime)
 	local body_in = head_in or is_liquid(0.6)
 	st.in_water = body_in
 	st.head_under = head_in
+	-- 腳下 FOOT_REACH_M 之內有地＝站在水裡；沒有＝踩不到底（快照的講法不一樣）
+	local under = core.registered_nodes[core.get_node(vector.offset(pos, 0, -FOOT_REACH_M, 0)).name]
+	st.on_bottom = body_in and under ~= nil and under.walkable or false
 	if head_in then
 		obj:set_acceleration({ x = 0, y = 6.0, z = 0 }) -- 浮力推回水面（本能：頭要出水）
 	elseif body_in then
@@ -344,7 +385,16 @@ function island_actors.step(st, lua, dtime)
 			a.best = dleft
 			a.t = 0
 		end
-		if a.t > 12 then
+		-- 大障礙交還給人（SPEC §4.3）：前面是爬不上去的陡坡崖壁就立刻停，不左右亂試
+		local aim = (st.path and st.path[st.path_i]) or a.target
+		if a.t > STEEP_CHECK_SEC and not st.in_water and steep_ahead(pos, aim) then
+			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			st.queue = nil
+			st.act = { kind = "idle" }
+			st.wake = "前面的地勢太陡，爬不上去"
+			return
+		end
+		if a.t > BLOCK_SEC then
 			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 			-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
 			if st.queue and st.queue.kind == "chop"
@@ -353,15 +403,15 @@ function island_actors.step(st, lua, dtime)
 				st.queue = nil
 				return
 			end
-			-- 被擋住先別放棄：左右繞一段再走（人在林子裡本來就會繞樹）
+			-- 小障礙世界自己繞：左右輪流、越繞越遠（人在林子裡本來就會繞樹）
 			a.detour = (a.detour or 0) + 1
-			if a.detour <= 2 then
+			if DETOUR_M[a.detour] then
 				local dir = vector.direction(pos, a.target)
 				local side = (a.detour % 2 == 1) and 1 or -1
 				local via = {
-					x = pos.x - dir.z * 7 * side,
+					x = pos.x - dir.z * DETOUR_M[a.detour] * side,
 					y = pos.y,
-					z = pos.z + dir.x * 7 * side,
+					z = pos.z + dir.x * DETOUR_M[a.detour] * side,
 				}
 				st.path = { via, a.target }
 				st.path_i = 1
@@ -395,6 +445,8 @@ function island_actors.step(st, lua, dtime)
 		local stam = st.body and island_body.stamina_factor(st.body) or 1
 		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED)
 			* island_speed.movemult() * stam
+		-- 這一步不能跨過頭：5 倍速時一步有一公尺多，衝過頭會多走到水裡、火裡
+		speed = math.min(speed, 0.5 * d / math.max(dtime, 0.01)) -- 0.5：每步的時間長短不一，留一半餘裕
 		obj:set_yaw(core.dir_to_yaw(dir)) -- 面向走的方向
 		obj:set_velocity({ x = dir.x * speed, y = v.y, z = dir.z * speed })
 		-- 卡住偵測：貼著障礙就小跳
@@ -539,7 +591,21 @@ function island_actors.step(st, lua, dtime)
 			-- 拿得動多少算多少，其餘留在原地（SPEC §3.5.1 負重）
 			local pos = obj:get_pos()
 			local got, taken, left_behind = {}, 0, false
-			for _, o in ipairs(core.get_objects_inside_radius(pos, 2.2)) do
+			-- 從貨箱拿（a.crate＝箱子的位置）：一樣拿得動多少算多少
+			if a.crate and island_crate.is_crate(a.crate) then
+				for _, it in ipairs(island_crate.contents(a.crate)) do
+					if it.name == a.want then
+						local take = math.min(it.count, island_actors.fits(st, it.name), a.n or it.count)
+						left_behind = take < (a.n or it.count) and take < it.count
+						take = island_crate.take(a.crate, it.name, take)
+						if take > 0 then
+							island_actors.add_raw(st, it.name, take)
+							got[1] = it.name .. " " .. take
+						end
+					end
+				end
+			end
+			for _, o in ipairs(a.crate and {} or core.get_objects_inside_radius(pos, 2.2)) do
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
 					local iname = le.itemstring:match("^(%S+)")
@@ -564,9 +630,12 @@ function island_actors.step(st, lua, dtime)
 			end
 			if #got > 0 then
 				log_event(st, "撿起：" .. table.concat(got, "、"))
-				st.wake = left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
+				st.wake = a.crate and (left_behind and "從貨箱拿了拿得動的份量" or "從貨箱拿出來了")
+					or left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
+			elseif a.crate then
+				st.wake = "貨箱裡沒有那樣東西了"
 			else
 				st.wake = "地上沒撿到什麼"
 			end
@@ -667,7 +736,7 @@ local storage = core.get_mod_storage()
 local TRANSIENT = {
 	obj = true, hand_ent = true, act = true, queue = true, path = true, path_i = true,
 	fl_set = true, fl_block = true, awaiting = true, hand_shown = true,
-	in_water = true, head_under = true, submerged = true, lying = true,
+	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 }
 
 function island_actors.record(st)
