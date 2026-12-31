@@ -3,7 +3,7 @@
 -- 湖與溪不是「畫上去」的任意線條：湖＝火口窪地蓄水到缺口高度，
 -- 溪＝從四個缺口沿著被侵蝕的谷線往海走（D28 之後為近似水文）。
 
-local R = 2500 -- 島半徑（公尺＝node）
+local R = 1000 -- 島半徑（公尺＝node，D27：直徑 2 km）
 local SEA = 0 -- 海平面
 local PEAK = 300
 local RIM_T = 0.085 -- 火口緣相對半徑
@@ -121,6 +121,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	local c_sand = core.get_content_id("island_nodes:sand")
 	local c_gravel = core.get_content_id("island_nodes:gravel")
 	local c_water = core.get_content_id("island_nodes:water_source")
+	local c_sea = core.get_content_id("island_nodes:sea_water_source")
 	local c_tree = core.get_content_id("island_nodes:tree")
 	local c_leaves = core.get_content_id("island_nodes:leaves")
 	local c_leavesf = core.get_content_id("island_nodes:leaves_fruit")
@@ -160,7 +161,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 				else
 					-- 空中：水的歸屬
 					if y <= SEA and t >= 1.0 then
-						id = c_water -- 海（深海）
+						id = c_sea -- 海
 					elseif t < RIM_T and y <= NOTCH and y > h then
 						id = c_water -- 火口湖：蓄到缺口高度
 					elseif channel and y == h + 1 then
@@ -176,9 +177,13 @@ core.register_on_generated(function(minp, maxp, blockseed)
 
 	-- 第二輪：植被（決定性雜湊；只在本 chunk 內完整放得下才放）
 	local seed = core.get_mapgen_setting("seed") or 0
+	-- 混淆雜湊：避免線性雜湊的斜紋相關（竹子排柵欄 bug）
 	local function hash(x, z)
-		local n = (x * 73856093 + z * 19349663) % 2147483647
-		return (n < 0) and -n or n
+		local h = bit.bxor(x * 73856093, z * 19349663)
+		h = bit.bxor(h, bit.rshift(h, 13))
+		h = bit.tobit(h * 1274126177)
+		h = bit.bxor(h, bit.rshift(h, 16))
+		return bit.band(h, 0x7fffffff)
 	end
 	for z = minp.z + 2, maxp.z - 2 do
 		for x = minp.x + 2, maxp.x - 2 do
@@ -262,10 +267,10 @@ core.after(8, function()
 			end
 		end)
 	-- 溪道自檢：對角線中段一點
-	core.emerge_area({ x = 410, y = 60, z = 410 }, { x = 440, y = 200, z = 440 },
+	core.emerge_area({ x = 198, y = 60, z = 198 }, { x = 228, y = 220, z = 228 },
 		function(bpos, action, remaining, param)
 			if remaining == 0 then
-				local x, z = 424, 424
+				local x, z = 212, 212
 				local h, ch, t = height(x, z)
 				local out = string.format("[streamprobe] h=%d ch=%s t=%.3f | ", h, tostring(ch), t)
 				for dy = -1, 6 do

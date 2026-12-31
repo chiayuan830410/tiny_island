@@ -98,7 +98,46 @@ core.register_node("island_nodes:water_flowing", {
 	groups = { water = 3, liquid = 3, not_in_creative_inventory = 1 },
 })
 
+core.register_node("island_nodes:sea_water_source", {
+	description = "海水",
+	drawtype = "liquid",
+	tiles = { "island_sea.png" },
+	paramtype = "light",
+	liquidtype = "source",
+	liquid_alternative_flowing = "island_nodes:sea_water_flowing",
+	liquid_alternative_source = "island_nodes:sea_water_source",
+	liquid_viscosity = 1,
+	liquid_range = 2,
+	walkable = false,
+	pointable = false,
+	diggable = false,
+	buildable_to = true,
+	drowning = 1,
+	post_effect_color = { a = 103, r = 30, g = 60, b = 90 },
+	groups = { water = 3, sea = 1, liquid = 3 },
+})
+core.register_node("island_nodes:sea_water_flowing", {
+	description = "流動海水",
+	drawtype = "flowingliquid",
+	tiles = { "island_sea.png" },
+	special_tiles = { "island_sea.png", "island_sea.png" },
+	paramtype = "light",
+	paramtype2 = "flowingliquid",
+	liquidtype = "flowing",
+	liquid_alternative_flowing = "island_nodes:sea_water_flowing",
+	liquid_alternative_source = "island_nodes:sea_water_source",
+	liquid_viscosity = 1,
+	liquid_range = 2,
+	walkable = false,
+	pointable = false,
+	diggable = false,
+	buildable_to = true,
+	drowning = 1,
+	post_effect_color = { a = 103, r = 30, g = 60, b = 90 },
+	groups = { water = 3, sea = 1, liquid = 3, not_in_creative_inventory = 1 },
+})
+
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")
-core.register_alias("mapgen_water_source", "island_nodes:water_source")
+core.register_alias("mapgen_water_source", "island_nodes:sea_water_source")
 core.register_alias("mapgen_river_water_source", "island_nodes:water_source")
