@@ -153,11 +153,16 @@ function island_actors.snapshot(st)
 	local function or_none(list)
 		return (list and #list > 0) and list or { "（無）" }
 	end
+	-- 危急的身體狀態放最前面，而且蓋過「剛剛」——溺水中的人感受不到別的事
 	local body_feel = island_body.feelings(st.body)
+	local danger
 	if st.head_under then
-		body_feel[#body_feel + 1] = "整個人沒進水裡，喘不過氣"
+		danger = (st.submerged or 0) > 15
+			and "嗆了好幾口水，眼前發黑，就要溺死了！"
+			or "頭浸在水裡，喘不過氣！"
+		table.insert(body_feel, 1, danger)
 	elseif st.in_water then
-		body_feel[#body_feel + 1] = "泡在水裡，腳踩不太到底"
+		table.insert(body_feel, 1, "整個人泡在水裡，腳踩不到底")
 	end
 	local snap = {
 		["時刻"] = time_phrase(),
@@ -166,7 +171,7 @@ function island_actors.snapshot(st)
 		["看到"] = or_none(seen_txt),
 		["聽到"] = or_none(st.heard),
 		["記得"] = or_none(st.memory),
-		["剛剛"] = st.wake or "（無）",
+		["剛剛"] = danger or st.wake or "（無）",
 	}
 	return snap
 end

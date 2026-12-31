@@ -195,11 +195,20 @@ function island_actors.step(st, lua, dtime)
 	st.in_water = body_in
 	st.head_under = head_in
 	if head_in then
-		obj:set_acceleration({ x = 0, y = 4.0, z = 0 }) -- 浮力推回水面
+		obj:set_acceleration({ x = 0, y = 6.0, z = 0 }) -- 浮力推回水面（本能：頭要出水）
 	elseif body_in then
-		obj:set_acceleration({ x = 0, y = -1.0, z = 0 }) -- 踩水：緩沉
+		obj:set_acceleration({ x = 0, y = 0, z = 0 }) -- 踩水持平：頭穩在水面上
 	else
 		obj:set_acceleration({ x = 0, y = -9.8, z = 0 })
+	end
+	if body_in then
+		-- 水的阻尼：限制垂直速度，不然會在水面上下彈跳、頭反覆沒入
+		local vv = obj:get_velocity()
+		if vv.y > 1.2 then
+			obj:set_velocity({ x = vv.x, y = 1.2, z = vv.z })
+		elseif vv.y < -1.2 then
+			obj:set_velocity({ x = vv.x, y = -1.2, z = vv.z })
+		end
 	end
 	if head_in then
 		st.submerged = (st.submerged or 0) + dtime

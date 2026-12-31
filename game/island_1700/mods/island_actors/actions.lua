@@ -65,6 +65,7 @@ core.register_globalstep(function(dtime)
 			local activity = (k == "sleep") and "sleep"
 				or (k == "idle" or k == "rest" or k == "observe") and "rest"
 				or (k == "chop") and "heavy"
+				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
 				or (k == "walk") and "light" or "work"
 			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.simmult() / 3600)
 			if cause then
