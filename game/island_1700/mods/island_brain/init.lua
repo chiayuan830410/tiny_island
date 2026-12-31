@@ -7,77 +7,145 @@ if not http then
 	return
 end
 
+-- 設定值是「一次決定」的入口網址；其他入口（出發前決定、狀態）在同一台服務上
 local URL = core.settings:get("island_brain_url")
 	or "http://host.docker.internal:17777/decide"
+local BASE = URL:gsub("/decide$", "")
+
+local ASK_EVERY = 1.5     -- 每幾秒掃一次有誰閒著（秒）
+local PROBE_EVERY = 30    -- 世界暫停後每幾秒探一次大腦服務（秒）
+local RETRY_BAD_OUTPUT = 10 -- 模型回的格式不對，那個人幾秒後再問（模擬秒）
+local CALL_TIMEOUT = 190  -- 比服務端的 180 秒略長
 
 island_brain = { calls = 0, cost = 0 }
--- 保險絲：一次伺服器生命週期最多呼叫這麼多次模型，超過就全面停腦（防失控燒錢）
-local MAX_CALLS = tonumber(core.settings:get("island_brain_max_calls")) or 2000
 
-function island_brain.enable(st, model)
-	st.brain = model or "claude-haiku-5-5"
+-- D21：模擬角色絕不用這些系列的模型（大腦服務會再擋一次）
+local FORBIDDEN = { "fable", "mythos" }
+function island_brain.model_allowed(model)
+	for _, bad in ipairs(FORBIDDEN) do
+		if model:lower():find(bad, 1, true) then
+			return false
+		end
+	end
+	return true
 end
 
-local timer = 0
-core.register_globalstep(function(dtime)
-	timer = timer + dtime
-	if timer < 1.5 then
-		return
+function island_brain.enable(st, model)
+	model = model or "claude-haiku-5-5"
+	if not island_brain.model_allowed(model) then
+		core.log("error", "[island_brain] 拒絕模型 " .. model .. "（D21）")
+		return false
 	end
-	timer = 0
-	if island_brain.calls >= MAX_CALLS then
-		if not island_brain.fuse_blown then
-			island_brain.fuse_blown = true
-			core.log("error", "[island_brain] 呼叫數達上限 " .. MAX_CALLS .. "，停腦")
-			core.chat_send_all("※ 模型呼叫數達上限，所有角色停止思考")
+	st.brain = model
+	return true
+end
+
+local function post(path, body, cb)
+	http.fetch({
+		url = BASE .. path,
+		method = "POST",
+		timeout = CALL_TIMEOUT,
+		extra_headers = { "Content-Type: application/json" },
+		data = core.write_json(body),
+	}, cb)
+end
+
+-- 回應分三種（SPEC §9）：成了／那個人稍後再問／整個世界暫停
+local function classify(res)
+	local resp = res.data and res.data ~= "" and core.parse_json(res.data) or nil
+	if res.succeeded and res.code == 200 and resp then
+		return "ok", resp
+	end
+	if res.code == 422 or res.code == 400 then
+		return "retry", resp
+	end
+	local why = resp and resp.error or (res.code == 0 and "連不上大腦服務" or ("大腦服務回應 " .. tostring(res.code)))
+	return "pause", why
+end
+island_brain.classify = classify
+
+-- 出發前的決定（一族一次）。cb(plan 或 nil, 錯誤訊息)
+function island_brain.prepare(model, ship, input, cb)
+	post("/prepare", { name = ship, ship = ship, model = model, input = core.write_json(input) }, function(res)
+		local kind, resp = classify(res)
+		if kind == "ok" and resp.plan then
+			island_brain.calls = island_brain.calls + 1
+			island_brain.cost = island_brain.cost + (resp.cost_usd or 0)
+			cb(resp.plan)
+		else
+			cb(nil, type(resp) == "table" and resp.error or tostring(resp))
+		end
+	end)
+end
+
+local function ask(st)
+	st.awaiting = true
+	-- 站著想事情（D28：非同步等待）。thinking 標記讓別人看到的是「站著」，
+	-- 不是「在忙著做事」——視覺上他本來就只是站著。
+	local wake = st.wake
+	st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true }
+	local snap = island_actors.snapshot(st)
+	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
+		model = st.brain, system_extra = st.brain_extra }, function(res)
+		st.awaiting = false
+		if st.dead or not st.obj:get_pos() then
+			return
+		end
+		st.act = { kind = "idle" }
+		local kind, resp = classify(res)
+		if kind == "pause" then
+			-- 叫不到模型不是他的錯：世界停下來等，他醒來時面對的是同一個「剛剛」
+			st.wake = wake
+			island_speed.pause(resp, "brain")
+			return
+		end
+		if kind == "retry" or not (resp.intent and resp.intent.action) then
+			core.log("warning", "[island_brain] " .. st.name .. " 這次沒有可用的回覆："
+				.. tostring(res.data):sub(1, 200))
+			st.act = { kind = "busy", left = RETRY_BAD_OUTPUT, done_wake = wake }
+			return
+		end
+		island_brain.calls = island_brain.calls + 1
+		island_brain.cost = island_brain.cost + (resp.cost_usd or 0)
+		st.last_intent = resp.intent -- 給觀察者檢視「他在想什麼」
+		core.log("action", "[island_brain] " .. st.name .. " 意圖 " .. core.write_json(resp.intent))
+		island_actors.apply_intent(st, resp.intent)
+	end)
+end
+
+local timer, probe_t = 0, 0
+core.register_globalstep(function(dtime)
+	if island_speed.paused then
+		-- 只有「因為叫不到模型」而停的才由這裡恢復；探到服務說可以了就接續
+		probe_t = probe_t + dtime
+		if probe_t >= PROBE_EVERY and island_speed.paused_by == "brain" then
+			probe_t = 0
+			http.fetch({ url = BASE .. "/status", timeout = 10 }, function(res)
+				local resp = res.succeeded and res.code == 200 and core.parse_json(res.data)
+				if resp and resp.ok and island_speed.paused_by == "brain" then
+					island_speed.resume()
+				end
+			end)
 		end
 		return
 	end
+	timer = timer + dtime
+	if timer < ASK_EVERY then
+		return
+	end
+	timer = 0
 	for _, st in pairs(island_actors.all()) do
 		if st.brain and not st.dead and st.act.kind == "idle" and not st.awaiting
 			and st.obj:get_pos() then
-			st.awaiting = true
-			-- 站著想事情（D28：非同步等待）。thinking 標記讓別人看到的是「站著」，
-			-- 不是「在忙著做事」——視覺上他本來就只是站著。
-			st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true }
-			local snap = island_actors.snapshot(st)
-			http.fetch({
-				url = URL,
-				method = "POST",
-				timeout = 190,
-				extra_headers = { "Content-Type: application/json" },
-				data = core.write_json({ name = st.name, input = core.write_json(snap),
-					model = st.brain, system_extra = st.brain_extra }),
-			}, function(res)
-				st.awaiting = false
-				if st.dead or not st.obj:get_pos() then
-					return
-				end
-				st.act = { kind = "idle" }
-				if not res.succeeded or res.code ~= 200 then
-					core.log("warning", "[island_brain] " .. st.name .. " 呼叫失敗 code="
-						.. tostring(res.code) .. " " .. tostring(res.data):sub(1, 200))
-					st.act = { kind = "busy", left = 10, done_wake = st.wake } -- 稍後重試，保留原 wake
-					return
-				end
-				local resp = core.parse_json(res.data)
-				if resp and resp.intent and resp.intent.action then
-					island_brain.calls = island_brain.calls + 1
-					island_brain.cost = island_brain.cost + (resp.cost_usd or 0)
-					st.last_intent = resp.intent -- 給觀察者檢視「他在想什麼」
-					core.log("action", "[island_brain] " .. st.name .. " 意圖 " .. core.write_json(resp.intent))
-					island_actors.apply_intent(st, resp.intent)
-				else
-					core.log("warning", "[island_brain] " .. st.name .. " 回應解析失敗：" .. tostring(res.data):sub(1, 200))
-				end
-			end)
+			ask(st)
 		end
 	end
 end)
 
 core.register_chatcommand("braincost", {
-	description = "目前模型呼叫次數與成本",
+	description = "這次開機以來的模型呼叫次數與等值金額（今天的總量看儀表板）",
 	func = function()
-		return true, ("呼叫 %d 次，約 $%.4f"):format(island_brain.calls, island_brain.cost)
+		return true, ("呼叫 %d 次，約 $%.4f%s"):format(island_brain.calls, island_brain.cost,
+			island_speed.paused and ("（世界暫停中：" .. island_speed.paused .. "）") or "")
 	end,
 })

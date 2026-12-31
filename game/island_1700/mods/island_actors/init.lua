@@ -76,15 +76,22 @@ island_actors.release_loaded = island_core.release_loaded
 -- ------------------------------------------------------------------
 -- 建立角色
 -- ------------------------------------------------------------------
-function island_actors.spawn(name, pos, skin)
-	next_id = next_id + 1
+-- id：讀檔放回時沿用原來的編號（別人「認識的人」是用編號記的）
+function island_actors.spawn(name, pos, skin, id)
 	local obj = core.add_entity(pos, "island_actors:person")
 	if not obj then
 		return nil
 	end
+	if id then
+		next_id = math.max(next_id, id)
+	else
+		next_id = next_id + 1
+		id = next_id
+	end
 	local st = {
-		id = next_id,
+		id = id,
 		name = name,
+		skin = skin or "blue",
 		obj = obj,
 		-- 動作狀態機：{kind=..., ...}；idle 時等大腦指派
 		act = { kind = "idle" },
@@ -528,22 +535,38 @@ function island_actors.step(st, lua, dtime)
 	if a.kind == "pickup" then
 		a.left = a.left - dtime * island_speed.simmult()
 		if a.left <= 0 then
+			-- a.want＝只拿這一種（nil＝伸手構得到的都拿）；a.n＝最多幾個。
+			-- 拿得動多少算多少，其餘留在原地（SPEC §3.5.1 負重）
 			local pos = obj:get_pos()
-			local got = {}
+			local got, taken, left_behind = {}, 0, false
 			for _, o in ipairs(core.get_objects_inside_radius(pos, 2.2)) do
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
-					got[#got + 1] = le.itemstring
-					-- 併進既有堆疊（不然同一種東西會分成好幾行）
-					island_actors.add_to_held(st,
-						le.itemstring:match("^(%S+)"),
-						tonumber(le.itemstring:match("%s(%d+)$")) or 1)
-					o:remove()
+					local iname = le.itemstring:match("^(%S+)")
+					local cnt = tonumber(le.itemstring:match("%s(%d+)$")) or 1
+					if (not a.want or iname == a.want) and (not a.n or taken < a.n) then
+						local take = math.min(cnt, island_actors.fits(st, iname), a.n and (a.n - taken) or cnt)
+						if take < cnt and not (a.n and taken + take >= a.n) then
+							left_behind = true
+						end
+						if take > 0 then
+							island_actors.add_raw(st, iname, take)
+							taken = taken + take
+							got[#got + 1] = iname .. " " .. take
+							if take >= cnt then
+								o:remove()
+							else
+								le:set_item(iname .. " " .. (cnt - take))
+							end
+						end
+					end
 				end
 			end
 			if #got > 0 then
 				log_event(st, "撿起：" .. table.concat(got, "、"))
-				st.wake = "撿起了地上的東西"
+				st.wake = left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
+			elseif left_behind then
+				st.wake = "身上的東西已經重得拿不動了"
 			else
 				st.wake = "地上沒撿到什麼"
 			end
@@ -634,3 +657,93 @@ end)
 
 dofile(core.get_modpath("island_actors") .. "/actions.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
+
+-- ------------------------------------------------------------------
+-- 存檔與接續（SPEC §9）：每個活人的狀態存進世界資料夾，重開機放回原地。
+-- 做到一半的事不保留——他會站在那裡重新想。
+-- ------------------------------------------------------------------
+local storage = core.get_mod_storage()
+-- 只在這次開機有意義的欄位（實體、進行中的動作、鎖住的區塊……）不存
+local TRANSIENT = {
+	obj = true, hand_ent = true, act = true, queue = true, path = true, path_i = true,
+	fl_set = true, fl_block = true, awaiting = true, hand_shown = true,
+	in_water = true, head_under = true, submerged = true, lying = true,
+}
+
+function island_actors.record(st)
+	local pos = st.obj and st.obj:get_pos()
+	if st.dead or not pos then
+		return nil
+	end
+	local rec = { pos = vector.round(pos) }
+	for k, v in pairs(st) do
+		if not TRANSIENT[k] and type(v) ~= "function" and type(v) ~= "userdata" then
+			rec[k] = v
+		end
+	end
+	return rec
+end
+
+function island_actors.restore(rec)
+	local st = island_actors.spawn(rec.name, vector.offset(rec.pos, 0, 0.5, 0), rec.skin, rec.id)
+	if not st then
+		return nil
+	end
+	for k, v in pairs(rec) do
+		if k ~= "pos" then
+			st[k] = v
+		end
+	end
+	return st
+end
+
+function island_actors.save()
+	local list = {}
+	for _, st in pairs(actors) do
+		list[#list + 1] = island_actors.record(st)
+	end
+	storage:set_string("actors", core.serialize(list))
+	storage:set_string("next_id", tostring(next_id))
+end
+
+next_id = tonumber(storage:get_string("next_id")) or 0
+local SAVE_EVERY = 30 -- 秒
+local save_t = 0
+local loaded = storage:get_string("actors") == "" -- 還沒放回去之前不能存（會把存檔蓋成空的）
+core.register_globalstep(function(dtime)
+	save_t = save_t + dtime
+	if save_t > SAVE_EVERY and loaded then
+		save_t = 0
+		island_actors.save()
+	end
+end)
+core.register_on_shutdown(function()
+	if loaded then
+		island_actors.save()
+	end
+end)
+
+core.after(6, function()
+	local list = core.deserialize(storage:get_string("actors")) or {}
+	local pending = #list
+	if pending == 0 then
+		loaded = true
+		return
+	end
+	for _, rec in ipairs(list) do
+		core.emerge_area(vector.offset(rec.pos, -24, -24, -24), vector.offset(rec.pos, 24, 24, 24),
+			function(_, _, remaining)
+				if remaining ~= 0 then
+					return
+				end
+				if not island_actors.restore(rec) then
+					core.log("error", "[island_actors] 讀檔放不回 " .. tostring(rec.name))
+				end
+				pending = pending - 1
+				if pending == 0 then
+					loaded = true
+					core.log("action", "[island_actors] 讀檔：" .. #list .. " 人放回原地")
+				end
+			end)
+	end
+end)

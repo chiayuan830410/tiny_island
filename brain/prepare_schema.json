@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "properties": {
+    "people": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "sex": { "type": "string", "enum": ["男", "女"] },
+          "age": { "type": "integer" },
+          "skill": { "type": "string", "enum": ["種田", "打魚", "木工", "打鐵", "草藥"] },
+          "relation": { "type": "string" }
+        },
+        "required": ["name", "sex", "age", "skill", "relation"],
+        "additionalProperties": false
+      }
+    },
+    "cargo": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": { "type": "string" },
+          "count": { "type": "integer" }
+        },
+        "required": ["item", "count"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["people", "cargo"],
+  "additionalProperties": false
+}

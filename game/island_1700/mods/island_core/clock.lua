@@ -56,6 +56,11 @@ function island_clock.reset(timeofday)
 	storage:set_string("sim_seconds", tostring(sim))
 end
 
+-- 登島後過了幾個整年（人的年紀跟著長）
+function island_clock.years_since_landing()
+	return math.floor(sim / 86400 / 365)
+end
+
 -- 只給自動測試用：直接把時間往前推（世界規則全部是「經過多久」的函數，
 -- 測試不必真的等一百多天）
 function island_clock.advance(seconds)

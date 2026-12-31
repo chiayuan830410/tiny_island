@@ -24,6 +24,10 @@ function island_core.keep_loaded(holder, pos)
 			end
 		end
 	end
+	-- 鎖定要等引擎下一輪才生效，而且是排隊載入；已經生成過的地形現在就同步讀進來，
+	-- 不讓「剛走到的地方讀出來是空的」取決於佇列塞不塞（還沒生成的仍要等引擎生成）
+	core.load_area(vector.multiply(vector.offset(blk, -1, -1, -1), 16),
+		vector.add(vector.multiply(vector.offset(blk, 1, 1, 1), 16), 15))
 	local have = holder.fl_set or {}
 	for h, b in pairs(want) do
 		if not have[h] and not core.forceload_block(vector.multiply(b, 16), true) then

@@ -9,3 +9,4 @@ server/data/.minetest/*
 brain/calls.jsonl
 brain/server.log
 server/testdata/
+brain/config.json

@@ -3,15 +3,39 @@
 
 -- 模擬倍速（SPEC §5，觀察者用 /speed 調）：1 = 一天 20 分鐘。
 -- 日夜、身體時鐘、動作計時、動物都乘這個；移動最多放大 move_cap 倍（物理限制）。
-island_speed = { mult = 1, sim_cap = 5 }
+island_speed = { mult = 1, sim_cap = 5, paused = nil }
 function island_speed.set(n)
 	island_speed.mult = n
-	core.settings:set("time_speed", tostring(72 * n))
+	core.settings:set("time_speed", tostring(island_speed.paused and 0 or 72 * n))
+end
+-- 整個世界暫停（SPEC §9）：模型叫不到的時候，時間不能自己往前走——
+-- 不然站著等回覆的人會渴死。reason 給觀察者看。
+-- by：誰喊停的（"brain"＝叫不到模型，會自己探到恢復；其他＝要人下指令才繼續）
+function island_speed.pause(reason, by)
+	if not island_speed.paused then
+		core.chat_send_all("※ 世界暫停：" .. reason)
+		core.log("action", "[island_speed] 暫停：" .. reason)
+	end
+	island_speed.paused = reason
+	island_speed.paused_by = by or "observer"
+	core.settings:set("time_speed", "0")
+end
+function island_speed.resume()
+	if island_speed.paused then
+		island_speed.paused = nil
+		island_speed.paused_by = nil
+		island_speed.set(island_speed.mult)
+		core.chat_send_all("※ 世界繼續")
+		core.log("action", "[island_speed] 繼續")
+	end
 end
 -- 人世界的統一倍率（身體、動作、移動、動物都用這個）：
 -- 上限 5——思考是真實網路時間加速不了，身體若跑更快，角色來不及反應就死
 -- （陳石 20 倍速脫水事件）。10/20 倍只剩日夜快轉。
 function island_speed.simmult()
+	if island_speed.paused then
+		return 0
+	end
 	return math.min(island_speed.mult, island_speed.sim_cap)
 end
 island_speed.movemult = island_speed.simmult

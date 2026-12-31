@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tiny_island 模型用量</title>
+<style>
+  :root { --bg:#f6f5f1; --card:#fff; --ink:#1f2328; --mute:#6b7280; --line:#e3e1da; --bar:#2f6f8f; --warn:#b4541a; --stop:#a3262a; --ok:#2d7a4b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#15171a; --card:#1e2126; --ink:#e6e6e6; --mute:#9aa1ab; --line:#30353c; --bar:#5fa8c9; --warn:#e0935a; --stop:#e06a6e; --ok:#63bd87; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--ink); font:15px/1.6 -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:0 0 12px; color:var(--mute); font-weight:600; }
+  .sub { color:var(--mute); margin-bottom:20px; }
+  .grid { display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  .big { font-size:30px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .big small { font-size:14px; font-weight:400; color:var(--mute); }
+  .meter { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin-top:10px; }
+  .meter i { display:block; height:100%; background:var(--bar); }
+  .meter i.warn { background:var(--warn); } .meter i.stop { background:var(--stop); }
+  .state { display:inline-block; padding:2px 10px; border-radius:99px; font-weight:600; color:#fff; background:var(--ok); }
+  .state.stop { background:var(--stop); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mute); font-weight:600; font-size:13px; }
+  td.num, th.num { text-align:right; white-space:nowrap; }
+  .hours { display:flex; align-items:flex-end; gap:3px; height:110px; }
+  .hours div { flex:1; background:var(--bar); border-radius:2px 2px 0 0; min-height:1px; }
+  .hours div.now { background:var(--warn); }
+  .axis { display:flex; justify-content:space-between; color:var(--mute); font-size:12px; margin-top:4px; }
+  form { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+  label { display:flex; flex-direction:column; font-size:13px; color:var(--mute); }
+  input { font:inherit; padding:6px 8px; width:140px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); }
+  button { font:inherit; padding:7px 16px; border:0; border-radius:6px; background:var(--bar); color:#fff; cursor:pointer; }
+  .wide { overflow-x:auto; }
+  .err { color:var(--stop); }
+</style>
+</head>
+<body>
+<h1>tiny_island 模型用量</h1>
+<div class="sub">今天（本機時間午夜起算）。走訂閱時「等值金額」不會真的扣款，只當用量的尺。<span id="updated"></span></div>
+
+<div class="grid">
+  <div class="card"><h2>狀態</h2><div id="state"></div><div id="why" class="sub" style="margin:8px 0 0"></div></div>
+  <div class="card"><h2>今天呼叫次數</h2><div class="big" id="calls"></div><div class="meter"><i id="callsBar"></i></div></div>
+  <div class="card"><h2>今天等值金額</h2><div class="big" id="cost"></div><div class="meter"><i id="costBar"></i></div></div>
+  <div class="card"><h2>速度</h2><div class="big" id="rate"></div><div class="sub" id="rateNote" style="margin:6px 0 0"></div></div>
+</div>
+
+<div class="grid">
+  <div class="card"><h2>每小時次數</h2><div class="hours" id="hours"></div><div class="axis"><span>0 時</span><span>6</span><span>12</span><span>18</span><span>23</span></div></div>
+  <div class="card"><h2>各船</h2><table id="ships"></table></div>
+  <div class="card"><h2>各模型</h2><table id="models"></table></div>
+</div>
+
+<div class="card" style="margin-bottom:16px">
+  <h2>每日上限（任一道到了就停，世界跟著暫停；改了立刻生效）</h2>
+  <form id="capForm">
+    <label>呼叫次數<input id="capCalls" type="number" min="0" step="1"></label>
+    <label>等值金額（美元）<input id="capCost" type="number" min="0" step="0.01"></label>
+    <button type="submit">更新上限</button><span id="saved" class="sub" style="margin:0"></span>
+  </form>
+</div>
+
+<div class="card wide" style="margin-bottom:16px"><h2>最近的呼叫</h2><table id="recent"></table></div>
+<div class="card wide"><h2>最近的錯誤</h2><table id="errors"></table></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const hhmm = t => new Date(t * 1000).toLocaleTimeString('zh-TW', {hour12: false});
+function meter(el, frac) {
+  el.style.width = Math.min(100, frac * 100) + '%';
+  el.className = frac >= 1 ? 'stop' : frac >= 0.8 ? 'warn' : '';
+}
+function table(el, head, rows, empty) {
+  el.innerHTML = '<tr>' + head.map(h => `<th class="${h[1] || ''}">${h[0]}</th>`).join('') + '</tr>' +
+    (rows.length ? rows.join('') : `<tr><td colspan="${head.length}" style="color:var(--mute)">${empty}</td></tr>`);
+}
+let dirty = false;
+['capCalls', 'capCost'].forEach(id => $(id).addEventListener('input', () => dirty = true));
+async function refresh() {
+  let s;
+  try { s = await (await fetch('/stats')).json(); }
+  catch (e) { $('updated').innerHTML = ' <span class="err">連不上大腦服務</span>'; return; }
+  const cfg = s.config;
+  $('updated').textContent = ' 更新於 ' + hhmm(s.now);
+  $('state').innerHTML = s.blocked ? '<span class="state stop">已到上限，停止呼叫</span>' : '<span class="state">可以呼叫</span>';
+  $('why').textContent = s.blocked || '';
+  $('calls').innerHTML = s.calls_today.toLocaleString() + ` <small>／ ${cfg.daily_call_cap.toLocaleString()} 次</small>`;
+  meter($('callsBar'), cfg.daily_call_cap ? s.calls_today / cfg.daily_call_cap : 1);
+  $('cost').innerHTML = '$' + s.cost_today.toFixed(2) + ` <small>／ $${cfg.daily_cost_cap_usd.toFixed(2)}</small>`;
+  meter($('costBar'), cfg.daily_cost_cap_usd ? s.cost_today / cfg.daily_cost_cap_usd : 1);
+  $('rate').innerHTML = s.calls_last_hour.toLocaleString() + ' <small>次／最近一小時</small>';
+  $('rateNote').textContent = `平均每次 ${(s.avg_ms / 1000).toFixed(1)} 秒、$${s.avg_cost.toFixed(4)}；照這個速度一天約 ${(s.calls_last_hour * 24).toLocaleString()} 次、$${(s.calls_last_hour * 24 * s.avg_cost).toFixed(2)}`;
+  const max = Math.max(1, ...s.by_hour), nowH = new Date().getHours();
+  $('hours').innerHTML = s.by_hour.map((n, h) => `<div class="${h === nowH ? 'now' : ''}" style="height:${n / max * 100}%" title="${h} 時：${n} 次"></div>`).join('');
+  const group = o => Object.entries(o).sort((a, b) => b[1].calls - a[1].calls)
+    .map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.calls.toLocaleString()}</td><td class="num">$${v.cost.toFixed(2)}</td></tr>`);
+  table($('ships'), [['船'], ['次數', 'num'], ['等值', 'num']], group(s.by_ship), '今天還沒有呼叫');
+  table($('models'), [['模型'], ['次數', 'num'], ['等值', 'num']], group(s.by_model), '今天還沒有呼叫');
+  table($('recent'), [['時間'], ['誰'], ['船'], ['想做什麼'], ['為什麼'], ['秒', 'num']],
+    s.recent.map(c => `<tr><td>${hhmm(c.t)}</td><td>${esc(c.name)}</td><td>${esc(c.ship || '')}</td><td>${c.kind === 'prepare' ? '出發前決定' : esc(c.action) + (c.target ? ' → ' + esc(c.target) : '')}</td><td>${esc(c.reason || '')}</td><td class="num">${(c.dur_ms / 1000).toFixed(1)}</td></tr>`),
+    '今天還沒有呼叫');
+  table($('errors'), [['時間'], ['誰'], ['種類'], ['訊息']],
+    s.errors.map(e => `<tr><td>${hhmm(e.t)}</td><td>${esc(e.name)}</td><td>${esc(e.kind)}</td><td>${esc(e.message)}</td></tr>`),
+    '今天沒有錯誤');
+  if (!dirty) { $('capCalls').value = cfg.daily_call_cap; $('capCost').value = cfg.daily_cost_cap_usd; }
+}
+$('capForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const r = await fetch('/config', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({daily_call_cap: Number($('capCalls').value), daily_cost_cap_usd: Number($('capCost').value)})});
+  $('saved').textContent = r.ok ? '已更新' : '更新失敗';
+  dirty = false;
+  refresh();
+});
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

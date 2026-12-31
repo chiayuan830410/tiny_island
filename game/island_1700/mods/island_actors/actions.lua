@@ -58,6 +58,7 @@ end
 -- 死亡：東西掉落原地、實體移除、記錄（SPEC §4.1）
 local function die(st, cause)
 	island_actors.log_event(st, "死了（" .. cause .. "）")
+	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, age = st.age })
 	core.chat_send_all("※ " .. st.name .. " 死了（" .. cause .. "）")
 	local pos = st.obj:get_pos()
 	for _, it in ipairs(st.held) do
@@ -178,7 +179,36 @@ function island_actors.take_from_held(st, itemname, count)
 	return false
 end
 
-function island_actors.add_to_held(st, itemname, count)
+-- 負重（SPEC §3.5.1）：身上的東西加起來最多是體重的一半
+local CARRY_FRAC = 0.5   -- 附錄 D：行軍負重約體重 45%
+local HEAVY_FRAC = 0.8   -- 超過上限的幾成，身體會覺得重
+
+function island_actors.carried_kg(st)
+	local kg = 0
+	for _, it in ipairs(st.held) do
+		kg = kg + island_items.kg(it.name) * (it.count or 1)
+	end
+	return kg
+end
+
+-- 還拿得動幾公斤（沒有身體的測試假人不限）
+function island_actors.free_kg(st)
+	if not st.body then
+		return math.huge
+	end
+	return st.body.weight * CARRY_FRAC - island_actors.carried_kg(st)
+end
+
+function island_actors.is_heavy(st)
+	return st.body and island_actors.carried_kg(st) >= st.body.weight * CARRY_FRAC * HEAVY_FRAC
+end
+
+-- 還拿得動幾個這種東西
+function island_actors.fits(st, itemname)
+	return math.max(0, math.floor(island_actors.free_kg(st) / island_items.kg(itemname) + 1e-6))
+end
+
+local function add_raw(st, itemname, count)
 	for _, it in ipairs(st.held) do
 		if it.name == itemname then
 			it.count = (it.count or 1) + count
@@ -186,6 +216,22 @@ function island_actors.add_to_held(st, itemname, count)
 		end
 	end
 	st.held[#st.held + 1] = { name = itemname, count = count }
+end
+island_actors.add_raw = add_raw
+
+-- 東西入手。拿不動的部分落在腳邊（東西不會憑空消失，也不會憑空背得動）
+function island_actors.add_to_held(st, itemname, count)
+	local fit = math.min(count, island_actors.fits(st, itemname))
+	if fit > 0 then
+		add_raw(st, itemname, fit)
+	end
+	if fit < count then
+		local pos = st.obj and st.obj:get_pos()
+		if pos then
+			core.add_item(pos, itemname .. " " .. (count - fit))
+		end
+		st.note = "身上拿不動了，多的" .. island_actors.item_zh(itemname):gsub("（.*）", "") .. "落在腳邊"
+	end
 end
 
 -- ------------------------------------------------------------------
@@ -334,7 +380,7 @@ function island_actors.do_start_fire(st)
 		if core.get_node(at).name == "air" then
 			island_actors.take_from_held(st2, "island_items:branches", 1)
 			core.set_node(at, { name = "island_nodes:campfire" })
-			core.get_node_timer(at):start(300 / island_speed.simmult()) -- 約 6 模擬小時【假設】
+			core.get_node_timer(at):start(300 / math.max(1, island_speed.simmult())) -- 約 6 模擬小時【假設】
 			st2.wake = "火生起來了"
 			island_actors.remember(st2, "我生了一堆火")
 		else
@@ -616,11 +662,15 @@ function island_actors.do_dig(st, target_text, reason_text)
 	st.act = { kind = "idle" }
 end
 
-function island_actors.do_put_down(st, itemname)
+function island_actors.do_put_down(st, itemname, count)
 	for i, it in ipairs(st.held) do
 		if it.name == itemname then
-			core.add_item(st.obj:get_pos(), it.name .. " " .. (it.count or 1))
-			table.remove(st.held, i)
+			local n = math.min(count or (it.count or 1), it.count or 1)
+			core.add_item(st.obj:get_pos(), it.name .. " " .. n)
+			it.count = (it.count or 1) - n
+			if it.count <= 0 then
+				table.remove(st.held, i)
+			end
 			st.wake = "放下了" .. (ITEM_ZH[itemname] or itemname)
 			st.act = { kind = "idle" }
 			return
@@ -652,6 +702,10 @@ local SKILL_RATE = {
 	herbalist = {},
 }
 island_actors.SKILL_RATE = SKILL_RATE
+-- 本行在快照裡的講法（「自己」欄、同船的人）
+island_actors.SKILL_ZH = {
+	farmer = "種田的", fisher = "打魚的", carpenter = "做木工的", smith = "打鐵的", herbalist = "懂草藥的",
+}
 function island_actors.skill_mult(st, kind)
 	return (SKILL_RATE[st.skill or ""] or {})[kind] or 1
 end

@@ -231,7 +231,7 @@ function island_actors.snapshot(st)
 		return a[1] < b[1]
 	end)
 	local seen_txt = {}
-	for i = 1, math.min(18, #seen) do
+	for i = 1, math.min(24, #seen) do
 		seen_txt[i] = seen[i][2]
 	end
 
@@ -255,7 +255,27 @@ function island_actors.snapshot(st)
 	elseif st.in_water then
 		table.insert(body_feel, 1, "整個人泡在水裡，腳踩不到底")
 	end
+	if island_actors.is_heavy(st) then
+		body_feel[#body_feel + 1] = "身上背的東西很重"
+	end
+	-- 「自己」欄（SPEC §4.2）：初始事實。沒有這些資料的（測試假人）就沒有這一欄
+	local me
+	if st.sex then
+		me = { ("%s，%s，%d 歲，%s"):format(st.name, st.sex, st.age + island_clock.years_since_landing(),
+			island_actors.SKILL_ZH[st.skill] or "") }
+		if st.relation and st.relation ~= "" then
+			me[#me + 1] = st.relation
+		end
+		if st.mates and #st.mates > 0 then
+			me[#me + 1] = "同船來的人：" .. table.concat(st.mates, "、")
+		end
+	end
+	local wake = danger or st.wake or "（無）"
+	if st.note and not danger then
+		wake = (st.wake and (st.wake .. "；") or "") .. st.note
+	end
 	local snap = {
+		["自己"] = me,
 		["時刻"] = time_phrase(),
 		["天氣"] = island_weather and island_weather.describe(pos) or nil,
 		["身體"] = body_feel,
@@ -263,7 +283,7 @@ function island_actors.snapshot(st)
 		["看到"] = or_none(seen_txt),
 		["聽到"] = or_none(st.heard),
 		["記得"] = or_none(st.memory),
-		["剛剛"] = danger or st.wake or "（無）",
+		["剛剛"] = wake,
 	}
 	return snap
 end
@@ -278,21 +298,40 @@ local function parse_tree_ref(s)
 	end
 end
 
-local function nearest_item_drop(pos, zh_name)
-	local best, bd
+-- 對象欄拆成「東西的名字」和「幾個」：「米 20」「20斤米」「原木×2」「漁網」
+local function parse_item_ref(text)
+	text = text or ""
+	local n = tonumber(text:match("%d+"))
+	local name = text:gsub("%d+", ""):gsub("×", ""):gsub("[xX%s]", "")
+	return name, n
+end
+
+-- 名字對不對得上：2＝一模一樣、1＝有包含、nil＝對不上（「地瓜」要先對到地瓜，不是烤地瓜）
+local function name_score(iname, want)
+	local zh = island_actors.item_zh(iname):gsub("（.*）", "")
+	if want == "" or zh == want then
+		return 2
+	end
+	if zh:find(want, 1, true) or want:find(zh, 1, true) then
+		return 1
+	end
+end
+
+-- 地上最對得上、其次最近的那一堆；回傳位置與物品 id
+local function nearest_item_drop(pos, want)
+	local best, bname, bscore, bd
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 16)) do
 		local le = o:get_luaentity()
 		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
 			local iname = le.itemstring:match("^(%S+)")
-			if not zh_name or zh_name == "" or island_actors.item_zh(iname):find(zh_name, 1, true) then
-				local d = vector.distance(pos, o:get_pos())
-				if not bd or d < bd then
-					best, bd = o:get_pos(), d
-				end
+			local sc = name_score(iname, want)
+			local d = vector.distance(pos, o:get_pos())
+			if sc and (not bscore or sc > bscore or (sc == bscore and d < bd)) then
+				best, bname, bscore, bd = o:get_pos(), iname, sc, d
 			end
 		end
 	end
-	return best
+	return best, bname
 end
 
 local dispatch
@@ -326,6 +365,7 @@ end
 
 dispatch = function(st, intent)
 	st.wake = nil
+	st.note = nil
 	st.heard = {}
 	if intent.remember and intent.remember ~= "" then
 		island_actors.remember(st, intent.remember)
@@ -434,11 +474,18 @@ dispatch = function(st, intent)
 	end
 
 	if act == "pick_up" then
-		local where = nearest_item_drop(pos, target)
+		local want, n = parse_item_ref(target)
+		local where, iname = nearest_item_drop(pos, want)
 		if where then
-			island_actors.walk_to(st, where, { kind = "pickup", left = 1.5 })
+			if island_actors.fits(st, iname) < 1 then
+				st.wake = "身上的東西已經重得拿不動了"
+				st.act = { kind = "idle" }
+				return
+			end
+			island_actors.walk_to(st, where, { kind = "pickup", left = 1.5, want = iname, n = n })
 			return
 		end
+		target = want
 		-- 地上沒有：指名的是裝好的構件就拆回來（SPEC §4.5 構件可加拆換）
 		local parts = core.find_nodes_in_area(
 			vector.offset(pos, -4, -2, -4), vector.offset(pos, 4, 4, 4),
@@ -469,11 +516,17 @@ dispatch = function(st, intent)
 	end
 
 	if act == "put_down" then
+		local want, n = parse_item_ref(target)
+		local best, bscore
 		for _, it in ipairs(st.held) do
-			if island_actors.item_zh(it.name):find(target, 1, true) then
-				island_actors.do_put_down(st, it.name)
-				return
+			local sc = name_score(it.name, want)
+			if sc and (not bscore or sc > bscore) then
+				best, bscore = it.name, sc
 			end
+		end
+		if best then
+			island_actors.do_put_down(st, best, n)
+			return
 		end
 		st.wake = "身上沒有那樣東西"
 		st.act = { kind = "idle" }

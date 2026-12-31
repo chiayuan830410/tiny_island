@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+# 大腦服務的自動測試：把 claude 換成假的指令，零 token。
+# 跑法（不動主機）：tools/braintest.sh
+import importlib, json, os, stat, sys, tempfile, threading, unittest, urllib.error, urllib.request
+from http.server import ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+FAKE = r'''#!/usr/bin/env python3
+import json, os, sys
+d = os.environ['ISLAND_BRAIN_DIR']
+json.dump({'argv': sys.argv[1:], 'cwd': os.getcwd(), 'has_key': 'ANTHROPIC_API_KEY' in os.environ,
+           'no_memory': os.environ.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'),
+           'stdin': sys.stdin.read()}, open(os.path.join(d, 'last_call.json'), 'w'), ensure_ascii=False)
+mode = open(os.path.join(d, 'fake_mode')).read().strip()
+if mode == 'error':
+    print(json.dumps({'is_error': True, 'result': 'rate limit reached'}))
+elif mode == 'garbage':
+    print(json.dumps({'result': '這不是 JSON', 'total_cost_usd': 0.001}))
+elif mode == 'plan':
+    print(json.dumps({'result': json.dumps({'people': [], 'cargo': []}), 'total_cost_usd': 0.02}))
+else:
+    print(json.dumps({'result': json.dumps({'action': 'rest', 'reason': '累了'}, ensure_ascii=False),
+                      'total_cost_usd': 0.001, 'usage': {'input_tokens': 3, 'output_tokens': 9}}))
+'''
+
+
+class BrainServerTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        fake = os.path.join(self.dir, 'claude')
+        with open(fake, 'w') as f:
+            f.write(FAKE)
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        os.environ.update(ISLAND_BRAIN_DIR=self.dir, ISLAND_CLAUDE_BIN=fake,
+                          ISLAND_EMPTY_DIR=os.path.join(self.dir, 'empty'), ANTHROPIC_API_KEY='should-be-removed')
+        self.mode('ok')
+        self.start()
+
+    def start(self):
+        sys.path.insert(0, HERE)
+        self.srv_mod = importlib.reload(importlib.import_module('server'))
+        self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), self.srv_mod.H)
+        self.base = 'http://127.0.0.1:%d' % self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+
+    def mode(self, m):
+        with open(os.path.join(self.dir, 'fake_mode'), 'w') as f:
+            f.write(m)
+
+    def last(self):
+        return json.load(open(os.path.join(self.dir, 'last_call.json')))
+
+    def call(self, path, body=None):
+        req = urllib.request.Request(self.base + path,
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req) as r:
+                raw = r.read()
+                return r.status, json.loads(raw) if r.headers['Content-Type'].startswith('application/json') else raw
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def decide(self, **kw):
+        body = {'name': '林阿水', 'ship': 'east', 'input': '{"看到":["（無）"]}', 'model': 'claude-haiku-5-5'}
+        body.update(kw)
+        return self.call('/decide', body)
+
+    def test_decide_is_isolated_and_logged(self):
+        code, resp = self.decide()
+        self.assertEqual(code, 200)
+        self.assertEqual(resp['intent']['action'], 'rest')
+        seen = self.last()
+        argv = seen['argv']
+        self.assertFalse(seen['has_key'], '訂閱額度：ANTHROPIC_API_KEY 必須拿掉')
+        self.assertEqual(seen['no_memory'], '1')
+        self.assertEqual(os.path.realpath(seen['cwd']), os.path.realpath(os.path.join(self.dir, 'empty')))
+        self.assertEqual(argv[argv.index('--tools') + 1], '', '所有工具都要關掉')
+        self.assertIn('--strict-mcp-config', argv)
+        self.assertIn('--no-session-persistence', argv)
+        self.assertIn('林阿水', argv[argv.index('--system-prompt') + 1])
+        self.assertIn('"action"', argv[argv.index('--json-schema') + 1])
+        rec = json.loads(open(os.path.join(self.dir, 'calls.jsonl')).read().strip())
+        self.assertEqual((rec['name'], rec['ship'], rec['kind']), ('林阿水', 'east', 'decide'))
+        self.assertEqual(self.call('/status')[1]['calls_today'], 1)
+
+    def test_fable_models_are_refused_without_calling(self):
+        for model in ('claude-fable-5-2', 'claude-mythos-5-2', 'Claude-FABLE-9'):
+            code, resp = self.decide(model=model)
+            self.assertEqual((code, resp['kind']), (400, 'forbidden_model'))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'last_call.json')), '被拒絕的模型不該真的呼叫')
+
+    def test_daily_call_cap_blocks_then_resumes(self):
+        self.assertEqual(self.call('/config', {'daily_call_cap': 2})[0], 200)
+        self.assertEqual(self.decide()[0], 200)
+        self.assertEqual(self.decide()[0], 200)
+        code, resp = self.decide()
+        self.assertEqual((code, resp['kind']), (429, 'daily_cap'))
+        status = self.call('/status')[1]
+        self.assertFalse(status['ok'])
+        self.assertIn('2', status['reason'])
+        self.call('/config', {'daily_call_cap': 5})
+        self.assertTrue(self.call('/status')[1]['ok'])
+        self.assertEqual(self.decide()[0], 200)
+        self.assertEqual(json.load(open(os.path.join(self.dir, 'config.json')))['daily_call_cap'], 5)
+
+    def test_daily_cost_cap_blocks(self):
+        self.call('/config', {'daily_cost_cap_usd': 0.0015})
+        self.assertEqual(self.decide()[0], 200)
+        self.assertEqual(self.decide()[0], 200)  # 0.001 還沒到、0.002 到了
+        self.assertEqual(self.decide()[0], 429)
+
+    def test_model_error_is_503_and_not_counted(self):
+        self.mode('error')
+        code, resp = self.decide()
+        self.assertEqual((code, resp['kind']), (503, 'model_error'))
+        self.assertIn('rate limit', resp['error'])
+        self.assertEqual(self.call('/status')[1]['calls_today'], 0)
+        self.assertEqual(self.call('/stats')[1]['errors'][0]['kind'], 'model_error')
+
+    def test_bad_output_is_422_but_counted(self):
+        self.mode('garbage')
+        code, resp = self.decide()
+        self.assertEqual((code, resp['kind']), (422, 'bad_output'))
+        self.assertEqual(self.call('/status')[1]['calls_today'], 1, '花掉的用量要算')
+
+    def test_missing_claude_is_503(self):
+        self.srv_mod.CLAUDE = os.path.join(self.dir, 'no-such-binary')
+        self.assertEqual(self.decide()[0], 503)
+
+    def test_prepare_uses_its_own_prompt_and_schema(self):
+        self.mode('plan')
+        code, resp = self.call('/prepare', {'name': '東船', 'ship': 'east', 'input': '{}', 'model': 'claude-haiku-5-5'})
+        self.assertEqual(code, 200)
+        self.assertEqual(resp['plan'], {'people': [], 'cargo': []})
+        argv = self.last()['argv']
+        self.assertIn('"people"', argv[argv.index('--json-schema') + 1])
+        self.assertIn('不知道這座島上有沒有人', argv[argv.index('--system-prompt') + 1])
+
+    def test_stats_dashboard_and_reload(self):
+        self.decide()
+        self.decide(name='陳石', ship='west')
+        stats = self.call('/stats')[1]
+        self.assertEqual(stats['calls_today'], 2)
+        self.assertEqual(stats['by_ship']['east']['calls'], 1)
+        self.assertEqual(stats['by_ship']['west']['calls'], 1)
+        self.assertEqual(stats['recent'][0]['name'], '陳石')
+        self.assertAlmostEqual(stats['cost_today'], 0.002)
+        code, html = self.call('/dashboard')
+        self.assertEqual(code, 200)
+        self.assertIn('模型用量'.encode(), html)
+        # 重開服務：今天的用量要從紀錄檔撿回來，上限不能因為重開就歸零
+        self.httpd.shutdown()
+        self.start()
+        self.assertEqual(self.call('/status')[1]['calls_today'], 2)
+
+    def test_unknown_path_and_bad_body(self):
+        self.assertEqual(self.call('/nope', {})[0], 400)
+        self.assertEqual(self.call('/decide', {'name': 'x'})[0], 400)
+        self.assertEqual(self.call('/config', {'daily_call_cap': -1})[0], 400)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

@@ -8,8 +8,8 @@ core.register_chatcommand("who", {
 		for _, st in pairs(island_actors.all()) do
 			if not st.dead and st.obj:get_pos() then
 				local p = st.obj:get_pos()
-				lines[#lines + 1] = ("#%d　%s　(%d, %d, %d)　%s"):format(
-					st.id, st.name, p.x, p.y, p.z, st.act.kind)
+				lines[#lines + 1] = ("#%d　%s　%s(%d, %d, %d)　%s"):format(
+					st.id, st.name, st.ship and (st.ship .. "　") or "", p.x, p.y, p.z, st.act.kind)
 			end
 		end
 		if #lines == 0 then
@@ -43,9 +43,12 @@ function island_observer_show(player, st)
 	local lines = {
 		"【" .. st.name .. "】　現在：" .. (ACT_ZH[st.act and st.act.kind] or "？")
 			.. (st.act and st.act.thinking and "（想事情）" or ""),
-		"",
+		st.sex and ("　" .. st.sex .. "，" .. (st.age + island_clock.years_since_landing()) .. " 歲，"
+			.. (island_actors.SKILL_ZH[st.skill] or "") .. "｜" .. (st.ship or "") .. " 船｜模型 "
+			.. (st.brain or "（沒接）")
+			.. ((st.relation or "") ~= "" and ("｜" .. st.relation) or "")) or "",
 		"■ 身體：" .. join(feel),
-		"■ 身上：" .. join(held),
+		"■ 身上：" .. join(held) .. ("（約 %.0f 公斤）"):format(island_actors.carried_kg(st)),
 		"",
 		"■ 最後的打算：" .. (li.action or "（還沒想過）")
 			.. (li.target and li.target ~= "" and (" → " .. li.target) or ""),

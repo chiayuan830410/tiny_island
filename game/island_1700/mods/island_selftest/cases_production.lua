@@ -144,14 +144,19 @@ case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少�
 	-- 捕得到的距離是 10 公尺）——不然魚游開了這一輪就落空，測試時過時不過
 	local stand = { x = sp.x, y = 0.5, z = sp.z }
 	school._home = vector.new(sp)
+	-- 魚會躲人；測試跑五倍速，一秒就能游出十公尺外。這一段要量的是撈多少，先讓牠不躲
+	local seafish = island_animals.SPECIES.seafish
+	local flee_dist = seafish.flee_dist
+	seafish.flee_dist = 0
 	local full = school._kg
 
 	-- 動作層：站在魚群旁撒網半小時，魚群少了、少掉的量對得上手上的魚＋零頭
 	local net = T.actor(stand, { { name = "island_items:fishing_net", count = 1 } })
 	T.sleep(1)
 	local w = T.intent(net, { action = "fish" }, 120)
+	seafish.flee_dist = flee_dist
 	local taken = full - school._kg
-	T.check(taken > 0, "網撈走了魚（" .. taken .. " kg）")
+	T.check(taken > 0, "網撈走了魚（" .. taken .. " kg；" .. tostring(w) .. "）")
 	local in_hand = T.count(net, "island_items:fish_raw") * 0.6 + net.fish_frac
 	-- 這半小時裡魚群自己也長回一點點，所以容許千分之一公斤的差
 	T.check(math.abs(in_hand - taken) < 1e-3, "守恆：手上的魚＋零頭＝魚群少掉的（" .. in_hand .. " vs " .. taken .. "）")

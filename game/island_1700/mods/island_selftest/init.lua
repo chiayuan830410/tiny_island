@@ -142,16 +142,50 @@ local function finish()
 end
 
 local queue, co
-core.after(8, function()
+
+-- 全新的世界剛開機時，全島的動物同時要引擎生成牠們身邊的地形，載入佇列是塞住的；
+-- 這時候測試剛用過的區塊被卸載了會排不回來（讀到 ignore）。等動物身邊都載好再開始。
+local SETTLE_AFTER = 30   -- 動物在開機 15 秒後放、再 12 秒清點
+local SETTLE_TIMEOUT = 300
+local function settled()
+	for _, le in pairs(core.luaentities) do
+		local pos = le.name:find("^island_animals:") and le.object:get_pos()
+		if pos then
+			for dx = -16, 16, 16 do
+				for dy = -16, 16, 16 do
+					for dz = -16, 16, 16 do
+						if not core.compare_block_status(vector.offset(pos, dx, dy, dz), "loaded") then
+							return false
+						end
+					end
+				end
+			end
+		end
+	end
+	return true
+end
+
+local function begin(waited)
 	queue = {}
 	for _, c in ipairs(island_selftest.cases) do
 		if FILTER == "" or c.name:find(FILTER, 1, true) then
 			queue[#queue + 1] = c
 		end
 	end
-	core.log("action", "[selftest] 開始：" .. #queue .. " 個案例")
+	core.log("action", ("[selftest] 開始：%d 個案例（等地形載好 %d 秒）"):format(#queue, waited))
 	island_speed.set(5) -- 動作時長、身體時鐘都跑 5 倍，測試快一點
-end)
+end
+
+local function wait_settled(waited)
+	if settled() or waited >= SETTLE_TIMEOUT then
+		if waited >= SETTLE_TIMEOUT then
+			core.log("warning", "[selftest] 地形等了 " .. waited .. " 秒還沒載完，照樣開始")
+		end
+		return begin(waited)
+	end
+	core.after(2, wait_settled, waited + 2)
+end
+core.after(SETTLE_AFTER, wait_settled, SETTLE_AFTER)
 
 core.register_globalstep(function()
 	if not queue then
