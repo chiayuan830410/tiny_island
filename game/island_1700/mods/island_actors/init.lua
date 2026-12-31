@@ -119,6 +119,10 @@ function island_actors.all()
 	return actors
 end
 
+function island_actors.forget(id)
+	actors[id] = nil
+end
+
 local function say_bubble(st, text)
 	-- 頭上氣泡＝nametag 第二行（簡版；之後換獨立文字實體）
 	st.obj:set_properties({ nametag = st.name .. "\n「" .. text .. "」" })
@@ -363,7 +367,8 @@ function island_actors.step(st, lua, dtime)
 			end
 			st.queue = nil
 			st.act = { kind = "idle" }
-			st.wake = "被樹木草叢擋著，繞了幾次都擠不過去"
+			st.wake = st.in_water and "在水裡撲騰了半天，沒能游到那邊"
+				or "被樹木草叢擋著，繞了幾次都擠不過去"
 			return
 		end
 		local wp = st.path and st.path[st.path_i]

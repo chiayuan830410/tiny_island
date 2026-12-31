@@ -51,6 +51,21 @@ local function tree_bases_near(pos, r)
 end
 island_actors.tree_bases_near = tree_bases_near
 
+-- 最近一塊露出水面、站得住的地（給泡在水裡的人找岸用）
+local LAND = { "island_nodes:sand", "island_nodes:grass", "island_nodes:grass_dark",
+	"island_nodes:dirt", "island_nodes:gravel", "island_nodes:stone" }
+function island_actors.shore_near(pos, r)
+	local best, bd
+	for _, p in ipairs(core.find_nodes_in_area_under_air(
+		vector.offset(pos, -r, -1, -r), vector.offset(pos, r, 3, r), LAND)) do
+		local d = vector.distance(pos, p)
+		if not bd or d < bd then
+			best, bd = p, d
+		end
+	end
+	return best
+end
+
 -- 視野隨光照（SPEC §4.2）：夜裡視距約三成、晨昏六成；
 -- 被光源照亮的位置（營火旁）照距離看得見。
 local function vision_factor()
@@ -148,16 +163,24 @@ function island_actors.snapshot(st)
 		end
 	end
 
-	-- 人造構件（看得見誰蓋了什麼）
+	-- 人造構件（看得見誰蓋了什麼）：由近到遠；太多就只講最近的幾個＋總數
+	--（原本照搜尋順序取前 6 個，東西兩面牆永遠排不進去）
 	local parts = core.find_nodes_in_area(
 		vector.offset(pos, -10, -3, -10), vector.offset(pos, 10, 5, 10),
-		{ "island_nodes:wooden_post", "island_nodes:bamboo_wall", "island_nodes:bamboo_roof" })
+		{ "group:buildpart" })
+	table.sort(parts, function(a, b)
+		return vector.distance(pos, a) < vector.distance(pos, b)
+	end)
 	for i = 1, math.min(6, #parts) do
 		local p = parts[i]
 		local d = vector.distance(pos, p)
 		local ndef = core.registered_nodes[core.get_node(p).name]
 		seen[#seen + 1] = { d, "一" .. ((ndef.description == "木柱") and "根" or "面")
-			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d) .. "）" }
+			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d)
+			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "") .. "）" }
+	end
+	if #parts > 6 then
+		seen[#seen + 1] = { 10, "附近還有另外 " .. (#parts - 6) .. " 個搭起來的構件" }
 	end
 
 	-- 水與火（夜裡水難辨，火光反而遠遠可見）
@@ -171,6 +194,16 @@ function island_actors.snapshot(st)
 	if sw then
 		local d = vector.distance(pos, sw)
 		seen[#seen + 1] = { d, dir_word(sw.x - pos.x, sw.z - pos.z) .. dist_word(d) .. "是大海" }
+	end
+	-- 人泡在水裡時，最要緊的是岸在哪（只看得到「旁邊是大海」會往外海游——陳石事件二）
+	if st.in_water then
+		local land = island_actors.shore_near(pos, math.max(8, math.floor(30 * vf)))
+		if land then
+			seen[#seen + 1] = { 0, "露出水面的岸在" .. dir_word(land.x - pos.x, land.z - pos.z)
+				.. dist_word(vector.distance(pos, land)) }
+		else
+			seen[#seen + 1] = { 0, "四周都是水，看不到岸" }
+		end
 	end
 	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "island_nodes:campfire" })
 	if fire then
@@ -245,10 +278,36 @@ local function nearest_item_drop(pos, zh_name)
 	return best
 end
 
+local dispatch
+
+-- 意圖落地。同一件「立刻就有結果」的事連做第三次起，每次要多花一段時間才知道結果：
+-- 真人反覆試同一件做不成的事也是越試越久；沒有這條，模型會每四秒問一次
+-- 一模一樣的問題（蓋屋測試 35 連發事件）。
 function island_actors.apply_intent(st, intent)
 	if st.dead then
 		return
 	end
+	dispatch(st, intent)
+	if st.dead or not st.obj:get_pos() then
+		return
+	end
+	if st.act.kind ~= "idle" then
+		st.instant_key, st.instant_n = nil, 0
+		return
+	end
+	local key = (intent.action or "") .. "|" .. (intent.target or "")
+	if key == st.instant_key then
+		st.instant_n = (st.instant_n or 1) + 1
+	else
+		st.instant_key, st.instant_n = key, 1
+	end
+	if st.instant_n >= 3 then
+		st.act = { kind = "busy", left = math.min(120, 10 * (st.instant_n - 2)),
+			done_wake = st.wake }
+	end
+end
+
+dispatch = function(st, intent)
 	st.wake = nil
 	st.heard = {}
 	if intent.remember and intent.remember ~= "" then
@@ -319,12 +378,19 @@ function island_actors.apply_intent(st, intent)
 				return
 			end
 		end
-		local dirs = { ["北"] = { 0, -1 }, ["南"] = { 0, 1 }, ["東"] = { 1, 0 }, ["西"] = { -1, 0 } }
-		for w, v in pairs(dirs) do
-			if target:find(w) then
-				island_actors.walk_to(st, { x = pos.x + v[1] * 25, y = pos.y, z = pos.z + v[2] * 25 }, nil)
+		if target:find("岸", 1, true) and st.in_water then
+			local land = island_actors.shore_near(pos, 30)
+			if land then
+				island_actors.walk_to(st, vector.offset(land, 0, 1, 0), nil)
 				return
 			end
+		end
+		local dx, dz = island_actors.dir_vec(target)
+		if dx then
+			local len = math.sqrt(dx * dx + dz * dz)
+			island_actors.walk_to(st, { x = pos.x + dx / len * 25, y = pos.y,
+				z = pos.z + dz / len * 25 }, nil)
+			return
 		end
 		-- 亂逛
 		island_actors.walk_to(st, { x = pos.x + math.random(-15, 15), y = pos.y, z = pos.z + math.random(-15, 15) }, nil)
@@ -439,11 +505,11 @@ function island_actors.apply_intent(st, intent)
 		return
 	end
 	if act == "place" then
-		island_actors.do_place(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		island_actors.do_place(st, intent.target, intent.reason)
 		return
 	end
 	if act == "dig" then
-		island_actors.do_dig(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		island_actors.do_dig(st, intent.target, intent.reason)
 		return
 	end
 	if act == "attack" then

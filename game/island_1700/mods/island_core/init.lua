@@ -1,5 +1,11 @@
--- island_core：跨切面的基礎設施（HTTP 自檢、歡迎詞、中文顯示測試）。
+-- island_core：跨切面的基礎設施（模擬時鐘、事件紀錄、HTTP 自檢、歡迎詞）。
 -- 節點在 island_nodes、地形在 island_mapgen。
+
+island_core = {}
+local MP = core.get_modpath("island_core")
+dofile(MP .. "/clock.lua")
+dofile(MP .. "/events.lua")
+
 
 local http = core.request_http_api()
 core.log("action", "[island_core] 載入；http_api=" .. (http and "OK" or "nil"))
@@ -36,7 +42,7 @@ core.register_entity("island_core:marker", {
 core.register_on_joinplayer(function(player)
 	local name = player:get_player_name()
 	core.after(3, function()
-		core.chat_send_player(name, "tiny_island：5 公里火山島（正式地形）。/grantme all 後按 K 飛行、J 加速。")
+		core.chat_send_player(name, "tiny_island：直徑 1 公里火山島。/grantme all 後按 K 飛行、J 加速。")
 		core.chat_send_player(name, http_result)
 	end)
 end)

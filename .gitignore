@@ -8,3 +8,4 @@ server/data/.minetest/*
 !server/data/.minetest/minetest.conf
 brain/calls.jsonl
 brain/server.log
+server/testdata/

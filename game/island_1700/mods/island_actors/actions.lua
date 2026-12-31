@@ -72,6 +72,19 @@ local function die(st, cause)
 end
 island_actors.die = die -- init.lua 的水物理（溺水）也要用
 
+-- 把角色從世界拿掉但不算死亡（自動測試收場用；東西不掉落）
+function island_actors.despawn(st)
+	core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+	if st.hand_ent and st.hand_ent:get_pos() then
+		st.hand_ent:remove()
+	end
+	if st.obj:get_pos() then
+		st.obj:remove()
+	end
+	st.dead = "（移除）"
+	island_actors.forget(st.id)
+end
+
 -- 身體時鐘：每真實秒推 SIM_RATE 模擬秒
 local acc = 0
 core.register_globalstep(function(dtime)
@@ -414,6 +427,42 @@ local PLACE_DIRS = {
 	["北"] = { 0, -1 }, ["南"] = { 0, 1 }, ["東"] = { 1, 0 }, ["西"] = { -1, 0 },
 }
 
+-- 文字裡「最先出現」的那個方位字（「東邊，因為北邊放過了」＝東）。
+-- 不能用 pairs 逐字找：順序不固定，會把牆擺到理由裡提到的另一邊。
+function island_actors.dir_of(text)
+	local best, bp
+	for w, v in pairs(PLACE_DIRS) do
+		local p = (text or ""):find(w, 1, true)
+		if p and (not bp or p < bp) then
+			best, bp = v, p
+		end
+	end
+	return best
+end
+
+-- 走路用：可以是斜向（「東南邊」＝東＋南）
+function island_actors.dir_vec(text)
+	local dx, dz = 0, 0
+	for w, v in pairs(PLACE_DIRS) do
+		if (text or ""):find(w, 1, true) then
+			dx, dz = dx + v[1], dz + v[2]
+		end
+	end
+	if dx ~= 0 or dz ~= 0 then
+		return dx, dz
+	end
+end
+
+-- 對象欄優先；對象欄沒講清楚才退回去看理由欄
+local function pick(target, reason, fn)
+	local r = fn(target or "")
+	if r ~= nil then
+		return r
+	end
+	return fn(reason or "")
+end
+island_actors.pick_from = pick
+
 local function has_support(target)
 	local below = core.registered_nodes[core.get_node(vector.offset(target, 0, -1, 0)).name]
 	if below and below.walkable then
@@ -429,17 +478,24 @@ local function has_support(target)
 	return false
 end
 
-function island_actors.do_place(st, text)
-	text = text or ""
-	local part
-	for _, it in ipairs(st.held) do
-		local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
-		if text:find(zh, 1, true)
-			and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
-			part = it.name
-			break
+function island_actors.do_place(st, target_text, reason_text)
+	local part = pick(target_text, reason_text, function(text)
+		for _, it in ipairs(st.held) do
+			local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
+			if text:find(zh, 1, true)
+				and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
+				return it.name
+			end
 		end
-	end
+	end)
+	local up = pick(target_text, reason_text, function(text)
+		if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
+			return true
+		end
+		if island_actors.dir_of(text) then
+			return false
+		end
+	end)
 	if not part then
 		st.wake = "手上沒有能擺出來的那樣東西"
 		st.act = { kind = "idle" }
@@ -447,16 +503,10 @@ function island_actors.do_place(st, text)
 	end
 	local pos = vector.round(st.obj:get_pos())
 	local target
-	if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
+	if up then
 		target = vector.offset(pos, 0, 2, 0)
 	else
-		local d
-		for w, v in pairs(PLACE_DIRS) do
-			if text:find(w, 1, true) then
-				d = v
-				break
-			end
-		end
+		local d = pick(target_text, reason_text, island_actors.dir_of)
 		if not d then
 			st.wake = "要說清楚擺哪邊（北、南、東、西，或上面）"
 			st.act = { kind = "idle" }
@@ -507,15 +557,13 @@ local DIGGABLE = {
 	["island_nodes:gravel"] = "island_items:dirt_pile",
 }
 
-function island_actors.do_dig(st, text)
-	text = text or ""
+function island_actors.do_dig(st, target_text, reason_text)
 	local pos = vector.round(st.obj:get_pos())
 	local cand = {}
-	for w, v in pairs(PLACE_DIRS) do
-		if text:find(w, 1, true) then
-			cand[#cand + 1] = { x = pos.x + v[1], y = pos.y, z = pos.z + v[2] }
-			cand[#cand + 1] = { x = pos.x + v[1], y = pos.y - 1, z = pos.z + v[2] }
-		end
+	local v = pick(target_text, reason_text, island_actors.dir_of)
+	if v then
+		cand[#cand + 1] = { x = pos.x + v[1], y = pos.y, z = pos.z + v[2] }
+		cand[#cand + 1] = { x = pos.x + v[1], y = pos.y - 1, z = pos.z + v[2] }
 	end
 	cand[#cand + 1] = vector.offset(pos, 0, -1, 0) -- 腳邊
 	for _, tp in ipairs(cand) do
