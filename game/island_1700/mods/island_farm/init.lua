@@ -1,0 +1,337 @@
+-- island_farm：田與作物（SPEC §3.5 農耕、D33）。
+-- 這裡只有因果：土裡有沒有水、作物長了幾天、渴了幾天。沒有「豐收」「歉收」事件。
+-- 作物的狀態是「經過的每一天」的函數（天氣可重算），所以不必每格每天都醒著——
+-- 有人看、有人收、區塊載入時才把這段日子補算完。
+
+island_farm = {}
+
+-- ------------------------------------------------------------------
+-- 可調數字（出處見 SPEC 附錄 E「作物」；【假設】＝查無文獻）
+-- ------------------------------------------------------------------
+-- 一格＝1 平方公尺。產量與種子的單位是「斤裝」（0.6 kg）。
+island_farm.CROPS = {
+	rice = {
+		zh = "稻子",
+		seed = "island_items:paddy", product = "island_items:paddy",
+		days = 115,           -- 播種到黃熟（天）【假設：傳統在來稻天數查無】
+		yield_per_m2 = 0.25,  -- 斤/格＝1,500 kg/公頃（日治初期約 1,650）
+		m2_per_seed = 80,     -- 一斤種能撒幾格＝75 kg/公頃（撒播 50–80）
+		kc = 1.2,             -- 作物係數（FAO-56 表 12 水稻中期）
+		wilt_days = 10,       -- 連續缺水幾天枯死【假設】
+		overripe_days = 30,   -- 熟了不收，幾天後倒伏落粒全沒了【假設】
+		harvest_min_per_m2 = 1, -- 割一格幾分鐘＝60 m²/小時（FAO 80–160 人時/公頃）
+		stage_zh = { "剛冒出青苗", "抽高了，一片青綠", "結了穗，還是青的", "穗子黃熟、垂了下來" },
+	},
+	sweet_potato = {
+		zh = "地瓜",
+		seed = "island_items:sweet_potato", product = "island_items:sweet_potato",
+		days = 150,           -- 天（FAO-56 表 11：125–150）
+		yield_per_m2 = 1.0,   -- 斤/格＝6,000 kg/公頃【假設：傳統產量查無】
+		m2_per_seed = 20,     -- 一斤種藷能種幾格＝300 kg/公頃【假設】
+		kc = 1.15,            -- FAO-56 表 12 甘藷中期
+		wilt_days = 30,       -- 耐旱【假設】
+		overripe_days = 90,   -- 留在土裡可以放比較久【假設】
+		harvest_min_per_m2 = 3, -- 要用挖的【假設】
+		stage_zh = { "剛冒出幾片小葉", "藤蔓爬開了", "葉子長得很茂密", "葉子開始轉黃，底下的塊根該是長成了" },
+	},
+	-- 2027-01-01 加：芋、花生（康熙年間台灣都有：番俗六考「斫樹燔根以種芋」、諸羅縣志「落花生」）
+	taro = {
+		zh = "芋頭", tex = "sweet_potato",
+		seed = "island_items:taro", product = "island_items:taro",
+		days = 210,           -- 旱芋約 180 天成熟；全期 180–270【假設取 210】
+		yield_per_m2 = 1.0,   -- 斤/格＝6,000 kg/公頃【假設：傳統產量查無，世界平均 6,900】
+		m2_per_seed = 3,      -- 每公頃 45,000 株、一顆種芋約 50 克 → 一斤種約 3 格
+		kc = 1.15,            -- 轉引自 Fares 2008
+		wilt_days = 15,       -- 喜濕、不耐旱【假設】
+		overripe_days = 60,   -- 【假設】
+		harvest_min_per_m2 = 3,
+		stage_zh = { "剛冒出一兩片小葉", "葉子撐開像小傘", "葉子又大又密", "葉子開始垂下轉黃，底下的芋頭該是長成了" },
+	},
+	peanut = {
+		zh = "花生", tex = "sweet_potato",
+		seed = "island_items:peanut", product = "island_items:peanut",
+		days = 135,           -- 130–140
+		yield_per_m2 = 0.13,  -- 斤/格＝莢果 800 kg/公頃【假設】
+		m2_per_seed = 10,     -- 種仁約 60 kg/公頃（現代建議值）＝一斤帶殼約 10 格
+		kc = 1.15,            -- FAO-56 表 12
+		wilt_days = 20,       -- 【假設】
+		overripe_days = 30,   -- 【假設】
+		harvest_min_per_m2 = 2,
+		stage_zh = { "剛冒出幾片小圓葉", "一叢一叢貼著地長", "開過小黃花，枝葉很密", "葉子轉黃，土裡的莢該是飽了" },
+	},
+}
+local SOIL_CAP_MM = 60      -- 根層能存多少水（壤土約 150 mm/m × 根深 0.4 m）
+local SOIL_CAP_SAND_MM = 15 -- 沙地留不住水【假設】
+local WATER_REACH = 2       -- 離淡水幾格以內，土一直是濕的（滲水／引水）
+local TILL_MIN_PER_M2 = 2   -- 鋤頭整一格幾分鐘＝約 30 m²/小時（印尼人力整地 39 人日/公頃）
+local TILL_NO_HOE_FACTOR = 4 -- 沒有鋤頭、用手和樹枝翻土慢幾倍【假設】
+local SOW_MIN_PER_M2 = 0.5  -- 撒一格幾分鐘【假設】
+island_farm.TILL_MIN_PER_M2 = TILL_MIN_PER_M2
+island_farm.TILL_NO_HOE_FACTOR = TILL_NO_HOE_FACTOR
+island_farm.SOW_MIN_PER_M2 = SOW_MIN_PER_M2
+
+-- 能整成田的地表 → 土的保水量
+local TILLABLE = {
+	["island_nodes:grass"] = SOIL_CAP_MM, ["island_nodes:grass_dark"] = SOIL_CAP_MM,
+	["island_nodes:dirt"] = SOIL_CAP_MM, ["island_nodes:sand"] = SOIL_CAP_SAND_MM,
+}
+local FIELD, FIELD_WET, DEAD = "island_farm:field", "island_farm:field_wet", "island_farm:crop_dead"
+
+-- ------------------------------------------------------------------
+-- 節點
+-- ------------------------------------------------------------------
+for _, v in ipairs({ { FIELD, "island_field.png", "整過的田土" }, { FIELD_WET, "island_field_wet.png", "濕潤的田土" } }) do
+	core.register_node(v[1], {
+		description = v[3],
+		tiles = { v[2], "island_dirt.png", "island_dirt.png" },
+		groups = { crumbly = 3, field = 1 },
+	})
+end
+
+local function crop_node(name, tex, crop, stage)
+	core.register_node(name, {
+		description = crop and island_farm.CROPS[crop].zh or "枯死的作物",
+		drawtype = "plantlike",
+		tiles = { tex },
+		paramtype = "light",
+		sunlight_propagates = true,
+		walkable = false,
+		buildable_to = false,
+		selection_box = { type = "fixed", fixed = { -0.4, -0.5, -0.4, 0.4, 0.3, 0.4 } },
+		-- forage：草食動物吃得下去（鹿會來啃田，SPEC §3.6「與人共用同一份資源」）
+		groups = { snappy = 3, crop = 1, forage = crop and 1 or 0 },
+		drop = "",
+		_crop = crop,
+		_stage = stage,
+	})
+end
+for crop in pairs(island_farm.CROPS) do
+	for stage = 1, 4 do
+		crop_node("island_farm:" .. crop .. "_" .. stage, "island_" .. (island_farm.CROPS[crop].tex or crop) .. "_" .. stage .. ".png", crop, stage)
+	end
+end
+crop_node(DEAD, "island_crop_dead.png", nil, 0)
+
+local function is_field(name)
+	return name == FIELD or name == FIELD_WET
+end
+island_farm.is_field = is_field
+
+-- ------------------------------------------------------------------
+-- 生長：把「上次算到的那天」到「今天」一天一天補算
+-- ------------------------------------------------------------------
+local FRESH = { "island_nodes:water_source", "island_nodes:water_flowing" }
+local SEA = { "group:sea" }
+
+local function water_within(field_pos, nodes)
+	return core.find_node_near(field_pos, WATER_REACH, nodes) ~= nil
+end
+
+local function die(pos, why)
+	core.swap_node(pos, { name = DEAD })
+	core.get_meta(pos):set_string("why", why)
+end
+
+-- 補算到現在；回傳目前的節點名
+function island_farm.update(pos)
+	local node = core.get_node(pos)
+	local def = core.registered_nodes[node.name]
+	local crop = def and def._crop and island_farm.CROPS[def._crop]
+	if not crop then
+		return node.name
+	end
+	local meta = core.get_meta(pos)
+	local field_pos = vector.offset(pos, 0, -1, 0)
+	local today = math.floor(island_clock.now() / 86400)
+	local last = meta:get_int("last")
+	if last >= today then
+		return node.name
+	end
+	if water_within(field_pos, SEA) then
+		die(pos, "海水的鹽") -- 鹹水滲進根裡（SPEC §3.4）
+		return DEAD
+	end
+	local cap = meta:get_float("cap")
+	local bucket = meta:get_float("bucket")
+	local growth, stress = meta:get_int("growth"), meta:get_int("stress")
+	local dry_run, ripe_days = meta:get_int("dry_run"), meta:get_int("ripe_days")
+	-- 近水的田一直是濕的（用現在有沒有水，代表這整段日子；改道引水後才看得出差別）
+	local irrigated = water_within(field_pos, FRESH)
+	for day = last, today - 1 do
+		local info = island_weather.day_info(day)
+		bucket = irrigated and cap or math.min(cap, bucket + info.rain)
+		local need = info.et0 * crop.kc
+		if bucket >= need then
+			bucket = bucket - need
+			dry_run = 0
+			if growth < crop.days then
+				growth = growth + 1
+			else
+				ripe_days = ripe_days + 1
+			end
+		else
+			bucket = 0
+			stress = stress + 1
+			dry_run = dry_run + 1
+		end
+		if dry_run > crop.wilt_days then
+			die(pos, "缺水")
+			return DEAD
+		end
+		if ripe_days > crop.overripe_days then
+			die(pos, "熟過頭")
+			return DEAD
+		end
+	end
+	meta:set_int("last", today)
+	meta:set_float("bucket", bucket)
+	meta:set_int("growth", growth)
+	meta:set_int("stress", stress)
+	meta:set_int("dry_run", dry_run)
+	meta:set_int("ripe_days", ripe_days)
+	local frac = growth / crop.days
+	local stage = frac >= 1 and 4 or (1 + math.floor(frac * 3))
+	local want = "island_farm:" .. def._crop .. "_" .. stage
+	if want ~= node.name then
+		core.swap_node(pos, { name = want })
+	end
+	-- 田土的顏色跟著含水量（看得出哪塊田是濕的）
+	local fwant = (bucket > cap * 0.5) and FIELD_WET or FIELD
+	if core.get_node(field_pos).name ~= fwant and is_field(core.get_node(field_pos).name) then
+		core.swap_node(field_pos, { name = fwant })
+	end
+	return want
+end
+
+-- 載入的區塊裡，作物定期補算（畫面上看得到它長）；沒載入的等載入時補
+core.register_abm({
+	label = "island_farm crop growth",
+	nodenames = { "group:crop" },
+	interval = 20,
+	chance = 1,
+	catch_up = false,
+	action = function(pos)
+		island_farm.update(pos)
+	end,
+})
+core.register_lbm({
+	name = "island_farm:catch_up",
+	nodenames = { "group:crop" },
+	run_at_every_load = true,
+	action = function(pos)
+		island_farm.update(pos)
+	end,
+})
+
+-- ------------------------------------------------------------------
+-- 世界端的三個操作（誰來做、做多久由 island_actors 決定）
+-- ------------------------------------------------------------------
+
+-- 這一格能不能整成田（地表、上面是空的）
+function island_farm.can_till(pos)
+	return TILLABLE[core.get_node(pos).name] ~= nil
+		and core.get_node(vector.offset(pos, 0, 1, 0)).name == "air"
+end
+
+function island_farm.till(pos)
+	local cap = TILLABLE[core.get_node(pos).name]
+	if not cap or core.get_node(vector.offset(pos, 0, 1, 0)).name ~= "air" then
+		return false
+	end
+	core.set_node(pos, { name = FIELD })
+	core.get_meta(pos):set_float("cap", cap)
+	return true
+end
+
+-- 空田（或上面是枯掉的作物）才能種
+function island_farm.can_sow(field_pos)
+	if not is_field(core.get_node(field_pos).name) then
+		return false
+	end
+	local above = core.get_node(vector.offset(field_pos, 0, 1, 0)).name
+	return above == "air" or above == DEAD
+end
+
+function island_farm.sow(field_pos, crop_id)
+	if not island_farm.CROPS[crop_id] or not island_farm.can_sow(field_pos) then
+		return false
+	end
+	local cap = core.get_meta(field_pos):get_float("cap")
+	local pos = vector.offset(field_pos, 0, 1, 0)
+	core.set_node(pos, { name = "island_farm:" .. crop_id .. "_1" })
+	local meta = core.get_meta(pos)
+	meta:set_int("last", math.floor(island_clock.now() / 86400))
+	meta:set_float("cap", cap > 0 and cap or SOIL_CAP_MM)
+	meta:set_float("bucket", 0)
+	return true
+end
+
+-- 收一格：熟了才有東西。回傳 作物id, 產量（斤，小數）；沒熟回傳 nil
+function island_farm.harvest(pos)
+	local name = island_farm.update(pos)
+	local def = core.registered_nodes[name]
+	if name == DEAD then
+		core.remove_node(pos)
+		return nil
+	end
+	if not (def and def._crop and def._stage == 4) then
+		return nil
+	end
+	local crop = island_farm.CROPS[def._crop]
+	local meta = core.get_meta(pos)
+	-- 渴過的日子長不好：產量按「沒缺水的日子」比例打折
+	local good = 1 - math.min(1, meta:get_int("stress") / crop.days)
+	core.remove_node(pos)
+	return def._crop, crop.yield_per_m2 * good
+end
+
+-- 給感知快照：附近的田長什麼樣。回傳 { {距離, 位置, 文字}, ... }
+function island_farm.look(pos, r)
+	local groups = {}
+	local function add(key, text, p)
+		local g = groups[key]
+		local d = vector.distance(pos, p)
+		if not g then
+			groups[key] = { n = 1, d = d, p = p, text = text }
+		else
+			g.n = g.n + 1
+			if d < g.d then
+				g.d, g.p = d, p
+			end
+		end
+	end
+	local minp, maxp = vector.offset(pos, -r, -4, -r), vector.offset(pos, r, 4, r)
+	for _, p in ipairs(core.find_nodes_in_area(minp, maxp, { "group:crop" })) do
+		local name = island_farm.update(p)
+		local def = core.registered_nodes[name]
+		if name == DEAD then
+			add("dead", "枯死的作物", p)
+		elseif def and def._crop then
+			local crop = island_farm.CROPS[def._crop]
+			add(name, "田裡的" .. crop.zh .. "：" .. crop.stage_zh[def._stage], p)
+		end
+	end
+	for _, p in ipairs(core.find_nodes_in_area(minp, maxp, { "group:field" })) do
+		if core.get_node(vector.offset(p, 0, 1, 0)).name == "air" then
+			add("empty", "整好的空田", p)
+		end
+	end
+	local out = {}
+	for _, g in pairs(groups) do
+		-- 多少用詞，不給數字（SPEC §4.2）
+		local amount = g.n < 6 and "一小塊" or g.n < 40 and "一塊" or "一大片"
+		out[#out + 1] = { g.d, g.p, g.text .. "（" .. amount }
+	end
+	return out
+end
+
+-- 給自動測試與觀察者：這一格作物的內部狀態
+function island_farm.inspect(pos)
+	island_farm.update(pos)
+	local meta = core.get_meta(pos)
+	return {
+		node = core.get_node(pos).name,
+		growth = meta:get_int("growth"), stress = meta:get_int("stress"),
+		bucket = meta:get_float("bucket"), why = meta:get_string("why"),
+	}
+end

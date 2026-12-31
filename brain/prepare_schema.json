@@ -1,0 +1,60 @@
+{
+  "type": "object",
+  "properties": {
+    "people": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sex": {
+            "type": "string",
+            "enum": [
+              "男",
+              "女"
+            ]
+          },
+          "age": {
+            "type": "integer"
+          },
+          "relation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sex",
+          "age",
+          "relation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "cargo": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "item",
+          "count"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "people",
+    "cargo"
+  ],
+  "additionalProperties": false
+}

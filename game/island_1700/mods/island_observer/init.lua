@@ -8,8 +8,9 @@ core.register_chatcommand("who", {
 		for _, st in pairs(island_actors.all()) do
 			if not st.dead and st.obj:get_pos() then
 				local p = st.obj:get_pos()
-				lines[#lines + 1] = ("#%d　%s　(%d, %d, %d)　%s"):format(
-					st.id, st.name, p.x, p.y, p.z, st.act.kind)
+				lines[#lines + 1] = ("#%d　%s　%s(%d, %d, %d)　%s"):format(
+					st.id, st.name, st.ship and ((island_actors.ship_label(st.ship) or st.ship) .. "　") or "",
+					p.x, p.y, p.z, ACT_ZH[st.act.kind] or st.act.kind)
 			end
 		end
 		if #lines == 0 then
@@ -18,6 +19,11 @@ core.register_chatcommand("who", {
 		return true, table.concat(lines, "\n")
 	end,
 })
+
+local ACT_ZH = {
+	idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
+	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵", work = "幹活",
+}
 
 -- 右鍵點角色 → 狀態面板（名字、身體、身上、在想什麼、記憶、行動紀錄）
 function island_observer_show(player, st)
@@ -35,17 +41,17 @@ function island_observer_show(player, st)
 	elseif st.in_water then
 		feel[#feel + 1] = "泡在水裡"
 	end
-	local ACT_ZH = {
-		idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
-		busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵",
-	}
 	local li = st.last_intent or {}
 	local lines = {
 		"【" .. st.name .. "】　現在：" .. (ACT_ZH[st.act and st.act.kind] or "？")
 			.. (st.act and st.act.thinking and "（想事情）" or ""),
-		"",
+		st.sex and ("　" .. st.sex .. "，" .. (st.age + island_clock.years_since_landing()) .. " 歲，"
+			.. "#" .. st.id .. "｜"
+			.. (island_actors.ship_label(st.ship or "") or "沒有船") .. "｜模型 "
+			.. (st.brain or "（沒接）")
+			.. ((st.relation or "") ~= "" and ("｜" .. st.relation) or "")) or "",
 		"■ 身體：" .. join(feel),
-		"■ 身上：" .. join(held),
+		"■ 身上：" .. join(held) .. ("（約 %.0f 公斤）"):format(island_actors.carried_kg(st)),
 		"",
 		"■ 最後的打算：" .. (li.action or "（還沒想過）")
 			.. (li.target and li.target ~= "" and (" → " .. li.target) or ""),
@@ -155,3 +161,212 @@ core.register_chatcommand("goto", {
 		return true, "到了 " .. target.name .. " 旁邊"
 	end,
 })
+
+-- ------------------------------------------------------------------
+-- 全島面板（按背包鍵）與畫面右上角的常駐摘要（SPEC §10）。
+-- 只給觀察者看；這裡的任何東西都不會回到角色的感知快照。
+-- ------------------------------------------------------------------
+local REFRESH_SEC = 2      -- 面板與摘要多久更新一次（真實秒）
+local COL_W = 6.4          -- 面板上每艘船一欄的寬度
+local ROW_H = 1.3          -- 每個人一列的高度（名字一行、身體狀況一行）
+local HUD_MARGIN_PX = 48   -- 右上角摘要離螢幕右緣多遠（像素；太貼邊中文字會被切掉）
+
+-- 把活人依船分組；沒有船的（測試、切片放的）歸在最後一組
+local function groups()
+	local list, by = {}, {}
+	for _, ship in ipairs(island_opening and island_opening.SHIPS or {}) do
+		by[ship.id] = { zh = ship.zh, alive = {}, dead = {} }
+		list[#list + 1] = by[ship.id]
+	end
+	local other = { zh = "沒有船的", alive = {}, dead = {} }
+	for _, st in pairs(island_actors.all()) do
+		if not st.dead and st.obj:get_pos() then
+			local g = by[st.ship or ""] or other
+			g.alive[#g.alive + 1] = st
+		end
+	end
+	for _, d in ipairs(island_opening and island_opening.deaths() or {}) do
+		local g = by[d.ship]
+		if g then
+			g.dead[#g.dead + 1] = d
+		end
+	end
+	if #other.alive > 0 then
+		list[#list + 1] = other
+	end
+	for _, g in ipairs(list) do
+		table.sort(g.alive, function(a, b) return a.id < b.id end)
+	end
+	return list
+end
+
+local function clock_line()
+	local line = ("登島第 %d 天 %d 時｜%d 倍速"):format(island_clock.day() + 1, island_clock.hour(), island_speed.mult)
+	if island_speed.paused then
+		line = line .. "｜暫停中（" .. island_speed.paused .. "）"
+	end
+	return line
+end
+
+local function weather_line()
+	if not island_weather then
+		return ""
+	end
+	local info = island_weather.day_info(island_clock.day())
+	return ("今天雨量 %.1f 公釐｜現在氣溫 %.0f 度%s"):format(
+		info.rain, island_weather.temp(), info.typhoon and "｜颱風" or "")
+end
+
+local function animal_lines()
+	local lines = {}
+	for _, r in ipairs(island_animals and island_animals.census() or {}) do
+		local t = r.zh .. " " .. r.n .. " " .. r.unit
+		if r.cap_kg then
+			t = t .. ("（還剩 %d%%，約 %d 公斤）"):format(r.kg / r.cap_kg * 100 + 0.5, r.kg)
+		elseif r.female then
+			t = t .. ("（母 %d、未成年 %d、懷孕 %d）"):format(r.female, r.young, r.pregnant)
+		end
+		if not r.whole_island then
+			t = t .. "〔只算有人在的區域〕"
+		end
+		lines[#lines + 1] = t
+	end
+	return lines
+end
+
+local function brain_line()
+	local t = island_brain and island_brain.today
+	if not t then
+		return "模型：連不上大腦服務"
+	end
+	return ("今天模型呼叫 %d 次｜等值 %.2f 美元%s"):format(t.calls_today or 0, t.cost_today or 0,
+		t.ok == false and ("｜已停止：" .. tostring(t.reason)) or "")
+end
+
+-- 一個人現在的樣子：一行身體感覺
+local function feel_line(st)
+	local feel = st.body and island_body.feelings(st.body) or {}
+	if st.head_under then
+		table.insert(feel, 1, "頭在水裡")
+	elseif st.in_water then
+		table.insert(feel, 1, "泡在水裡")
+	end
+	return table.concat(feel, "、")
+end
+
+local function overview_formspec()
+	local gs = groups()
+	local most = 1
+	for _, g in ipairs(gs) do
+		most = math.max(most, #g.alive + math.ceil(#g.dead / 2))
+	end
+	local esc = core.formspec_escape
+	local animals = animal_lines()
+	local top = 2.3
+	local h = top + 0.8 + most * ROW_H + 0.5 + #animals * 0.45 + 0.6
+	local w = math.max(#gs, 2) * COL_W + 0.6
+	local fs = { "formspec_version[4]size[" .. w .. "," .. h .. "]",
+		"label[0.4,0.5;" .. esc("【全島狀態】" .. clock_line()) .. "]",
+		"label[0.4,1.0;" .. esc(weather_line()) .. "]",
+		"label[0.4,1.5;" .. esc(brain_line()) .. "]",
+		"label[" .. (w - 6.2) .. ",0.5;" .. esc("點名字飛到他旁邊｜右鍵點人看細節") .. "]" }
+	for ci, g in ipairs(gs) do
+		local x = 0.4 + (ci - 1) * COL_W
+		local wet, asleep = 0, 0
+		for _, st in ipairs(g.alive) do
+			wet = wet + (st.in_water and 1 or 0)
+			asleep = asleep + (st.act.kind == "sleep" and 1 or 0)
+		end
+		fs[#fs + 1] = "box[" .. x .. "," .. (top - 0.3) .. ";" .. (COL_W - 0.2) .. ",0.75;#00000066]"
+		fs[#fs + 1] = "label[" .. (x + 0.15) .. "," .. (top + 0.08) .. ";" .. esc(
+			("%s　活 %d　死 %d｜睡著 %d、泡在水裡 %d"):format(g.zh, #g.alive, #g.dead, asleep, wet)) .. "]"
+		local y = top + 0.7
+		for _, st in ipairs(g.alive) do
+			fs[#fs + 1] = ("button[%g,%g;2.3,0.5;goto_%d;%s]"):format(x, y, st.id, esc(island_actors.label(st)))
+			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 2.45, y + 0.12, esc(
+				(st.sex and (st.sex .. (st.age + island_clock.years_since_landing()) .. " "
+					.. "") or "")
+				.. (ACT_ZH[st.act.kind] or "？")))
+			-- 身體狀況另起一行、從欄的最左邊開始：接在名字右邊會壓到隔壁那一欄
+			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.78, esc(feel_line(st)))
+			y = y + ROW_H
+		end
+		for _, d in ipairs(g.dead) do
+			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.1, esc(
+				("✝ %s #%d　第 %d 天　%s"):format(d.name, d.id, d.day + 1, d.cause)))
+			y = y + ROW_H / 2
+		end
+	end
+	local y = top + 0.8 + most * ROW_H + 0.3
+	fs[#fs + 1] = "label[0.4," .. y .. ";" .. esc("【動物】") .. "]"
+	for i, t in ipairs(animals) do
+		fs[#fs + 1] = "label[1.8," .. (y + (i - 1) * 0.45) .. ";" .. esc(t) .. "]"
+	end
+	return table.concat(fs)
+end
+
+local function hud_text()
+	local parts = {}
+	for _, g in ipairs(groups()) do
+		parts[#parts + 1] = g.zh:gsub("船", "") .. " " .. #g.alive
+	end
+	local deer = ""
+	for _, r in ipairs(island_animals and island_animals.census() or {}) do
+		if r.female then
+			deer = "｜" .. r.zh .. " " .. r.n
+		end
+	end
+	return clock_line() .. "\n活著：" .. table.concat(parts, "　") .. (deer ~= "" and ("\n" .. deer:sub(4)) or "")
+		.. "\n" .. brain_line()
+		.. "\n（按背包鍵看全島狀態）"
+end
+
+island_observer = { overview_formspec = overview_formspec, hud_text = hud_text }
+
+local huds = {} -- 玩家名 → hud id
+core.register_on_joinplayer(function(player)
+	huds[player:get_player_name()] = player:hud_add({
+		type = "text", position = { x = 1, y = 0 }, alignment = { x = -1, y = 1 },
+		offset = { x = -HUD_MARGIN_PX, y = 12 }, number = 0xFFFFFF, text = "", style = 0,
+	})
+end)
+core.register_on_leaveplayer(function(player)
+	huds[player:get_player_name()] = nil
+end)
+
+local refresh_t = REFRESH_SEC
+core.register_globalstep(function(dtime)
+	refresh_t = refresh_t + dtime
+	if refresh_t < REFRESH_SEC then
+		return
+	end
+	refresh_t = 0
+	if not next(huds) then
+		return
+	end
+	local fs, text = overview_formspec(), hud_text()
+	for name, id in pairs(huds) do
+		local player = core.get_player_by_name(name)
+		if player then
+			player:hud_change(id, "text", text)
+			player:set_inventory_formspec(fs)
+		end
+	end
+end)
+
+-- 背包畫面（formname 是空字串）上點了人名：飛過去
+core.register_on_player_receive_fields(function(player, formname, fields)
+	if formname ~= "" then
+		return
+	end
+	for key in pairs(fields) do
+		local id = tonumber(key:match("^goto_(%d+)$"))
+		local st = id and island_actors.all()[id]
+		local p = st and not st.dead and st.obj:get_pos()
+		if p then
+			player:set_pos({ x = p.x + 2, y = p.y + 1, z = p.z + 2 })
+			core.close_formspec(player:get_player_name(), "")
+			return true
+		end
+	end
+end)

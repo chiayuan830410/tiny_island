@@ -16,11 +16,17 @@
         "attack",
         "dig",
         "place",
+        "till",
+        "sow",
+        "harvest",
+        "fish",
         "craft",
         "speak",
         "sleep",
         "rest",
-        "observe"
+        "observe",
+        "consult",
+        "gather"
       ]
     },
     "target": {

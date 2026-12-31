@@ -3,7 +3,10 @@ services:
   luanti:
     image: ghcr.io/luanti-org/luanti:latest
     restart: unless-stopped
-    command: ["--world", "/var/lib/minetest/world", "--gameid", "island_1700"]
+    # 每一局一個世界資料夾：在 .env 寫 ISLAND_WORLD=名字 就開新的一局，舊的原封不動留著
+    # --config 一定要指明：不指明的話引擎優先讀資料夾裡的 .minetest/minetest.conf，
+    # server/conf 的設定完全不生效（2027-01-01 因此誤開了舊的兩人切片）
+    command: ["--config", "/etc/minetest/minetest.conf", "--world", "/var/lib/minetest/${ISLAND_WORLD:-world}", "--gameid", "island_1700"]
     volumes:
       - ./server/data:/var/lib/minetest/
       - ./server/conf:/etc/minetest/

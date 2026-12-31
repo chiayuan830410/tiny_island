@@ -48,8 +48,15 @@ end
 
 -- 記憶有限（SPEC §4.2）：最多 40 條、單條 80 字，先進先出。
 -- 重要的事角色自己會複誦重寫，自然記得牢；沒再想的自然淡出。
+local MEMORY_DEDUP = 8 -- 跟最近這幾條一模一樣的就不重記（同一句話喊了五遍，記一遍就夠）
 function island_actors.remember(st, text)
-	st.memory[#st.memory + 1] = utf8_trunc(text, 80)
+	text = utf8_trunc(text, 80)
+	for i = math.max(1, #st.memory - MEMORY_DEDUP + 1), #st.memory do
+		if st.memory[i] == text then
+			return
+		end
+	end
+	st.memory[#st.memory + 1] = text
 	if #st.memory > 40 then
 		table.remove(st.memory, 1)
 	end
@@ -58,12 +65,16 @@ end
 -- 死亡：東西掉落原地、實體移除、記錄（SPEC §4.1）
 local function die(st, cause)
 	island_actors.log_event(st, "死了（" .. cause .. "）")
-	core.chat_send_all("※ " .. st.name .. " 死了（" .. cause .. "）")
+	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, age = st.age })
+	core.chat_send_all("※ " .. island_actors.tag(st) .. " 死了（" .. cause .. "）")
+	for _, fn in ipairs(island_actors.death_hooks) do
+		fn(st, cause)
+	end
 	local pos = st.obj:get_pos()
 	for _, it in ipairs(st.held) do
 		core.add_item(pos, it.name .. " " .. (it.count or 1))
 	end
-	core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+	island_actors.release_loaded(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
 		st.hand_ent:remove()
 	end
@@ -71,6 +82,19 @@ local function die(st, cause)
 	st.dead = cause
 end
 island_actors.die = die -- init.lua 的水物理（溺水）也要用
+
+-- 把角色從世界拿掉但不算死亡（自動測試收場用；東西不掉落）
+function island_actors.despawn(st)
+	island_actors.release_loaded(st)
+	if st.hand_ent and st.hand_ent:get_pos() then
+		st.hand_ent:remove()
+	end
+	if st.obj:get_pos() then
+		st.obj:remove()
+	end
+	st.dead = "（移除）"
+	island_actors.forget(st.id)
+end
 
 -- 身體時鐘：每真實秒推 SIM_RATE 模擬秒
 local acc = 0
@@ -89,7 +113,15 @@ core.register_globalstep(function(dtime)
 				or (k == "chop" or k == "hunt") and "heavy"
 				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
 				or (k == "walk") and "light" or "work"
-			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.simmult() / 3600)
+			local env
+			if island_weather then
+				env = island_weather.env_at(st.obj:get_pos())
+				env.in_water = st.in_water
+				env.light = island_actors.light_at(st.obj:get_pos())
+			end
+			local woke_before = st.wake
+			local cause = island_body.tick(st.body, activity,
+				step * SIM_RATE * island_speed.simmult() / 3600, env)
 			if cause then
 				die(st, cause)
 			else
@@ -109,20 +141,38 @@ core.register_globalstep(function(dtime)
 					st.hunger_alerted = false
 				end
 				-- 睏意警報（遲滯帶）
-				if st.body.fatigue > 0.8 and not st.sleep_alerted then
+				-- 已經睡著的人不必再被「很想睡」叫起來
+				if st.body.fatigue > 0.8 and not st.sleep_alerted and k ~= "sleep" then
 					st.sleep_alerted = true
 					st.wake = st.wake or "累得眼皮直打架，很想睡"
 				elseif st.body.fatigue < 0.5 then
 					st.sleep_alerted = false
 				end
-				-- 睡到天亮
-				if k == "sleep" then
-					local tod = core.get_timeofday()
-					if tod > 0.22 and tod < 0.75 then
-						st.act = { kind = "idle" }
-						st.obj:set_properties({ nametag = st.name })
-						st.wake = "天亮了，醒來"
-					end
+				-- 寒冷警報（遲滯帶）
+				if st.body.cold > 8 and not st.cold_alerted then
+					st.cold_alerted = true
+					st.wake = st.wake or "冷得直發抖"
+				elseif st.body.cold < 4 then
+					st.cold_alerted = false
+				end
+				-- 露天睡覺被雨淋醒（SPEC §4.3 休息/睡：露天睡受天氣影響）
+				local function wake_up(why)
+					st.act = { kind = "idle" }
+					st.obj:set_properties({ nametag = island_actors.label(st) })
+					st.wake = why
+					k = "idle"
+				end
+				if k == "sleep" and env and env.rain > 0 then
+					wake_up("被雨淋醒了")
+				end
+				-- 這一輪剛響的身體警報（渴、餓、冷）會把人弄醒
+				if k == "sleep" and st.wake and st.wake ~= woke_before then
+					wake_up("睡到一半醒了：" .. st.wake)
+				end
+				-- 越暗越好睡（SPEC §4.1）：睏意降到這個亮度的那條線以下就醒，不看時鐘
+				if k == "sleep" and st.body.fatigue <= island_body.sleep_wake_at(env and env.light or 0) then
+					wake_up((st.body.fatigue <= island_actors.RESTED and "睡飽了，醒來" or "四周亮了，醒過來，還沒睡飽")
+						.. "，現在是" .. island_actors.time_phrase())
 				end
 			end
 		end
@@ -132,6 +182,13 @@ end)
 -- ------------------------------------------------------------------
 -- 持有物操作
 -- ------------------------------------------------------------------
+island_actors.RESTED = 0.15 -- 睏意低於這個，醒來算「睡飽了」（身體感覺的「不累」）
+
+-- 人所在那一格的亮度 0..1（引擎光級 0–15；太陽、火光、頭上有沒有遮都算在內）
+function island_actors.light_at(pos)
+	return (core.get_node_light(vector.round(vector.offset(pos, 0, 0.5, 0))) or 0) / 15
+end
+
 function island_actors.take_from_held(st, itemname, count)
 	for i, it in ipairs(st.held) do
 		if it.name == itemname and (it.count or 1) >= count then
@@ -145,7 +202,36 @@ function island_actors.take_from_held(st, itemname, count)
 	return false
 end
 
-function island_actors.add_to_held(st, itemname, count)
+-- 負重（SPEC §3.5.1）：身上的東西加起來最多是體重的一半
+local CARRY_FRAC = 0.5   -- 附錄 D：行軍負重約體重 45%
+local HEAVY_FRAC = 0.8   -- 超過上限的幾成，身體會覺得重
+
+function island_actors.carried_kg(st)
+	local kg = 0
+	for _, it in ipairs(st.held) do
+		kg = kg + island_items.kg(it.name) * (it.count or 1)
+	end
+	return kg
+end
+
+-- 還拿得動幾公斤（沒有身體的測試假人不限）
+function island_actors.free_kg(st)
+	if not st.body then
+		return math.huge
+	end
+	return st.body.weight * CARRY_FRAC - island_actors.carried_kg(st)
+end
+
+function island_actors.is_heavy(st)
+	return st.body and island_actors.carried_kg(st) >= st.body.weight * CARRY_FRAC * HEAVY_FRAC
+end
+
+-- 還拿得動幾個這種東西
+function island_actors.fits(st, itemname)
+	return math.max(0, math.floor(island_actors.free_kg(st) / island_items.kg(itemname) + 1e-6))
+end
+
+local function add_raw(st, itemname, count)
 	for _, it in ipairs(st.held) do
 		if it.name == itemname then
 			it.count = (it.count or 1) + count
@@ -153,6 +239,22 @@ function island_actors.add_to_held(st, itemname, count)
 		end
 	end
 	st.held[#st.held + 1] = { name = itemname, count = count }
+end
+island_actors.add_raw = add_raw
+
+-- 東西入手。拿不動的部分落在腳邊（東西不會憑空消失，也不會憑空背得動）
+function island_actors.add_to_held(st, itemname, count)
+	local fit = math.min(count, island_actors.fits(st, itemname))
+	if fit > 0 then
+		add_raw(st, itemname, fit)
+	end
+	if fit < count then
+		local pos = st.obj and st.obj:get_pos()
+		if pos then
+			core.add_item(pos, itemname .. " " .. (count - fit))
+		end
+		st.note = "身上拿不動了，多的" .. island_actors.item_zh(itemname):gsub("（.*）", "") .. "落在腳邊"
+	end
 end
 
 -- ------------------------------------------------------------------
@@ -218,24 +320,32 @@ function island_actors.do_fill_skin(st)
 	st.act = { kind = "idle" }
 end
 
-function island_actors.do_eat(st)
-	-- 吃是看得見的過程（約 5 秒），手上拿著正在吃的東西
-	local menu = {
-		{ "island_items:cooked_rice", 650, 0.005, "吃了一餐飯" },
-		{ "island_items:venison_cooked", 600, 0.005, "吃了一塊烤鹿肉" },
-		{ "island_items:fruit", 150, 0.02, "吃了一顆野果" },
-		{ "island_items:venison_raw", 550, 0.25, "生吞了一塊生鹿肉，腥味很重" }, -- 病原風險高
-	}
-	for _, m in ipairs(menu) do
-		if island_actors.holds(st, m[1]) then
-			st.act = { kind = "busy", left = 5, hand = m[1], done = function(st2)
-				if island_actors.take_from_held(st2, m[1], 1) then
-					island_body.eat(st2.body, m[2], m[3])
-					st2.wake = m[4]
-				end
-			end }
-			return
+function island_actors.do_eat(st, target)
+	-- 吃是看得見的過程（約 5 秒），手上拿著正在吃的東西。
+	-- 指名了就吃指名的（對得上、身上有）；沒指名照食物表的順序拿。
+	local pick_food
+	for _, f in ipairs(island_items.FOOD) do
+		if island_actors.holds(st, f.name) then
+			local zh = island_actors.item_zh(f.name):gsub("（.*）", "")
+			if target and target ~= "" and target:find(zh, 1, true) then
+				pick_food = f
+				break
+			end
+			pick_food = pick_food or f
 		end
+	end
+	if pick_food then
+		local f = pick_food
+		st.act = { kind = "busy", left = 5, hand = f.name, done = function(st2)
+			if island_actors.take_from_held(st2, f.name, 1) then
+				island_body.eat(st2.body, f.kcal, f.pathogen)
+				if f.water_l then
+					island_body.drink(st2.body, f.water_l, false)
+				end
+				st2.wake = f.done
+			end
+		end }
+		return
 	end
 	if island_actors.holds(st, "island_items:waterskin_full") then
 		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
@@ -254,7 +364,7 @@ function island_actors.do_speak(st, text, to_name, claimed)
 	local pos = st.obj:get_pos()
 	island_actors.say(st, text)
 	island_actors.remember(st, "我說：「" .. text .. "」")
-	core.chat_send_all(st.name .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名）
+	core.chat_send_all(island_actors.tag(st) .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名與編號）
 	for _, other in pairs(island_actors.all()) do
 		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
 			if vector.distance(pos, other.obj:get_pos()) <= 15
@@ -296,7 +406,7 @@ function island_actors.do_start_fire(st)
 		if core.get_node(at).name == "air" then
 			island_actors.take_from_held(st2, "island_items:branches", 1)
 			core.set_node(at, { name = "island_nodes:campfire" })
-			core.get_node_timer(at):start(300 / island_speed.simmult()) -- 約 6 模擬小時【假設】
+			core.get_node_timer(at):start(300 / math.max(1, island_speed.simmult())) -- 約 6 模擬小時【假設】
 			st2.wake = "火生起來了"
 			island_actors.remember(st2, "我生了一堆火")
 		else
@@ -325,7 +435,8 @@ function island_actors.do_cook(st)
 	end
 	st.act = { kind = "busy", left = 25, hand = "island_items:iron_pot", done = function(st2)
 		island_actors.take_from_held(st2, "island_items:rice", 1)
-		island_actors.add_to_held(st2, "island_items:cooked_rice", 2)
+		-- 一斤糙米約 2,100 大卡＝三餐（原本算兩餐 1,300 大卡，少算了四成）
+		island_actors.add_to_held(st2, "island_items:cooked_rice", 3)
 		st2.wake = "飯煮好了"
 		island_actors.remember(st2, "我煮了一鍋飯")
 	end }
@@ -346,9 +457,15 @@ function island_actors.do_craft(st, text)
 	-- 指名產物：取「最先出現」的配方名（「石斧：綁上木柄」要對到石斧，不是木柄）
 	local recipe, best_pos
 	for _, r in ipairs(island_items.RECIPES) do
-		local p = text:find(r.zh, 1, true)
-		if p and (not best_pos or p < best_pos) then
-			recipe, best_pos = r, p
+		local names = { r.zh }
+		for _, a in ipairs(r.also or {}) do
+			names[#names + 1] = a
+		end
+		for _, nm in ipairs(names) do
+			local p = text:find(nm, 1, true)
+			if p and (not best_pos or p < best_pos) then
+				recipe, best_pos = r, p
+			end
 		end
 	end
 	if not recipe then
@@ -414,6 +531,42 @@ local PLACE_DIRS = {
 	["北"] = { 0, -1 }, ["南"] = { 0, 1 }, ["東"] = { 1, 0 }, ["西"] = { -1, 0 },
 }
 
+-- 文字裡「最先出現」的那個方位字（「東邊，因為北邊放過了」＝東）。
+-- 不能用 pairs 逐字找：順序不固定，會把牆擺到理由裡提到的另一邊。
+function island_actors.dir_of(text)
+	local best, bp
+	for w, v in pairs(PLACE_DIRS) do
+		local p = (text or ""):find(w, 1, true)
+		if p and (not bp or p < bp) then
+			best, bp = v, p
+		end
+	end
+	return best
+end
+
+-- 走路用：可以是斜向（「東南邊」＝東＋南）
+function island_actors.dir_vec(text)
+	local dx, dz = 0, 0
+	for w, v in pairs(PLACE_DIRS) do
+		if (text or ""):find(w, 1, true) then
+			dx, dz = dx + v[1], dz + v[2]
+		end
+	end
+	if dx ~= 0 or dz ~= 0 then
+		return dx, dz
+	end
+end
+
+-- 對象欄優先；對象欄沒講清楚才退回去看理由欄
+local function pick(target, reason, fn)
+	local r = fn(target or "")
+	if r ~= nil then
+		return r
+	end
+	return fn(reason or "")
+end
+island_actors.pick_from = pick
+
 local function has_support(target)
 	local below = core.registered_nodes[core.get_node(vector.offset(target, 0, -1, 0)).name]
 	if below and below.walkable then
@@ -429,17 +582,24 @@ local function has_support(target)
 	return false
 end
 
-function island_actors.do_place(st, text)
-	text = text or ""
-	local part
-	for _, it in ipairs(st.held) do
-		local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
-		if text:find(zh, 1, true)
-			and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
-			part = it.name
-			break
+function island_actors.do_place(st, target_text, reason_text)
+	local part = pick(target_text, reason_text, function(text)
+		for _, it in ipairs(st.held) do
+			local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
+			if text:find(zh, 1, true)
+				and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
+				return it.name
+			end
 		end
-	end
+	end)
+	local up = pick(target_text, reason_text, function(text)
+		if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
+			return true
+		end
+		if island_actors.dir_of(text) then
+			return false
+		end
+	end)
 	if not part then
 		st.wake = "手上沒有能擺出來的那樣東西"
 		st.act = { kind = "idle" }
@@ -447,16 +607,10 @@ function island_actors.do_place(st, text)
 	end
 	local pos = vector.round(st.obj:get_pos())
 	local target
-	if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
+	if up then
 		target = vector.offset(pos, 0, 2, 0)
 	else
-		local d
-		for w, v in pairs(PLACE_DIRS) do
-			if text:find(w, 1, true) then
-				d = v
-				break
-			end
-		end
+		local d = pick(target_text, reason_text, island_actors.dir_of)
 		if not d then
 			st.wake = "要說清楚擺哪邊（北、南、東、西，或上面）"
 			st.act = { kind = "idle" }
@@ -507,15 +661,13 @@ local DIGGABLE = {
 	["island_nodes:gravel"] = "island_items:dirt_pile",
 }
 
-function island_actors.do_dig(st, text)
-	text = text or ""
+function island_actors.do_dig(st, target_text, reason_text)
 	local pos = vector.round(st.obj:get_pos())
 	local cand = {}
-	for w, v in pairs(PLACE_DIRS) do
-		if text:find(w, 1, true) then
-			cand[#cand + 1] = { x = pos.x + v[1], y = pos.y, z = pos.z + v[2] }
-			cand[#cand + 1] = { x = pos.x + v[1], y = pos.y - 1, z = pos.z + v[2] }
-		end
+	local v = pick(target_text, reason_text, island_actors.dir_of)
+	if v then
+		cand[#cand + 1] = { x = pos.x + v[1], y = pos.y, z = pos.z + v[2] }
+		cand[#cand + 1] = { x = pos.x + v[1], y = pos.y - 1, z = pos.z + v[2] }
 	end
 	cand[#cand + 1] = vector.offset(pos, 0, -1, 0) -- 腳邊
 	for _, tp in ipairs(cand) do
@@ -536,11 +688,36 @@ function island_actors.do_dig(st, text)
 	st.act = { kind = "idle" }
 end
 
-function island_actors.do_put_down(st, itemname)
+-- 把身上的東西放進貨箱（人已經站在箱邊）
+function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
+	if not island_crate.is_crate(crate_pos) then
+		st.wake = "貨箱不在那裡了"
+		return
+	end
 	for i, it in ipairs(st.held) do
 		if it.name == itemname then
-			core.add_item(st.obj:get_pos(), it.name .. " " .. (it.count or 1))
-			table.remove(st.held, i)
+			local n = math.min(count or (it.count or 1), it.count or 1)
+			island_crate.put(crate_pos, it.name, n)
+			it.count = (it.count or 1) - n
+			if it.count <= 0 then
+				table.remove(st.held, i)
+			end
+			st.wake = "把" .. (ITEM_ZH[itemname] or itemname) .. "放進了貨箱"
+			return
+		end
+	end
+	st.wake = "身上沒有那樣東西"
+end
+
+function island_actors.do_put_down(st, itemname, count)
+	for i, it in ipairs(st.held) do
+		if it.name == itemname then
+			local n = math.min(count or (it.count or 1), it.count or 1)
+			core.add_item(st.obj:get_pos(), it.name .. " " .. n)
+			it.count = (it.count or 1) - n
+			if it.count <= 0 then
+				table.remove(st.held, i)
+			end
 			st.wake = "放下了" .. (ITEM_ZH[itemname] or itemname)
 			st.act = { kind = "idle" }
 			return
@@ -551,9 +728,252 @@ function island_actors.do_put_down(st, itemname)
 end
 
 function island_actors.do_sleep(st)
+	if st.body and st.body.fatigue <= island_body.sleep_wake_at(island_actors.light_at(st.obj:get_pos())) then
+		st.wake = "不夠睏，躺下也睡不著"
+		st.act = { kind = "idle" }
+		return
+	end
 	st.act = { kind = "sleep" }
-	st.obj:set_properties({ nametag = st.name .. "（睡著）" })
+	-- 人躺平了，點選範圍也要跟著躺平，不然觀察者點不到睡著的人
+	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）",
+		selectionbox = island_actors.SELECT_LYING })
 	-- 躺平（臉朝上）；醒來由 step() 恢復站姿
 	st.obj:set_rotation({ x = -math.pi / 2, y = st.obj:get_yaw() or 0, z = 0 })
 	st.lying = true
+end
+
+-- ------------------------------------------------------------------
+-- 生產鏈（SPEC §4.3：整地／播種／收成／捕魚）。都是一格一格、看得見的活。
+-- ------------------------------------------------------------------
+
+
+-- 模擬分鐘 → 動作計時用的秒（計時再乘模擬倍速）
+local function sim_min(m)
+	return m * 60 / SIM_RATE
+end
+
+local REACH_TILL = 3  -- 站著不動，鋤頭構得到的半徑（格）
+local REACH_FIELD = 5 -- 撒種、收割時顧得到的半徑（格）
+local HARVEST_MAX = 60 -- 一口氣最多收幾格，之後停下來重新想
+local TILL_MAX = 28
+
+-- 身邊半徑 r 內、符合 test(pos) 的地表格，由近到遠
+local function cells_around(center, r, test, max)
+	local list = {}
+	for dx = -r, r do
+		for dz = -r, r do
+			if dx * dx + dz * dz <= r * r then
+				for dy = 1, -3, -1 do
+					local p = { x = center.x + dx, y = center.y + dy, z = center.z + dz }
+					if test(p) then
+						list[#list + 1] = p
+						break
+					end
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		return vector.distance(center, a) < vector.distance(center, b)
+	end)
+	while max and #list > max do
+		list[#list] = nil
+	end
+	return list
+end
+
+function island_actors.do_till(st, target_text, reason_text)
+	local pos = vector.round(st.obj:get_pos())
+	-- 指了方位就往那邊挪一個鋤頭的距離（不用走過去也能把田往外擴）
+	local d = pick(target_text, reason_text, island_actors.dir_of)
+	local center = d and { x = pos.x + d[1] * REACH_TILL, y = pos.y, z = pos.z + d[2] * REACH_TILL } or pos
+	local todo = cells_around(center, REACH_TILL, island_farm.can_till, TILL_MAX)
+	if #todo == 0 then
+		st.wake = "這附近沒有能整成田的地"
+		st.act = { kind = "idle" }
+		return
+	end
+	local has_hoe = island_actors.holds_group(st, "hoe")
+	local per = sim_min(island_farm.TILL_MIN_PER_M2) * (has_hoe and 1 or island_farm.TILL_NO_HOE_FACTOR)
+	st.act = {
+		kind = "work", zh = "在翻土整地", todo = todo, i = 1, per = per, left = per, n = 0,
+		hand = has_hoe and "island_items:hoe" or nil,
+		each = function(_, p, a)
+			if island_farm.till(p) then
+				a.n = a.n + 1
+			end
+		end,
+		finish = function(st2, a)
+			island_actors.log_event(st2, "整了 " .. a.n .. " 格地")
+			island_core.event("till", { who = st2.name, n = a.n })
+			return has_hoe and "把身邊這一塊地翻鬆、整成田了"
+				or "沒有鋤頭，用手和樹枝把身邊這一塊地勉強翻鬆了，費了很大的勁"
+		end,
+	}
+end
+
+function island_actors.do_sow(st, target_text, reason_text)
+	-- 種什麼：對象欄指名的；沒指名就看身上帶著哪一種種子
+	local crop_id = pick(target_text, reason_text, function(text)
+		for id, c in pairs(island_farm.CROPS) do
+			local seed_zh = island_actors.item_zh(c.seed):gsub("（.*）", "")
+			if text:find(c.zh, 1, true) or text:find(seed_zh, 1, true) or text:find(c.zh:sub(1, 3), 1, true) then
+				return id
+			end
+		end
+	end)
+	if not crop_id then
+		for id, c in pairs(island_farm.CROPS) do
+			if island_actors.holds(st, c.seed) then
+				crop_id = id
+				break
+			end
+		end
+	end
+	local crop = crop_id and island_farm.CROPS[crop_id]
+	if not crop or not island_actors.holds(st, crop.seed) then
+		st.wake = "身上沒有能拿來種的東西"
+		st.act = { kind = "idle" }
+		return
+	end
+	local pos = vector.round(st.obj:get_pos())
+	local todo = cells_around(pos, REACH_FIELD, island_farm.can_sow, crop.m2_per_seed)
+	if #todo == 0 then
+		st.wake = "附近沒有整好的空田"
+		st.act = { kind = "idle" }
+		return
+	end
+	-- 一斤種子撒這一片；地不夠大就是撒得密，不會多收
+	island_actors.take_from_held(st, crop.seed, 1)
+	local per = sim_min(island_farm.SOW_MIN_PER_M2)
+	st.act = {
+		kind = "work", zh = "在田裡下種", todo = todo, i = 1, per = per, left = per, n = 0,
+		hand = crop.seed,
+		each = function(_, p, a)
+			if island_farm.sow(p, crop_id) then
+				a.n = a.n + 1
+			end
+		end,
+		finish = function(st2, a)
+			island_actors.log_event(st2, "種下" .. crop.zh .. " " .. a.n .. " 格")
+			island_core.event("sow", { who = st2.name, crop = crop_id, n = a.n })
+			island_actors.remember(st2, "我在田裡種下了" .. crop.zh)
+			return "把一斤" .. island_actors.item_zh(crop.seed):gsub("（.*）", "") .. "種進田裡了"
+		end,
+	}
+end
+
+function island_actors.do_harvest(st)
+	local pos = vector.round(st.obj:get_pos())
+	local unripe = false
+	local todo = cells_around(pos, REACH_FIELD, function(p)
+		local name = core.get_node(p).name
+		local def = core.registered_nodes[name]
+		if not (def and def.groups and (def.groups.crop or 0) > 0) then
+			return false
+		end
+		name = island_farm.update(p)
+		def = core.registered_nodes[name]
+		if def._stage == 4 or def._stage == 0 then -- 熟了的要收，枯了的要拔
+			return true
+		end
+		unripe = true
+		return false
+	end, HARVEST_MAX)
+	if #todo == 0 then
+		st.wake = unripe and "田裡的還沒熟，收不得" or "附近沒有能收的作物"
+		st.act = { kind = "idle" }
+		return
+	end
+	local first = core.registered_nodes[core.get_node(todo[1]).name]
+	local crop = first._crop and island_farm.CROPS[first._crop]
+	local per = sim_min(crop and crop.harvest_min_per_m2 or 1)
+	st.harvest_frac = st.harvest_frac or {}
+	st.act = {
+		kind = "work", zh = "在田裡收成", todo = todo, i = 1, per = per, left = per, n = 0, got = 0,
+		each = function(st2, p, a)
+			local id, amount = island_farm.harvest(p)
+			if id then
+				a.n = a.n + 1
+				-- 零頭累積成整斤才入手；中途被打斷，已經割下的還是你的
+				local f = (st2.harvest_frac[id] or 0) + amount
+				local whole = math.floor(f)
+				st2.harvest_frac[id] = f - whole
+				if whole > 0 then
+					island_actors.add_to_held(st2, island_farm.CROPS[id].product, whole)
+					a.got = a.got + whole
+					a.crop = id
+				end
+			end
+		end,
+		finish = function(st2, a)
+			if a.n == 0 then
+				return "把枯掉的都拔乾淨了，什麼也沒收到"
+			end
+			local zh = island_farm.CROPS[a.crop or first._crop].zh
+			island_actors.log_event(st2, "收了" .. zh .. " " .. a.n .. " 格，得 " .. a.got .. " 斤")
+			island_core.event("harvest", { who = st2.name, crop = a.crop, cells = a.n, jin = a.got })
+			island_actors.remember(st2, "我收成了" .. zh)
+			return "把身邊熟了的" .. zh .. "收下來了"
+		end,
+	}
+end
+
+-- 捕魚：站在水邊或淺水裡，對著看得到的魚群下手。撈到多少看那群魚還有多少、
+-- 用什麼傢伙、做了多久（SPEC §4.3「漁獲量連動近岸魚群」）
+local FISH_CAST_MIN = 5   -- 一次下網／出手幾分鐘
+local FISH_CASTS = 6      -- 一輪幾次（共半小時），之後停下來重新想
+local FISH_REACH = 10     -- 魚群要在幾公尺內
+local FISH_KG_EACH = 0.6  -- 一條（一斤）
+
+function island_actors.do_fish(st)
+	local pos = st.obj:get_pos()
+	if not (water_near(pos, 3, FRESH) or water_near(pos, 3, SEAW)) then
+		st.wake = "這裡沒有水，捕不了魚"
+		st.act = { kind = "idle" }
+		return
+	end
+	if not island_animals.school_near(pos, FISH_REACH) then
+		st.wake = island_animals.school_near(pos, FISH_REACH * 3) and "魚群離岸太遠，搆不到" or "水裡沒看到魚"
+		st.act = { kind = "idle" }
+		return
+	end
+	local method, hand = "hand", nil
+	if island_actors.holds_group(st, "net") then
+		method, hand = "net", "island_items:fishing_net"
+	elseif island_actors.holds_group(st, "spear") then
+		method, hand = "spear", "island_items:sharp_bamboo"
+	end
+	local todo = {}
+	for i = 1, FISH_CASTS do
+		todo[i] = {}
+	end
+	local per = sim_min(FISH_CAST_MIN)
+	st.fish_frac = st.fish_frac or 0
+	st.act = {
+		kind = "work", todo = todo, i = 1, per = per, left = per, got = 0, hand = hand,
+		zh = method == "net" and "在水邊撒網" or method == "spear" and "拿著尖竹竿在水邊刺魚" or "在水裡徒手摸魚",
+		each = function(st2, _, a)
+			local school = island_animals.school_near(st2.obj:get_pos(), FISH_REACH)
+			if not school then
+				return
+			end
+			st2.fish_frac = st2.fish_frac + island_animals.fish(school, method,
+				FISH_CAST_MIN / 60)
+			local n = math.floor(st2.fish_frac / FISH_KG_EACH + 1e-9)
+			if n > 0 then
+				st2.fish_frac = st2.fish_frac - n * FISH_KG_EACH
+				island_actors.add_to_held(st2, "island_items:fish_raw", n)
+				a.got = a.got + n
+			end
+		end,
+		finish = function(st2, a)
+			island_core.event("fish", { who = st2.name, method = method, n = a.got })
+			if a.got > 0 then
+				island_actors.log_event(st2, "捕到魚 " .. a.got .. " 條")
+				return "忙了半天，捕到了魚"
+			end
+			return "忙了半天，一條也沒捕到"
+		end,
+	}
 end

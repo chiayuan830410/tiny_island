@@ -17,13 +17,13 @@ item("axe", "斧頭", "axe", 1, { axe = 1 })
 item("stone_axe", "石斧", "stone_axe", 1, { axe = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
-item("hoe", "鋤頭", "hoe")
+item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
 item("knife", "刀", "knife", 1, { weapon = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
-item("fishing_net", "漁網", "net")
+item("fishing_net", "漁網", "net", 1, { net = 1 })
 item("god_statue", "神像", "statue")
 
 -- 材料與糧（可疊；1 個＝1 份，份量定義見 SPEC）
@@ -38,12 +38,201 @@ item("cloth", "布", "cloth", 20)
 item("rope", "繩子", "rope", 20)
 
 -- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
-item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10)
+item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- 能當魚叉
 item("handle", "木柄", "handle", 10)
 item("sharp_stone", "尖石", "sharp_stone", 10)
-item("venison_raw", "生鹿肉（一塊）", "venison_raw", 20)
-item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 20)
+item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
+item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 60)
 item("dirt_pile", "土堆", "dirt_pile", 30)
+
+-- 生產鏈（SPEC §3.5 農耕、§4.3 捕魚）。稻穀、地瓜既是收成也是種：拿去種或拿去吃是同一袋
+item("paddy", "稻穀（一斤裝）", "paddy", 99)
+item("sweet_potato", "地瓜（一斤裝）", "sweet_potato", 99)
+item("sweet_potato_cooked", "烤地瓜", "sweet_potato_cooked", 30)
+item("fish_raw", "生魚（一斤）", "fish_raw", 30)
+item("fish_cooked", "烤魚", "fish_cooked", 30)
+item("mortar", "木臼", "mortar", 1, { mortar = 1 }) -- 木臼和杵：舂米去殼用
+
+-- ------------------------------------------------------------------
+-- 物品屬性資料（集中一處；單位寫在欄位名上）
+-- ------------------------------------------------------------------
+-- 能吃的東西。順序＝沒指名要吃什麼時先拿哪一樣（熟的先）。
+-- kcal：一份的熱量；pathogen：吃下去的病原量（生食高）。
+-- 熱量出處見 SPEC 附錄 E：糙米 354、甘藷 86、魚可食部 100 kcal/100g、魚可食率 55%
+island_items.FOOD = {
+	{ name = "island_items:cooked_rice", kcal = 700, pathogen = 0.005, done = "吃了一餐飯" },
+	{ name = "island_items:venison_cooked", kcal = 600, pathogen = 0.005, done = "吃了一塊烤鹿肉" },
+	{ name = "island_items:fish_cooked", kcal = 330, pathogen = 0.005, done = "吃了一條烤魚" },
+	{ name = "island_items:sweet_potato_cooked", kcal = 516, pathogen = 0.005, done = "吃了一份烤地瓜" },
+	{ name = "island_items:fruit", kcal = 150, pathogen = 0.02, done = "吃了一顆野果" },
+	{ name = "island_items:sweet_potato", kcal = 516, pathogen = 0.02, done = "啃了一份生地瓜，又硬又澀" },
+	{ name = "island_items:fish_raw", kcal = 330, pathogen = 0.2, done = "生吃了一條魚，腥味很重" },
+	{ name = "island_items:venison_raw", kcal = 550, pathogen = 0.25, done = "生吞了一塊生鹿肉，腥味很重" },
+}
+
+-- 一個單位的重量（公斤）。出處：SPEC 附錄 E 船貨表；沒有史料的是合理估計【假設】
+island_items.KG = {
+	["island_items:axe"] = 1.5, ["island_items:stone_axe"] = 1.2, ["island_items:stone_pick"] = 1.5,
+	["island_items:stone_sword"] = 1.0, ["island_items:hoe"] = 2.0, ["island_items:iron_pot"] = 5.0,
+	["island_items:knife"] = 0.5, ["island_items:flint_steel"] = 0.2,
+	["island_items:waterskin_empty"] = 0.3, ["island_items:waterskin_full"] = 2.1,
+	["island_items:fishing_net"] = 8.0, ["island_items:god_statue"] = 8.0,
+	["island_items:rice"] = 0.6, ["island_items:cooked_rice"] = 0.5, ["island_items:log"] = 20,
+	["island_items:branches"] = 2, ["island_items:bamboo_pole"] = 3, ["island_items:fruit"] = 0.2,
+	["island_items:salt"] = 0.6, ["island_items:cloth"] = 1.5, ["island_items:rope"] = 5,
+	["island_items:sharp_bamboo"] = 3, ["island_items:handle"] = 0.5, ["island_items:sharp_stone"] = 0.5,
+	["island_items:venison_raw"] = 0.45, ["island_items:venison_cooked"] = 0.35,
+	["island_items:dirt_pile"] = 20, -- 一擔土；不照一立方公尺的真實重量【假設】
+	["island_items:paddy"] = 0.6, ["island_items:sweet_potato"] = 0.6,
+	["island_items:sweet_potato_cooked"] = 0.5, ["island_items:fish_raw"] = 0.6,
+	["island_items:fish_cooked"] = 0.45, ["island_items:mortar"] = 15,
+	["island_nodes:wooden_post"] = 20, ["island_nodes:bamboo_wall"] = 13, ["island_nodes:bamboo_roof"] = 10,
+}
+-- 採集得到的東西、新作物（SPEC §3.5.3；出處見附錄 B「島上的植物」）
+item("fiber", "纖維（一束）", "rope", 60)          -- 月桃葉鞘、林投葉撕下來的
+item("rattan", "藤條", "rope", 30)                 -- 黃藤
+item("thatch", "茅草（一捆）", "branches", 30)     -- 白茅
+item("stone", "石塊", "sharp_stone", 20)           -- 溪床、碎石地撿的卵石
+item("coconut", "椰子", "fruit", 20)
+item("terminalia_nut", "欖仁果（一把）", "fruit", 60)
+item("pandanus_fruit", "林投果", "fruit", 30)
+item("taro", "芋頭（一斤裝）", "sweet_potato", 99)
+item("taro_cooked", "烤芋頭", "sweet_potato_cooked", 30)
+item("peanut", "花生（一斤裝）", "paddy", 99)
+for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut = 1.5, terminalia_nut = 0.1,
+	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6 }) do
+	island_items.KG["island_items:" .. name] = kg
+end
+island_items.KG["island_nodes:thatch_roof"] = 12
+island_items.KG["island_nodes:earth_wall"] = 40
+island_items.KG["island_nodes:bamboo_fence"] = 6
+-- 熱量：芋 123、花生仁 544（一斤帶殼約七成是仁）、椰肉 354（一顆約 300 克肉）、欖仁種仁 549（一把約 30 克仁）kcal/100 g；
+-- 林投果可食部分少【假設：一顆 300 大卡】。water_l＝吃下去同時補多少水（椰子水）
+table.insert(island_items.FOOD, 2, { name = "island_items:taro_cooked", kcal = 738, pathogen = 0.005, done = "吃了一份烤芋頭" })
+for _, f in ipairs({
+	{ name = "island_items:coconut", kcal = 1060, pathogen = 0.005, water_l = 0.3, done = "剖開椰子，喝了椰子水、吃了椰肉" },
+	{ name = "island_items:peanut", kcal = 2285, pathogen = 0.01, done = "剝了一斤花生吃" },
+	{ name = "island_items:terminalia_nut", kcal = 165, pathogen = 0.01, done = "敲開欖仁果吃了裡面的仁" },
+	{ name = "island_items:pandanus_fruit", kcal = 300, pathogen = 0.02, done = "啃了一顆林投果，纖維很粗" },
+}) do
+	island_items.FOOD[#island_items.FOOD + 1] = f
+end
+
+-- 樹種（SPEC §3.5.3）：地圖上的樹是同一種方塊，是哪一種由位置決定（海邊、平地、山坡各有幾種）。
+-- fruit：結的果（item、一次摘幾個 n、月份 months、摘過幾天後再有 regrow_days）；fiber：葉子能撕成纖維
+island_items.TREE_SPECIES = {
+	coconut = { zh = "椰子樹", fruit = { item = "island_items:coconut", n = 4, months = { 1, 12 }, regrow_days = 90 } },
+	terminalia = { zh = "欖仁樹", fruit = { item = "island_items:terminalia_nut", n = 8, months = { 7, 10 }, regrow_days = 300 } },
+	pandanus = { zh = "林投", fiber = true,
+		fruit = { item = "island_items:pandanus_fruit", n = 2, months = { 5, 6 }, regrow_days = 300 } },
+	camphor = { zh = "樟樹" },
+	melia = { zh = "苦楝" },
+	acacia = { zh = "相思樹" },
+	jiuqiong = { zh = "九芎" },
+}
+-- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
+local ZONE_COAST_M, ZONE_SLOPE_M = 380, 290 -- 樹長到離島心約 465 公尺；290 以內是山坡密林
+local ZONES = {
+	coast = { "coconut", "terminalia", "pandanus" },
+	lowland = { "camphor", "melia", "acacia" },
+	slope = { "acacia", "jiuqiong" },
+}
+function island_items.tree_species(pos)
+	local r = math.sqrt(pos.x * pos.x + pos.z * pos.z)
+	local list = r >= ZONE_COAST_M and ZONES.coast or r >= ZONE_SLOPE_M and ZONES.lowland or ZONES.slope
+	local id = list[(pos.x * 7 + pos.z * 13) % #list + 1]
+	return island_items.TREE_SPECIES[id], id
+end
+-- 灌叢也分種：月桃（葉鞘撕成纖維）、黃藤（藤條；林子裡才有）、其餘是一般的灌叢
+island_items.BUSH_SPECIES = {
+	alpinia = { zh = "月桃", gives = "island_items:fiber", n = 3, regrow_days = 120 },
+	rattan = { zh = "黃藤", gives = "island_items:rattan", n = 2, regrow_days = 180 },
+}
+function island_items.bush_species(pos)
+	local k = (pos.x * 11 + pos.z * 5) % 3
+	local id = k == 0 and "alpinia" or (k == 1 and math.sqrt(pos.x * pos.x + pos.z * pos.z) < ZONE_COAST_M and "rattan") or nil
+	return id and island_items.BUSH_SPECIES[id], id
+end
+
+-- 各種肉（SPEC 附錄 C「肉與蛋」）：一塊＝生 0.45 公斤、烤過 0.35 公斤。
+-- kcal100：生肉每 100 克的熱量；生的、熟的、火邊烤的做法都由這張表產生（鹿肉沿用上面的舊定義）
+local MEAT_RAW_KG, MEAT_COOKED_KG = 0.45, 0.35
+local MEAT_COOK_GAIN = 600 / 550 -- 烤過好消化一些：跟鹿肉同一個比例
+island_items.MEATS = {
+	{ id = "pork", zh = "豬肉", kcal100 = 200, from = "豬、山豬" },      -- 食藥署資料庫 123–212，取 200
+	{ id = "goat_meat", zh = "羊肉", kcal100 = 140, from = "山羊" },    -- 109–170
+	{ id = "beef", zh = "牛肉", kcal100 = 99, from = "水牛" },          -- 水牛肉 99（USDA）
+	{ id = "chicken_meat", zh = "雞肉", kcal100 = 196, from = "雞" },   -- 土雞 196
+	{ id = "muntjac_meat", zh = "山羌肉", kcal100 = 120, from = "山羌" }, -- 查無，用鹿肉 120 代【假設】
+}
+for _, m in ipairs(island_items.MEATS) do
+	local raw, cooked = "island_items:" .. m.id .. "_raw", "island_items:" .. m.id .. "_cooked"
+	item(m.id .. "_raw", "生" .. m.zh .. "（一塊）", "venison_raw", 60)
+	item(m.id .. "_cooked", "熟" .. m.zh .. "（一塊）", "venison_cooked", 60)
+	island_items.KG[raw], island_items.KG[cooked] = MEAT_RAW_KG, MEAT_COOKED_KG
+	local kcal = math.floor(m.kcal100 * MEAT_RAW_KG * 10 + 0.5)
+	table.insert(island_items.FOOD, 2, { name = cooked, kcal = math.floor(kcal * MEAT_COOK_GAIN + 0.5),
+		pathogen = 0.005, done = "吃了一塊烤" .. m.zh })
+	island_items.FOOD[#island_items.FOOD + 1] = { name = raw, kcal = kcal, pathogen = 0.25,
+		done = "生吞了一塊生" .. m.zh .. "，腥味很重" }
+end
+-- 雞蛋：母雞下的。一顆 40 克、約 46 大卡（土雞蛋 129 kcal/100 g，扣殼）
+item("egg", "雞蛋", "fruit", 60)
+island_items.KG["island_items:egg"] = 0.04
+table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, pathogen = 0.02, done = "吃了一顆雞蛋" })
+
+-- 每樣東西的用法（SPEC §0 常識、附錄 G 通則）：只講它是什麼、拿它做某個動作會怎樣。
+-- 做法（配方）、重量、能不能吃由 island_guide 從上面的資料自動補，這裡不重寫。
+island_items.USE = {
+	["island_items:axe"] = "砍樹用（chop_tree）",
+	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
+	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
+	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
+	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
+	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
+	["island_items:flint_steel"] = "生火用（start_fire），每次燒掉一根枝柴",
+	["island_items:waterskin_full"] = "裡面是淡水，可以喝（drink），喝完變成空水囊",
+	["island_items:waterskin_empty"] = "站在淡水邊可以裝滿（fill_waterskin）",
+	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
+	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
+	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米煮成三餐飯",
+	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
+	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
+	["island_items:log"] = "砍倒樹得到的木料",
+	["island_items:branches"] = "生火的柴；砍倒樹會有",
+	["island_items:bamboo_pole"] = "砍倒竹子得到",
+	["island_items:fruit"] = "有的樹砍倒了會掉",
+	["island_items:rope"] = "綁東西用，用一次少一條",
+	["island_items:mortar"] = "舂米的工具",
+	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
+	["island_items:fish_raw"] = "捕魚得到（fish）",
+	["island_items:venison_raw"] = "打倒梅花鹿得到",
+	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子",
+	["island_items:rattan"] = "從黃藤採來（gather）；可以當繩子用",
+	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆",
+	["island_items:stone"] = "在碎石地、溪床撿來（gather）；敲成尖石",
+	["island_items:sharp_stone"] = "石塊敲出來的；綁上木柄就是石斧、石劍",
+	["island_items:coconut"] = "從椰子樹摘來（gather）；吃的時候連椰子水一起喝，解一點渴",
+	["island_items:terminalia_nut"] = "夏秋從欖仁樹摘來（gather）",
+	["island_items:pandanus_fruit"] = "五六月從林投摘來（gather）",
+	["island_items:taro"] = "能種在整好的田裡（sow）；生的不能吃，要在火邊烤過",
+	["island_items:peanut"] = "能種在整好的田裡（sow）；剝了殼就能吃",
+	["island_nodes:thatch_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有柱子或牆撐著；頭上有它就淋不到雨",
+	["island_nodes:earth_wall"] = "可以砌起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
+	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
+	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",
+	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
+}
+
+for _, m in ipairs(island_items.MEATS) do
+	island_items.USE["island_items:" .. m.id .. "_raw"] = "打倒" .. m.from .. "得到（attack）"
+end
+
+function island_items.kg(name)
+	return island_items.KG[name] or 1
+end
 
 -- ------------------------------------------------------------------
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，
@@ -113,4 +302,20 @@ function island_items.fell_tree(tree)
 	end
 end
 
+-- 地上的東西：觀察者按右鍵看是什麼、幾個、多重；左鍵不會撿走（觀察者不碰世界，SPEC §10）
+local ent = core.registered_entities["__builtin:item"]
+if ent then -- 純計算測試的環境沒有引擎內建的實體
+	ent.on_rightclick = function(self, clicker)
+		if not (clicker and clicker:is_player()) then
+			return
+		end
+		local stack = ItemStack(self.itemstring)
+		local def = core.registered_items[stack:get_name()] or {}
+		core.chat_send_player(clicker:get_player_name(), ("地上的東西：%s ×%d（共約 %.1f 公斤）"):format(
+			def.description or stack:get_name(), stack:get_count(), island_items.kg(stack:get_name()) * stack:get_count()))
+	end
+	ent.on_punch = function() end
+end
+
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
+dofile(core.get_modpath("island_items") .. "/crate.lua")

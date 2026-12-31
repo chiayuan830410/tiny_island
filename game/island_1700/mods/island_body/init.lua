@@ -15,6 +15,20 @@ local CFG = {
 	pathogen_clear_day = 1.6,
 	pathogen_death_load = 3.0,
 	water_pathogen_per_l = 0.02, -- 生溪水
+	-- 淋濕與寒冷（SPEC §4.1；出處見附錄 D）
+	soak_hours = 1 / 6,          -- 淋雨或泡水多久全身濕透（小時）【假設】
+	dry_hours = 2.0,             -- 離開雨水後自然晾乾（小時）【假設】
+	dry_hours_fire = 1 / 3,      -- 在火邊烤乾（小時）【假設】
+	lct_dry_c = 24,              -- 下臨界溫度：穿單薄衣物、乾、靜止（°C）【假設；裸身 26–28】
+	lct_wet_c = 28,              -- 衣服濕透＝保暖幾乎歸零，等同裸身（Pugh 1966）
+	wind_c_per_ms = 0.5,         -- 每 1 m/s 風把下臨界溫度墊高幾度【假設】
+	wind_c_max = 6,              -- 風的影響上限（°C）【假設】
+	act_heat_c = { sleep = -1, rest = 0, light = 3, work = 6, heavy = 9 }, -- 活動產熱抵掉幾度【假設】
+	shiver_bmr_per_c = 0.25,     -- 每冷 1°C 要多燒幾倍基礎代謝來發抖【假設】
+	shiver_max_bmr = 2.5,        -- 發抖可持續的上限：基礎代謝的 2.5–3.5 倍（Haman）
+	chill_c_per_h_per_c = 0.15,  -- 超過發抖能補的部分，每 1°C 每小時讓核心體溫掉幾度【假設】
+	rewarm_c_per_h = 1.0,        -- 不冷之後核心體溫回升（°C/小時）【假設】
+	chill_death_c = 11,          -- 核心體溫掉 11°C（37→26）致死（瑞士分級 III：24–28°C）
 }
 island_body.CFG = CFG
 
@@ -28,6 +42,9 @@ function island_body.new(weight_kg, age_years)
 		cap = cap,
 		pathogen = 0,
 		fatigue = 0.3,            -- 0..1
+		wet = 0,                  -- 0..1，身上有多濕
+		chill = 0,                -- 核心體溫比 37°C 低幾度
+		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
 		alive = true,
 	}
 end
@@ -42,15 +59,48 @@ end
 local ACT_KCAL = { sleep = 1.0, rest = 1.3, light = 1.7, work = 2.3, heavy = 2.9 }
 -- 醒著一律累積睡眠壓力（每個人都需要睡，SPEC §4.1）；
 -- 16h 普通活動約 +0.45、一夜 8h 睡約 -0.8 → 正常作息可持平，熬夜必然垮
+-- 越暗越好睡（SPEC §4.1）；light＝人躺的地方的亮度 0..1
+local SLEEP_LIGHT_SLOW = 0.3  -- 全亮時睏意消得慢幾成【假設】
+local SLEEP_WAKE_BRIGHT = 0.5 -- 全亮時睏意剩多少就醒（全黑＝0，睡到飽）【假設】
+
+-- 這麼亮的地方，睏意降到多少就會醒；躺下時已經低於它就睡不著
+function island_body.sleep_wake_at(light)
+	return SLEEP_WAKE_BRIGHT * light
+end
+
 local ACT_FATIGUE = { sleep = -0.10, rest = 0.008, light = 0.025, work = 0.05, heavy = 0.08 }
 
--- 推進 sim_hours 模擬小時；回傳死因或 nil
-function island_body.tick(b, activity, sim_hours)
+-- 寒冷：濕＋風＋低溫把「下臨界溫度」墊高；比它冷就得發抖（燒熱量），
+-- 發抖補不上的部分讓核心體溫往下掉。env＝{temp, rain, wind, fire, in_water}
+local function cold_step(b, activity, h, env)
+	local soaking = (env.rain or 0) > 0 or env.in_water
+	if soaking then
+		b.wet = math.min(1, b.wet + h / CFG.soak_hours)
+	else
+		b.wet = math.max(0, b.wet - h / (env.fire and CFG.dry_hours_fire or CFG.dry_hours))
+	end
+	local lct = CFG.lct_dry_c + (CFG.lct_wet_c - CFG.lct_dry_c) * b.wet
+		+ math.min(CFG.wind_c_max, (env.wind or 0) * CFG.wind_c_per_ms)
+		- (CFG.act_heat_c[activity] or 0)
+	b.cold = env.fire and 0 or math.max(0, lct - env.temp)
+	local shiver = math.min(CFG.shiver_max_bmr, b.cold * CFG.shiver_bmr_per_c)
+	local beyond = b.cold - CFG.shiver_max_bmr / CFG.shiver_bmr_per_c
+	if beyond > 0 then
+		b.chill = b.chill + beyond * CFG.chill_c_per_h_per_c * h
+	else
+		b.chill = math.max(0, b.chill - CFG.rewarm_c_per_h * h)
+	end
+	return shiver
+end
+
+-- 推進 sim_hours 模擬小時；env＝身邊的環境（沒給＝不算寒冷）；回傳死因或 nil
+function island_body.tick(b, activity, sim_hours, env)
 	if not b.alive then
 		return nil
 	end
 	local h = sim_hours
 	local size = b.weight / 60
+	local shiver = env and cold_step(b, activity, h, env) or 0
 
 	local need_l = CFG.water_l_day * size
 	if activity == "work" or activity == "heavy" then
@@ -61,7 +111,7 @@ function island_body.tick(b, activity, sim_hours)
 	end
 	b.water_deficit = b.water_deficit + need_l * h / 24
 
-	local burn = CFG.bmr_kcal_per_kg * b.weight * (ACT_KCAL[activity] or 1.3)
+	local burn = CFG.bmr_kcal_per_kg * b.weight * ((ACT_KCAL[activity] or 1.3) + shiver)
 	if b.pathogen > 1.0 then
 		burn = burn * 1.15 -- 發熱
 	end
@@ -73,7 +123,11 @@ function island_body.tick(b, activity, sim_hours)
 		b.pathogen = math.max(0, b.pathogen + (grow - clear) * h / 24)
 	end
 
-	b.fatigue = math.min(1, math.max(0, b.fatigue + (ACT_FATIGUE[activity] or 0) * h))
+	local df = ACT_FATIGUE[activity] or 0
+	if activity == "sleep" and env and env.light then
+		df = df * (1 - SLEEP_LIGHT_SLOW * env.light) -- 越亮睡得越淺（SPEC §4.1）
+	end
+	b.fatigue = math.min(1, math.max(0, b.fatigue + df * h))
 
 	if b.water_deficit > b.weight * CFG.dehydration_death_frac then
 		b.alive = false
@@ -86,6 +140,10 @@ function island_body.tick(b, activity, sim_hours)
 	if b.pathogen > CFG.pathogen_death_load then
 		b.alive = false
 		return "感染"
+	end
+	if b.chill >= CFG.chill_death_c then
+		b.alive = false
+		return "失溫"
 	end
 	return nil
 end
@@ -123,6 +181,18 @@ function island_body.feelings(b)
 	end
 	if b.pathogen > 1.0 then
 		out[#out + 1] = "身體發熱、肚子絞痛"
+	end
+	if b.wet > 0.5 then
+		out[#out + 1] = "全身濕透"
+	end
+	if b.chill > 5 then
+		out[#out + 1] = "冷到神智恍惚、手腳不聽使喚"
+	elseif b.chill > 2 then
+		out[#out + 1] = "冷得手腳僵硬、牙齒打顫"
+	elseif b.cold > 8 then
+		out[#out + 1] = "冷得直發抖"
+	elseif b.cold > 3 then
+		out[#out + 1] = "有點冷"
 	end
 	return out
 end

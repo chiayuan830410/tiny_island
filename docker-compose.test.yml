@@ -1,0 +1,9 @@
+# 自動測試用（tools/selftest.sh）：獨立的世界資料夾、不開連接埠、不接大腦。
+services:
+  luanti-test:
+    image: ghcr.io/luanti-org/luanti:latest
+    command: ["--config", "/etc/minetest/minetest.conf", "--world", "/var/lib/minetest/world", "--gameid", "island_1700"]
+    volumes:
+      - ./server/testdata:/var/lib/minetest/
+      - ./server/testconf:/etc/minetest/
+      - ./game/island_1700:/usr/local/share/luanti/games/island_1700:ro

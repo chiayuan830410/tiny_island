@@ -3,15 +3,39 @@
 
 -- 模擬倍速（SPEC §5，觀察者用 /speed 調）：1 = 一天 20 分鐘。
 -- 日夜、身體時鐘、動作計時、動物都乘這個；移動最多放大 move_cap 倍（物理限制）。
-island_speed = { mult = 1, sim_cap = 5 }
+island_speed = { mult = 1, sim_cap = 5, paused = nil }
 function island_speed.set(n)
 	island_speed.mult = n
-	core.settings:set("time_speed", tostring(72 * n))
+	core.settings:set("time_speed", tostring(island_speed.paused and 0 or 72 * n))
+end
+-- 整個世界暫停（SPEC §9）：模型叫不到的時候，時間不能自己往前走——
+-- 不然站著等回覆的人會渴死。reason 給觀察者看。
+-- by：誰喊停的（"brain"＝叫不到模型，會自己探到恢復；其他＝要人下指令才繼續）
+function island_speed.pause(reason, by)
+	if not island_speed.paused then
+		core.chat_send_all("※ 世界暫停：" .. reason)
+		core.log("action", "[island_speed] 暫停：" .. reason)
+	end
+	island_speed.paused = reason
+	island_speed.paused_by = by or "observer"
+	core.settings:set("time_speed", "0")
+end
+function island_speed.resume()
+	if island_speed.paused then
+		island_speed.paused = nil
+		island_speed.paused_by = nil
+		island_speed.set(island_speed.mult)
+		core.chat_send_all("※ 世界繼續")
+		core.log("action", "[island_speed] 繼續")
+	end
 end
 -- 人世界的統一倍率（身體、動作、移動、動物都用這個）：
 -- 上限 5——思考是真實網路時間加速不了，身體若跑更快，角色來不及反應就死
 -- （陳石 20 倍速脫水事件）。10/20 倍只剩日夜快轉。
 function island_speed.simmult()
+	if island_speed.paused then
+		return 0
+	end
 	return math.min(island_speed.mult, island_speed.sim_cap)
 end
 island_speed.movemult = island_speed.simmult
@@ -69,7 +93,7 @@ core.register_node("island_nodes:bamboo", {
 	drawtype = "nodebox", -- 細竹竿，不是整格方塊
 	node_box = { type = "fixed", fixed = { -0.16, -0.5, -0.16, 0.16, 0.5, 0.16 } },
 	paramtype = "light",
-	groups = { choppy = 3, bamboo = 1 },
+	groups = { choppy = 3, bamboo = 1, porous = 1 }, -- porous＝透風，不算擋風的牆
 })
 core.register_node("island_nodes:bush", {
 	description = "灌叢",
@@ -165,12 +189,34 @@ core.register_node("island_nodes:wooden_post", {
 	drawtype = "nodebox",
 	node_box = { type = "fixed", fixed = { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 } },
 	paramtype = "light",
-	groups = { choppy = 2, buildpart = 1 },
+	groups = { choppy = 2, buildpart = 1, porous = 1 },
+})
+-- 竹籬：一格半高（碰撞箱比方塊高半格），最多跨一格的動物過不去
+core.register_node("island_nodes:bamboo_fence", {
+	description = "竹籬",
+	tiles = { "island_bamboo_wall.png" },
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = {
+		{ -0.5, -0.5, -0.06, 0.5, 0.5, 0.06 }, { -0.06, -0.5, -0.5, 0.06, 0.5, 0.5 },
+	} },
+	collision_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 1.0, 0.5 } },
+	paramtype = "light",
+	groups = { choppy = 3, buildpart = 1, porous = 1 },
 })
 core.register_node("island_nodes:bamboo_wall", {
 	description = "竹牆",
 	tiles = { "island_bamboo_wall.png" },
 	groups = { choppy = 3, buildpart = 1 },
+})
+core.register_node("island_nodes:thatch_roof", {
+	description = "茅草頂",
+	tiles = { "island_grass_dark.png^[colorize:#b89a4a:150" },
+	groups = { snappy = 3, buildpart = 1 },
+})
+core.register_node("island_nodes:earth_wall", {
+	description = "土牆",
+	tiles = { "island_dirt.png^[colorize:#9a7a50:90" },
+	groups = { crumbly = 2, buildpart = 1 },
 })
 core.register_node("island_nodes:bamboo_roof", {
 	description = "竹頂",

@@ -1,69 +1,287 @@
 #!/usr/bin/env python3
 # 主機側大腦服務：包 claude -p。為什麼跑主機：訂閱憑證在 macOS Keychain，
 # 容器拿不到（SPEC §12）。隔離參數照 SPEC §11；每次呼叫記 calls.jsonl。
-import json, os, subprocess, time
+#
+# 入口：
+#   POST /decide     一個角色的一次決定（感知快照 → 意圖）
+#   POST /prepare    一族出發前的決定（十個人＋船貨），開局各問一次
+#   GET  /status     還能不能叫模型（世界端暫停後用這個探）
+#   GET  /dashboard  成本儀表板（給 Ken 用瀏覽器看）
+#   GET  /stats      儀表板的資料
+#   POST /config     改每日上限（儀表板上的表單）
+#
+# 回應碼（世界端靠這個分辨要不要暫停世界，SPEC §9）：
+#   200 成功｜400 請求有問題（含禁用的模型）｜422 模型回的東西格式不對（那個人稍後再問）
+#   429 今天的上限到了｜503 叫不到模型（限流、逾時、claude 指令失敗）
+import datetime, json, os, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-SCHEMA = open(os.path.join(ROOT, 'action_schema.json')).read()
-SYSTEM_T = open(os.path.join(ROOT, 'character_system.txt')).read()
-EMPTY = '/tmp/island-empty'
-LOG = os.path.join(ROOT, 'calls.jsonl')
+# 測試時把紀錄與設定指到別的資料夾、把 claude 換成假的指令（零 token）
+DATA = os.environ.get('ISLAND_BRAIN_DIR', ROOT)
+CLAUDE = os.environ.get('ISLAND_CLAUDE_BIN', 'claude')
+PORT = int(os.environ.get('ISLAND_BRAIN_PORT', '17777'))
+# 只聽本機：這台機器直接掛著公網 IP，聽全部介面等於把訂閱額度和上限開關放到網際網路上。
+# 容器裡的遊戲伺服器走 host.docker.internal 一樣連得到本機位址（2027-01-01 實測）
+BIND = os.environ.get('ISLAND_BRAIN_BIND', '127.0.0.1')
+EMPTY = os.environ.get('ISLAND_EMPTY_DIR', '/tmp/island-empty')
+LOG = os.path.join(DATA, 'calls.jsonl')
+CONFIG = os.path.join(DATA, 'config.json')
 os.makedirs(EMPTY, exist_ok=True)
 
-def decide(name, snapshot, model, system_extra=None):
+
+def read(name):
+    with open(os.path.join(ROOT, name), encoding='utf-8') as f:
+        return f.read()
+
+
+SCHEMA = {'decide': read('action_schema.json'), 'prepare': read('prepare_schema.json')}
+SYSTEM = {'decide': read('character_system.txt'), 'prepare': read('prepare_system.txt')}
+DASHBOARD = read('dashboard.html')
+
+# 預設上限（SPEC §11）：先保守，Ken 看過第一次試跑再調
+DEFAULTS = {'daily_call_cap': 5000, 'daily_cost_cap_usd': 10.0}
+# D21：模擬角色絕不用這些系列的模型
+FORBIDDEN_MODELS = ('fable', 'mythos')
+DEFAULT_MODEL = 'claude-haiku-5-5'
+CALL_TIMEOUT_S = 180
+RECENT_KEEP = 40  # 儀表板上列最近幾筆
+
+lock = threading.Lock()
+
+
+class Refused(Exception):
+    """帶著回應碼的拒絕。"""
+
+    def __init__(self, code, kind, message):
+        super().__init__(message)
+        self.code, self.kind = code, kind
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG, encoding='utf-8') as f:
+            for k, v in json.load(f).items():
+                if k in DEFAULTS:
+                    cfg[k] = v
+    except FileNotFoundError:
+        pass
+    return cfg
+
+
+def save_config(cfg):
+    with open(CONFIG, 'w', encoding='utf-8') as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+def midnight(now=None):
+    d = datetime.datetime.fromtimestamp(now or time.time())
+    return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+class Ledger:
+    """今天的用量。以本機時間午夜為界；重開服務時從 calls.jsonl 把今天的撿回來。"""
+
+    def __init__(self):
+        self.day = midnight()
+        self.calls = []   # 今天每一筆的精簡紀錄（不含輸入全文）
+        self.errors = []  # 今天最近的錯誤
+        try:
+            with open(LOG, encoding='utf-8') as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if r.get('t', 0) >= self.day:
+                        self.calls.append(slim(r))
+        except FileNotFoundError:
+            pass
+
+    def roll(self):
+        if midnight() != self.day:
+            self.day, self.calls, self.errors = midnight(), [], []
+
+    def totals(self):
+        self.roll()
+        return len(self.calls), sum(c['cost'] or 0 for c in self.calls)
+
+
+def slim(r):
+    intent = r.get('intent') or {}
+    return {'t': r.get('t'), 'name': r.get('name'), 'ship': r.get('ship'), 'kind': r.get('kind', 'decide'),
+            'model': r.get('model'), 'dur_ms': r.get('dur_ms'), 'cost': r.get('cost') or 0,
+            'action': intent.get('action'), 'target': intent.get('target'), 'reason': intent.get('reason')}
+
+
+config = load_config()
+ledger = Ledger()
+
+
+def cap_reason():
+    """到上限了就回原因（字串），還沒就回 None。呼叫前要先拿 lock。"""
+    n, cost = ledger.totals()
+    if n >= config['daily_call_cap']:
+        return '今天已經呼叫 %d 次，到每日上限 %d 次' % (n, config['daily_call_cap'])
+    if cost >= config['daily_cost_cap_usd']:
+        return '今天等值 %.2f 美元，到每日上限 %.2f 美元' % (cost, config['daily_cost_cap_usd'])
+    return None
+
+
+def note_error(kind, message, name):
+    with lock:
+        ledger.roll()
+        ledger.errors.append({'t': time.time(), 'kind': kind, 'name': name, 'message': message[:300]})
+        del ledger.errors[:-RECENT_KEEP]
+
+
+def call_model(kind, name, text, model, ship=None, system_extra=None, guide_index=None):
+    if any(bad in model.lower() for bad in FORBIDDEN_MODELS):
+        raise Refused(400, 'forbidden_model', '模擬角色不能用這個模型（D21）：' + model)
+    with lock:
+        why = cap_reason()
+    if why:
+        raise Refused(429, 'daily_cap', why)
+
     env = dict(os.environ)
     env.pop('ANTHROPIC_API_KEY', None)
     env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
     env['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] = '1'
-    system = SYSTEM_T.replace('{NAME}', name)
+    system = SYSTEM[kind].replace('{NAME}', name)
+    if guide_index:  # 通則的目錄（SPEC 附錄 G）：由遊戲從資料產生後帶過來，這裡不存第二份
+        system += '\n\n通則目錄（要看全文用 consult，對象寫條目名稱）：\n' + guide_index
     if system_extra:  # 測試場景用的附加提示（正式局不帶）
         system += '\n\n' + system_extra
     t0 = time.time()
-    p = subprocess.run(
-        ['claude', '-p', '--model', model,
-         '--system-prompt', system,
-         '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config',
-         '--setting-sources', '', '--disable-slash-commands',
-         '--no-session-persistence',
-         '--output-format', 'json', '--json-schema', SCHEMA],
-        input=snapshot.encode(), capture_output=True, cwd=EMPTY, env=env, timeout=180)
+    try:
+        p = subprocess.run(
+            [CLAUDE, '-p', '--model', model,
+             '--system-prompt', system,
+             '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config',
+             '--setting-sources', '', '--disable-slash-commands',
+             '--no-session-persistence',
+             '--output-format', 'json', '--json-schema', SCHEMA[kind]],
+            input=text.encode(), capture_output=True, cwd=EMPTY, env=env, timeout=CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise Refused(503, 'timeout', '模型 %d 秒沒有回覆' % CALL_TIMEOUT_S)
+    except OSError as e:
+        raise Refused(503, 'no_claude', '跑不了 claude 指令：%s' % e)
     dur = int((time.time() - t0) * 1000)
-    out = json.loads(p.stdout.decode() or '{}')
-    if out.get('is_error'):
-        raise RuntimeError(str(out.get('result'))[:300])
-    res = out.get('result')
-    intent = json.loads(res) if isinstance(res, str) else res
+    try:
+        out = json.loads(p.stdout.decode() or '{}')
+    except ValueError:
+        out = {}
+    if not out or out.get('is_error'):
+        # 限流、額度用完、登入失效都落在這裡：世界要暫停，不能當成角色沒反應
+        detail = str(out.get('result') or p.stderr.decode() or '沒有輸出')[:300]
+        raise Refused(503, 'model_error', detail)
+    res = out.get('structured_output')
+    if res is None:
+        res = out.get('result')
+    try:
+        result = json.loads(res) if isinstance(res, str) else res
+    except ValueError:
+        result = None
     usage = out.get('usage') or {}
-    rec = {'t': time.time(), 'name': name, 'model': model, 'dur_ms': dur,
+    rec = {'t': time.time(), 'kind': kind, 'name': name, 'ship': ship, 'model': model, 'dur_ms': dur,
            'cost': out.get('total_cost_usd', 0),
            'tokens_in': usage.get('input_tokens'),
            'tokens_out': usage.get('output_tokens'),
            'cache_read': usage.get('cache_read_input_tokens'),
-           'intent': intent, 'input': snapshot}
-    with open(LOG, 'a') as f:
-        f.write(json.dumps(rec, ensure_ascii=False) + '\n')
-    return {'intent': intent, 'duration_ms': dur, 'cost_usd': out.get('total_cost_usd', 0)}
+           'intent' if kind == 'decide' else 'plan': result, 'input': text}
+    with lock:
+        ledger.roll()
+        ledger.calls.append(slim(rec))
+        with open(LOG, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+    if not isinstance(result, dict):
+        raise Refused(422, 'bad_output', '模型回的不是約定的格式：' + str(res)[:200])
+    return result, dur, out.get('total_cost_usd', 0)
+
+
+def stats():
+    with lock:
+        n, cost = ledger.totals()
+        calls = list(ledger.calls)
+        errors = list(ledger.errors)
+        why = cap_reason()
+    by_model, by_ship, by_hour = {}, {}, [0] * 24
+    for c in calls:
+        for table, key in ((by_model, c['model'] or '？'), (by_ship, c['ship'] or '（未標）')):
+            row = table.setdefault(key, {'calls': 0, 'cost': 0.0})
+            row['calls'] += 1
+            row['cost'] += c['cost']
+        by_hour[datetime.datetime.fromtimestamp(c['t']).hour] += 1
+    durs = [c['dur_ms'] for c in calls if c['dur_ms']]
+    last_hour = sum(1 for c in calls if c['t'] >= time.time() - 3600)
+    return {'now': time.time(), 'calls_today': n, 'cost_today': cost, 'config': config,
+            'blocked': why, 'avg_ms': sum(durs) / len(durs) if durs else 0,
+            'avg_cost': cost / n if n else 0, 'calls_last_hour': last_hour,
+            'by_model': by_model, 'by_ship': by_ship, 'by_hour': by_hour,
+            'recent': calls[-RECENT_KEEP:][::-1], 'errors': errors[::-1]}
+
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
-    def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b'pong')
-    def do_POST(self):
-        try:
-            n = int(self.headers.get('Content-Length', 0))
-            req = json.loads(self.rfile.read(n))
-            resp = decide(req['name'], req['input'], req.get('model', 'claude-haiku-5-5'),
-                          req.get('system_extra'))
-            body = json.dumps(resp, ensure_ascii=False).encode()
-            self.send_response(200)
-        except Exception as e:
-            body = json.dumps({'error': str(e)[:400]}, ensure_ascii=False).encode()
-            self.send_response(500)
-        self.send_header('Content-Type', 'application/json')
+
+    def send(self, code, body, ctype='application/json'):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype + '; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
-print('brain server on :17777')
-ThreadingHTTPServer(('0.0.0.0', 17777), H).serve_forever()
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        if path == '/status':
+            with lock:
+                why = cap_reason()
+                n, cost = ledger.totals()
+            self.send(200, {'ok': why is None, 'reason': why, 'calls_today': n, 'cost_today': cost})
+        elif path == '/stats':
+            self.send(200, stats())
+        elif path == '/dashboard':
+            self.send(200, DASHBOARD.encode(), 'text/html')
+        else:
+            self.send(200, b'pong', 'text/plain')
+
+    def do_POST(self):
+        name = '？'
+        try:
+            n = int(self.headers.get('Content-Length', 0))
+            req = json.loads(self.rfile.read(n) or b'{}')
+            path = self.path.split('?')[0]
+            if path == '/config':
+                with lock:
+                    for k in DEFAULTS:
+                        if k in req:
+                            v = float(req[k])
+                            if v < 0:
+                                raise Refused(400, 'bad_request', '上限不能是負的')
+                            config[k] = int(v) if k == 'daily_call_cap' else v
+                    save_config(config)
+                return self.send(200, {'config': config})
+            kind = {'/decide': 'decide', '/prepare': 'prepare'}.get(path)
+            if not kind:
+                raise Refused(400, 'bad_request', '沒有這個入口：' + path)
+            name = req.get('name') or '？'
+            result, dur, cost = call_model(kind, name, req['input'], req.get('model') or DEFAULT_MODEL,
+                                           req.get('ship'), req.get('system_extra'),
+                                           req.get('guide_index'))
+            key = 'intent' if kind == 'decide' else 'plan'
+            self.send(200, {key: result, 'duration_ms': dur, 'cost_usd': cost})
+        except Refused as e:
+            note_error(e.kind, str(e), name)
+            self.send(e.code, {'error': str(e), 'kind': e.kind})
+        except Exception as e:  # 請求本身壞了（少欄位、不是 JSON）
+            note_error('bad_request', repr(e), name)
+            self.send(400, {'error': repr(e)[:400], 'kind': 'bad_request'})
+
+
+if __name__ == '__main__':
+    print('brain server on %s:%d（上限 %s）' % (BIND, PORT, config), flush=True)
+    ThreadingHTTPServer((BIND, PORT), H).serve_forever()
