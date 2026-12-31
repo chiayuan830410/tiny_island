@@ -2,14 +2,14 @@
 -- 注意：目前不設權限（整台 server 只有 Ken）；對外開放前必須加管制。
 
 core.register_chatcommand("who", {
-	description = "列出所有活著的角色與位置",
+	description = "列出所有活著的角色（#編號 給 /goto 用；角色自己看不到編號）",
 	func = function()
 		local lines = {}
 		for _, st in pairs(island_actors.all()) do
 			if not st.dead and st.obj:get_pos() then
 				local p = st.obj:get_pos()
-				lines[#lines + 1] = ("%s　(%d, %d, %d)　%s"):format(
-					st.name, p.x, p.y, p.z, st.act.kind)
+				lines[#lines + 1] = ("#%d　%s　(%d, %d, %d)　%s"):format(
+					st.id, st.name, p.x, p.y, p.z, st.act.kind)
 			end
 		end
 		if #lines == 0 then
@@ -123,17 +123,20 @@ core.register_chatcommand("deer", {
 })
 
 core.register_chatcommand("goto", {
-	params = "<角色名>",
-	description = "瞬移到角色旁邊（名字留空＝第一個角色）",
+	params = "<編號或角色名>",
+	description = "瞬移到角色旁邊（/goto 1 或 /goto 林阿水；留空＝第一個）",
 	func = function(pname, param)
 		local player = core.get_player_by_name(pname)
 		if not player then
 			return false, "只有線上玩家能用"
 		end
+		param = param:gsub("^#", "")
+		local want_id = tonumber(param)
 		local target
 		for _, st in pairs(island_actors.all()) do
 			if not st.dead and st.obj:get_pos() then
-				if param == "" or st.name == param or st.name:find(param, 1, true) then
+				if param == "" or st.id == want_id
+					or st.name == param or st.name:find(param, 1, true) then
 					target = st
 					break
 				end
