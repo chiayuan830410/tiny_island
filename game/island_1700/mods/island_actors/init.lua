@@ -21,6 +21,8 @@ core.register_entity("island_actors:person", {
 		physical = true,
 		collide_with_objects = true,
 		collisionbox = { -0.3, 0.0, -0.3, 0.3, 1.7, 0.3 },
+		selectionbox = { -0.4, 0.0, -0.4, 0.4, 1.8, 0.4 }, -- 點選範圍＝整個身體（預設只有腳底半格）
+		pointable = true,
 		stepheight = 2.3, -- 人能手腳並用爬上兩格落差（溪溝、矮坎），不然四條溪會把島切成四塊
 		static_save = false, -- 角色由 actors 表管理與重生，不靠引擎存實體
 		nametag = "",
