@@ -137,6 +137,20 @@ core.register_node("island_nodes:sea_water_flowing", {
 	groups = { water = 3, sea = 1, liquid = 3, not_in_creative_inventory = 1 },
 })
 
+-- 營火：有光、會燒完（node timer）。雨熄之後接天氣系統再做【假設】。
+core.register_node("island_nodes:campfire", {
+	description = "營火",
+	tiles = { "island_item_branches.png" },
+	light_source = 12,
+	walkable = false,
+	groups = { fire = 1 },
+	on_timer = function(pos)
+		core.remove_node(pos)
+		core.add_item(pos, "island_items:branches 1") -- 殘柴
+		return false
+	end,
+})
+
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")
 core.register_alias("mapgen_water_source", "island_nodes:sea_water_source")

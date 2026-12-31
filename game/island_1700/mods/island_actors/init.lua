@@ -20,7 +20,7 @@ core.register_entity("island_actors:person", {
 		physical = true,
 		collide_with_objects = true,
 		collisionbox = { -0.3, 0.0, -0.3, 0.3, 1.7, 0.3 },
-		stepheight = 1.1,
+		stepheight = 2.3, -- 人能手腳並用爬上兩格落差（溪溝、矮坎），不然四條溪會把島切成四塊
 		static_save = false, -- 角色由 actors 表管理與重生，不靠引擎存實體
 		nametag = "",
 		nametag_color = "#FFFFFF",
@@ -133,7 +133,19 @@ function island_actors.chop(st, tree_base)
 	end
 	-- 揮斧總秒數 ~ 幹高（近似胸徑）；竹子快得多
 	local secs = (tree.is_bamboo and 10 or (#tree.trunk * 12)) * CHOP_SEC_PER_CM
-	island_actors.walk_to(st, vector.offset(tree.base, 1, 0, 0), {
+	-- 站位：樹基四鄰裡挑「腳下有地、身位是空」的格子
+	local stand = vector.offset(tree.base, 1, 0, 0)
+	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+		local p = vector.offset(tree.base, d[1], 0, d[2])
+		local here = core.get_node(p).name
+		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
+		local bdef = core.registered_nodes[below]
+		if (here == "air") and bdef and bdef.walkable then
+			stand = p
+			break
+		end
+	end
+	island_actors.walk_to(st, stand, {
 		kind = "chop", base = tree.base, left = secs, total = secs,
 	})
 end
@@ -172,6 +184,20 @@ function island_actors.step(st, lua, dtime)
 
 	if a.kind == "walk" then
 		local pos = obj:get_pos()
+		-- 走不到就放棄（不能讓任何角色永遠卡死在推牆）
+		a.t = (a.t or 0) + dtime
+		local dleft = vector.distance(pos, a.target)
+		if not a.best or dleft < a.best - 0.3 then
+			a.best = dleft
+			a.t = 0
+		end
+		if a.t > 12 then
+			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			st.queue = nil
+			st.act = { kind = "idle" }
+			st.wake = "被擋住了，走不過去"
+			return
+		end
 		local wp = st.path and st.path[st.path_i]
 		if not wp then
 			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
@@ -226,6 +252,30 @@ function island_actors.step(st, lua, dtime)
 			end
 			st.act = { kind = "idle" }
 		end
+		return
+	end
+
+	if a.kind == "busy" then
+		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+		a.left = a.left - dtime
+		if a.left <= 0 then
+			st.act = { kind = "idle" }
+			if a.done then
+				a.done(st)
+			elseif a.done_wake then
+				st.wake = a.done_wake
+			end
+		end
+		return
+	end
+
+	if a.kind == "drinkarrive" then
+		island_actors.do_drink(st)
+		return
+	end
+
+	if a.kind == "sleep" then
+		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		return
 	end
 
@@ -307,7 +357,11 @@ core.register_chatcommand("actortest", {
 })
 
 -- 無人時的自動自測：伺服器啟動 20 秒後在東岸跑一輪（結果看日誌）
+-- 只在 island_selftest = true 時跑，正式切片不要有測試角色
 core.after(20, function()
+	if not core.settings:get_bool("island_selftest", false) then
+		return
+	end
 	if island_actors.selftest_done then
 		return
 	end
@@ -331,3 +385,6 @@ core.after(20, function()
 			end
 		end)
 end)
+
+dofile(core.get_modpath("island_actors") .. "/actions.lua")
+dofile(core.get_modpath("island_actors") .. "/perceive.lua")

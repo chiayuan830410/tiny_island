@@ -1,0 +1,409 @@
+-- 感知快照（SPEC §4.2）：全中文、實體級、無數值、生人無名。
+-- 這是模型唯一的輸入來源；觀察者（玩家）永不出現在快照裡（D29）。
+
+local function dir_word(dx, dz)
+	local ang = math.deg(math.atan2(dz, dx))
+	if ang >= -22.5 and ang < 22.5 then return "東"
+	elseif ang >= 22.5 and ang < 67.5 then return "南偏東"
+	elseif ang >= 67.5 and ang < 112.5 then return "南"
+	elseif ang >= 112.5 and ang < 157.5 then return "南偏西"
+	elseif ang >= -67.5 and ang < -22.5 then return "北偏東"
+	elseif ang >= -112.5 and ang < -67.5 then return "北"
+	elseif ang >= -157.5 and ang < -112.5 then return "北偏西"
+	else return "西" end
+end
+
+local function dist_word(d)
+	if d < 3 then return "就在旁邊"
+	elseif d < 10 then return "幾步外"
+	elseif d < 25 then return "不遠處"
+	else return "遠處" end
+end
+
+local function time_phrase()
+	local t = core.get_timeofday() * 24
+	if t < 4.5 then return "深夜"
+	elseif t < 6.5 then return "天剛亮"
+	elseif t < 11 then return "上午"
+	elseif t < 13.5 then return "中午"
+	elseif t < 17 then return "下午"
+	elseif t < 19.5 then return "傍晚，天色漸暗"
+	elseif t < 21.5 then return "入夜"
+	else return "深夜" end
+end
+
+-- 找「樹的基部」：幹節點且下方不是幹
+local function tree_bases_near(pos, r)
+	local trunks = core.find_nodes_in_area(
+		vector.offset(pos, -r, -6, -r), vector.offset(pos, r, 6, r),
+		{ "island_nodes:tree", "island_nodes:bamboo" })
+	local bases = {}
+	for _, p in ipairs(trunks) do
+		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
+		if below ~= "island_nodes:tree" and below ~= "island_nodes:bamboo" then
+			bases[#bases + 1] = p
+		end
+	end
+	table.sort(bases, function(a, b)
+		return vector.distance(pos, a) < vector.distance(pos, b)
+	end)
+	return bases
+end
+island_actors.tree_bases_near = tree_bases_near
+
+function island_actors.snapshot(st)
+	local pos = st.obj:get_pos()
+	local seen = {}
+
+	-- 人（其他角色；玩家＝觀察者，一律不可見）
+	for _, other in pairs(island_actors.all()) do
+		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
+			local op = other.obj:get_pos()
+			local d = vector.distance(pos, op)
+			if d <= 24 then
+				local who = st.known[other.name] and other.name or "一個陌生人"
+				local doing = ({
+					idle = "站著", sleep = "躺著睡覺", walk = "正在走路",
+					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
+					rest = "坐著休息", observe = "在張望",
+				})[other.act.kind] or "站著"
+				seen[#seen + 1] = { d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
+					.. "，" .. dist_word(d) .. "）" .. doing }
+			end
+		end
+	end
+
+	-- 樹（最近 4 棵，含座標代號供指認）
+	local bases = tree_bases_near(pos, 20)
+	for i = 1, math.min(4, #bases) do
+		local p = bases[i]
+		local d = vector.distance(pos, p)
+		local kind = core.get_node(p).name == "island_nodes:bamboo" and "一叢竹子" or "一棵樹"
+		seen[#seen + 1] = { d, string.format("樹#%d,%d：%s，在%s%s",
+			p.x, p.z, kind, dir_word(p.x - pos.x, p.z - pos.z), dist_word(d)) }
+	end
+
+	-- 地上的東西
+	for _, o in ipairs(core.get_objects_inside_radius(pos, 14)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
+			local iname = le.itemstring:match("^(%S+)")
+			local cnt = tonumber(le.itemstring:match("%s(%d+)$")) or 1
+			local op = o:get_pos()
+			local d = vector.distance(pos, op)
+			seen[#seen + 1] = { d, "地上有" .. island_actors.item_zh(iname)
+				.. (cnt > 1 and ("×" .. cnt) or "")
+				.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. dist_word(d) .. "）" }
+		end
+	end
+
+	-- 水與火
+	local fw = island_actors.water_near(pos, 20, island_actors.FRESH)
+	if fw then
+		local d = vector.distance(pos, fw)
+		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
+	end
+	local sw = island_actors.water_near(pos, 20, island_actors.SEAW)
+	if sw then
+		local d = vector.distance(pos, sw)
+		seen[#seen + 1] = { d, dir_word(sw.x - pos.x, sw.z - pos.z) .. dist_word(d) .. "是大海" }
+	end
+	local fire = core.find_node_near(pos, 20, { "island_nodes:campfire" })
+	if fire then
+		local d = vector.distance(pos, fire)
+		seen[#seen + 1] = { d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
+	end
+
+	table.sort(seen, function(a, b)
+		return a[1] < b[1]
+	end)
+	local seen_txt = {}
+	for i = 1, math.min(18, #seen) do
+		seen_txt[i] = seen[i][2]
+	end
+
+	local held = {}
+	for _, it in ipairs(st.held) do
+		held[#held + 1] = island_actors.item_zh(it.name) .. ((it.count or 1) > 1 and ("×" .. it.count) or "")
+	end
+
+	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）
+	local function or_none(list)
+		return (list and #list > 0) and list or { "（無）" }
+	end
+	local snap = {
+		["時刻"] = time_phrase(),
+		["身體"] = island_body.feelings(st.body),
+		["身上"] = or_none(held),
+		["看到"] = or_none(seen_txt),
+		["聽到"] = or_none(st.heard),
+		["記得"] = or_none(st.memory),
+		["剛剛"] = st.wake or "（無）",
+	}
+	return snap
+end
+
+-- ------------------------------------------------------------------
+-- 意圖 → 動作（模型輸出永遠是資料；做不做得到由這裡裁定）
+-- ------------------------------------------------------------------
+local function parse_tree_ref(s)
+	local x, z = s:match("樹#(-?%d+),(-?%d+)")
+	if x then
+		return tonumber(x), tonumber(z)
+	end
+end
+
+local function nearest_item_drop(pos, zh_name)
+	local best, bd
+	for _, o in ipairs(core.get_objects_inside_radius(pos, 16)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
+			local iname = le.itemstring:match("^(%S+)")
+			if not zh_name or zh_name == "" or island_actors.item_zh(iname):find(zh_name, 1, true) then
+				local d = vector.distance(pos, o:get_pos())
+				if not bd or d < bd then
+					best, bd = o:get_pos(), d
+				end
+			end
+		end
+	end
+	return best
+end
+
+function island_actors.apply_intent(st, intent)
+	if st.dead then
+		return
+	end
+	st.wake = nil
+	st.heard = {}
+	if intent.remember and intent.remember ~= "" then
+		island_actors.remember(st, intent.remember)
+	end
+	local pos = st.obj:get_pos()
+	local act = intent.action or ""
+	local target = intent.target or ""
+
+	-- 退避統計：連續無事（observe/rest/idle）就拉長下次喚醒
+	if act == "observe" or act == "rest" then
+		st.idle_streak = (st.idle_streak or 0) + 1
+	else
+		st.idle_streak = 0
+	end
+
+	if (intent.say or "") ~= "" or act == "speak" then
+		island_actors.do_speak(st, intent.say ~= "" and intent.say or "……", intent.to)
+		return
+	end
+
+	if act == "walk" then
+		local tx, tz = parse_tree_ref(target)
+		if tx then
+			island_actors.walk_to(st, { x = tx, y = pos.y, z = tz }, nil)
+			return
+		end
+		for _, other in pairs(island_actors.all()) do
+			if other.name == target or target:find(other.name, 1, true) then
+				island_actors.walk_to(st, other.obj:get_pos(), nil)
+				return
+			end
+		end
+		if target:find("溪") or target:find("水") then
+			local w = island_actors.water_near(pos, 40, island_actors.FRESH)
+			if w then
+				island_actors.walk_to(st, w, nil)
+				return
+			end
+		end
+		if target:find("海") then
+			local w = island_actors.water_near(pos, 60, island_actors.SEAW)
+			if w then
+				island_actors.walk_to(st, w, nil)
+				return
+			end
+		end
+		local dirs = { ["北"] = { 0, -1 }, ["南"] = { 0, 1 }, ["東"] = { 1, 0 }, ["西"] = { -1, 0 } }
+		for w, v in pairs(dirs) do
+			if target:find(w) then
+				island_actors.walk_to(st, { x = pos.x + v[1] * 25, y = pos.y, z = pos.z + v[2] * 25 }, nil)
+				return
+			end
+		end
+		-- 亂逛
+		island_actors.walk_to(st, { x = pos.x + math.random(-15, 15), y = pos.y, z = pos.z + math.random(-15, 15) }, nil)
+		return
+	end
+
+	if act == "chop_tree" then
+		local tx, tz = parse_tree_ref(target)
+		local base
+		if tx then
+			local bases = island_actors.tree_bases_near({ x = tx, y = pos.y, z = tz }, 3)
+			base = bases[1]
+		else
+			base = island_actors.tree_bases_near(pos, 20)[1]
+		end
+		if base then
+			island_actors.chop(st, base)
+		else
+			st.wake = "找不到那棵樹"
+			st.act = { kind = "idle" }
+		end
+		return
+	end
+
+	if act == "pick_up" then
+		local where = nearest_item_drop(pos, target)
+		if where then
+			island_actors.walk_to(st, where, { kind = "pickup", left = 1.5 })
+		else
+			st.wake = "地上找不到那樣東西"
+			st.act = { kind = "idle" }
+		end
+		return
+	end
+
+	if act == "put_down" then
+		for _, it in ipairs(st.held) do
+			if island_actors.item_zh(it.name):find(target, 1, true) then
+				island_actors.do_put_down(st, it.name)
+				return
+			end
+		end
+		st.wake = "身上沒有那樣東西"
+		st.act = { kind = "idle" }
+		return
+	end
+
+	if act == "drink" then
+		local w = island_actors.water_near(pos, 2.5, island_actors.FRESH)
+			or island_actors.water_near(pos, 2.5, island_actors.SEAW)
+		if w then
+			island_actors.do_drink(st)
+		else
+			local far = island_actors.water_near(pos, 40, island_actors.FRESH)
+				or island_actors.water_near(pos, 40, island_actors.SEAW)
+			if far then
+				island_actors.walk_to(st, far, { kind = "drinkarrive" })
+			else
+				st.wake = "附近找不到水"
+				st.act = { kind = "idle" }
+			end
+		end
+		return
+	end
+	if act == "fill_waterskin" then
+		island_actors.do_fill_skin(st)
+		return
+	end
+	if act == "eat" then
+		island_actors.do_eat(st)
+		return
+	end
+	if act == "start_fire" then
+		island_actors.do_start_fire(st)
+		return
+	end
+	if act == "cook_rice" then
+		island_actors.do_cook(st)
+		return
+	end
+	if act == "sleep" then
+		island_actors.do_sleep(st)
+		return
+	end
+	if act == "rest" or act == "observe" then
+		st.act = { kind = "busy", left = 20 + (st.idle_streak or 0) * 20, done_wake = "歇了一會" }
+		return
+	end
+	st.wake = "不知道怎麼做這件事"
+	st.act = { kind = "idle" }
+end
+
+-- ------------------------------------------------------------------
+-- L3c 全動作 demo（canned intents，非角色行為；驗收後移除）：
+-- 喝水→裝水→砍樹→撿→生火→煮→吃→說話→睡。每步前把 snapshot 寫進 log。
+-- ------------------------------------------------------------------
+function island_actors.run_demo(origin)
+	local st = island_actors.spawn("測試乙", origin, "orange")
+	if not st then
+		return "spawn 失敗"
+	end
+	island_actors.attach_body(st, 58, 28)
+	st.body.water_deficit = 1.6 -- 開場就渴，逼出喝水行為鏈
+	st.held = {
+		{ name = "island_items:axe", count = 1 },
+		{ name = "island_items:flint_steel", count = 1 },
+		{ name = "island_items:iron_pot", count = 1 },
+		{ name = "island_items:rice", count = 3 },
+		{ name = "island_items:waterskin_empty", count = 1 },
+	}
+	local steps = {
+		{ action = "drink" },
+		{ action = "fill_waterskin" },
+		{ action = "chop_tree" },
+		{ action = "pick_up" },
+		{ action = "start_fire" },
+		{ action = "cook_rice" },
+		{ action = "eat" },
+		{ action = "speak", say = "今晚有飯吃了。", remember = "我在溪邊生了火、煮了飯" },
+		{ action = "sleep" },
+	}
+	local i = 0
+	local function next_step()
+		if st.dead then
+			core.log("action", "[demo] 角色死亡，停止：" .. st.dead)
+			return
+		end
+		if st.act.kind ~= "idle" or (st.wake == nil and i > 0) then
+			core.after(2, next_step)
+			return
+		end
+		local snap = island_actors.snapshot(st)
+		core.log("action", "[demo:snapshot] " .. core.write_json(snap))
+		i = i + 1
+		if not steps[i] then
+			core.log("action", "[demo] 全動作序列完成")
+			return
+		end
+		core.log("action", "[demo:intent " .. i .. "] " .. steps[i].action
+			.. "（剛剛：" .. (st.wake or "") .. "）")
+		island_actors.apply_intent(st, steps[i])
+		core.after(2, next_step)
+	end
+	core.after(2, next_step)
+	return "demo 開始"
+end
+
+core.register_chatcommand("actordemo", {
+	func = function(pname)
+		local player = core.get_player_by_name(pname)
+		if not player then return false end
+		return true, island_actors.run_demo(player:get_pos())
+	end,
+})
+
+-- 無人自動 demo：開機 40 秒後在溪邊跑（東南對角線溪 t≈0.5 → (177,177) 附近）
+-- 只在 island_selftest = true 時跑
+core.after(40, function()
+	if not core.settings:get_bool("island_selftest", false) then
+		return
+	end
+	if island_actors.demo_done then
+		return
+	end
+	island_actors.demo_done = true
+	local origin = { x = 172, y = 30, z = 177 }
+	core.emerge_area(vector.offset(origin, -24, -30, -24), vector.offset(origin, 24, 40, 24),
+		function(bpos, action, remaining)
+			if remaining == 0 then
+				for y = 90, 1, -1 do
+					local n = core.get_node({ x = origin.x, y = y, z = origin.z }).name
+					if n ~= "air" and n ~= "ignore" then
+						origin.y = y + 1
+						break
+					end
+				end
+				core.log("action", "[demo] " .. island_actors.run_demo(origin))
+			end
+		end)
+end)
