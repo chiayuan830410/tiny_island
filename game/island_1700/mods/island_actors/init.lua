@@ -50,6 +50,10 @@ end
 -- ------------------------------------------------------------------
 -- 實體
 -- ------------------------------------------------------------------
+-- 觀察者的點選範圍：站著是整個身體；睡著時躺平，改成貼地的一大塊
+local SELECT_STANDING = { -0.4, 0.0, -0.4, 0.4, 1.8, 0.4 }
+island_actors.SELECT_LYING = { -1.0, 0.0, -1.0, 1.0, 0.6, 1.0 }
+
 core.register_entity("island_actors:person", {
 	initial_properties = {
 		visual = "mesh",
@@ -59,7 +63,7 @@ core.register_entity("island_actors:person", {
 		physical = true,
 		collide_with_objects = true,
 		collisionbox = { -0.3, 0.0, -0.3, 0.3, 1.7, 0.3 },
-		selectionbox = { -0.4, 0.0, -0.4, 0.4, 1.8, 0.4 }, -- 點選範圍＝整個身體（預設只有腳底半格）
+		selectionbox = SELECT_STANDING, -- 點選範圍＝整個身體（預設只有腳底半格）
 		pointable = true,
 		stepheight = CLIMB_M, -- 人能手腳並用爬上兩格落差（溪溝、矮坎），不然四條溪會把島切成四塊
 		static_save = false, -- 角色由 actors 表管理與重生，不靠引擎存實體
@@ -115,11 +119,32 @@ island_actors.release_loaded = island_core.release_loaded
 -- 建立角色
 -- ------------------------------------------------------------------
 -- id：讀檔放回時沿用原來的編號（別人「認識的人」是用編號記的）
-function island_actors.spawn(name, pos, skin, id)
+-- 讓 st 在 pos 有一個身體（實體）。開局、讀檔、實體不見了要放回來都走這裡
+local function embody(st, pos)
 	local obj = core.add_entity(pos, "island_actors:person")
 	if not obj then
 		return nil
 	end
+	st.obj = obj
+	obj:get_luaentity()._st = st
+	st.fl_block = nil -- 重新鎖住腳下那一圈區塊
+	keep_loaded(st, pos)
+	obj:set_properties({
+		textures = { "island_person_" .. (st.skin or "blue") .. ".png" },
+		nametag = island_actors.label(st),
+	})
+	-- 右手的持物顯示（視覺）：掛在手的位置，平常隱形
+	local he = core.add_entity(pos, "island_actors:held_item")
+	if he then
+		he:set_attach(obj, "", { x = 4.2, y = 9.5, z = 2.0 }, { x = -40, y = 0, z = 0 })
+		he:set_properties({ is_visible = false })
+		st.hand_ent = he
+	end
+	st.hand_shown = nil
+	return obj
+end
+
+function island_actors.spawn(name, pos, skin, id)
 	if id then
 		next_id = math.max(next_id, id)
 	else
@@ -130,7 +155,6 @@ function island_actors.spawn(name, pos, skin, id)
 		id = id,
 		name = name,
 		skin = skin or "blue",
-		obj = obj,
 		-- 動作狀態機：{kind=..., ...}；idle 時等大腦指派
 		act = { kind = "idle" },
 		queue = nil, -- 走到之後要做的事
@@ -140,20 +164,11 @@ function island_actors.spawn(name, pos, skin, id)
 		wake = "剛醒來",
 		log = {}, -- 給觀察者的動作紀錄
 	}
-	local lua = obj:get_luaentity()
-	lua._st = st
-	keep_loaded(st, pos)
-	obj:set_properties({
-		textures = { "island_person_" .. (skin or "blue") .. ".png" },
-		nametag = island_actors.label(st),
-	})
-	-- 右手的持物顯示（視覺）：掛在手的位置，平常隱形
-	local he = core.add_entity(pos, "island_actors:held_item")
-	if he then
-		he:set_attach(obj, "", { x = 4.2, y = 9.5, z = 2.0 }, { x = -40, y = 0, z = 0 })
-		he:set_properties({ is_visible = false })
-		st.hand_ent = he
+	if not embody(st, pos) then
+		next_id = math.max(next_id, id)
+		return nil
 	end
+	st.last_pos = pos
 	actors[st.id] = st
 	return st
 end
@@ -318,6 +333,7 @@ function island_actors.step(st, lua, dtime)
 	local obj = st.obj
 	-- 不在睡就恢復站姿（睡覺時是躺平的）
 	if st.lying and a.kind ~= "sleep" then
+		obj:set_properties({ selectionbox = SELECT_STANDING })
 		obj:set_rotation({ x = 0, y = obj:get_yaw() or 0, z = 0 })
 		st.lying = false
 	end
@@ -325,6 +341,7 @@ function island_actors.step(st, lua, dtime)
 	-- 跨 mapblock 就換一批鎖住的區塊
 	local pos = obj:get_pos()
 	keep_loaded(st, pos)
+	st.last_pos = pos -- 實體萬一不見了，從這裡放回來
 
 	-- 水的物理（SPEC §4.1）：浮力、划水、憋氣與溺水
 	local function is_liquid(dy)
@@ -735,12 +752,13 @@ local storage = core.get_mod_storage()
 -- 只在這次開機有意義的欄位（實體、進行中的動作、鎖住的區塊……）不存
 local TRANSIENT = {
 	obj = true, hand_ent = true, act = true, queue = true, path = true, path_i = true,
-	fl_set = true, fl_block = true, awaiting = true, hand_shown = true,
+	fl_set = true, fl_block = true, awaiting = true, hand_shown = true, last_pos = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 }
 
 function island_actors.record(st)
-	local pos = st.obj and st.obj:get_pos()
+	-- 實體暫時不見的人也要存（用最後站的位置），不然一存檔他就永遠消失
+	local pos = st.obj and st.obj:get_pos() or st.last_pos
 	if st.dead or not pos then
 		return nil
 	end
@@ -774,6 +792,31 @@ function island_actors.save()
 	storage:set_string("actors", core.serialize(list))
 	storage:set_string("next_id", tostring(next_id))
 end
+
+-- 實體不見了的人放回原地。角色的實體不靠引擎存（static_save=false），所在的區塊一旦被引擎
+-- 判成不活動，實體就被收走、人卻還活著（2027-01-01 測試局北船三人上岸十幾秒後全部消失）。
+local REVIVE_EVERY = 2 -- 秒
+local revive_t = 0
+core.register_globalstep(function(dtime)
+	revive_t = revive_t + dtime
+	if revive_t < REVIVE_EVERY then
+		return
+	end
+	revive_t = 0
+	for _, st in pairs(actors) do
+		if not st.dead and st.last_pos and not (st.obj and st.obj:get_pos()) then
+			local p = st.last_pos
+			core.load_area(vector.offset(p, -16, -16, -16), vector.offset(p, 16, 16, 16))
+			if embody(st, p) then
+				core.log("warning", "[island_actors] " .. st.name .. " 的實體不見了，已放回原地")
+				if st.act.kind ~= "sleep" then
+					st.act = { kind = "idle" }
+				end
+				st.queue, st.path, st.lying = nil, nil, false
+			end
+		end
+	end
+end)
 
 next_id = tonumber(storage:get_string("next_id")) or 0
 local SAVE_EVERY = 30 -- 秒

@@ -731,7 +731,9 @@ function island_actors.do_sleep(st)
 		return
 	end
 	st.act = { kind = "sleep" }
-	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）" })
+	-- 人躺平了，點選範圍也要跟著躺平，不然觀察者點不到睡著的人
+	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）",
+		selectionbox = island_actors.SELECT_LYING })
 	-- 躺平（臉朝上）；醒來由 step() 恢復站姿
 	st.obj:set_rotation({ x = -math.pi / 2, y = st.obj:get_yaw() or 0, z = 0 })
 	st.lying = true

@@ -13,6 +13,21 @@ core.register_node(NODE, {
 	groups = { crate = 1 }, -- 沒有任何可挖的群組：徒手、工具都挖不掉
 	diggable = false,
 	on_blast = function() end,
+	-- 觀察者對箱子按右鍵：列出裡面的東西（只是看，拿不走）
+	on_rightclick = function(pos, _, clicker)
+		if not (clicker and clicker:is_player()) then
+			return
+		end
+		local rows = {}
+		for _, it in ipairs(core.deserialize(core.get_meta(pos):get_string("items")) or {}) do
+			rows[#rows + 1] = core.formspec_escape((core.registered_items[it.name] or {}).description or it.name)
+				.. "," .. it.count
+		end
+		core.show_formspec(clicker:get_player_name(), "island_crate:view",
+			"formspec_version[6]size[7,8]label[0.4,0.5;貨箱裡的東西（" .. #rows .. " 種）]"
+			.. "tablecolumns[text;text,align=right]"
+			.. "table[0.4,0.9;6.2,6.7;items;" .. (#rows > 0 and table.concat(rows, ",") or "（空的）,") .. ";0]")
+	end,
 })
 
 local function load(pos)

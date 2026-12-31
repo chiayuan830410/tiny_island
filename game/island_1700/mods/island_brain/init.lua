@@ -90,6 +90,10 @@ local function ask(st)
 		guide_index = island_guide and island_guide.index() or nil }, function(res)
 		st.awaiting = false
 		if st.dead or not st.obj:get_pos() then
+			-- 實體暫時不在：這次的決定作廢，但不能讓他卡在「想事情」（放回原地後要能再問）
+			if not st.dead then
+				st.act = { kind = "idle" }
+			end
 			return
 		end
 		st.act = { kind = "idle" }

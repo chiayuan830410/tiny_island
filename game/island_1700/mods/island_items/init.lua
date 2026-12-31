@@ -191,5 +191,20 @@ function island_items.fell_tree(tree)
 	end
 end
 
+-- 地上的東西：觀察者按右鍵看是什麼、幾個、多重；左鍵不會撿走（觀察者不碰世界，SPEC §10）
+do
+	local ent = core.registered_entities["__builtin:item"]
+	ent.on_rightclick = function(self, clicker)
+		if not (clicker and clicker:is_player()) then
+			return
+		end
+		local stack = ItemStack(self.itemstring)
+		local def = core.registered_items[stack:get_name()] or {}
+		core.chat_send_player(clicker:get_player_name(), ("地上的東西：%s ×%d（共約 %.1f 公斤）"):format(
+			def.description or stack:get_name(), stack:get_count(), island_items.kg(stack:get_name()) * stack:get_count()))
+	end
+	ent.on_punch = function() end
+end
+
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")
