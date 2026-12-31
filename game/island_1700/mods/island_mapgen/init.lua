@@ -3,12 +3,12 @@
 -- 湖與溪不是「畫上去」的任意線條：湖＝火口窪地蓄水到缺口高度，
 -- 溪＝從四個缺口沿著被侵蝕的谷線往海走（D28 之後為近似水文）。
 
-local R = 1000 -- 島半徑（公尺＝node，D27：直徑 2 km）
+local R = 500 -- 島半徑（公尺＝node，D27：直徑 1 km）
 local SEA = 0 -- 海平面
-local PEAK = 300
+local PEAK = 150
 local RIM_T = 0.085 -- 火口緣相對半徑
-local CRATER_FLOOR = 280
-local NOTCH = 288 -- 四個缺口高度（湖的溢流線）
+local CRATER_FLOOR = 138
+local NOTCH = 144 -- 四個缺口高度（湖的溢流線）
 local VALLEY_DEPTH = 15
 local VALLEY_W = 45
 
@@ -51,7 +51,7 @@ local function base_profile(t)
 		return CRATER_FLOOR + (PEAK - CRATER_FLOOR) * u * u * u
 	end
 	local anchors = {
-		{ RIM_T, PEAK }, { 0.30, 110 }, { 0.58, 24 }, { 1.0, 1 },
+		{ RIM_T, PEAK }, { 0.30, 55 }, { 0.58, 12 }, { 1.0, 1 },
 	}
 	for i = 1, #anchors - 1 do
 		local t0, h0 = anchors[i][1], anchors[i][2]
@@ -94,7 +94,7 @@ local function height(x, z)
 			h = h - carve
 			-- 火口缺口：把緣切到 NOTCH，往外下降
 			if t < RIM_T * 2.4 and perp < 30 then
-				h = min(h, NOTCH - (t - RIM_T) * 500)
+				h = min(h, NOTCH - (t - RIM_T) * 250)
 			end
 			-- 溪道：谷底中線再往下切一條淺溝
 			if perp < 2.5 and t < 0.985 then
@@ -151,7 +151,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 						id = c_sand -- 海灘帶
 					elseif t < RIM_T then
 						id = c_gravel -- 火口內
-					elseif h > 180 then
+					elseif h > 90 then
 						id = c_stone -- 高處岩坡
 					elseif t < 0.55 then
 						id = c_grassd -- 山坡深綠
@@ -255,22 +255,22 @@ core.register_chatcommand("probe", {
 
 -- 伺服器端湖探針（驗收後移除）：主動 emerge 火口中心並記錄節點。
 core.after(8, function()
-	core.emerge_area({ x = 30, y = 240, z = 0 }, { x = 60, y = 319, z = 40 },
+	core.emerge_area({ x = 10, y = 100, z = 0 }, { x = 40, y = 170, z = 30 },
 		function(bpos, action, remaining, param)
 			if remaining == 0 then
 				local out = "[lakeprobe] "
-				for dy = 278, 290 do
+				for dy = 134, 146 do
 					out = out .. dy .. "=" ..
-						core.get_node({ x = 46, y = dy, z = 20 }).name:gsub("island_nodes:", "") .. " "
+						core.get_node({ x = 23, y = dy, z = 10 }).name:gsub("island_nodes:", "") .. " "
 				end
 			core.log("action", out)
 			end
 		end)
 	-- 溪道自檢：對角線中段一點
-	core.emerge_area({ x = 198, y = 60, z = 198 }, { x = 228, y = 220, z = 228 },
+	core.emerge_area({ x = 92, y = 10, z = 92 }, { x = 122, y = 120, z = 122 },
 		function(bpos, action, remaining, param)
 			if remaining == 0 then
-				local x, z = 212, 212
+				local x, z = 106, 106
 				local h, ch, t = height(x, z)
 				local out = string.format("[streamprobe] h=%d ch=%s t=%.3f | ", h, tostring(ch), t)
 				for dy = -1, 6 do
