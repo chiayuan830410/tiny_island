@@ -292,9 +292,25 @@ function island_actors.step(st, lua, dtime)
 				st.queue = nil
 				return
 			end
+			-- 被擋住先別放棄：左右繞一段再走（人在林子裡本來就會繞樹）
+			a.detour = (a.detour or 0) + 1
+			if a.detour <= 2 then
+				local dir = vector.direction(pos, a.target)
+				local side = (a.detour % 2 == 1) and 1 or -1
+				local via = {
+					x = pos.x - dir.z * 7 * side,
+					y = pos.y,
+					z = pos.z + dir.x * 7 * side,
+				}
+				st.path = { via, a.target }
+				st.path_i = 1
+				a.t = 0
+				a.best = nil
+				return
+			end
 			st.queue = nil
 			st.act = { kind = "idle" }
-			st.wake = "被樹木草叢擋著，擠不過去"
+			st.wake = "被樹木草叢擋著，繞了幾次都擠不過去"
 			return
 		end
 		local wp = st.path and st.path[st.path_i]

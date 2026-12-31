@@ -111,6 +111,7 @@ function island_slice_crafttest(pos)
 	if not st then
 		return "spawn 失敗"
 	end
+	core.set_timeofday(0.3) -- 測試從清晨開始（夜裡視野三成，找鹿是折磨）
 	island_actors.attach_body(st, 60, 30)
 	st.held = {
 		{ name = "island_items:knife", count = 1 },
