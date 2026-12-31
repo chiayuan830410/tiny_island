@@ -72,8 +72,9 @@ local function animal_step(self, dtime)
 		core.forceload_block(pos, true)
 		self._blk = blk
 	end
-	self._timer = (self._timer or 0) - dtime
-	self._flee = math.max(0, (self._flee or 0) - dtime)
+	self._timer = (self._timer or 0) - dtime * island_speed.mult
+	self._flee = math.max(0, (self._flee or 0) - dtime * island_speed.mult)
+	local mv = island_speed.movemult() -- 移動倍率（有上限）
 	local v = obj:get_velocity()
 
 	-- 介質物理
@@ -123,7 +124,7 @@ local function animal_step(self, dtime)
 			local away = vector.direction(threat, pos)
 			away.y = (def.medium == "air") and 0.5 or 0
 			obj:set_yaw(core.dir_to_yaw(away))
-			local vel = vector.multiply(vector.normalize(away), def.flee_speed)
+			local vel = vector.multiply(vector.normalize(away), def.flee_speed * mv)
 			if def.medium == "ground" then
 				vel.y = v.y
 			end
@@ -160,7 +161,7 @@ local function animal_step(self, dtime)
 			self._dir = vector.multiply(self._dir, -1) -- 碰到岸就折返
 		end
 		obj:set_yaw(core.dir_to_yaw(self._dir))
-		local vel = vector.multiply(self._dir, def.wander)
+		local vel = vector.multiply(self._dir, def.wander * mv)
 		if def.medium == "ground" then
 			vel.y = v.y
 			-- 卡住就小跳

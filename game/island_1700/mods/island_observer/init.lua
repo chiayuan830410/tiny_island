@@ -19,6 +19,23 @@ core.register_chatcommand("who", {
 	end,
 })
 
+core.register_chatcommand("speed", {
+	params = "1|2|5|10|20",
+	description = "調模擬倍速（1=一天 20 分鐘；移動最多只放大 5 倍）",
+	func = function(_, param)
+		local n = tonumber(param)
+		local allowed = { [1] = true, [2] = true, [5] = true, [10] = true, [20] = true }
+		if not n or not allowed[n] then
+			return false, "用法：/speed 1|2|5|10|20（目前 " .. island_speed.mult .. " 倍）"
+		end
+		island_speed.set(n)
+		local note = n > island_speed.move_cap
+			and "（注意：移動只放大 " .. island_speed.move_cap .. " 倍，走路佔比會失真）" or ""
+		core.chat_send_all("※ 模擬倍速切到 " .. n .. " 倍" .. note)
+		return true
+	end,
+})
+
 core.register_chatcommand("deer", {
 	description = "列出所有鹿的即時位置",
 	func = function()

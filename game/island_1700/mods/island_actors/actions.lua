@@ -66,7 +66,7 @@ core.register_globalstep(function(dtime)
 				or (k == "idle" or k == "rest" or k == "observe") and "rest"
 				or (k == "chop") and "heavy"
 				or (k == "walk") and "light" or "work"
-			local cause = island_body.tick(st.body, activity, step * SIM_RATE / 3600)
+			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.mult / 3600)
 			if cause then
 				die(st, cause)
 			else
@@ -238,7 +238,7 @@ function island_actors.do_start_fire(st)
 		if core.get_node(at).name == "air" then
 			island_actors.take_from_held(st2, "island_items:branches", 1)
 			core.set_node(at, { name = "island_nodes:campfire" })
-			core.get_node_timer(at):start(300) -- 約 6 模擬小時【假設】
+			core.get_node_timer(at):start(300 / island_speed.mult) -- 約 6 模擬小時【假設】
 			st2.wake = "火生起來了"
 			island_actors.remember(st2, "我生了一堆火")
 		else

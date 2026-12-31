@@ -249,7 +249,7 @@ function island_actors.step(st, lua, dtime)
 		end
 		local dir = vector.direction(pos, { x = wp.x, y = pos.y, z = wp.z })
 		local v = obj:get_velocity()
-		local speed = st.in_water and WALK_SPEED * 0.5 or WALK_SPEED -- 划水半速
+		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED) * island_speed.movemult()
 		obj:set_yaw(core.dir_to_yaw(dir)) -- 面向走的方向
 		obj:set_velocity({ x = dir.x * speed, y = v.y, z = dir.z * speed })
 		-- 卡住偵測：貼著障礙就小跳
@@ -262,7 +262,7 @@ function island_actors.step(st, lua, dtime)
 	if a.kind == "chop" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
-		a.left = a.left - dtime
+		a.left = a.left - dtime * island_speed.mult
 		-- 揮斧的可見回饋：木屑粒子
 		a.ptimer = (a.ptimer or 0) - dtime
 		if a.ptimer <= 0 then
@@ -294,7 +294,7 @@ function island_actors.step(st, lua, dtime)
 
 	if a.kind == "busy" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
-		a.left = a.left - dtime
+		a.left = a.left - dtime * (a.thinking and 1 or island_speed.mult) -- 思考等的是真實網路，不能加速
 		if a.left <= 0 then
 			st.act = { kind = "idle" }
 			if a.done then
@@ -317,7 +317,7 @@ function island_actors.step(st, lua, dtime)
 	end
 
 	if a.kind == "pickup" then
-		a.left = a.left - dtime
+		a.left = a.left - dtime * island_speed.mult
 		if a.left <= 0 then
 			local pos = obj:get_pos()
 			local got = {}

@@ -1,6 +1,20 @@
 -- island_nodes：世界的「元素週期表」。這裡沒註冊的東西，世界上就不存在。
 -- 貼圖：16x16 像素雜訊（固定種子產生，Minecraft 風）。
 
+-- 模擬倍速（SPEC §5，觀察者用 /speed 調）：1 = 一天 20 分鐘。
+-- 日夜、身體時鐘、動作計時、動物都乘這個；移動最多放大 move_cap 倍（物理限制）。
+island_speed = { mult = 1, move_cap = 5 }
+function island_speed.set(n)
+	island_speed.mult = n
+	core.settings:set("time_speed", tostring(72 * n))
+end
+function island_speed.movemult()
+	return math.min(island_speed.mult, island_speed.move_cap)
+end
+core.register_on_mods_loaded(function()
+	island_speed.set(1) -- 每局開機回到 1 倍（蓋掉上次殘留的 time_speed）
+end)
+
 local function solid(name, desc, tex, groups)
 	core.register_node("island_nodes:" .. name, {
 		description = desc,
