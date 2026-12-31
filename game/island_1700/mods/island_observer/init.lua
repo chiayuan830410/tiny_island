@@ -67,10 +67,25 @@ function island_observer_show(player, st)
 		out[#out + 1] = "　- " .. lg[i]
 	end
 	local text = table.concat(out, "\n")
+	-- 身上的東西：一格一格帶圖示（觀察者看得到數量；角色自己看不到數字）
+	local slots = ""
+	for i, it in ipairs(st.held or {}) do
+		local x = 0.4 + ((i - 1) % 11) * 1.2
+		local y = 1.2 + math.floor((i - 1) / 11) * 1.5
+		slots = slots
+			.. ("item_image[%g,%g;1,1;%s]"):format(x, y, it.name)
+			.. ("label[%g,%g;%s]"):format(x + 0.1, y + 1.15,
+				core.formspec_escape(island_actors.item_zh(it.name)
+					.. ((it.count or 1) > 1 and (" ×" .. it.count) or "")))
+	end
+	local rows = math.max(1, math.ceil(#(st.held or {}) / 11))
+	local grid_h = 1.0 + rows * 1.5
 	core.show_formspec(player:get_player_name(), "island_observer:inspect",
-		"formspec_version[4]size[14,11.8]"
-		.. "textarea[0.4,0.4;13.2,10.4;;;" .. core.formspec_escape(text) .. "]"
-		.. "button_exit[5.5,11;3,0.6;close;關閉]")
+		"formspec_version[4]size[14," .. (11.2 + grid_h) .. "]"
+		.. "label[0.4,0.6;" .. core.formspec_escape("【" .. st.name .. "】身上的東西：") .. "]"
+		.. slots
+		.. "textarea[0.4," .. (0.8 + grid_h) .. ";13.2,9.6;;;" .. core.formspec_escape(text) .. "]"
+		.. "button_exit[5.5," .. (10.6 + grid_h) .. ";3,0.6;close;關閉]")
 end
 
 core.register_chatcommand("speed", {
