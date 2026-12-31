@@ -1,0 +1,236 @@
+-- island_mapgen：島的形狀完全由這裡的因果函數決定（SPEC D1/D27 拓撲）。
+-- 固定種子（minetest.conf 的 fixed_map_seed）＋四重對稱雜訊 ⇒ 四個登陸向公平。
+-- 湖與溪不是「畫上去」的任意線條：湖＝火口窪地蓄水到缺口高度，
+-- 溪＝從四個缺口沿著被侵蝕的谷線往海走（D28 之後為近似水文）。
+
+local R = 2500 -- 島半徑（公尺＝node）
+local SEA = 0 -- 海平面
+local PEAK = 300
+local RIM_T = 0.085 -- 火口緣相對半徑
+local CRATER_FLOOR = 280
+local NOTCH = 288 -- 四個缺口高度（湖的溢流線）
+local VALLEY_DEPTH = 15
+local VALLEY_W = 45
+
+local abs, sqrt, floor, exp, max, min = math.abs, math.sqrt, math.floor, math.exp, math.max, math.min
+
+-- 四重對稱摺疊：把 (x,z) 旋轉進第一象限（0°..90°），雜訊在摺疊座標上取樣，
+-- 四個方向就天生一模一樣。
+local function fold(x, z)
+	for _ = 1, 3 do
+		if x >= 0 and z >= 0 then
+			return x, z
+		end
+		x, z = -z, x -- 旋轉 90°
+	end
+	return x, z
+end
+
+local noise_hill, noise_detail
+local function get_noises()
+	if not noise_hill then
+		noise_hill = core.get_perlin({
+			offset = 0, scale = 1, seed = 7001, octaves = 3, persist = 0.55,
+			spread = { x = 260, y = 260, z = 260 },
+		})
+		noise_detail = core.get_perlin({
+			offset = 0, scale = 1, seed = 7002, octaves = 2, persist = 0.5,
+			spread = { x = 48, y = 48, z = 48 },
+		})
+	end
+	return noise_hill, noise_detail
+end
+
+-- 基準剖面：火口緣＝峰頂，往外經山坡、丘陵緩降到海岸。
+local function base_profile(t)
+	if t >= 1.0 then
+		return SEA - 8 - min(40, (t - 1.0) * 120)
+	end
+	if t < RIM_T then
+		local u = t / RIM_T
+		return CRATER_FLOOR + (PEAK - CRATER_FLOOR) * u * u * u
+	end
+	local anchors = {
+		{ RIM_T, PEAK }, { 0.30, 110 }, { 0.58, 24 }, { 1.0, 1 },
+	}
+	for i = 1, #anchors - 1 do
+		local t0, h0 = anchors[i][1], anchors[i][2]
+		local t1, h1 = anchors[i + 1][1], anchors[i + 1][2]
+		if t <= t1 then
+			local u = (t - t0) / (t1 - t0)
+			u = u * u * (3 - 2 * u) -- smoothstep
+			return h0 + (h1 - h0) * u
+		end
+	end
+	return 1
+end
+
+-- 地表高度（整數 y）。回傳 h 以及「是否在溪谷中線」(供放水)。
+local function height(x, z)
+	local r = sqrt(x * x + z * z)
+	local t = r / R
+	local h = base_profile(t)
+	local channel = false
+
+	if t < 1.0 then
+		local nh, nd = get_noises()
+		local fx, fz = fold(x, z)
+		-- 雜訊強度：平原小、山坡大、火口內零
+		local amp
+		if t < RIM_T then
+			amp = 0
+		else
+			local w = min(1, max(0, (0.62 - t) / 0.35))
+			amp = 2 + 9 * w
+		end
+		h = h + nh:get_2d({ x = fx, y = fz }) * amp
+			+ nd:get_2d({ x = fx, y = fz }) * (amp * 0.25)
+
+		-- 對角線溪谷（摺疊座標中只剩一條 a=b 的對角線）
+		if t > RIM_T * 0.8 then
+			local perp = abs(fx - fz) / 1.4142
+			local fade = min(1, (t - RIM_T) / RIM_T) * (1.15 - t)
+			local carve = VALLEY_DEPTH * exp(-(perp / VALLEY_W) ^ 2) * max(0, fade)
+			h = h - carve
+			-- 火口缺口：把緣切到 NOTCH，往外下降
+			if t < RIM_T * 2.4 and perp < 30 then
+				h = min(h, NOTCH - (t - RIM_T) * 500)
+			end
+			-- 溪道：谷底中線再往下切一條淺溝
+			if perp < 2.5 and t < 0.985 then
+				h = h - 2
+				channel = true
+			end
+		end
+	end
+	return floor(h), channel, t
+end
+
+-- 溪水面：從缺口(288)沿谷線遞減到海平面。
+local function stream_level(t)
+	local u = max(0, (t - RIM_T) / (1 - RIM_T))
+	return floor(NOTCH * (1 - u) ^ 1.6)
+end
+
+core.register_on_generated(function(minp, maxp, blockseed)
+	if minp.y > PEAK + 20 or maxp.y < -60 then
+		return
+	end
+	local vm, emin, emax = core.get_mapgen_object("voxelmanip")
+	local data = vm:get_data()
+	local area = VoxelArea:new({ MinEdge = emin, MaxEdge = emax })
+
+	local c_stone = core.get_content_id("island_nodes:stone")
+	local c_dirt = core.get_content_id("island_nodes:dirt")
+	local c_grass = core.get_content_id("island_nodes:grass")
+	local c_grassd = core.get_content_id("island_nodes:grass_dark")
+	local c_sand = core.get_content_id("island_nodes:sand")
+	local c_gravel = core.get_content_id("island_nodes:gravel")
+	local c_water = core.get_content_id("island_nodes:water_source")
+	local c_tree = core.get_content_id("island_nodes:tree")
+	local c_leaves = core.get_content_id("island_nodes:leaves")
+	local c_leavesf = core.get_content_id("island_nodes:leaves_fruit")
+	local c_bamboo = core.get_content_id("island_nodes:bamboo")
+	local c_bush = core.get_content_id("island_nodes:bush")
+
+	local y0 = max(minp.y, -48)
+	local y1 = min(maxp.y, PEAK + 12)
+
+	-- 第一輪：柱狀地形
+	for z = minp.z, maxp.z do
+		for x = minp.x, maxp.x do
+			local h, channel, t = height(x, z)
+			local wline = channel and stream_level(t) or nil
+			for y = y0, y1 do
+				local vi = area:index(x, y, z)
+				local id
+				if y <= h - 4 then
+					id = c_stone
+				elseif y <= h - 1 then
+					id = (t < 1.0) and c_dirt or c_stone
+				elseif y == h then
+					if t >= 1.0 then
+						id = (y <= SEA - 2) and c_gravel or c_sand
+					elseif channel then
+						id = c_gravel -- 溪床
+					elseif h <= SEA + 2 and t > 0.90 then
+						id = c_sand -- 海灘帶
+					elseif t < RIM_T then
+						id = c_gravel -- 火口內
+					elseif h > 180 then
+						id = c_stone -- 高處岩坡
+					elseif t < 0.55 then
+						id = c_grassd -- 山坡深綠
+					else
+						id = c_grass
+					end
+				else
+					-- 空中：水的歸屬
+					if y <= SEA and t >= 1.0 then
+						id = c_water -- 海
+					elseif t < RIM_T and y <= NOTCH and y > h then
+						id = c_water -- 火口湖：蓄到缺口高度
+					elseif wline and y <= wline and y > h then
+						id = c_water -- 溪水
+					end
+				end
+				if id then
+					data[vi] = id
+				end
+			end
+		end
+	end
+
+	-- 第二輪：植被（決定性雜湊；只在本 chunk 內完整放得下才放）
+	local seed = core.get_mapgen_setting("seed") or 0
+	local function hash(x, z)
+		local n = (x * 73856093 + z * 19349663) % 2147483647
+		return (n < 0) and -n or n
+	end
+	for z = minp.z + 2, maxp.z - 2 do
+		for x = minp.x + 2, maxp.x - 2 do
+			local h, channel, t = height(x, z)
+			if not channel and t < 0.93 and t > RIM_T and h > SEA + 1 and h < 190
+				and h + 9 <= y1 and h + 1 >= y0 then
+				local hv = hash(x, z)
+				-- 密度：山坡密林（~1/18）、平原疏林（~1/90）
+				local density = (t < 0.58) and 18 or 90
+				if hv % density == 0 then
+					local kind = hv % 10
+					if kind < 2 then
+						-- 竹：細高一柱
+						local ht = 5 + hv % 3
+						for dy = 1, ht do
+							data[area:index(x, h + dy, z)] = c_bamboo
+						end
+					else
+						-- 樹：幹＋葉冠（果樹 15%）
+						local ht = 4 + hv % 3
+						for dy = 1, ht do
+							data[area:index(x, h + dy, z)] = c_tree
+						end
+						local leaf = (hv % 20 < 3) and c_leavesf or c_leaves
+						for dz = -2, 2 do
+							for dx = -2, 2 do
+								for dy = ht - 1, ht + 2 do
+									if abs(dx) + abs(dz) + abs(dy - ht) <= 3 then
+										local vi = area:index(x + dx, h + dy, z + dz)
+										if data[vi] == core.CONTENT_AIR then
+											data[vi] = leaf
+										end
+									end
+								end
+							end
+						end
+					end
+				elseif hv % 61 == 0 then
+					data[area:index(x, h + 1, z)] = c_bush
+				end
+			end
+		end
+	end
+
+	vm:set_data(data)
+	vm:calc_lighting()
+	vm:write_to_map()
+end)
