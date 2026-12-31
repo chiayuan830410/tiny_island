@@ -106,12 +106,6 @@ local function height(x, z)
 	return floor(h), channel, t
 end
 
--- 溪水面：從缺口(288)沿谷線遞減到海平面。
-local function stream_level(t)
-	local u = max(0, (t - RIM_T) / (1 - RIM_T))
-	return floor(NOTCH * (1 - u) ^ 1.6)
-end
-
 core.register_on_generated(function(minp, maxp, blockseed)
 	if minp.y > PEAK + 20 or maxp.y < -60 then
 		return
@@ -140,7 +134,6 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	for z = minp.z, maxp.z do
 		for x = minp.x, maxp.x do
 			local h, channel, t = height(x, z)
-			local wline = channel and stream_level(t) or nil
 			for y = y0, y1 do
 				local vi = area:index(x, y, z)
 				local id
@@ -167,11 +160,11 @@ core.register_on_generated(function(minp, maxp, blockseed)
 				else
 					-- 空中：水的歸屬
 					if y <= SEA and t >= 1.0 then
-						id = c_water -- 海
+						id = c_water -- 海（深海）
 					elseif t < RIM_T and y <= NOTCH and y > h then
 						id = c_water -- 火口湖：蓄到缺口高度
-					elseif wline and y <= wline and y > h then
-						id = c_water -- 溪水
+					elseif channel and y == h + 1 then
+						id = c_water -- 溪水貼河床（單層）
 					end
 				end
 				if id then
@@ -233,4 +226,53 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	vm:set_data(data)
 	vm:calc_lighting()
 	vm:write_to_map()
+end)
+
+
+-- 暫時的除錯探針（驗收後移除）：回報腳下計算高度與實際節點。
+core.register_chatcommand("probe", {
+	description = "地形探針",
+	func = function(name)
+		local pl = core.get_player_by_name(name)
+		if not pl then return false end
+		local p = pl:get_pos()
+		local x, z = math.floor(p.x), math.floor(p.z)
+		local h, ch, t = height(x, z)
+		local out = string.format("x=%d z=%d | h=%d channel=%s t=%.4f NOTCH=%d | ", x, z, h, tostring(ch), t, NOTCH)
+		for dy = 0, 9 do
+			local n = core.get_node({ x = x, y = h + dy, z = z })
+			out = out .. dy .. "=" .. n.name:gsub("island_nodes:", "") .. " "
+		end
+		return true, out
+	end,
+})
+
+
+-- 伺服器端湖探針（驗收後移除）：主動 emerge 火口中心並記錄節點。
+core.after(8, function()
+	core.emerge_area({ x = 30, y = 240, z = 0 }, { x = 60, y = 319, z = 40 },
+		function(bpos, action, remaining, param)
+			if remaining == 0 then
+				local out = "[lakeprobe] "
+				for dy = 278, 290 do
+					out = out .. dy .. "=" ..
+						core.get_node({ x = 46, y = dy, z = 20 }).name:gsub("island_nodes:", "") .. " "
+				end
+			core.log("action", out)
+			end
+		end)
+	-- 溪道自檢：對角線中段一點
+	core.emerge_area({ x = 410, y = 60, z = 410 }, { x = 440, y = 200, z = 440 },
+		function(bpos, action, remaining, param)
+			if remaining == 0 then
+				local x, z = 424, 424
+				local h, ch, t = height(x, z)
+				local out = string.format("[streamprobe] h=%d ch=%s t=%.3f | ", h, tostring(ch), t)
+				for dy = -1, 6 do
+					out = out .. (h + dy) .. "=" ..
+						core.get_node({ x = x, y = h + dy, z = z }).name:gsub("island_nodes:", "") .. " "
+				end
+				core.log("action", out)
+			end
+		end)
 end)
