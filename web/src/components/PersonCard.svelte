@@ -1,14 +1,10 @@
 <script lang="ts">
-  import { goalLabel, hourLabel, tribeName } from '../lib/labels';
-  import { hex, TRIBE_COLORS } from '../scene/colors';
+  import { actorColor, hex } from '../scene/colors';
   import { appState } from '../state.svelte';
 
-  const p = $derived(appState.selected);
-  const gone = $derived(appState.selectedId !== null && p === null);
-  /** Oldest first, as the sim appends it; may be longer than the box is tall. */
-  const today = $derived(p?.today ?? []);
-
-  const pct = (v: number): string => `${Math.round(Math.min(1, Math.max(0, v)) * 100)}%`;
+  const a = $derived(appState.selected);
+  const gone = $derived(appState.selectedId !== null && a === null);
+  const held = $derived(a?.held ?? []);
 </script>
 
 <section class="card">
@@ -22,56 +18,47 @@
     {/if}
   </div>
 
-  {#if p}
+  {#if a}
     <div class="row" style="margin-bottom: 0.4rem;">
-      <span class="person-dot" style="background: {hex(TRIBE_COLORS[p.tribe] ?? 0x888888)}"></span>
-      <strong>#{p.id}</strong>
-      <span class="muted">{tribeName(p.tribe)}</span>
-      {#if p.sick}<span class="badge err">生病</span>{/if}
+      <span class="person-dot" style="background: {hex(actorColor(a.id))}"></span>
+      <strong>{a.name}</strong>
+      <span class="muted">#{a.id}</span>
+      {#if a.sick}<span class="badge err">生病</span>{/if}
+      {#if a.sleeping}<span class="badge">睡著</span>{/if}
     </div>
     <dl class="kv">
-      <dt>年齡</dt>
-      <dd>{p.age.toFixed(1)} 歲</dd>
-      <dt>性別</dt>
-      <dd>{p.female ? '女' : '男'}</dd>
       <dt>目前行動</dt>
-      <dd>{goalLabel(p.goal)}</dd>
+      <dd>{a.act}</dd>
       <dt>位置</dt>
-      <dd>({p.x.toFixed(1)}, {p.y.toFixed(1)})</dd>
+      <dd>({a.x.toFixed(1)}, {a.z.toFixed(1)})</dd>
       <dt>健康</dt>
-      <dd>{p.sick ? '生病' : '正常'}</dd>
+      <dd>{a.sick ? '生病' : '正常'}</dd>
     </dl>
-    <div style="margin-top: 0.4rem;">
-      <div class="row" style="justify-content: space-between; font-size: 0.75rem;">
-        <span class="muted">口渴</span><span class="num">{pct(p.thirst)}</span>
-      </div>
-      <div class="meter thirst"><span style="width: {pct(p.thirst)}"></span></div>
-      <div
-        class="row"
-        style="justify-content: space-between; font-size: 0.75rem; margin-top: 0.25rem;"
-      >
-        <span class="muted">飢餓</span><span class="num">{pct(p.hunger)}</span>
-      </div>
-      <div class="meter hunger"><span style="width: {pct(p.hunger)}"></span></div>
-    </div>
+    {#if a.say}
+      <div class="said">「{a.say}」</div>
+    {/if}
     <div style="margin-top: 0.5rem;">
-      <div class="muted" style="font-size: 0.75rem; margin-bottom: 0.15rem;">今日行程</div>
-      {#if today.length === 0}
-        <div class="muted" style="font-size: 0.78rem;">今天還沒有紀錄</div>
+      <div class="muted" style="font-size: 0.75rem; margin-bottom: 0.2rem;">手上物品</div>
+      {#if held.length === 0}
+        <div class="muted" style="font-size: 0.78rem;">兩手空空</div>
       {:else}
-        <ol class="today">
-          {#each today as [hour, goal], i (i)}
-            <li>
-              <span class="when">{hourLabel(hour)}</span>
-              <span class="what">{goalLabel(goal)}</span>
-            </li>
+        <div class="held">
+          {#each held as item, i (i)}
+            <span>{item}</span>
           {/each}
-        </ol>
+        </div>
       {/if}
     </div>
+    <!-- The object-level sim publishes no per-day activity log for actors yet,
+         so the old 今日行程 timeline has nothing to show; it stays a dash rather
+         than quietly vanishing, so it is obvious the data is missing, not empty. -->
+    <div style="margin-top: 0.5rem;">
+      <div class="muted" style="font-size: 0.75rem;">今日行程</div>
+      <div class="muted" style="font-size: 0.78rem;">——</div>
+    </div>
   {:else if gone}
-    <div class="muted">#{appState.selectedId} 已不在觀測資料中（可能已死亡）</div>
+    <div class="muted">#{appState.selectedId} 已不在觀測資料中</div>
   {:else}
-    <div class="muted">在地圖上點一個人來查看</div>
+    <div class="muted">在地圖上點一個角色來查看</div>
   {/if}
 </section>

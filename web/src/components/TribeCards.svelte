@@ -6,16 +6,19 @@
   const tribes = $derived(appState.view?.tribes ?? []);
 </script>
 
-<section class="card">
-  <h2>四族狀態</h2>
-  {#if tribes.length === 0}
-    <div class="muted">尚無部族資料</div>
-  {:else}
+<!-- The object-level world has no tribes at all, so an empty list is the normal
+     case now rather than a loading state: hide the card instead of parking a
+     "no data" message in the sidebar forever. -->
+{#if tribes.length > 0}
+  <section class="card">
+    <h2>四族狀態</h2>
     <div class="tribe-grid">
       {#each tribes as t, i (i)}
         <div class="tribe" style="border-left-color: {hex(TRIBE_COLORS[i] ?? 0x888888)}">
           <header>
-            <span class="name" style="color: {hex(TRIBE_COLORS[i] ?? 0x888888)}">{tribeName(i)}</span>
+            <span class="name" style="color: {hex(TRIBE_COLORS[i] ?? 0x888888)}"
+              >{tribeName(i)}</span
+            >
             <span class="pop">{t.pop} 人</span>
           </header>
           <div class="stores">
@@ -28,5 +31,5 @@
         </div>
       {/each}
     </div>
-  {/if}
-</section>
+  </section>
+{/if}

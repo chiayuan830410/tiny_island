@@ -217,7 +217,7 @@ fn build_view(
         .trees
         .iter()
         .filter(|t| !t.standing || t.chop > 0.001)
-        .map(|t| (t.id, t.standing, t.chop as f32))
+        .map(|t| (t.id, t.standing, t.chop.min(1.0) as f32))
         .collect();
     let speech_tail: Vec<(u64, String, String)> = w
         .actors
@@ -314,7 +314,11 @@ pub fn run(
     let mut world = world;
     if slice {
         world.spawn_slice_actors();
-        println!("切片模式：{} 位角色已上岸", world.actors.list.len());
+        // 上岸時刻＝清晨六點（記憶寫的是「今天清晨上岸」）。
+        for _ in 0..6 * 60 {
+            world.step_minute();
+        }
+        println!("切片模式：{} 位角色已上岸（清晨）", world.actors.list.len());
     }
     let world = world;
 

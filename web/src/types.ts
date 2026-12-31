@@ -32,6 +32,46 @@ export interface Person {
   today: [number, string][];
 }
 
+/** Tree species ids as sent by `/api/trees`: 0 hardwood, 1 fruit, 2 bamboo. */
+export const TREE_BAMBOO = 2;
+
+/**
+ * `GET /api/trees` — every tree on the island, sent once per page load.
+ * There are 20k-40k of them and they never move, so they ride their own
+ * endpoint instead of bloating each `ViewState`; only the handful that get
+ * chopped come back per-frame in `tree_updates`.
+ */
+export interface TreeStatic {
+  id: number;
+  /** Grid coordinates, same grid as `Meta`. */
+  x: number;
+  z: number;
+  /** Species: 0 hardwood, 1 fruit, 2 bamboo. */
+  sp: 0 | 1 | 2;
+  /** Diameter at breast height, in centimetres. */
+  d: number;
+}
+
+/**
+ * One of the named AI characters. Replaces `Person` as the thing the viewer
+ * draws: the object-level world runs a couple of agents, not four tribes.
+ */
+export interface Actor {
+  id: number;
+  name: string;
+  /** Continuous grid coordinates (`z`, not `y` — these are world-space pairs). */
+  x: number;
+  z: number;
+  /** Already-Chinese phrase from the sim, e.g. `正在砍樹`. */
+  act: string;
+  /** Non-empty only while the actor is speaking; the line goes in a bubble. */
+  say: string;
+  sleeping: boolean;
+  sick: boolean;
+  /** Chinese item names currently in hand, e.g. `["原木", "斧頭"]`. */
+  held: string[];
+}
+
 export interface Tribe {
   camp: number;
   pop: number;
@@ -64,7 +104,21 @@ export interface ViewState {
   typhoon: boolean;
   /** [cellIndex, depth_m]; cellIndex = y*n + x. */
   water: [number, number][];
+  /** Legacy tribe population. Always empty in the object-level world. */
   people: Person[];
+  actors: Actor[];
+  /** `[x, z, 中文名, itemId]` — items lying on the ground. */
+  ground_items: [number, number, string, number][];
+  /** `[x, z, lit, fireId]`. */
+  fires: [number, number, boolean, number][];
+  /**
+   * `[treeId, standing, chop]` for every tree that is either felled or part-way
+   * chopped (`chop` runs 0..1). Sparse: a tree absent from this list is an
+   * untouched, standing tree.
+   */
+  tree_updates: [number, boolean, number][];
+  /** `[clock_min, speaker, line]`, newest first, last ~12 lines. */
+  speech_tail: [number, string, string][];
   /** Cell indices. */
   deer: number[];
   tribes: Tribe[];

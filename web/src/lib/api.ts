@@ -1,4 +1,4 @@
-import type { Meta, ViewState } from '../types';
+import type { Meta, TreeStatic, ViewState } from '../types';
 
 /** The sim only publishes a real state once it has stepped a day. */
 export function isViewState(v: unknown): v is ViewState {
@@ -18,6 +18,23 @@ export async function fetchMeta(): Promise<Meta> {
     throw new Error('/api/meta 回傳格式不正確');
   }
   return m;
+}
+
+/**
+ * The tree list, fetched once. Tens of thousands of entries, so it is parsed
+ * straight into the array the scene instances from — no per-tree validation
+ * beyond a shape check on the first element.
+ */
+export async function fetchTrees(): Promise<TreeStatic[]> {
+  const r = await fetch('/api/trees');
+  if (!r.ok) throw new Error(`/api/trees ${r.status}`);
+  const t: unknown = await r.json();
+  if (!Array.isArray(t)) throw new Error('/api/trees 回傳格式不正確');
+  const first: unknown = t[0];
+  if (first !== undefined && typeof (first as TreeStatic).x !== 'number') {
+    throw new Error('/api/trees 回傳格式不正確');
+  }
+  return t as TreeStatic[];
 }
 
 export async function fetchState(): Promise<ViewState | null> {

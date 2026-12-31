@@ -4,6 +4,7 @@
   import Legend from './Legend.svelte';
   import PersonCard from './PersonCard.svelte';
   import PlaybackControls from './PlaybackControls.svelte';
+  import SpeechLog from './SpeechLog.svelte';
   import TribeCards from './TribeCards.svelte';
   import WeatherBar from './WeatherBar.svelte';
 </script>
@@ -12,8 +13,9 @@
   <WeatherBar />
   <PlaybackControls />
   <TribeCards />
-  <Curves />
+  <SpeechLog />
   <PersonCard />
+  <Curves />
   <EventLog />
   <Legend />
 </aside>

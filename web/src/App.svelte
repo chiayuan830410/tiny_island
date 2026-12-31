@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import MapView from './components/MapView.svelte';
   import Sidebar from './components/Sidebar.svelte';
-  import { fetchMeta } from './lib/api';
+  import { fetchMeta, fetchTrees } from './lib/api';
   import { Connection } from './lib/connection';
   import { appState } from './state.svelte';
   import type { ConnStatus, ViewState } from './types';
@@ -32,13 +32,23 @@
     });
 
     // The island never changes, but the server may not be up yet when the page
-    // loads, so keep asking until /api/meta answers.
+    // loads, so keep asking until /api/meta answers. The forest is fetched
+    // alongside it but is not a blocker: a tree list that fails to arrive costs
+    // the trees, not the map.
     const bootstrap = async (): Promise<void> => {
       while (!stopped) {
         try {
           appState.meta = await fetchMeta();
           appState.error = null;
           conn.start();
+          void fetchTrees().then(
+            (t) => {
+              if (!stopped) appState.trees = t;
+            },
+            () => {
+              /* no forest is a cosmetic loss; the island still runs */
+            },
+          );
           return;
         } catch (e) {
           appState.error = e instanceof Error ? e.message : String(e);
