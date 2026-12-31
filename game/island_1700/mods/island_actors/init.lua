@@ -50,11 +50,10 @@ core.register_entity("island_actors:person", {
 		end
 	end,
 	on_punch = function(self, puncher)
-		core.log("action", "[observer] 左鍵點擊 " .. (self._st and self._st.name or "?"))
-		if self._st and island_observer_show and puncher and puncher:is_player() then
-			island_observer_show(puncher, self._st)
+		-- 玩家（觀察者）的拳頭不造成傷害；之後角色互鬥走攻擊動作，不走這裡
+		if puncher and puncher:is_player() then
+			return true
 		end
-		return true -- 吃掉這一下：觀察者的點擊不是攻擊，不能傷到人
 	end,
 })
 
