@@ -449,6 +449,7 @@ function island_actors.snapshot(st)
 	if fw then
 		local d = vector.distance(pos, fw)
 		gkeys[#gkeys + 1] = "stream"
+		st.stream = fw -- 看過流水的地方：離開視線後還認得路（SPEC §4.3 移動）
 		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
 	end
 	local sw = island_actors.water_near(pos, wr, island_actors.SEAW)
@@ -457,6 +458,25 @@ function island_actors.snapshot(st)
 		gkeys[#gkeys + 1] = "sea"
 		seen[#seen + 1] = { d, dir_word(sw.x - pos.x, sw.z - pos.z) .. dist_word(d) .. "是大海" }
 	end
+	-- 方位欄：認得的地方各在哪一邊
+	local places = {}
+	if st.crate then
+		places[1] = vector.distance(pos, st.crate) < CRATE_HERE_M and "我們的貨箱就在旁邊"
+			or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z)
+				.. "，" .. far_word(vector.distance(pos, st.crate)))
+	elseif st.origin then
+		places[1] = "上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
+			.. far_word(vector.distance(pos, st.origin))
+	end
+	-- 流水還看得到的時候「看到」欄已經有了，這裡只講看不到之後
+	if st.stream and vector.distance(pos, st.stream) > math.max(6, math.floor(20 * vf)) then
+		places[#places + 1] = "看過流水的地方在" .. dir_word(st.stream.x - pos.x, st.stream.z - pos.z)
+			.. "，" .. far_word(vector.distance(pos, st.stream))
+	end
+	if #places == 0 then
+		places = nil
+	end
+
 	-- 人泡在水裡時，最要緊的是岸在哪（只看得到「旁邊是大海」會往外海游——陳石事件二）
 	if st.in_water then
 		local land = island_actors.shore_near(pos, math.max(8, math.floor(30 * vf)))
@@ -542,11 +562,7 @@ function island_actors.snapshot(st)
 		["貨箱裡"] = crate_inside,
 		["通則"] = island_guide and island_guide.briefs(gkeys),
 		["查到的通則"] = st.guide_answer,
-		["方位"] = st.crate and { vector.distance(pos, st.crate) < CRATE_HERE_M and "我們的貨箱就在旁邊"
-				or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z)
-					.. "，" .. far_word(vector.distance(pos, st.crate))) }
-			or st.origin and { "上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
-				.. far_word(vector.distance(pos, st.origin)) } or nil,
+		["方位"] = places,
 		["聽到"] = or_none(st.heard),
 		["記得"] = or_none(st.memory),
 		["剛剛"] = wake,
@@ -811,10 +827,9 @@ dispatch = function(st, intent)
 			end
 			return
 		end
-		local known = to_crate and st.crate or st.origin
-		local known_zh = to_crate and "貨箱" or "上岸的地方"
-		if known and (to_crate or target:find("上岸", 1, true) or target:find("沙灘", 1, true)
-			or target:find("船", 1, true) or target:find("海", 1, true) or target:find("岸", 1, true)) then
+		-- 走到認得的地方 known：一段一段接著走到為止，不必每一段都回頭問大腦（SPEC §4.3 移動）。
+		-- 一段走下來沒靠近多少＝被擋住了，停下來回報
+		local function walk_known(known, known_zh)
 			local ox, oz = known.x - pos.x, known.z - pos.z
 			local d = math.sqrt(ox * ox + oz * oz)
 			if d < 1.5 then
@@ -823,8 +838,6 @@ dispatch = function(st, intent)
 			elseif d <= WALK_STEP then
 				island_actors.walk_to(st, { x = known.x, y = pos.y, z = known.z }, nil)
 			else
-				-- 那是他認得的地方：一段一段接著走到為止，不必每一段都回頭問大腦（SPEC §4.3 移動）。
-				-- 一段走下來沒靠近多少＝被擋住了，停下來回報
 				walk_toward(ox / d, oz / d, WALK_STEP, "往" .. known_zh .. "走了一段，還沒到")
 				local go_on = st.act.kind == "walk" and st.queue
 				if go_on then
@@ -840,6 +853,16 @@ dispatch = function(st, intent)
 					end
 				end
 			end
+		end
+		local known = to_crate and st.crate or st.origin
+		if known and (to_crate or target:find("上岸", 1, true) or target:find("沙灘", 1, true)
+			or target:find("船", 1, true) or target:find("海", 1, true) or target:find("岸", 1, true)) then
+			walk_known(known, to_crate and "貨箱" or "上岸的地方")
+			return
+		end
+		-- 看過的流水（現在看不到了）：照記得的位置走回去；走近了上面那段「看得到水」會接手停在水邊
+		if st.stream and (target:find("溪") or target:find("水")) then
+			walk_known(st.stream, "看過流水的地方")
 			return
 		end
 		-- 「沙地」「草地」這類地勢欄講過的地面：走到最近的那一塊
