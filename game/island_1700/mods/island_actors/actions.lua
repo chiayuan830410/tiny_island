@@ -1,0 +1,301 @@
+-- 動作集（SPEC §4.3）：每個動作是可見過程，後果由世界計算。
+-- 身體掛在每個角色上，照 island_body 逐秒推進（模擬倍速見 island_body.SIM_RATE）。
+
+local SIM_RATE = island_body.SIM_RATE
+
+-- 物品中文名（顯示與 target 解析用）
+local ITEM_ZH = {}
+core.register_on_mods_loaded(function()
+	for name, def in pairs(core.registered_craftitems) do
+		if name:find("^island_items:") then
+			ITEM_ZH[name] = def.description
+		end
+	end
+end)
+island_actors.item_zh = function(name)
+	return ITEM_ZH[name] or name
+end
+
+function island_actors.attach_body(st, weight, age)
+	st.body = island_body.new(weight or 58, age or 28)
+	st.memory = st.memory or {}
+	st.heard = st.heard or {}
+	st.known = st.known or {}
+	st.idle_streak = 0
+	st.wake_after = 0
+end
+
+local function now_us()
+	return core.get_us_time()
+end
+
+function island_actors.remember(st, text)
+	st.memory[#st.memory + 1] = text
+	if #st.memory > 40 then
+		table.remove(st.memory, 1)
+	end
+end
+
+-- 死亡：東西掉落原地、實體移除、記錄（SPEC §4.1）
+local function die(st, cause)
+	island_actors.log_event(st, "死了（" .. cause .. "）")
+	core.chat_send_all("※ " .. st.name .. " 死了（" .. cause .. "）")
+	local pos = st.obj:get_pos()
+	for _, it in ipairs(st.held) do
+		core.add_item(pos, it.name .. " " .. (it.count or 1))
+	end
+	core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+	st.obj:remove()
+	st.dead = cause
+end
+island_actors.die = die -- init.lua 的水物理（溺水）也要用
+
+-- 身體時鐘：每真實秒推 SIM_RATE 模擬秒
+local acc = 0
+core.register_globalstep(function(dtime)
+	acc = acc + dtime
+	if acc < 1.0 then
+		return
+	end
+	local step = acc
+	acc = 0
+	for id, st in pairs(island_actors.all()) do
+		if st.body and not st.dead and st.obj:get_pos() then
+			local k = st.act.kind
+			local activity = (k == "sleep") and "sleep"
+				or (k == "idle" or k == "rest" or k == "observe") and "rest"
+				or (k == "chop") and "heavy"
+				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
+				or (k == "walk") and "light" or "work"
+			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.simmult() / 3600)
+			if cause then
+				die(st, cause)
+			else
+				-- 身體警報（遲滯帶）
+				local th = island_body.thirst_level(st.body)
+				if th > 1.3 and not st.thirst_alerted then
+					st.thirst_alerted = true
+					st.wake = st.wake or "渴得受不了"
+				elseif th < 0.5 then
+					st.thirst_alerted = false
+				end
+				local hu = island_body.hunger_level(st.body)
+				if hu > 0.55 and not st.hunger_alerted then
+					st.hunger_alerted = true
+					st.wake = st.wake or "肚子很餓"
+				elseif hu < 0.35 then
+					st.hunger_alerted = false
+				end
+				-- 睡到天亮
+				if k == "sleep" then
+					local tod = core.get_timeofday()
+					if tod > 0.22 and tod < 0.75 then
+						st.act = { kind = "idle" }
+						st.obj:set_properties({ nametag = st.name })
+						st.wake = "天亮了，醒來"
+					end
+				end
+			end
+		end
+	end
+end)
+
+-- ------------------------------------------------------------------
+-- 持有物操作
+-- ------------------------------------------------------------------
+function island_actors.take_from_held(st, itemname, count)
+	for i, it in ipairs(st.held) do
+		if it.name == itemname and (it.count or 1) >= count then
+			it.count = (it.count or 1) - count
+			if it.count <= 0 then
+				table.remove(st.held, i)
+			end
+			return true
+		end
+	end
+	return false
+end
+
+function island_actors.add_to_held(st, itemname, count)
+	for _, it in ipairs(st.held) do
+		if it.name == itemname then
+			it.count = (it.count or 1) + count
+			return
+		end
+	end
+	st.held[#st.held + 1] = { name = itemname, count = count }
+end
+
+-- ------------------------------------------------------------------
+-- 新動作（與 init.lua 的 step 狀態機銜接）
+-- ------------------------------------------------------------------
+local FRESH = { ["island_nodes:water_source"] = true, ["island_nodes:water_flowing"] = true }
+local SEAW = { ["island_nodes:sea_water_source"] = true, ["island_nodes:sea_water_flowing"] = true }
+
+local function water_near(pos, radius, kinds)
+	local list = {}
+	for name in pairs(kinds) do
+		list[#list + 1] = name
+	end
+	local found = core.find_nodes_in_area(
+		vector.offset(pos, -radius, -3, -radius), vector.offset(pos, radius, 3, radius), list)
+	table.sort(found, function(a, b)
+		return vector.distance(pos, a) < vector.distance(pos, b)
+	end)
+	return found[1]
+end
+island_actors.water_near = water_near
+island_actors.FRESH = FRESH
+island_actors.SEAW = SEAW
+
+-- 喝水。回饋必須講明來源（溪水／水囊／海水），不然角色會把帳記錯
+-- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
+function island_actors.do_drink(st)
+	local pos = st.obj:get_pos()
+	local fw = water_near(pos, 2.5, FRESH)
+	local sw = water_near(pos, 2.5, SEAW)
+	if fw then
+		island_body.drink(st.body, 1.2, false)
+		st.wake = "捧起溪水喝了，口不渴了"
+	elseif island_actors.holds(st, "island_items:waterskin_full") then
+		-- 附近沒淡水：喝水囊裡的水
+		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
+		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
+		island_body.drink(st.body, 1.8, false)
+		st.wake = "喝光了水囊裡的水，口不渴了；水囊空了"
+	elseif sw then
+		island_body.drink(st.body, 1.0, true)
+		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
+		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
+	else
+		st.wake = "身邊沒有水，身上也沒有水"
+	end
+	st.act = { kind = "idle" }
+end
+
+function island_actors.do_fill_skin(st)
+	local pos = st.obj:get_pos()
+	if not island_actors.holds(st, "island_items:waterskin_empty") then
+		st.wake = "沒有空水囊"
+	elseif water_near(pos, 2.5, FRESH) then
+		island_actors.take_from_held(st, "island_items:waterskin_empty", 1)
+		island_actors.add_to_held(st, "island_items:waterskin_full", 1)
+		st.wake = "水囊裝滿了"
+	elseif water_near(pos, 2.5, SEAW) then
+		st.wake = "這水又鹹又苦，沒裝"
+	else
+		st.wake = "身邊沒有水"
+	end
+	st.act = { kind = "idle" }
+end
+
+function island_actors.do_eat(st)
+	if island_actors.take_from_held(st, "island_items:cooked_rice", 1) then
+		island_body.eat(st.body, 650, 0.005)
+		st.wake = "吃了一餐飯"
+	elseif island_actors.take_from_held(st, "island_items:fruit", 1) then
+		island_body.eat(st.body, 150, 0.02)
+		st.wake = "吃了一顆野果"
+	elseif island_actors.holds(st, "island_items:waterskin_full") then
+		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
+		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
+		island_body.drink(st.body, 1.8, false)
+		st.wake = "喝光了水囊裡的水"
+	else
+		st.wake = "身上沒有能直接吃的東西"
+	end
+	st.act = { kind = "idle" }
+end
+
+function island_actors.do_speak(st, text, to_name)
+	local pos = st.obj:get_pos()
+	island_actors.say(st, text)
+	island_actors.remember(st, "我說：「" .. text .. "」")
+	core.chat_send_all(st.name .. "：「" .. text .. "」") -- 觀察者字幕（單向）
+	for _, other in pairs(island_actors.all()) do
+		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
+			if vector.distance(pos, other.obj:get_pos()) <= 15 then
+				other.heard = other.heard or {}
+				other.heard[#other.heard + 1] = st.name .. "說：「" .. text .. "」"
+				other.known[st.name] = true -- 聽到名字…先簡化為互報家門後互識
+				other.wake = other.wake or "有人對我說話"
+			end
+		end
+	end
+	-- 說話本身花時間（D12）：依字數
+	st.act = { kind = "busy", left = math.max(1.5, #text * 0.05), done_wake = "話說完了" }
+end
+
+function island_actors.do_start_fire(st)
+	if not island_actors.holds(st, "island_items:flint_steel") then
+		st.wake = "沒有火石，生不了火"
+		st.act = { kind = "idle" }
+		return
+	end
+	if not island_actors.holds(st, "island_items:branches") then
+		st.wake = "手邊沒有柴"
+		st.act = { kind = "idle" }
+		return
+	end
+	st.act = { kind = "busy", left = 12, done = function(st2)
+		local pos = st2.obj:get_pos()
+		local at = vector.round(vector.offset(pos, 1, 0, 0))
+		if core.get_node(at).name ~= "air" then
+			at = vector.round(vector.offset(pos, 0, 0, 1))
+		end
+		if core.get_node(at).name == "air" then
+			island_actors.take_from_held(st2, "island_items:branches", 1)
+			core.set_node(at, { name = "island_nodes:campfire" })
+			core.get_node_timer(at):start(300 / island_speed.simmult()) -- 約 6 模擬小時【假設】
+			st2.wake = "火生起來了"
+			island_actors.remember(st2, "我生了一堆火")
+		else
+			st2.wake = "這裡沒地方生火"
+		end
+	end }
+end
+
+function island_actors.do_cook(st)
+	local pos = st.obj:get_pos()
+	local fire = core.find_node_near(pos, 3, { "island_nodes:campfire" })
+	if not fire then
+		st.wake = "附近沒有燒著的火"
+		st.act = { kind = "idle" }
+		return
+	end
+	if not island_actors.holds(st, "island_items:iron_pot") then
+		st.wake = "沒有鍋"
+		st.act = { kind = "idle" }
+		return
+	end
+	if not island_actors.holds(st, "island_items:rice") then
+		st.wake = "沒有米"
+		st.act = { kind = "idle" }
+		return
+	end
+	st.act = { kind = "busy", left = 25, done = function(st2)
+		island_actors.take_from_held(st2, "island_items:rice", 1)
+		island_actors.add_to_held(st2, "island_items:cooked_rice", 2)
+		st2.wake = "飯煮好了"
+		island_actors.remember(st2, "我煮了一鍋飯")
+	end }
+end
+
+function island_actors.do_put_down(st, itemname)
+	for i, it in ipairs(st.held) do
+		if it.name == itemname then
+			core.add_item(st.obj:get_pos(), it.name .. " " .. (it.count or 1))
+			table.remove(st.held, i)
+			st.wake = "放下了" .. (ITEM_ZH[itemname] or itemname)
+			st.act = { kind = "idle" }
+			return
+		end
+	end
+	st.wake = "身上沒有那樣東西"
+	st.act = { kind = "idle" }
+end
+
+function island_actors.do_sleep(st)
+	st.act = { kind = "sleep" }
+	st.obj:set_properties({ nametag = st.name .. "（睡著）" })
+end

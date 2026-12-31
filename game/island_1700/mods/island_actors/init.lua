@@ -1,0 +1,452 @@
+-- island_actors：角色的「身體與手腳」。這裡只有動作的執行與後果，
+-- 沒有任何行為決策——決策之後由大腦橋（模型）供給（第一原則）。
+-- 本檔先做 L3b 範圍：實體、走路（尋路）、砍樹、撿放；含伺服端自測。
+
+island_actors = {}
+local actors = {} -- id -> state
+local next_id = 0
+
+local WALK_SPEED = 2.6 -- m/s（約時速 9.4 km 的 60%，Tobler 無路近似【假設】）
+local CHOP_SEC_PER_CM = 1.0 -- 每公分胸徑揮斧秒數的占位值【假設，之後接品質/熟練】
+
+-- ------------------------------------------------------------------
+-- 實體
+-- ------------------------------------------------------------------
+core.register_entity("island_actors:person", {
+	initial_properties = {
+		visual = "mesh",
+		mesh = "island_person.obj", -- 方塊人（10 單位＝1 格，人高 18 單位）
+		visual_size = { x = 1, y = 1, z = 1 },
+		textures = { "island_person_blue.png" },
+		physical = true,
+		collide_with_objects = true,
+		collisionbox = { -0.3, 0.0, -0.3, 0.3, 1.7, 0.3 },
+		selectionbox = { -0.4, 0.0, -0.4, 0.4, 1.8, 0.4 }, -- 點選範圍＝整個身體（預設只有腳底半格）
+		pointable = true,
+		stepheight = 2.3, -- 人能手腳並用爬上兩格落差（溪溝、矮坎），不然四條溪會把島切成四塊
+		static_save = false, -- 角色由 actors 表管理與重生，不靠引擎存實體
+		nametag = "",
+		nametag_color = "#FFFFFF",
+		nametag_bgcolor = "#00000066",
+	},
+
+	on_activate = function(self, staticdata)
+		self.object:set_acceleration({ x = 0, y = -9.8, z = 0 })
+	end,
+
+	on_step = function(self, dtime)
+		local st = self._st
+		if not st then
+			return
+		end
+		island_actors.step(st, self, dtime)
+	end,
+
+	-- 觀察者點人（左右鍵都行）→ 檢視面板（island_observer 提供；單向，不影響世界）
+	on_rightclick = function(self, clicker)
+		core.log("action", "[observer] 右鍵點擊 " .. (self._st and self._st.name or "?"))
+		if self._st and island_observer_show and clicker and clicker:is_player() then
+			island_observer_show(clicker, self._st)
+		end
+	end,
+	on_punch = function(self, puncher)
+		-- 玩家（觀察者）的拳頭不造成傷害；之後角色互鬥走攻擊動作，不走這裡
+		if puncher and puncher:is_player() then
+			return true
+		end
+	end,
+})
+
+-- ------------------------------------------------------------------
+-- 建立角色
+-- ------------------------------------------------------------------
+function island_actors.spawn(name, pos, skin)
+	next_id = next_id + 1
+	local obj = core.add_entity(pos, "island_actors:person")
+	if not obj then
+		return nil
+	end
+	local st = {
+		id = next_id,
+		name = name,
+		obj = obj,
+		-- 動作狀態機：{kind=..., ...}；idle 時等大腦指派
+		act = { kind = "idle" },
+		queue = nil, -- 走到之後要做的事
+		path = nil,
+		path_i = 1,
+		held = {}, -- { {name="island_items:axe", count=1}, ... }
+		wake = "剛醒來",
+		log = {}, -- 給觀察者的動作紀錄
+	}
+	local lua = obj:get_luaentity()
+	lua._st = st
+	-- 角色不依賴玩家而活：強制保持所在 mapblock 活躍（無人伺服器的關鍵）
+	st.fl_block = vector.apply(vector.divide(pos, 16), math.floor)
+	core.forceload_block(pos, true)
+	obj:set_properties({
+		textures = { "island_person_" .. (skin or "blue") .. ".png" },
+		nametag = name,
+	})
+	actors[st.id] = st
+	return st
+end
+
+function island_actors.get(id)
+	return actors[id]
+end
+
+function island_actors.all()
+	return actors
+end
+
+local function say_bubble(st, text)
+	-- 頭上氣泡＝nametag 第二行（簡版；之後換獨立文字實體）
+	st.obj:set_properties({ nametag = st.name .. "\n「" .. text .. "」" })
+	core.after(math.max(2, #text * 0.15), function()
+		if st.obj and st.obj:get_pos() then
+			st.obj:set_properties({ nametag = st.name })
+		end
+	end)
+end
+
+local function log_event(st, text)
+	st.log[#st.log + 1] = text
+	if #st.log > 60 then
+		table.remove(st.log, 1)
+	end
+	core.log("action", "[actor:" .. st.name .. "] " .. text)
+end
+island_actors.log_event = log_event
+
+-- ------------------------------------------------------------------
+-- 動作指派（之後由大腦橋呼叫；自測指令也走這裡）
+-- ------------------------------------------------------------------
+
+-- 走到某點，之後接著做 then_act（可為 nil）
+function island_actors.walk_to(st, target, then_act)
+	local from = st.obj:get_pos()
+	-- find_path 需要可走表面；先直線退路：尋路失敗就直線走
+	local path = core.find_path(from, target, 48, 2, 2, "A*_noprefetch")
+	st.path = path or { target }
+	st.path_i = 1
+	st.act = { kind = "walk", target = target }
+	st.queue = then_act
+end
+
+function island_actors.chop(st, tree_base)
+	local tree = island_items.collect_tree(tree_base)
+	if not tree then
+		st.wake = "那裡沒有能砍的樹"
+		st.act = { kind = "idle" }
+		return
+	end
+	local has_axe = island_actors.holds(st, "island_items:axe")
+	if not has_axe then
+		st.wake = "手上沒有斧頭，砍不了樹"
+		st.act = { kind = "idle" }
+		return
+	end
+	-- 揮斧總秒數 ~ 幹高（近似胸徑）；竹子快得多
+	local secs = (tree.is_bamboo and 10 or (#tree.trunk * 12)) * CHOP_SEC_PER_CM
+	-- 站位：樹基四鄰裡挑「腳下有地、身位是空」的格子
+	local stand = vector.offset(tree.base, 1, 0, 0)
+	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+		local p = vector.offset(tree.base, d[1], 0, d[2])
+		local here = core.get_node(p).name
+		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
+		local bdef = core.registered_nodes[below]
+		if (here == "air") and bdef and bdef.walkable then
+			stand = p
+			break
+		end
+	end
+	island_actors.walk_to(st, stand, {
+		kind = "chop", base = tree.base, left = secs, total = secs,
+	})
+end
+
+function island_actors.pick_up_nearby(st)
+	st.act = { kind = "pickup", left = 1.5 }
+end
+
+function island_actors.holds(st, itemname)
+	for _, it in ipairs(st.held) do
+		if it.name == itemname then
+			return true
+		end
+	end
+	return false
+end
+
+-- ------------------------------------------------------------------
+-- 逐步執行
+-- ------------------------------------------------------------------
+function island_actors.step(st, lua, dtime)
+	local a = st.act
+	local obj = st.obj
+	-- 跨 mapblock 就換 forceload（舊的釋放、新的鎖上）
+	local pos = obj:get_pos()
+	local blk = vector.apply(vector.divide(pos, 16), math.floor)
+	if not vector.equals(blk, st.fl_block) then
+		core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+		core.forceload_block(pos, true)
+		st.fl_block = blk
+	end
+
+	-- 水的物理（SPEC §4.1）：浮力、划水、憋氣與溺水
+	local function is_liquid(dy)
+		local def = core.registered_nodes[core.get_node(vector.offset(pos, 0, dy, 0)).name]
+		return def and def.liquidtype and def.liquidtype ~= "none"
+	end
+	local head_in = is_liquid(1.4)
+	local body_in = head_in or is_liquid(0.6)
+	st.in_water = body_in
+	st.head_under = head_in
+	if head_in then
+		obj:set_acceleration({ x = 0, y = 6.0, z = 0 }) -- 浮力推回水面（本能：頭要出水）
+	elseif body_in then
+		obj:set_acceleration({ x = 0, y = 0, z = 0 }) -- 踩水持平：頭穩在水面上
+	else
+		obj:set_acceleration({ x = 0, y = -9.8, z = 0 })
+	end
+	if body_in then
+		-- 水的阻尼：限制垂直速度，不然會在水面上下彈跳、頭反覆沒入
+		local vv = obj:get_velocity()
+		if vv.y > 1.2 then
+			obj:set_velocity({ x = vv.x, y = 1.2, z = vv.z })
+		elseif vv.y < -1.2 then
+			obj:set_velocity({ x = vv.x, y = -1.2, z = vv.z })
+		end
+	end
+	if head_in then
+		st.submerged = (st.submerged or 0) + dtime
+		if st.submerged > 4 and not st.breath_alerted then
+			st.breath_alerted = true
+			st.wake = "頭浸在水裡，喘不過氣"
+			st.queue = nil
+			st.act = { kind = "idle" } -- 中斷手上的事，讓大腦立刻反應
+			return
+		end
+		if st.submerged > 40 then
+			island_actors.die(st, "溺水")
+			return
+		end
+	else
+		st.submerged = 0
+		st.breath_alerted = false
+	end
+	if a.kind == "idle" then
+		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+		return
+	end
+
+	if a.kind == "walk" then
+		local pos = obj:get_pos()
+		-- 走不到就放棄（不能讓任何角色永遠卡死在推牆）
+		a.t = (a.t or 0) + dtime
+		local dleft = vector.distance(pos, a.target)
+		if not a.best or dleft < a.best - 0.3 then
+			a.best = dleft
+			a.t = 0
+		end
+		if a.t > 12 then
+			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			st.queue = nil
+			st.act = { kind = "idle" }
+			st.wake = "被擋住了，走不過去"
+			return
+		end
+		local wp = st.path and st.path[st.path_i]
+		if not wp then
+			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+			st.act = st.queue or { kind = "idle" }
+			st.queue = nil
+			if st.act.kind == "idle" then
+				st.wake = "到了"
+			end
+			return
+		end
+		local d = vector.distance({ x = pos.x, y = 0, z = pos.z }, { x = wp.x, y = 0, z = wp.z })
+		if d < 0.4 then
+			st.path_i = st.path_i + 1
+			return
+		end
+		local dir = vector.direction(pos, { x = wp.x, y = pos.y, z = wp.z })
+		local v = obj:get_velocity()
+		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED) * island_speed.movemult()
+		obj:set_yaw(core.dir_to_yaw(dir)) -- 面向走的方向
+		obj:set_velocity({ x = dir.x * speed, y = v.y, z = dir.z * speed })
+		-- 卡住偵測：貼著障礙就小跳
+		if vector.length({ x = v.x, y = 0, z = v.z }) < 0.2 and math.abs(v.y) < 0.1 then
+			obj:set_velocity({ x = dir.x * WALK_SPEED, y = 5.2, z = dir.z * WALK_SPEED })
+		end
+		return
+	end
+
+	if a.kind == "chop" then
+		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
+		a.left = a.left - dtime * island_speed.simmult()
+		-- 揮斧的可見回饋：木屑粒子
+		a.ptimer = (a.ptimer or 0) - dtime
+		if a.ptimer <= 0 then
+			a.ptimer = 1.0
+			core.add_particlespawner({
+				amount = 6, time = 0.3,
+				minpos = vector.offset(a.base, -0.3, 0.4, -0.3),
+				maxpos = vector.offset(a.base, 0.3, 1.2, 0.3),
+				minvel = { x = -1, y = 1, z = -1 }, maxvel = { x = 1, y = 2.5, z = 1 },
+				minacc = { x = 0, y = -8, z = 0 }, maxacc = { x = 0, y = -8, z = 0 },
+				minexptime = 0.4, maxexptime = 0.9, minsize = 1.5, maxsize = 2.5,
+				texture = "island_item_branches.png",
+			})
+		end
+		if a.left <= 0 then
+			local tree = island_items.collect_tree(a.base)
+			if tree then
+				island_items.fell_tree(tree)
+				log_event(st, "砍倒了一棵" .. (tree.is_bamboo and "竹" or "樹")
+					.. "（幹高 " .. #tree.trunk .. "）")
+				st.wake = "樹倒了，東西散落在地上"
+			else
+				st.wake = "那棵樹不見了"
+			end
+			st.act = { kind = "idle" }
+		end
+		return
+	end
+
+	if a.kind == "busy" then
+		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+		a.left = a.left - dtime * (a.thinking and 1 or island_speed.simmult()) -- 思考等的是真實網路，不能加速
+		if a.left <= 0 then
+			st.act = { kind = "idle" }
+			if a.done then
+				a.done(st)
+			elseif a.done_wake then
+				st.wake = a.done_wake
+			end
+		end
+		return
+	end
+
+	if a.kind == "drinkarrive" then
+		island_actors.do_drink(st)
+		return
+	end
+
+	if a.kind == "sleep" then
+		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
+		return
+	end
+
+	if a.kind == "pickup" then
+		a.left = a.left - dtime * island_speed.simmult()
+		if a.left <= 0 then
+			local pos = obj:get_pos()
+			local got = {}
+			for _, o in ipairs(core.get_objects_inside_radius(pos, 2.2)) do
+				local le = o:get_luaentity()
+				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
+					got[#got + 1] = le.itemstring
+					table.insert(st.held, {
+						name = le.itemstring:match("^(%S+)"),
+						count = tonumber(le.itemstring:match("%s(%d+)$")) or 1,
+					})
+					o:remove()
+				end
+			end
+			if #got > 0 then
+				log_event(st, "撿起：" .. table.concat(got, "、"))
+				st.wake = "撿起了地上的東西"
+			else
+				st.wake = "地上沒撿到什麼"
+			end
+			st.act = { kind = "idle" }
+		end
+		return
+	end
+end
+
+island_actors.say = say_bubble
+
+-- ------------------------------------------------------------------
+-- L3b 伺服端自測：在東岸沙灘放一個測試角色，走向最近的樹、砍倒、撿拾。
+-- 用 /actortest 觸發（也可在 Ken 不在時由 core.after 自跑）。
+-- ------------------------------------------------------------------
+local function run_selftest(origin)
+	local st = island_actors.spawn("測試甲", origin, "blue")
+	if not st then
+		return "spawn 失敗"
+	end
+	st.held = { { name = "island_items:axe", count = 1 } }
+	-- 找最近的樹幹基部
+	local trees = core.find_nodes_in_area(
+		vector.offset(origin, -25, -8, -25), vector.offset(origin, 25, 8, 25),
+		{ "island_nodes:tree", "island_nodes:bamboo" })
+	if #trees == 0 then
+		return "附近沒有樹"
+	end
+	table.sort(trees, function(p, q)
+		return vector.distance(origin, p) < vector.distance(origin, q)
+	end)
+	island_actors.chop(st, trees[1])
+	-- 樹倒之後自動去撿（自測專用的小排程，非角色行為）
+	local function poll()
+		if st.wake == "樹倒了，東西散落在地上" then
+			st.wake = ""
+			island_actors.walk_to(st, trees[1], { kind = "pickup", left = 1.5 })
+		elseif st.wake == "撿起了地上的東西" then
+			log_event(st, "自測完成；手上：" .. core.write_json(st.held))
+			return
+		end
+		core.after(1, poll)
+	end
+	core.after(1, poll)
+	return "自測開始：目標樹在 " .. core.pos_to_string(trees[1])
+end
+
+core.register_chatcommand("actortest", {
+	description = "角色自測：砍最近的樹並撿拾",
+	func = function(pname)
+		local player = core.get_player_by_name(pname)
+		if not player then
+			return false
+		end
+		return true, run_selftest(player:get_pos())
+	end,
+})
+
+-- 無人時的自動自測：伺服器啟動 20 秒後在東岸跑一輪（結果看日誌）
+-- 只在 island_selftest = true 時跑，正式切片不要有測試角色
+core.after(20, function()
+	if not core.settings:get_bool("island_selftest", false) then
+		return
+	end
+	if island_actors.selftest_done then
+		return
+	end
+	island_actors.selftest_done = true
+	-- 東岸沙灘內側一點（r≈900, 平原區）
+	local origin = { x = 430, y = 40, z = 0 }
+	-- 先 emerge 再跑
+	core.emerge_area(vector.offset(origin, -32, -40, -32), vector.offset(origin, 32, 40, 32),
+		function(bpos, action, remaining)
+			if remaining == 0 then
+				-- 把 y 放到地表
+				for y = 120, 1, -1 do
+					local n = core.get_node({ x = origin.x, y = y, z = origin.z }).name
+					if n ~= "air" and n ~= "ignore" then
+						origin.y = y + 1
+						break
+					end
+				end
+				local msg = run_selftest(origin)
+				core.log("action", "[actortest] " .. msg)
+			end
+		end)
+end)
+
+dofile(core.get_modpath("island_actors") .. "/actions.lua")
+dofile(core.get_modpath("island_actors") .. "/perceive.lua")
