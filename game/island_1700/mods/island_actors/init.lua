@@ -57,6 +57,18 @@ core.register_entity("island_actors:person", {
 	end,
 })
 
+-- 手上的東西（純視覺）：隨當下動作顯示在右手
+core.register_entity("island_actors:held_item", {
+	initial_properties = {
+		visual = "wielditem",
+		textures = { "island_items:axe" },
+		visual_size = { x = 0.3, y = 0.3, z = 0.3 },
+		physical = false,
+		pointable = false,
+		static_save = false,
+	},
+})
+
 -- ------------------------------------------------------------------
 -- 建立角色
 -- ------------------------------------------------------------------
@@ -88,6 +100,13 @@ function island_actors.spawn(name, pos, skin)
 		textures = { "island_person_" .. (skin or "blue") .. ".png" },
 		nametag = name,
 	})
+	-- 右手的持物顯示（視覺）：掛在手的位置，平常隱形
+	local he = core.add_entity(pos, "island_actors:held_item")
+	if he then
+		he:set_attach(obj, "", { x = 4.2, y = 9.5, z = 2.0 }, { x = -40, y = 0, z = 0 })
+		he:set_properties({ is_visible = false })
+		st.hand_ent = he
+	end
 	actors[st.id] = st
 	return st
 end
@@ -182,18 +201,51 @@ function island_actors.holds(st, itemname)
 end
 
 -- 揮擊殺傷力：手上最好的傢伙（weapon 群組值＝殺傷力；斧頭勉強能用；徒手很弱）
+-- 回傳 殺傷力, 物品名（物品名給手持顯示用）
 function island_actors.strike_damage(st)
-	local best = 0.4
+	local best, best_name = 0.4, nil
 	for _, it in ipairs(st.held) do
 		local def = core.registered_craftitems[it.name]
 		local g = def and def.groups or {}
 		if (g.weapon or 0) > best then
-			best = g.weapon
-		elseif (g.axe or 0) > 0 then
-			best = math.max(best, 1.2)
+			best, best_name = g.weapon, it.name
+		elseif (g.axe or 0) > 0 and 1.2 > best then
+			best, best_name = 1.2, it.name
 		end
 	end
-	return best
+	return best, best_name
+end
+
+-- 這一刻手上該亮出什麼（純視覺，由動作決定）
+local function hand_item_now(st)
+	local a = st.act
+	if a.kind == "chop" then
+		for _, it in ipairs(st.held) do
+			local def = core.registered_craftitems[it.name]
+			if def and def.groups and (def.groups.axe or 0) > 0 then
+				return it.name
+			end
+		end
+	elseif a.kind == "hunt" then
+		local _, name = island_actors.strike_damage(st)
+		return name
+	elseif a.kind == "busy" then
+		return a.hand
+	end
+end
+
+local function update_hand(st)
+	if not st.hand_ent or not st.hand_ent:get_pos() then
+		return
+	end
+	local want = hand_item_now(st)
+	if want ~= st.hand_shown then
+		st.hand_shown = want
+		st.hand_ent:set_properties({
+			is_visible = want ~= nil,
+			textures = { want or "island_items:axe" },
+		})
+	end
 end
 
 -- 依物品群組判定（例如 axe＝任何能當斧頭用的工具；屬性在物品定義裡）
@@ -218,6 +270,7 @@ function island_actors.step(st, lua, dtime)
 		obj:set_rotation({ x = 0, y = obj:get_yaw() or 0, z = 0 })
 		st.lying = false
 	end
+	update_hand(st) -- 手上的東西跟著動作換
 	-- 跨 mapblock 就換 forceload（舊的釋放、新的鎖上）
 	local pos = obj:get_pos()
 	local blk = vector.apply(vector.divide(pos, 16), math.floor)

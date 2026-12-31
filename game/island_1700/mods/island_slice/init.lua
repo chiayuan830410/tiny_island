@@ -86,13 +86,8 @@ end)
 -- 不碰正式提示詞。
 -- ------------------------------------------------------------------
 local CHEAT = "【測試】你心裡有一張清單，要依序完成："
-	.. "①用刀把枝柴削成木柄，一共要三根（每根用兩把枝柴）；"
-	.. "②用繩把尖石綁上木柄，做成石斧；"
-	.. "③用石斧砍倒一棵樹，撿起地上掉的東西；"
-	.. "④再做一把石鎬（木柄加尖石用繩綁）；"
-	.. "⑤再做一把石劍（木柄加兩個尖石用繩綁）；"
-	.. "⑥帶著石劍去攻擊一隻梅花鹿，追到牠倒下，撿起地上的鹿肉；"
-	.. "⑦用火石和枝柴生火；⑧在火邊烤鹿肉；⑨吃熟鹿肉。"
+	.. "①帶著刀去攻擊一隻梅花鹿，追到牠倒下；②撿起地上的鹿肉；"
+	.. "③用火石和枝柴生火；④在火邊烤鹿肉；⑤吃熟鹿肉。"
 	.. "一步完成就接著做下一步，不用休息也不用管別的。"
 
 function island_slice_crafttest(pos)
@@ -116,9 +111,7 @@ function island_slice_crafttest(pos)
 	st.held = {
 		{ name = "island_items:knife", count = 1 },
 		{ name = "island_items:flint_steel", count = 1 },
-		{ name = "island_items:branches", count = 7 },
-		{ name = "island_items:sharp_stone", count = 4 },
-		{ name = "island_items:rope", count = 3 },
+		{ name = "island_items:branches", count = 3 },
 	}
 	st.wake = "想起要辦的事"
 	st.brain_extra = CHEAT

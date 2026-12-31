@@ -60,6 +60,9 @@ local function die(st, cause)
 		core.add_item(pos, it.name .. " " .. (it.count or 1))
 	end
 	core.forceload_free_block(vector.multiply(st.fl_block, 16), true)
+	if st.hand_ent and st.hand_ent:get_pos() then
+		st.hand_ent:remove()
+	end
 	st.obj:remove()
 	st.dead = cause
 end
@@ -212,19 +215,25 @@ function island_actors.do_fill_skin(st)
 end
 
 function island_actors.do_eat(st)
-	if island_actors.take_from_held(st, "island_items:cooked_rice", 1) then
-		island_body.eat(st.body, 650, 0.005)
-		st.wake = "吃了一餐飯"
-	elseif island_actors.take_from_held(st, "island_items:venison_cooked", 1) then
-		island_body.eat(st.body, 600, 0.005)
-		st.wake = "吃了一塊烤鹿肉"
-	elseif island_actors.take_from_held(st, "island_items:fruit", 1) then
-		island_body.eat(st.body, 150, 0.02)
-		st.wake = "吃了一顆野果"
-	elseif island_actors.take_from_held(st, "island_items:venison_raw", 1) then
-		island_body.eat(st.body, 550, 0.25) -- 生肉：病原風險高
-		st.wake = "生吞了一塊生鹿肉，腥味很重"
-	elseif island_actors.holds(st, "island_items:waterskin_full") then
+	-- 吃是看得見的過程（約 5 秒），手上拿著正在吃的東西
+	local menu = {
+		{ "island_items:cooked_rice", 650, 0.005, "吃了一餐飯" },
+		{ "island_items:venison_cooked", 600, 0.005, "吃了一塊烤鹿肉" },
+		{ "island_items:fruit", 150, 0.02, "吃了一顆野果" },
+		{ "island_items:venison_raw", 550, 0.25, "生吞了一塊生鹿肉，腥味很重" }, -- 病原風險高
+	}
+	for _, m in ipairs(menu) do
+		if island_actors.holds(st, m[1]) then
+			st.act = { kind = "busy", left = 5, hand = m[1], done = function(st2)
+				if island_actors.take_from_held(st2, m[1], 1) then
+					island_body.eat(st2.body, m[2], m[3])
+					st2.wake = m[4]
+				end
+			end }
+			return
+		end
+	end
+	if island_actors.holds(st, "island_items:waterskin_full") then
 		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
 		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
 		island_body.drink(st.body, 1.8, false)
@@ -274,7 +283,7 @@ function island_actors.do_start_fire(st)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = 12, done = function(st2)
+	st.act = { kind = "busy", left = 12, hand = "island_items:flint_steel", done = function(st2)
 		local pos = st2.obj:get_pos()
 		local at = vector.round(vector.offset(pos, 1, 0, 0))
 		if core.get_node(at).name ~= "air" then
@@ -310,7 +319,7 @@ function island_actors.do_cook(st)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = 25, done = function(st2)
+	st.act = { kind = "busy", left = 25, hand = "island_items:iron_pot", done = function(st2)
 		island_actors.take_from_held(st2, "island_items:rice", 1)
 		island_actors.add_to_held(st2, "island_items:cooked_rice", 2)
 		st2.wake = "飯煮好了"
@@ -377,7 +386,8 @@ function island_actors.do_craft(st, text)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = recipe.secs, done = function(st2)
+	st.act = { kind = "busy", left = recipe.secs,
+		hand = recipe.tool or next(recipe.ingredients), done = function(st2)
 		for iname, cnt in pairs(recipe.ingredients) do
 			island_actors.take_from_held(st2, iname, cnt)
 		end
