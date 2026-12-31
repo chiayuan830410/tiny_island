@@ -130,7 +130,7 @@ island_items.TREE_SPECIES = {
 	jiuqiong = { zh = "九芎" },
 }
 -- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
-local ZONE_COAST_M, ZONE_SLOPE_M = 430, 250
+local ZONE_COAST_M, ZONE_SLOPE_M = 380, 290 -- 樹長到離島心約 465 公尺；290 以內是山坡密林
 local ZONES = {
 	coast = { "coconut", "terminalia", "pandanus" },
 	lowland = { "camphor", "melia", "acacia" },
