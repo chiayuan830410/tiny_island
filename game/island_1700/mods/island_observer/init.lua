@@ -19,9 +19,63 @@ core.register_chatcommand("who", {
 	end,
 })
 
+-- 右鍵點角色 → 狀態面板（名字、身體、身上、在想什麼、記憶、行動紀錄）
+function island_observer_show(player, st)
+	local function join(list, sep)
+		return (list and #list > 0) and table.concat(list, sep or "、") or "（無）"
+	end
+	local held = {}
+	for _, it in ipairs(st.held or {}) do
+		held[#held + 1] = island_actors.item_zh(it.name)
+			.. ((it.count or 1) > 1 and ("×" .. it.count) or "")
+	end
+	local feel = st.body and island_body.feelings(st.body) or {}
+	if st.head_under then
+		feel[#feel + 1] = "整個人沒進水裡"
+	elseif st.in_water then
+		feel[#feel + 1] = "泡在水裡"
+	end
+	local li = st.last_intent or {}
+	local lines = {
+		"【" .. st.name .. "】　現在：" .. (st.act and st.act.kind or "?")
+			.. (st.act and st.act.thinking and "（思考中）" or ""),
+		"",
+		"■ 身體：" .. join(feel),
+		"■ 身上：" .. join(held),
+		"",
+		"■ 最後的打算：" .. (li.action or "（還沒想過）")
+			.. (li.target and li.target ~= "" and (" → " .. li.target) or ""),
+		"■ 為什麼：" .. (li.reason or "（無）"),
+	}
+	if li.say and li.say ~= "" then
+		lines[#lines + 1] = "■ 說了：「" .. li.say .. "」"
+	end
+	lines[#lines + 1] = ""
+	lines[#lines + 1] = "■ 記得的事："
+	local out = {}
+	for _, l in ipairs(lines) do
+		out[#out + 1] = l
+	end
+	local mem = st.memory or {}
+	for i = math.max(1, #mem - 11), #mem do
+		out[#out + 1] = "　" .. i .. ". " .. mem[i]
+	end
+	out[#out + 1] = ""
+	out[#out + 1] = "■ 最近的行動："
+	local lg = st.log or {}
+	for i = math.max(1, #lg - 7), #lg do
+		out[#out + 1] = "　- " .. lg[i]
+	end
+	local text = table.concat(out, "\n")
+	core.show_formspec(player:get_player_name(), "island_observer:inspect",
+		"formspec_version[4]size[14,11.8]"
+		.. "textarea[0.4,0.4;13.2,10.4;;;" .. core.formspec_escape(text) .. "]"
+		.. "button_exit[5.5,11;3,0.6;close;關閉]")
+end
+
 core.register_chatcommand("speed", {
 	params = "1|2|5|10|20",
-	description = "調模擬倍速（1=一天 20 分鐘；移動最多只放大 5 倍）",
+	description = "調模擬倍速（1=一天 20 分鐘；人與動物的世界上限 5 倍，10/20 只加速日夜）",
 	func = function(_, param)
 		local n = tonumber(param)
 		local allowed = { [1] = true, [2] = true, [5] = true, [10] = true, [20] = true }
@@ -29,8 +83,8 @@ core.register_chatcommand("speed", {
 			return false, "用法：/speed 1|2|5|10|20（目前 " .. island_speed.mult .. " 倍）"
 		end
 		island_speed.set(n)
-		local note = n > island_speed.move_cap
-			and "（注意：移動只放大 " .. island_speed.move_cap .. " 倍，走路佔比會失真）" or ""
+		local note = n > island_speed.sim_cap
+			and "（人與動物上限 " .. island_speed.sim_cap .. " 倍，10/20 只加速日夜）" or ""
 		core.chat_send_all("※ 模擬倍速切到 " .. n .. " 倍" .. note)
 		return true
 	end,

@@ -63,6 +63,7 @@ core.register_globalstep(function(dtime)
 				if resp and resp.intent and resp.intent.action then
 					island_brain.calls = island_brain.calls + 1
 					island_brain.cost = island_brain.cost + (resp.cost_usd or 0)
+					st.last_intent = resp.intent -- 給觀察者檢視「他在想什麼」
 					core.log("action", "[island_brain] " .. st.name .. " 意圖 " .. core.write_json(resp.intent))
 					island_actors.apply_intent(st, resp.intent)
 				else

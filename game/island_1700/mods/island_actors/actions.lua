@@ -66,7 +66,7 @@ core.register_globalstep(function(dtime)
 				or (k == "idle" or k == "rest" or k == "observe") and "rest"
 				or (k == "chop") and "heavy"
 				or (k == "walk") and "light" or "work"
-			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.mult / 3600)
+			local cause = island_body.tick(st.body, activity, step * SIM_RATE * island_speed.simmult() / 3600)
 			if cause then
 				die(st, cause)
 			else
@@ -147,20 +147,27 @@ island_actors.water_near = water_near
 island_actors.FRESH = FRESH
 island_actors.SEAW = SEAW
 
--- 喝眼前的水（分不出淡鹹是角色的事；世界只看他喝到哪種）
+-- 喝水。回饋必須講明來源（溪水／水囊／海水），不然角色會把帳記錯
+-- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
 function island_actors.do_drink(st)
 	local pos = st.obj:get_pos()
 	local fw = water_near(pos, 2.5, FRESH)
-	local sw = not fw and water_near(pos, 2.5, SEAW) or nil
+	local sw = water_near(pos, 2.5, SEAW)
 	if fw then
 		island_body.drink(st.body, 1.2, false)
-		st.wake = "喝了水，口不渴了"
+		st.wake = "捧起溪水喝了，口不渴了"
+	elseif island_actors.holds(st, "island_items:waterskin_full") then
+		-- 附近沒淡水：喝水囊裡的水
+		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
+		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
+		island_body.drink(st.body, 1.8, false)
+		st.wake = "喝光了水囊裡的水，口不渴了；水囊空了"
 	elseif sw then
 		island_body.drink(st.body, 1.0, true)
-		st.wake = "喝了幾口，又鹹又苦，更渴了"
-		island_actors.remember(st, "這裡的水又鹹又苦，喝了更渴")
+		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
+		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
 	else
-		st.wake = "身邊沒有水"
+		st.wake = "身邊沒有水，身上也沒有水"
 	end
 	st.act = { kind = "idle" }
 end
@@ -238,7 +245,7 @@ function island_actors.do_start_fire(st)
 		if core.get_node(at).name == "air" then
 			island_actors.take_from_held(st2, "island_items:branches", 1)
 			core.set_node(at, { name = "island_nodes:campfire" })
-			core.get_node_timer(at):start(300 / island_speed.mult) -- 約 6 模擬小時【假設】
+			core.get_node_timer(at):start(300 / island_speed.simmult()) -- 約 6 模擬小時【假設】
 			st2.wake = "火生起來了"
 			island_actors.remember(st2, "我生了一堆火")
 		else

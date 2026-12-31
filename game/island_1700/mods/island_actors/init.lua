@@ -39,6 +39,13 @@ core.register_entity("island_actors:person", {
 		end
 		island_actors.step(st, self, dtime)
 	end,
+
+	-- 觀察者右鍵點人 → 檢視面板（island_observer 提供；單向，不影響世界）
+	on_rightclick = function(self, clicker)
+		if self._st and island_observer_show and clicker and clicker:is_player() then
+			island_observer_show(clicker, self._st)
+		end
+	end,
 })
 
 -- ------------------------------------------------------------------
@@ -262,7 +269,7 @@ function island_actors.step(st, lua, dtime)
 	if a.kind == "chop" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
-		a.left = a.left - dtime * island_speed.mult
+		a.left = a.left - dtime * island_speed.simmult()
 		-- 揮斧的可見回饋：木屑粒子
 		a.ptimer = (a.ptimer or 0) - dtime
 		if a.ptimer <= 0 then
@@ -294,7 +301,7 @@ function island_actors.step(st, lua, dtime)
 
 	if a.kind == "busy" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
-		a.left = a.left - dtime * (a.thinking and 1 or island_speed.mult) -- 思考等的是真實網路，不能加速
+		a.left = a.left - dtime * (a.thinking and 1 or island_speed.simmult()) -- 思考等的是真實網路，不能加速
 		if a.left <= 0 then
 			st.act = { kind = "idle" }
 			if a.done then
@@ -317,7 +324,7 @@ function island_actors.step(st, lua, dtime)
 	end
 
 	if a.kind == "pickup" then
-		a.left = a.left - dtime * island_speed.mult
+		a.left = a.left - dtime * island_speed.simmult()
 		if a.left <= 0 then
 			local pos = obj:get_pos()
 			local got = {}

@@ -316,9 +316,10 @@ function island_actors.apply_intent(st, intent)
 	end
 
 	if act == "drink" then
-		local w = island_actors.water_near(pos, 2.5, island_actors.FRESH)
-			or island_actors.water_near(pos, 2.5, island_actors.SEAW)
-		if w then
+		-- 身邊有淡水喝淡水；有滿水囊就地喝水囊；否則才走向遠處的水
+		if island_actors.water_near(pos, 2.5, island_actors.FRESH)
+			or island_actors.holds(st, "island_items:waterskin_full")
+			or island_actors.water_near(pos, 2.5, island_actors.SEAW) then
 			island_actors.do_drink(st)
 		else
 			local far = island_actors.water_near(pos, 40, island_actors.FRESH)
@@ -326,7 +327,7 @@ function island_actors.apply_intent(st, intent)
 			if far then
 				island_actors.walk_to(st, far, { kind = "drinkarrive" })
 			else
-				st.wake = "附近找不到水"
+				st.wake = "附近找不到水，身上也沒有水"
 				st.act = { kind = "idle" }
 			end
 		end

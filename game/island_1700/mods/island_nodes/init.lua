@@ -3,14 +3,18 @@
 
 -- 模擬倍速（SPEC §5，觀察者用 /speed 調）：1 = 一天 20 分鐘。
 -- 日夜、身體時鐘、動作計時、動物都乘這個；移動最多放大 move_cap 倍（物理限制）。
-island_speed = { mult = 1, move_cap = 5 }
+island_speed = { mult = 1, sim_cap = 5 }
 function island_speed.set(n)
 	island_speed.mult = n
 	core.settings:set("time_speed", tostring(72 * n))
 end
-function island_speed.movemult()
-	return math.min(island_speed.mult, island_speed.move_cap)
+-- 人世界的統一倍率（身體、動作、移動、動物都用這個）：
+-- 上限 5——思考是真實網路時間加速不了，身體若跑更快，角色來不及反應就死
+-- （陳石 20 倍速脫水事件）。10/20 倍只剩日夜快轉。
+function island_speed.simmult()
+	return math.min(island_speed.mult, island_speed.sim_cap)
 end
+island_speed.movemult = island_speed.simmult
 core.register_on_mods_loaded(function()
 	island_speed.set(1) -- 每局開機回到 1 倍（蓋掉上次殘留的 time_speed）
 end)

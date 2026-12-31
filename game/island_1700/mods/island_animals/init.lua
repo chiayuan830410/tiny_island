@@ -72,8 +72,8 @@ local function animal_step(self, dtime)
 		core.forceload_block(pos, true)
 		self._blk = blk
 	end
-	self._timer = (self._timer or 0) - dtime * island_speed.mult
-	self._flee = math.max(0, (self._flee or 0) - dtime * island_speed.mult)
+	self._timer = (self._timer or 0) - dtime * island_speed.simmult()
+	self._flee = math.max(0, (self._flee or 0) - dtime * island_speed.simmult())
 	local mv = island_speed.movemult() -- 移動倍率（有上限）
 	local v = obj:get_velocity()
 
