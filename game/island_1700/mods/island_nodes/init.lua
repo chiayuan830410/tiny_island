@@ -1,5 +1,5 @@
 -- island_nodes：世界的「元素週期表」。這裡沒註冊的東西，世界上就不存在。
--- 貼圖為素色（外觀從簡是 Ken 的決定，D18/D26）。
+-- 貼圖：16x16 像素雜訊（固定種子產生，Minecraft 風）。
 
 local function solid(name, desc, tex, groups)
 	core.register_node("island_nodes:" .. name, {
@@ -16,19 +16,19 @@ solid("gravel", "碎石", "gravel", { crumbly = 2 })
 
 core.register_node("island_nodes:grass", {
 	description = "草地",
-	tiles = { "island_grass.png", "island_dirt.png", "island_dirt.png" },
+	tiles = { "island_grass.png", "island_dirt.png", "island_grass_side.png" },
 	groups = { crumbly = 3 },
 })
 core.register_node("island_nodes:grass_dark", {
 	description = "深草地",
-	tiles = { "island_grass_dark.png", "island_dirt.png", "island_dirt.png" },
+	tiles = { "island_grass_dark.png", "island_dirt.png", "island_grass_dark_side.png" },
 	groups = { crumbly = 3 },
 })
 
 -- 樹：砍伐規則之後在 island_actors 做（AI 的動作），這裡先定義材質。
 core.register_node("island_nodes:tree", {
 	description = "樹幹",
-	tiles = { "island_tree.png" },
+	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
 	groups = { choppy = 2, tree = 1 },
 })
 core.register_node("island_nodes:leaves", {
@@ -48,7 +48,9 @@ core.register_node("island_nodes:leaves_fruit", {
 core.register_node("island_nodes:bamboo", {
 	description = "竹",
 	tiles = { "island_bamboo.png" },
-	drawtype = "normal",
+	drawtype = "nodebox", -- 細竹竿，不是整格方塊
+	node_box = { type = "fixed", fixed = { -0.16, -0.5, -0.16, 0.16, 0.5, 0.16 } },
+	paramtype = "light",
 	groups = { choppy = 3, bamboo = 1 },
 })
 core.register_node("island_nodes:bush", {
@@ -140,7 +142,9 @@ core.register_node("island_nodes:sea_water_flowing", {
 -- 營火：有光、會燒完（node timer）。雨熄之後接天氣系統再做【假設】。
 core.register_node("island_nodes:campfire", {
 	description = "營火",
-	tiles = { "island_item_branches.png" },
+	tiles = { "island_campfire.png" },
+	drawtype = "firelike", -- 火焰造型，不是一顆方塊
+	paramtype = "light",
 	light_source = 12,
 	walkable = false,
 	groups = { fire = 1 },
