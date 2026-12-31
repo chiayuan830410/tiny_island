@@ -320,9 +320,11 @@ case("走路：方向帶遠近、指地上的東西、邊說邊走；拿不到�
 	wake = T.intent(st, { action = "pick_up", target = "斧頭" }, 30)
 	T.eq(wake, "這附近沒看到斧頭", "附近沒有那樣東西")
 	local here = st.obj:get_pos()
-	st.crate = { x = here.x, y = here.y, z = here.z - 50 }
+	-- 60 公尺內會自己走回去拿（另一條測試驗）；更遠才是「太遠拿不到」
+	st.crate = { x = here.x, y = here.y, z = here.z - 90 }
 	wake = T.intent(st, { action = "pick_up", target = "斧頭" }, 30)
-	T.eq(wake, "這附近沒看到斧頭（我們的貨箱在北，幾十步外，太遠拿不到）", "貨箱太遠時多講一句")
+	T.check(wake:find("這附近沒看到斧頭（我們的貨箱在北，", 1, true) and wake:find("太遠拿不到）", 1, true),
+		"貨箱太遠時多講一句：" .. wake)
 	T.remove(st)
 end)
 
@@ -475,4 +477,23 @@ case("看過流水的地方認得路：走遠了說去溪邊，一路走回去�
 	T.eq(T.intent(st2, { action = "walk", target = "溪邊" }, 20), "看不到那個地方，不知道往哪邊走，沒有動", "沒看過的人不知道路")
 	T.remove(st)
 	T.remove(st2)
+end)
+
+case("貨箱在幾十步外：說要拿箱裡的東西，會先走回去再拿", function()
+	local g = T.flat(-330, -120, 6)
+	local far = T.flat(-330, -150, 6) -- 30 公尺外
+	island_crate.place(g, { { name = "island_items:waterskin_full", count = 2 } })
+	local st = T.actor(far, {})
+	st.crate = g
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "pick_up", target = "水囊（滿） 1" }, 120), "從貨箱拿出來了", "走回貨箱拿到了")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊在身上")
+	T.check(vector.distance(st.obj:get_pos(), g) < 4, "人在貨箱邊")
+	-- 箱裡沒有的東西：走回去看過之後照實回報，不來回走
+	st.obj:set_pos(far)
+	T.sleep(1)
+	local said = T.intent(st, { action = "pick_up", target = "斧頭" }, 120)
+	T.eq(said, "貨箱裡和附近的地上都沒有斧頭", "到了箱邊才知道沒有")
+	T.remove(st)
+	core.remove_node(g)
 end)

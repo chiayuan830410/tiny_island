@@ -100,6 +100,7 @@ local PILE_KG = 50          -- 一堆超過這麼重算「大堆」（公斤）
 local CRATE_LOOK_M = 6      -- 走到貨箱這麼近才看得到裡面（公尺）
 local CRATE_HERE_M = 10     -- 人在自己的貨箱這麼近，方位欄就講「就在旁邊」不給方向（公尺）
 local CRATE_REACH_M = 16    -- 拿、放東西時，這麼近的貨箱會自己走過去（公尺；跟地上的東西一樣）
+local CRATE_FETCH_M = 60     -- 貨箱在這麼近以內，指名要拿的東西附近沒有，就先走回貨箱邊再拿（公尺）
 local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺）
 local KNOWN_WALK_MIN_GAIN = 5 -- 往認得的地方走，一段（25 m）至少要靠近這麼多才接著走（公尺）
 local FISH_SEE_M = 25       -- 這麼近的魚群，下 fish 會自己走到水邊（公尺）
@@ -973,6 +974,16 @@ dispatch = function(st, intent)
 				end }
 				return
 			end
+		end
+		local crate_d = st.crate and vector.distance(pos, st.crate)
+		if target ~= "" and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
+			-- 先走回貨箱邊，到了再拿一次（at_crate：只走這一趟，到了還是沒有就照實回報）
+			island_actors.walk_to(st, crate_side(pos, st.crate), { kind = "busy", left = 0, done = function(st2)
+				-- 數量要一起帶過去（target 這時只剩名字，不帶數量會整堆拿走）
+				island_actors.apply_intent(st2, { action = "pick_up", target = target .. (n and (" " .. n) or ""),
+					at_crate = true, after_speaking = true })
+			end })
+			return
 		end
 		st.wake = target ~= "" and ((island_crate.near(pos, CRATE_REACH_M) and "貨箱裡和附近的地上都沒有" or "這附近沒看到")
 			.. target) or "這附近地上沒有東西可以撿"
