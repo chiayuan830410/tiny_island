@@ -2,4 +2,7 @@
 .DS_Store
 runs/
 bridge/
-world/
+server/data/*
+!server/data/.minetest/
+server/data/.minetest/*
+!server/data/.minetest/minetest.conf

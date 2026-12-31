@@ -1,0 +1,12 @@
+# 照官方 doc/docker_server.md 範本，只改掛載路徑與固定版本。
+services:
+  luanti:
+    image: ghcr.io/luanti-org/luanti:latest
+    restart: unless-stopped
+    command: ["--world", "/var/lib/minetest/world", "--gameid", "island_1700"]
+    volumes:
+      - ./server/data:/var/lib/minetest/
+      - ./server/conf:/etc/minetest/
+      - ./game/island_1700:/usr/local/share/luanti/games/island_1700:ro
+    ports:
+      - "30000:30000/udp"
