@@ -43,6 +43,7 @@ item("handle", "木柄", "handle", 10)
 item("sharp_stone", "尖石", "sharp_stone", 10)
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 20)
 item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 20)
+item("dirt_pile", "土堆", "dirt_pile", 30)
 
 -- ------------------------------------------------------------------
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，

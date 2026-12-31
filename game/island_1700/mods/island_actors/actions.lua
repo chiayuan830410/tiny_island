@@ -13,7 +13,11 @@ core.register_on_mods_loaded(function()
 	end
 end)
 island_actors.item_zh = function(name)
-	return ITEM_ZH[name] or name
+	if ITEM_ZH[name] then
+		return ITEM_ZH[name]
+	end
+	local ndef = core.registered_nodes[name]
+	return (ndef and ndef.description ~= "" and ndef.description) or name
 end
 
 function island_actors.attach_body(st, weight, age)
@@ -380,6 +384,11 @@ function island_actors.do_craft(st, text)
 		st.act = { kind = "idle" }
 		return
 	end
+	if recipe.tool_group and not island_actors.holds_group(st, recipe.tool_group) then
+		st.wake = "沒有趁手的工具，做不了"
+		st.act = { kind = "idle" }
+		return
+	end
 	if recipe.near_node
 		and not core.find_node_near(st.obj:get_pos(), 3, { recipe.near_node }) then
 		st.wake = "這裡做不了——" .. (recipe.near_zh or "少了合適的場所")
@@ -396,6 +405,135 @@ function island_actors.do_craft(st, text)
 		island_actors.remember(st2, "我做了" .. recipe.zh)
 		island_actors.log_event(st2, "做了" .. recipe.zh)
 	end }
+end
+
+-- ------------------------------------------------------------------
+-- 建造第一期（SPEC §4.5、D31）：放構件、挖土。支撐不足就擺不住。
+-- ------------------------------------------------------------------
+local PLACE_DIRS = {
+	["北"] = { 0, -1 }, ["南"] = { 0, 1 }, ["東"] = { 1, 0 }, ["西"] = { -1, 0 },
+}
+
+local function has_support(target)
+	local below = core.registered_nodes[core.get_node(vector.offset(target, 0, -1, 0)).name]
+	if below and below.walkable then
+		return true
+	end
+	for _, v in pairs(PLACE_DIRS) do
+		local nd = core.registered_nodes[core.get_node(
+			{ x = target.x + v[1], y = target.y, z = target.z + v[2] }).name]
+		if nd and nd.groups and (nd.groups.buildpart or 0) > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+function island_actors.do_place(st, text)
+	text = text or ""
+	local part
+	for _, it in ipairs(st.held) do
+		local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
+		if text:find(zh, 1, true)
+			and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
+			part = it.name
+			break
+		end
+	end
+	if not part then
+		st.wake = "手上沒有能擺出來的那樣東西"
+		st.act = { kind = "idle" }
+		return
+	end
+	local pos = vector.round(st.obj:get_pos())
+	local target
+	if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
+		target = vector.offset(pos, 0, 2, 0)
+	else
+		local d
+		for w, v in pairs(PLACE_DIRS) do
+			if text:find(w, 1, true) then
+				d = v
+				break
+			end
+		end
+		if not d then
+			st.wake = "要說清楚擺哪邊（北、南、東、西，或上面）"
+			st.act = { kind = "idle" }
+			return
+		end
+		target = { x = pos.x + d[1], y = pos.y, z = pos.z + d[2] }
+		for _ = 1, 5 do -- 該格有東西就往上疊
+			local def = core.registered_nodes[core.get_node(target).name]
+			if not (def and def.walkable) then
+				break
+			end
+			target = vector.offset(target, 0, 1, 0)
+		end
+	end
+	if core.get_node(target).name ~= "air" then
+		st.wake = "那裡已經有東西了，擺不下"
+		st.act = { kind = "idle" }
+		return
+	end
+	if not has_support(target) then
+		st.wake = "那裡沒有支撐，擺不住"
+		st.act = { kind = "idle" }
+		return
+	end
+	local node_name = (part == "island_items:dirt_pile") and "island_nodes:dirt" or part
+	local zh = island_actors.item_zh(part)
+	st.act = { kind = "busy", left = 15, hand = part, done = function(st2)
+		if core.get_node(target).name ~= "air" then
+			st2.wake = "那裡已經有東西了，擺不下"
+			return
+		end
+		if island_actors.take_from_held(st2, part, 1) then
+			core.set_node(target, { name = node_name })
+			st2.wake = "把" .. zh .. "安好了"
+			island_actors.log_event(st2, "放了" .. zh)
+		else
+			st2.wake = "手上沒有那樣東西了"
+		end
+	end }
+end
+
+-- 可挖的地表 → 挖起來變什麼（土方守恆）
+local DIGGABLE = {
+	["island_nodes:dirt"] = "island_items:dirt_pile",
+	["island_nodes:grass"] = "island_items:dirt_pile",
+	["island_nodes:grass_dark"] = "island_items:dirt_pile",
+	["island_nodes:sand"] = "island_items:dirt_pile",
+	["island_nodes:gravel"] = "island_items:dirt_pile",
+}
+
+function island_actors.do_dig(st, text)
+	text = text or ""
+	local pos = vector.round(st.obj:get_pos())
+	local cand = {}
+	for w, v in pairs(PLACE_DIRS) do
+		if text:find(w, 1, true) then
+			cand[#cand + 1] = { x = pos.x + v[1], y = pos.y, z = pos.z + v[2] }
+			cand[#cand + 1] = { x = pos.x + v[1], y = pos.y - 1, z = pos.z + v[2] }
+		end
+	end
+	cand[#cand + 1] = vector.offset(pos, 0, -1, 0) -- 腳邊
+	for _, tp in ipairs(cand) do
+		if DIGGABLE[core.get_node(tp).name] then
+			st.act = { kind = "busy", left = 10, done = function(st2)
+				local got = DIGGABLE[core.get_node(tp).name]
+				if got then
+					core.remove_node(tp)
+					island_actors.add_to_held(st2, got, 1)
+					st2.wake = "挖起了一堆土"
+					island_actors.log_event(st2, "挖了一格土")
+				end
+			end }
+			return
+		end
+	end
+	st.wake = "這附近沒有好挖的土"
+	st.act = { kind = "idle" }
 end
 
 function island_actors.do_put_down(st, itemname)

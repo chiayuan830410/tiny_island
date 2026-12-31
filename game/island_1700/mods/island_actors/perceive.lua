@@ -148,6 +148,18 @@ function island_actors.snapshot(st)
 		end
 	end
 
+	-- 人造構件（看得見誰蓋了什麼）
+	local parts = core.find_nodes_in_area(
+		vector.offset(pos, -10, -3, -10), vector.offset(pos, 10, 5, 10),
+		{ "island_nodes:wooden_post", "island_nodes:bamboo_wall", "island_nodes:bamboo_roof" })
+	for i = 1, math.min(6, #parts) do
+		local p = parts[i]
+		local d = vector.distance(pos, p)
+		local ndef = core.registered_nodes[core.get_node(p).name]
+		seen[#seen + 1] = { d, "一" .. ((ndef.description == "木柱") and "根" or "面")
+			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d) .. "）" }
+	end
+
 	-- 水與火（夜裡水難辨，火光反而遠遠可見）
 	local wr = math.max(6, math.floor(20 * vf))
 	local fw = island_actors.water_near(pos, wr, island_actors.FRESH)
@@ -341,10 +353,34 @@ function island_actors.apply_intent(st, intent)
 		local where = nearest_item_drop(pos, target)
 		if where then
 			island_actors.walk_to(st, where, { kind = "pickup", left = 1.5 })
-		else
-			st.wake = "地上找不到那樣東西"
-			st.act = { kind = "idle" }
+			return
 		end
+		-- 地上沒有：指名的是裝好的構件就拆回來（SPEC §4.5 構件可加拆換）
+		local parts = core.find_nodes_in_area(
+			vector.offset(pos, -4, -2, -4), vector.offset(pos, 4, 4, 4),
+			{ "island_nodes:wooden_post", "island_nodes:bamboo_wall", "island_nodes:bamboo_roof" })
+		table.sort(parts, function(a, b)
+			return vector.distance(pos, a) < vector.distance(pos, b)
+		end)
+		for _, p in ipairs(parts) do
+			local n = core.get_node(p).name
+			local desc = core.registered_nodes[n].description
+			if target == "" or target:find(desc, 1, true) then
+				st.act = { kind = "busy", left = 10, done = function(st2)
+					local n2 = core.get_node(p).name
+					local def2 = core.registered_nodes[n2]
+					if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
+						core.remove_node(p)
+						island_actors.add_to_held(st2, n2, 1)
+						st2.wake = "把" .. def2.description .. "拆了下來"
+						island_actors.log_event(st2, "拆回" .. def2.description)
+					end
+				end }
+				return
+			end
+		end
+		st.wake = "地上找不到那樣東西"
+		st.act = { kind = "idle" }
 		return
 	end
 
@@ -400,6 +436,14 @@ function island_actors.apply_intent(st, intent)
 	end
 	if act == "craft" then
 		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		return
+	end
+	if act == "place" then
+		island_actors.do_place(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		return
+	end
+	if act == "dig" then
+		island_actors.do_dig(st, (intent.target or "") .. " " .. (intent.reason or ""))
 		return
 	end
 	if act == "attack" then

@@ -157,6 +157,27 @@ core.register_node("island_nodes:sea_water_flowing", {
 	groups = { water = 3, sea = 1, liquid = 3, not_in_creative_inventory = 1 },
 })
 
+-- 建造構件（SPEC §4.5 第一期，D31）：由加工產出、放置消耗、可拆回。
+-- buildpart 群組＝支撐檢查認的「構件」。
+core.register_node("island_nodes:wooden_post", {
+	description = "木柱",
+	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 } },
+	paramtype = "light",
+	groups = { choppy = 2, buildpart = 1 },
+})
+core.register_node("island_nodes:bamboo_wall", {
+	description = "竹牆",
+	tiles = { "island_bamboo_wall.png" },
+	groups = { choppy = 3, buildpart = 1 },
+})
+core.register_node("island_nodes:bamboo_roof", {
+	description = "竹頂",
+	tiles = { "island_bamboo_roof.png" },
+	groups = { choppy = 3, buildpart = 1 },
+})
+
 -- 營火：有光、會燒完（node timer）。雨熄之後接天氣系統再做【假設】。
 core.register_node("island_nodes:campfire", {
 	description = "營火",

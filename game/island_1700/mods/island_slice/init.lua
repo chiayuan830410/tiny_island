@@ -152,6 +152,66 @@ core.after(30, function()
 		end)
 end)
 
+-- 蓋屋測試（L4a 驗收）：作弊清單→三面牆兩層＋竹頂收口→裡面睡一覺
+local BUILD_CHEAT = "【測試】你要在原地蓋一個能遮頭的小棚，依序完成："
+	.. "①把竹牆放在北邊；②再把竹牆放在北邊（會疊上去）；"
+	.. "③竹牆放東邊；④再放東邊；⑤竹牆放西邊；⑥再放西邊；"
+	.. "⑦竹頂放北邊；⑧竹頂放東邊；⑨竹頂放西邊；⑩竹頂放上面；"
+	.. "⑪蓋完就在棚子裡睡一覺。一步完成就接著做下一步。"
+
+function island_slice_buildtest(pos)
+	local y
+	for yy = 120, 1, -1 do
+		local n = core.get_node({ x = math.floor(pos.x), y = yy, z = math.floor(pos.z) }).name
+		if n ~= "air" and n ~= "ignore" then
+			y = yy + 1
+			break
+		end
+	end
+	if not y then
+		return "地還沒長出來"
+	end
+	local st = island_actors.spawn("測試戊", { x = math.floor(pos.x), y = y, z = math.floor(pos.z) }, "blue")
+	if not st then
+		return "spawn 失敗"
+	end
+	core.set_timeofday(0.3)
+	island_actors.attach_body(st, 58, 28)
+	st.held = {
+		{ name = "island_nodes:bamboo_wall", count = 6 },
+		{ name = "island_nodes:bamboo_roof", count = 4 },
+	}
+	st.wake = "想起要辦的事"
+	st.brain_extra = BUILD_CHEAT
+	island_brain.enable(st, core.settings:get("island_brain_model") or "claude-haiku-5-5")
+	return "蓋屋測試開始：測試戊"
+end
+
+core.register_chatcommand("buildtest", {
+	description = "蓋屋測試：三面牆＋竹頂＋裡面睡覺",
+	privs = { server = true },
+	func = function(pname)
+		local player = core.get_player_by_name(pname)
+		if not player then
+			return false
+		end
+		return true, island_slice_buildtest(player:get_pos())
+	end,
+})
+
+core.after(32, function()
+	if not core.settings:get_bool("island_buildtest_auto", false) then
+		return
+	end
+	local origin = { x = 300, y = 60, z = -60 }
+	core.emerge_area(vector.offset(origin, -24, -70, -24), vector.offset(origin, 24, 60, 24),
+		function(bpos, action, remaining)
+			if remaining == 0 then
+				core.log("action", "[buildtest] " .. island_slice_buildtest(origin))
+			end
+		end)
+end)
+
 core.register_chatcommand("slice", {
 	description = "開始垂直切片：兩人清晨在東灘上岸",
 	privs = { server = true },

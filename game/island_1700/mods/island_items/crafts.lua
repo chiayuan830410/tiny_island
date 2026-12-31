@@ -50,6 +50,31 @@ island_items.RECIPES = {
 		known = true,
 	},
 	{
+		id = "wooden_post",
+		zh = "木柱",
+		product = "island_nodes:wooden_post", count = 1,
+		ingredients = { ["island_items:log"] = 1 },
+		tool_group = "axe", -- 鐵斧、石斧都行
+		secs = 35,
+		known = true,
+	},
+	{
+		id = "bamboo_wall",
+		zh = "竹牆片",
+		product = "island_nodes:bamboo_wall", count = 1,
+		ingredients = { ["island_items:bamboo_pole"] = 4, ["island_items:rope"] = 1 },
+		secs = 45,
+		known = true,
+	},
+	{
+		id = "bamboo_roof",
+		zh = "竹頂片",
+		product = "island_nodes:bamboo_roof", count = 1,
+		ingredients = { ["island_items:bamboo_pole"] = 3, ["island_items:rope"] = 1 },
+		secs = 40,
+		known = true,
+	},
+	{
 		id = "roast_venison",
 		zh = "烤鹿肉",
 		product = "island_items:venison_cooked", count = 1,
