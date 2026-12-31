@@ -21,6 +21,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get('ISLAND_BRAIN_DIR', ROOT)
 CLAUDE = os.environ.get('ISLAND_CLAUDE_BIN', 'claude')
 PORT = int(os.environ.get('ISLAND_BRAIN_PORT', '17777'))
+# 只聽本機：這台機器直接掛著公網 IP，聽全部介面等於把訂閱額度和上限開關放到網際網路上。
+# 容器裡的遊戲伺服器走 host.docker.internal 一樣連得到本機位址（2027-01-01 實測）
+BIND = os.environ.get('ISLAND_BRAIN_BIND', '127.0.0.1')
 EMPTY = os.environ.get('ISLAND_EMPTY_DIR', '/tmp/island-empty')
 LOG = os.path.join(DATA, 'calls.jsonl')
 CONFIG = os.path.join(DATA, 'config.json')
@@ -277,5 +280,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
-    print('brain server on :%d（上限 %s）' % (PORT, config), flush=True)
-    ThreadingHTTPServer(('0.0.0.0', PORT), H).serve_forever()
+    print('brain server on %s:%d（上限 %s）' % (BIND, PORT, config), flush=True)
+    ThreadingHTTPServer((BIND, PORT), H).serve_forever()

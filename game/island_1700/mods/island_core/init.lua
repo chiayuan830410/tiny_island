@@ -14,7 +14,7 @@ core.log("action", "[island_core] 載入；http_api=" .. (http and "OK" or "nil"
 local http_result = "HTTP 自檢：尚未完成"
 if http then
 	core.after(2, function()
-		http.fetch({ url = "http://host.docker.internal:7777/ping", timeout = 10 }, function(res)
+		http.fetch({ url = "http://host.docker.internal:17777/", timeout = 10 }, function(res)
 			http_result = res.succeeded and "HTTP 自檢：成功" or ("HTTP 自檢：失敗 code=" .. tostring(res.code))
 			core.log("action", "[island_core] " .. http_result)
 		end)
