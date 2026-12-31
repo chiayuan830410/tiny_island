@@ -42,11 +42,19 @@ core.register_entity("island_actors:person", {
 		island_actors.step(st, self, dtime)
 	end,
 
-	-- 觀察者右鍵點人 → 檢視面板（island_observer 提供；單向，不影響世界）
+	-- 觀察者點人（左右鍵都行）→ 檢視面板（island_observer 提供；單向，不影響世界）
 	on_rightclick = function(self, clicker)
+		core.log("action", "[observer] 右鍵點擊 " .. (self._st and self._st.name or "?"))
 		if self._st and island_observer_show and clicker and clicker:is_player() then
 			island_observer_show(clicker, self._st)
 		end
+	end,
+	on_punch = function(self, puncher)
+		core.log("action", "[observer] 左鍵點擊 " .. (self._st and self._st.name or "?"))
+		if self._st and island_observer_show and puncher and puncher:is_player() then
+			island_observer_show(puncher, self._st)
+		end
+		return true -- 吃掉這一下：觀察者的點擊不是攻擊，不能傷到人
 	end,
 })
 
