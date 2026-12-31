@@ -51,11 +51,11 @@ function island_slice_start()
 		st.wake = "船靠了岸，剛踏上這座島的沙灘"
 		spawned[#spawned + 1] = st
 	end
-	-- 同船渡海，彼此認得（初始事實，不是行為）
+	-- 同船渡海，彼此認得真名（初始事實，不是行為）
 	for _, a in ipairs(spawned) do
 		for _, b in ipairs(spawned) do
 			if a.id ~= b.id then
-				a.known[b.name] = true
+				a.known[b.id] = b.name
 			end
 		end
 	end

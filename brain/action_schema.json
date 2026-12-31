@@ -34,6 +34,9 @@
     },
     "reason": {
       "type": "string"
+    },
+    "introduce_as": {
+      "type": "string"
     }
   },
   "required": [

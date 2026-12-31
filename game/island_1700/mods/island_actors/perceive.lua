@@ -87,7 +87,7 @@ function island_actors.snapshot(st)
 			local op = other.obj:get_pos()
 			local d = vector.distance(pos, op)
 			if visible(pos, op, 24, vf) then
-				local who = st.known[other.name] and other.name or "一個陌生人"
+				local who = st.known[other.id] or "一個陌生人"
 				local doing = ({
 					idle = "站著", sleep = "躺著睡覺", walk = "正在走路",
 					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
@@ -256,8 +256,14 @@ function island_actors.apply_intent(st, intent)
 		st.idle_streak = 0
 	end
 
+	-- 行動紀錄（觀察者面板用）：每個意圖落地都記一行
+	island_actors.log_event(st, "打算：" .. act
+		.. ((intent.target or "") ~= "" and ("→" .. intent.target) or "")
+		.. ((intent.say or "") ~= "" and "（開口說話）" or ""))
+
 	if (intent.say or "") ~= "" or act == "speak" then
-		island_actors.do_speak(st, intent.say ~= "" and intent.say or "……", intent.to)
+		island_actors.do_speak(st, intent.say ~= "" and intent.say or "……",
+			intent.to, intent.introduce_as)
 		return
 	end
 
@@ -268,7 +274,11 @@ function island_actors.apply_intent(st, intent)
 			return
 		end
 		for _, other in pairs(island_actors.all()) do
-			if other.name == target or target:find(other.name, 1, true) then
+			-- 只能用「自己記得的稱呼」指認人；不認識的用「陌生人」指最近那位
+			local label = st.known[other.id]
+			local hit = (label and (label == target or target:find(label, 1, true)))
+				or (not label and other.id ~= st.id and target:find("陌生人", 1, true))
+			if hit then
 				local op = other.obj:get_pos()
 				if op then
 					-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）
@@ -276,7 +286,7 @@ function island_actors.apply_intent(st, intent)
 						local stop_at = vector.add(op, vector.multiply(vector.direction(op, pos), 1.4))
 						island_actors.walk_to(st, stop_at, nil)
 					else
-						st.wake = "就在" .. other.name .. "身邊"
+						st.wake = "就在" .. (st.known[other.id] or "那個陌生人") .. "身邊"
 						st.act = { kind = "idle" }
 					end
 					return

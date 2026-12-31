@@ -10,6 +10,7 @@
 - action（必填）：walk／chop_tree／pick_up／put_down／drink／fill_waterskin／eat／start_fire／cook_rice／craft／speak／sleep／rest／observe
 - target：動作的對象。craft 時寫你想做出什麼、或打算用哪些東西做；砍樹用輸入裡的代號（例如「樹#172,180」）；walk 可以用人名、「溪邊」「海邊」，或方位（「北邊」「東南邊」）；撿東西、放東西用東西的名字（例如「原木」）
 - say：要說的話（說話時填）
-- to：說話的對象（名字；不認識就不填）
+- to：說話的對象（你記得的稱呼；不認識就不填）
+- introduce_as：你這句話裡自報的稱呼（有報才填；沒報就不填）
 - remember：你想記住的事（會留在你的記憶裡）
 - reason：你為什麼這麼做（一句話）

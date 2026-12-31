@@ -185,6 +185,11 @@ end
 function island_actors.step(st, lua, dtime)
 	local a = st.act
 	local obj = st.obj
+	-- 不在睡就恢復站姿（睡覺時是躺平的）
+	if st.lying and a.kind ~= "sleep" then
+		obj:set_rotation({ x = 0, y = obj:get_yaw() or 0, z = 0 })
+		st.lying = false
+	end
 	-- 跨 mapblock 就換 forceload（舊的釋放、新的鎖上）
 	local pos = obj:get_pos()
 	local blk = vector.apply(vector.divide(pos, 16), math.floor)
