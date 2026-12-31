@@ -645,9 +645,14 @@ function island_actors.apply_intent(st, intent)
 		st.instant_key, st.instant_n = nil, 0
 		return
 	end
-	local key = (intent.action or "") .. "|" .. (intent.target or "")
+	-- 同一個動作得到同一句結果就算同一件事（對象欄的寫法每次不太一樣，不能拿來比）
+	local key = (intent.action or "") .. "|" .. (st.wake or "")
 	if key == st.instant_key then
 		st.instant_n = (st.instant_n or 1) + 1
+		if st.instant_n == 2 and st.wake then
+			-- 碰了兩次壁會記得（SPEC §4.4 重複嘗試）
+			island_actors.remember(st, "試過了：" .. st.wake)
+		end
 	else
 		st.instant_key, st.instant_n = key, 1
 	end

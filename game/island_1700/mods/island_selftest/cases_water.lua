@@ -421,3 +421,19 @@ case("通則：拿著、看到的東西各附一句；查得到全文；查不�
 	T.remove(st)
 	T.remove(maker)
 end)
+
+case("碰壁兩次會記得：對象寫法不同也算同一件事，第三次起越試越久", function()
+	local g = T.flat(-200, -300, 8)
+	local st = T.actor(g, {})
+	T.sleep(1)
+	local before = #st.memory
+	T.intent(st, { action = "pick_up", target = "水囊（滿）" }, 10)
+	T.eq(#st.memory, before, "第一次碰壁還不記")
+	local said = T.intent(st, { action = "pick_up", target = "水囊（滿） 1" }, 10)
+	T.eq(st.memory[#st.memory], "試過了：" .. said, "第二次同一句結果就寫進記得")
+	local n = #st.memory
+	island_actors.apply_intent(st, { action = "pick_up", target = "水囊（滿）1" })
+	T.eq(st.act.kind, "busy", "第三次起要多花時間才知道結果")
+	T.eq(#st.memory, n, "不重複記")
+	T.remove(st)
+end)
