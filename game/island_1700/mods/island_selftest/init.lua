@@ -251,6 +251,10 @@ core.register_globalstep(function()
 		results.fail = results.fail + 1
 		results.failed[#results.failed + 1] = current.name
 		core.log("action", "[selftest] ✗ " .. current.name .. "：" .. tostring(err))
+		-- 出錯的協程堆疊還留著：一行一行記下來（「　」開頭的行 tools/selftest.sh 會一起印出來）
+		for line in debug.traceback(co):gmatch("[^\n]+") do
+			core.log("action", "[selftest] 　" .. line)
+		end
 		co = nil
 	elseif coroutine.status(co) == "dead" then
 		results.pass = results.pass + 1
