@@ -364,7 +364,7 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	local kept = st.held
 	st.held = { { name = "island_items:cloth", count = 1 } }
 	T.eq(T.intent(st, { action = "fill_waterskin", target = "布" }, 30), "布在身上，可是它不是裝水的容器，沒裝水", "拿布裝水")
-	T.eq(T.intent(st, { action = "fill_waterskin" }, 30), "身上沒有空的水囊、竹筒、鐵鍋", "沒指名：照原本的回報")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 30), "身上沒有空的水囊、竹筒、鐵鍋、木提桶", "沒指名：照原本的回報")
 	st.held = kept
 	-- 拿取：長著的灌叢不是擺著的東西；真的沒有的照舊講沒看到
 	says({ action = "pick_up", target = "月桃" }, "月桃在", "，可是它不是擺在地上或貨箱裡的東西，沒拿到", "撿月桃")

@@ -213,7 +213,7 @@ case("裝水的容器是資料：每一種都有空的、滿的、用法，滿�
 		T.check(c.water_l > 0, "裝得了水：" .. c.zh)
 		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
 	end
-	T.eq(island_items.water_container_names("、"), "水囊、竹筒、鐵鍋", "名字照表的順序")
+	T.eq(island_items.water_container_names("、"), "水囊、竹筒、鐵鍋、木提桶", "名字照表的順序")
 	local tube
 	for _, r in ipairs(island_items.RECIPES) do
 		if r.product == "island_items:bamboo_tube_empty" then
@@ -451,4 +451,88 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+-- 建造第三批（SPEC §4.5 構件總表、§3.5.1 存放／照明／曬乾）：資料齊不齊、算得對不對
+case("第三批構件：每一條做法的成品都是真的東西、有重量有用法；存放、照明、曬乾的資料齊全", function()
+	for _, r in ipairs(island_items.FURNISHING_RECIPES) do
+		T.check(core.registered_items[r.product] or core.registered_nodes[r.product], "成品是真的東西：" .. r.id)
+		T.check(island_items.KG[r.product], "有重量：" .. r.product)
+		-- 神像是原本就有的物品，世界裡沒有規則用到它（通則照實寫「目前沒有派得上用場的地方」）
+		T.check(island_items.USE[r.product] or r.product == "island_items:god_statue", "有用法：" .. r.product)
+		for name in pairs(r.ingredients) do
+			T.check(core.registered_items[name] or core.registered_nodes[name], r.id .. " 的材料是真的東西：" .. name)
+		end
+		-- 不是就地做的，做出來要背得動（體重 50 公斤的人背 25 公斤）
+		T.check(r.in_place or island_items.kg(r.product) * r.count <= 25, "做出來背得動：" .. r.id)
+	end
+	local stores, lights = 0, 0
+	for name, def in pairs(core.registered_nodes) do
+		local g = def.groups or {}
+		if (g.crate or 0) > 0 and name ~= island_crate.NODE then
+			stores = stores + 1
+			T.check(def._store and def._store.kg > 0, "放得下幾公斤寫在資料上：" .. name)
+			T.check((g.buildpart or 0) > 0, "自己做的存放物是構件：" .. name)
+		end
+		if (g.lightable or 0) > 0 then
+			lights = lights + 1
+			local lit = core.registered_nodes[def._lit]
+			T.check(lit and (lit.groups.lamp or 0) > 0 and (lit.groups.fire or 0) == 0, "點著的是 lamp、不是 fire：" .. name)
+			T.check(lit.light_source and lit.light_source > 0 and lit.light_source < 12, "點著有光、比營火暗：" .. name)
+			T.check(def._burn_s > 0 and lit._same_part == name, "燒多久、跟沒點的是同一件：" .. name)
+		end
+		if (g.bed or 0) > 0 then
+			T.check(def._bed.warm_c > 0 and def.walkable == false, "床暖幾度寫在資料上、人走得上去：" .. name)
+		end
+	end
+	T.eq(stores, 6, "木箱、竹籃、布袋、竹架、木櫃、曬架")
+	T.eq(lights, 2, "火把、油燈")
+	T.check(#island_nodes.LAMP_OIL >= 1, "至少有一種燈油")
+	for _, name in ipairs(island_nodes.LAMP_OIL) do
+		T.check(core.registered_items[name], "燈油是真的物品：" .. name)
+	end
+	-- 曬乾：每一種生魚生肉都有曬成的乾；重量是生的三分之一；吃的順序在熟食後、生食前
+	local order = {}
+	for i, f in ipairs(island_items.FOOD) do
+		order[f.name] = i
+	end
+	local n = 0
+	for raw, rule in pairs(island_items.DRY) do
+		n = n + 1
+		T.check(core.registered_items[rule.to] and island_items.USE[rule.to], "曬成的東西是物品、有用法：" .. rule.to)
+		T.check(math.abs(island_items.kg(rule.to) - island_items.kg(raw) / 3) < 0.006, "乾的重量是生的三分之一：" .. rule.to)
+		T.check(order[rule.to] and order[rule.to] < order[raw], "沒指名時乾的比生的先吃：" .. rule.to)
+		T.eq(rule.days, 3, "曬三個沒雨的日子：" .. raw)
+	end
+	T.eq(n, 2 + #island_items.MEATS, "生魚、生鹿肉和每一種肉都曬得成")
+	-- 木提桶：8 公升、一格 1 公升、閉口（不灑、不能當倒水的來源）、不能上火
+	local bucket
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		bucket = bucket or (c.empty == "island_items:wooden_bucket" and c)
+	end
+	T.check(bucket and bucket.water_l == 8 and bucket.steps == 8 and not bucket.open_top and not bucket.on_fire, "木提桶的資料")
+	T.eq(island_items.kg(bucket.full), 10, "滿的木提桶 10 公斤")
+end)
+
+case("睡在草蓆、床上比較不冷：只有睡著時算，暖幾度照方塊資料", function()
+	local function cold(activity, bed_c)
+		local b = island_body.new(60, 30)
+		island_body.tick(b, activity, 0.01, { temp = 18, rain = 0, wind = 0, bed_c = bed_c })
+		return b.cold
+	end
+	local mat = core.registered_nodes["island_nodes:straw_mat"]._bed.warm_c
+	local bed = core.registered_nodes["island_nodes:bamboo_bed"]._bed.warm_c
+	T.check(bed > mat, "床比草蓆暖")
+	local ground = cold("sleep", 0)
+	T.check(math.abs(cold("sleep", mat) - (ground - mat)) < 1e-9, "睡草蓆：冷的程度少了草蓆那幾度")
+	T.check(math.abs(cold("sleep", bed) - (ground - bed)) < 1e-9, "睡竹床：少了竹床那幾度")
+	T.eq(cold("rest", bed), cold("rest", 0), "坐著歇不算")
+end)
+
+case("對象指名：點火把、油燈要寫出名字；生火不寫就是一般的生火", function()
+	local st = { held = { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } },
+		act = { kind = "idle" } }
+	-- 沒寫「火把」「油燈」：不去找身邊的火把（這個假角色沒有身體，去找就會出錯）
+	island_actors.do_start_fire(st, "")
+	T.eq(st.act.kind, "busy", "一般的生火照原樣")
 end)

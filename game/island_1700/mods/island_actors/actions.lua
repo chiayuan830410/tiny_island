@@ -10,6 +10,7 @@ local FIRE_START_S = 864    -- 生火（模擬秒；14.4 分鐘）【假設】
 local COOK_S = 1800         -- 煮一鍋飯（模擬秒；30 分鐘）【假設】
 local CRAFT_FAIL_S = 1440   -- 對不上配方、白忙一場（模擬秒；24 分鐘）【假設】
 local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 每件數十分鐘）【假設】
+local PLACE_LOOSE_S = 60     -- 擺一件整個拿得起來的東西（草蓆、籃子、火把…，方塊資料 _portable；模擬秒）【假設】：放下而已，不是安裝
 local DIG_S = 720           -- 挖一格土（模擬秒；12 分鐘）【假設】
 island_actors.DISMANTLE_S = 720 -- 拆一個構件（模擬秒；12 分鐘）【假設】
 island_actors.HANDOVER_S = 1.5  -- 遞東西、放進箱子（模擬秒）
@@ -125,6 +126,7 @@ island_clock.on_tick(function(dt)
 				env = island_weather.env_at(st.obj:get_pos())
 				env.in_water = st.in_water
 				env.light = island_actors.light_at(st.obj:get_pos())
+				env.bed_c = island_actors.bed_warm_at(st.obj:get_pos())
 			end
 			local woke_before = st.wake
 			local cause = island_body.tick(st.body, activity, step / 3600, env)
@@ -193,6 +195,12 @@ island_actors.RESTED = 0.15 -- 睏意低於這個，醒來算「睡飽了」（�
 -- 人所在那一格的亮度 0..1（引擎光級 0–15；太陽、火光、頭上有沒有遮都算在內）
 function island_actors.light_at(pos)
 	return (core.get_node_light(vector.round(vector.offset(pos, 0, 0.5, 0))) or 0) / 15
+end
+
+-- 人所在那一格是不是草蓆、床（bed 群組）：它讓躺著的人暖幾度（方塊資料 _bed.warm_c，SPEC §4.1）；不是＝0
+function island_actors.bed_warm_at(pos)
+	local def = core.registered_nodes[core.get_node(vector.round(vector.offset(pos, 0, 0.5, 0))).name]
+	return def and def._bed and def._bed.warm_c or 0
 end
 
 -- 一筆持有物＝{ name, count, used }（island_items/wear.lua）：沒用過的同種疊成一筆，
@@ -737,7 +745,97 @@ end
 
 local HEARTH_REACH_M = 3 -- 灶在這麼近以內，生火就生在灶裡（公尺）
 
+-- 點火把、油燈（SPEC §3.5.1 照明）。對象裡寫了身邊哪一樣點得著的東西（lightable 群組）的名字才走這裡。
+-- 引火：手上有火石，或身邊有燒著的火、點著的火把或油燈
+local LAMP_FROM_FLAME_S = 60 -- 從現成的火引過來點要多久（模擬秒）【假設】
+local function lamp_def(p)
+	return core.registered_nodes[core.get_node(p).name]
+end
+local lightable_zh -- 點得著的東西叫什麼（照方塊資料列，不寫死名字）
+local function lightable_named(st, target)
+	if not lightable_zh then
+		lightable_zh = {}
+		for _, def in pairs(core.registered_nodes) do
+			if def.groups and (def.groups.lightable or 0) > 0 then
+				lightable_zh[#lightable_zh + 1] = def.description
+			end
+		end
+	end
+	-- 對象沒提到任何一種：是一般的生火，不必去找身邊有沒有火把
+	local named = false
+	for _, zh in ipairs(lightable_zh) do
+		named = named or (target or ""):find(zh, 1, true) ~= nil
+	end
+	if not named then
+		return nil
+	end
+	local pos = st.obj:get_pos()
+	local best, bd
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -2, -NEAR_M),
+		vector.offset(pos, NEAR_M, 2, NEAR_M), { "group:lightable" })) do
+		local d = vector.distance(pos, p)
+		if (target or ""):find(core.registered_nodes[core.get_node(p).name].description, 1, true) and (not bd or d < bd) then
+			best, bd = p, d
+		end
+	end
+	return best
+end
+local function light_lamp(st, at)
+	local def = lamp_def(at)
+	local zh = def.description
+	local flame = core.find_node_near(st.obj:get_pos(), HEARTH_REACH_M, { "group:fire", "group:lamp" })
+	if not flame and not island_actors.holds(st, "island_items:flint_steel") then
+		st.wake = "沒有火石，身邊也沒有燒著的火，點不了" .. zh
+		st.act = { kind = "idle" }
+		return
+	end
+	-- 要添油的（油燈）：燈裡沒有上次剩的油，就要身上有一份燈油
+	local function oil_held(st2)
+		for _, name in ipairs(def._fuel or {}) do
+			if island_actors.holds(st2, name) then
+				return name
+			end
+		end
+	end
+	local needs_oil = def._fuel and not island_nodes.lamp_has_fuel(at)
+	if needs_oil and not oil_held(st) then
+		st.wake = zh .. "裡沒有油，身上也沒有燈油"
+		st.act = { kind = "idle" }
+		return
+	end
+	st.act = { kind = "busy", left = flame and LAMP_FROM_FLAME_S or FIRE_START_S,
+		hand = not flame and "island_items:flint_steel" or nil, done = function(st2)
+			local now = lamp_def(at)
+			if not (now and (now.groups.lightable or 0) > 0) then
+				st2.wake = zh .. "不在那裡了"
+				return
+			end
+			local flint = island_actors.entry_by_name(st2, "island_items:flint_steel")
+			if not flame and not flint then
+				st2.wake = "火石不在手上了，點不了" .. zh
+				return
+			end
+			if now._fuel and not island_nodes.lamp_has_fuel(at) then
+				local oil = oil_held(st2)
+				if not oil or not island_actors.take_from_held(st2, oil, 1) then
+					st2.wake = "身上沒有燈油了"
+					return
+				end
+			end
+			if not flame then
+				island_actors.wear_tool(st2, flint)
+			end
+			island_nodes.light_lamp(at)
+			st2.wake = "把" .. zh .. "點著了"
+		end }
+end
+
 function island_actors.do_start_fire(st, target)
+	local lamp = lightable_named(st, target)
+	if lamp then
+		light_lamp(st, lamp)
+		return
+	end
 	if not island_actors.holds(st, "island_items:flint_steel") then
 		st.wake = "沒有火石，生不了火"
 		st.act = { kind = "idle" }
@@ -1207,9 +1305,10 @@ local function tall_below(pos)
 	return def and (def.groups.tall or 0) > 0 and def or nil
 end
 -- 這一格是不是實心的（撐得住東西、東西要往上疊）
+-- 梯子人走得過（不是實心），但一架接一架往上疊、也撐得住上面那一架，所以這裡算數
 local function solid_at(pos)
 	local def = def_at(pos)
-	if def and def.walkable then
+	if def and (def.walkable or (def.groups.ladder or 0) > 0) then
 		return true
 	end
 	local tall = tall_below(pos)
@@ -1304,7 +1403,8 @@ function island_actors.do_place(st, target_text, reason_text)
 	end
 	local node_name = (part == "island_items:dirt_pile") and "island_nodes:dirt" or part
 	local zh = island_actors.item_zh(part)
-	st.act = { kind = "busy", left = PLACE_S, hand = part, done = function(st2)
+	local pdef = core.registered_nodes[part]
+	st.act = { kind = "busy", left = (pdef and pdef._portable) and PLACE_LOOSE_S or PLACE_S, hand = part, done = function(st2)
 		if core.get_node(target).name ~= "air" then
 			st2.wake = "那裡已經有東西了，擺不下"
 			return
@@ -1357,7 +1457,7 @@ function island_actors.do_door(st, want_open)
 		end
 	end
 	if not door then
-		st.wake = want_open and "門本來就開著" or "門本來就關著"
+		st.wake = (def_at(doors[1])._door_zh or "門") .. (want_open and "本來就開著" or "本來就關著")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1369,7 +1469,8 @@ function island_actors.do_door(st, want_open)
 			st2.wake = "門口有東西擋著，關不上"
 		else
 			core.swap_node(door, { name = def._toggle })
-			st2.wake = want_open and "把門打開了" or "把門關上了"
+			-- 叫法照方塊資料（籬笆門）；沒寫的就是「門」
+			st2.wake = "把" .. (def._door_zh or "門") .. (want_open and "打開了" or "關上了")
 			island_actors.log_event(st2, want_open and "開了門" or "關了門")
 		end
 	end }
@@ -1425,10 +1526,20 @@ function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
 		st.wake = "身上沒有那樣東西"
 		return
 	end
-	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do
+	-- 自己做的箱籃架櫃放得下多重是有限的（方塊資料 _store.kg，SPEC §3.5.1 存放）；開局的貨箱不限
+	local zh = island_crate.zh(crate_pos)
+	local want = math.min(count or have, have)
+	local n = math.min(want, island_crate.fits(crate_pos, itemname))
+	if n < 1 then
+		st.wake = zh .. (island_crate.inside_zh(crate_pos) == "上" and "上擺不下了" or "裝不下了")
+		return
+	end
+	for _, c in ipairs(island_actors.take_units(st, itemname, n)) do
 		island_crate.put(crate_pos, itemname, c.count, c.used)
 	end
-	st.wake = "把" .. island_actors.item_zh(itemname) .. "放進了貨箱"
+	st.wake = "把" .. island_actors.item_zh(itemname)
+		.. (island_crate.inside_zh(crate_pos) == "上" and ("放到了" .. zh .. "上") or ("放進了" .. zh))
+		.. (n < want and ("，只放得下 " .. n .. " 個") or "")
 end
 
 function island_actors.do_put_down(st, itemname, count)
@@ -1444,10 +1555,45 @@ function island_actors.do_put_down(st, itemname, count)
 	st.wake = "放下了" .. island_actors.item_zh(itemname)
 end
 
-function island_actors.do_sleep(st)
+-- 身邊空著的草蓆、床（bed 群組）裡最近的一張；自己已經在上面、或身邊沒有＝nil
+local BED_SPOT_M = 0.7 -- 別人離床心這麼近就算那張床有人（公尺）
+local function free_bed_near(st)
+	local pos = st.obj:get_pos()
+	if island_actors.bed_warm_at(pos) > 0 then
+		return nil
+	end
+	local beds = core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -1, -NEAR_M), vector.offset(pos, NEAR_M, 1, NEAR_M),
+		{ "group:bed" })
+	table.sort(beds, function(a, b)
+		return vector.distance(pos, a) < vector.distance(pos, b)
+	end)
+	for _, b in ipairs(beds) do
+		local taken = false
+		for _, other in pairs(island_actors.all()) do
+			local op = other.id ~= st.id and not other.dead and island_actors.pos_of(other)
+			taken = taken or (op and math.abs(op.x - b.x) < BED_SPOT_M and math.abs(op.z - b.z) < BED_SPOT_M
+				and math.abs(op.y - b.y) < 1.5)
+		end
+		if not taken and vector.distance(pos, b) < NEAR_M then
+			return b
+		end
+	end
+end
+
+-- on_bed＝已經走到床邊了（只走這一趟，不再找床）
+function island_actors.do_sleep(st, on_bed)
 	if st.body and st.body.fatigue <= island_body.sleep_wake_at(island_actors.light_at(st.obj:get_pos())) then
 		st.wake = "不夠睏，躺下也睡不著"
 		st.act = { kind = "idle" }
+		return
+	end
+	-- 身邊有空著的草蓆、床：躺到上面去睡（SPEC §4.3 休息/睡）
+	local bed = not on_bed and free_bed_near(st)
+	if bed then
+		island_actors.walk_to(st, { x = bed.x, y = st.obj:get_pos().y, z = bed.z },
+			{ kind = "busy", left = 0, done = function(st2)
+				island_actors.do_sleep(st2, true)
+			end })
 		return
 	end
 	st.act = { kind = "sleep" }
@@ -1786,4 +1932,65 @@ function island_actors.do_dig_well(st, target_text, reason_text)
 				or "往下挖了一陣，還沒見到水"
 		end,
 	}
+end
+
+-- ------------------------------------------------------------------
+-- 刻字（write，SPEC §4.3）：用刀或斧頭在身邊的木牌上刻字。刻什麼由角色決定（D23），世界只照刻、照實回報
+-- ------------------------------------------------------------------
+function island_actors.do_write(st, text)
+	local SG = island_nodes.SIGN
+	st.act = { kind = "idle" }
+	-- 前後的空白、引號不算字
+	text = (text or ""):gsub("^[%s「『\"]+", ""):gsub("[%s」』\"]+$", "")
+	local pos = st.obj:get_pos()
+	local signs = core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -2, -NEAR_M), vector.offset(pos, NEAR_M, 2, NEAR_M),
+		{ "group:sign" })
+	table.sort(signs, function(a, b)
+		return vector.distance(pos, a) < vector.distance(pos, b)
+	end)
+	if #signs == 0 then
+		st.wake = "身邊沒有立著的木牌"
+		return
+	end
+	-- 刻過的改不掉：找最近一塊還沒刻字的
+	local at
+	for _, p in ipairs(signs) do
+		at = at or (core.get_meta(p):get_string("text") == "" and p)
+	end
+	if not at then
+		st.wake = "身邊的木牌已經刻了字，刻了就改不掉"
+		return
+	end
+	if text == "" then
+		st.wake = "沒說要刻什麼字"
+		return
+	end
+	local tool = island_actors.entry_by_group(st, "blade")
+	if not tool then
+		st.wake = "手上沒有刀或斧頭，刻不了字"
+		return
+	end
+	local n = utf8_len(text)
+	if n > SG.max_chars then
+		st.wake = ("一塊木牌刻不下這麼多字（最多 %d 個字，這句有 %d 個）"):format(SG.max_chars, n)
+		return
+	end
+	st.act = { kind = "busy", left = n * SG.mins_per_char * 60, hand = tool.name, done = function(st2)
+		local def = def_at(at)
+		local blade = island_actors.entry_by_group(st2, "blade")
+		if not (def and (def.groups.sign or 0) > 0) then
+			st2.wake = "木牌不在那裡了"
+		elseif core.get_meta(at):get_string("text") ~= "" then
+			st2.wake = "木牌已經被人刻了字"
+		elseif not blade then
+			st2.wake = "刀不在手上了，字沒刻成"
+		else
+			island_actors.wear_tool(st2, blade)
+			local meta = core.get_meta(at)
+			meta:set_string("text", text)
+			meta:set_string("infotext", "木牌：" .. text) -- 觀察者把準星對著看得到
+			st2.wake = "在木牌上刻了「" .. text .. "」"
+			island_actors.log_event(st2, "在木牌上刻了「" .. text .. "」")
+		end
+	end }
 end

@@ -135,6 +135,21 @@ function island_move.stand(x, z, fy, opts)
 	return nil, kind
 end
 
+-- 梯子（SPEC §4.5 竹梯）：站的這一柱從腳邊往上連著接了幾架梯子（ladder 群組），跨得上去的落差就多幾格。
+-- 只有 opts.ladder 的會爬（人）；牲口不會
+local LADDER_MAX = 8 -- 最多算幾架（格）：再高的梯子不模擬
+local function ladder_rise(x, z, fy)
+	local y0, n = math.floor(fy + 0.51), 0
+	for y = y0, y0 + LADDER_MAX - 1 do
+		local def = def_at(x, y, z)
+		if not (def and def.groups and (def.groups.ladder or 0) > 0) then
+			break
+		end
+		n = n + 1
+	end
+	return n
+end
+
 -- 從 pos 朝 (tx,tz) 沿地面走最多 dist 公尺。
 -- 回傳 新位置, 實際走了幾公尺, 狀態：
 --   "arrived" 到了；nil 這次的距離用完了還沒到；"steep"／"obstacle"／"unloaded" 停在擋住的那一柱前面
@@ -162,7 +177,12 @@ function island_move.advance(pos, tx, tz, dist, opts)
 				status = "obstacle"
 				break
 			end
-			local ny, why = island_move.stand(ncx, ncz, y, opts)
+			local step = opts
+			local rise = opts.ladder and ladder_rise(cx, cz, y) or 0
+			if rise > 0 then
+				step = { climb = opts.climb + rise, height = opts.height, float = opts.float }
+			end
+			local ny, why = island_move.stand(ncx, ncz, y, step)
 			if not ny then
 				status = why
 				break

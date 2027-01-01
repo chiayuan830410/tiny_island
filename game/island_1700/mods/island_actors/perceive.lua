@@ -653,7 +653,8 @@ function island_actors.snapshot(st)
 
 	-- 貨箱（大東西，遠遠看得到；走近才看得到裡面）
 	local crate_inside
-	local cpos, cd = island_crate.near(pos, PILE_RANGE)
+	-- 這一段只講開局那一種貨箱；自己做的箱籃架櫃是構件，跟別的構件列在一起（下面）
+	local cpos, cd = island_crate.near(pos, PILE_RANGE, island_crate.is_ship)
 	if cpos and visible(pos, cpos, PILE_RANGE, vf) then
 		gkeys[#gkeys + 1] = "crate"
 		sight["crate"] = "貨箱"
@@ -694,11 +695,27 @@ function island_actors.snapshot(st)
 		local ndef = core.registered_nodes[core.get_node(p).name]
 		gkeys[#gkeys + 1] = "shelter"
 		sight["shelter"] = "搭起來的構件"
+		-- 放得了東西的（箱籃架櫃）：走近才看得到裡面、上面有什麼（跟貨箱同一個距離）
+		local extra = ""
+		if (ndef.groups.crate or 0) > 0 and d <= CRATE_LOOK_M then
+			local inside = island_crate.contents(p)
+			for _, it in ipairs(inside) do
+				gkeys[#gkeys + 1] = it.name
+			end
+			local list = island_items.list_zh(inside, true)
+			extra = "，" .. island_crate.inside_zh(p) .. "面" .. (#list > 0 and ("有：" .. table.concat(list, "、")) or "是空的")
+		end
+		-- 木牌：走近才看得清刻了什麼（字照刻的人寫的原樣，不加解讀）
+		if (ndef.groups.sign or 0) > 0 and d <= island_nodes.SIGN.read_m then
+			local text = core.get_meta(p):get_string("text")
+			extra = extra .. (text ~= "" and ("，上面刻著「" .. text .. "」") or "，上面沒有字")
+		end
 		-- 量詞、現在的樣子（開著／關著、燒著火）寫在方塊定義裡（_measure、_state_zh）
 		seen[#seen + 1] = { d, "一" .. (ndef._measure or "面")
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d)
 			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "")
 			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "")
+			.. extra
 			.. ((ndef._rain_days and island_weather and island_weather.wall_hits(p) > 0)
 				and "，被雨沖得坑坑洞洞" or "") .. "）" }
 	end
@@ -960,15 +977,56 @@ local function parse_item_ref(text)
 end
 
 -- 對象裡有沒有提到貨箱；回傳去掉那些字之後的對象（「米 2 貨箱」→「米 2」、「貨箱裡的水囊」→「水囊」）
+-- 自己做的箱、籃、袋、架、櫃也一樣（「米 竹籃」「曬架上的魚」）：第三個回傳值＝指名的是哪一種方塊
+-- （寫了好幾種就認最後面那一個：「把竹籃放進貨箱」放東西的地方是貨箱）；只寫「箱子」「箱」＝哪一種都行（nil）
+local store_names
 local function split_crate(text)
 	text = text or ""
-	if not text:find("箱", 1, true) then
+	if not store_names then
+		store_names = {}
+		for name, def in pairs(core.registered_nodes) do
+			if def.groups and (def.groups.crate or 0) > 0 then
+				store_names[#store_names + 1] = { name = name, zh = def.description }
+			end
+		end
+	end
+	local kind, zh, at
+	for _, s in ipairs(store_names) do
+		local from, last = 1, nil
+		while true do
+			local i = text:find(s.zh, from, true)
+			if not i then
+				break
+			end
+			last, from = i, i + 1
+		end
+		if last and (not at or last > at) then
+			kind, zh, at = s.name, s.zh, last
+		end
+	end
+	if not kind and not text:find("箱", 1, true) then
 		return text, false
 	end
-	for _, w in ipairs({ "放進", "放到", "貨箱裡的", "箱子裡的", "貨箱裡", "箱子裡", "貨箱", "箱子", "箱" }) do
-		text = text:gsub(w, "")
+	local words = { "放進", "放到", "貨箱裡的", "箱子裡的", "貨箱裡", "箱子裡", "貨箱", "箱子", "箱" }
+	if kind and kind ~= island_crate.NODE then
+		-- 只拿掉指名的那一種的名字：「把竹籃放進貨箱」的「竹籃」是要放的東西，要留著
+		words = { "放進", "放到", zh .. "裡面的", zh .. "上面的", zh .. "裡的", zh .. "上的",
+			zh .. "裡面", zh .. "上面", zh .. "裡", zh .. "上", zh }
 	end
-	return text, true
+	for _, w in ipairs(words) do
+		local i, j = text:find(w, 1, true)
+		while i do
+			text = text:sub(1, i - 1) .. text:sub(j + 1)
+			i, j = text:find(w, 1, true)
+		end
+	end
+	return text, true, kind
+end
+-- near 用的篩選：只要指名的那一種（沒指名＝都行）
+local function store_kind(kind)
+	return kind and function(p)
+		return core.get_node(p).name == kind
+	end or nil
 end
 
 -- 走到一樣東西旁邊要站的位置（離它 standoff 公尺）；已經在旁邊回 nil
@@ -1589,13 +1647,19 @@ dispatch = function(st, intent)
 	end
 
 	if act == "pick_up" then
-		local want, n = parse_item_ref((split_crate(target)))
+		local plain, _, store = split_crate(target)
+		local want, n = parse_item_ref(plain)
+		if store and want == "" then
+			-- 對象只寫了「竹籃」：要拿的是那個籃子本身，不是裡面的東西
+			want, n = parse_item_ref(target)
+			store = nil
+		end
 		local where, iname = nearest_item_drop(pos, want)
 		-- 地上沒有、附近的貨箱裡有：走到箱邊從箱裡拿
 		if not where then
 			local cname
 			local cpos = island_crate.near(pos, CRATE_REACH_M, function(p)
-				if want == "" then
+				if want == "" or (store and core.get_node(p).name ~= store) then
 					return false
 				end
 				local keys = {}
@@ -1649,10 +1713,30 @@ dispatch = function(st, intent)
 		local hit = hi and parts[hi]
 		if hit then
 			local p = hit
-			st.act = { kind = "busy", left = island_actors.DISMANTLE_S, done = function(st2)
+			local hdef = core.registered_nodes[part_names[hi]]
+			-- 整個拿得起來的（草蓆、木箱、竹籃、火把、油燈；方塊資料 _portable）：拿回來的是它自己，跟撿東西一樣快
+			st.act = { kind = "busy", left = hdef._portable and island_actors.PICKUP_S or island_actors.DISMANTLE_S, done = function(st2)
 				local n2 = core.get_node(p).name
 				local def2 = core.registered_nodes[n2]
-				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
+				local is_part = def2 and def2.groups and (def2.groups.buildpart or 0) > 0
+				local is_store = is_part and (def2.groups.crate or 0) > 0
+				if is_part and (def2.groups.lamp or 0) > 0 then
+					st2.wake = def2.description .. "還" .. (def2._state_zh or "點著") .. "，拿不起來"
+				elseif is_part and def2._portable then
+					if is_store and #island_crate.contents(p) > 0 then
+						st2.wake = def2.description .. island_crate.inside_zh(p) .. "面還有東西，整個拿不起來"
+					elseif island_actors.fits(st2, n2) < 1 then
+						st2.wake = "身上的東西已經重得拿不動了"
+					else
+						core.remove_node(p)
+						island_actors.add_to_held(st2, n2, 1)
+						st2.wake = "把" .. def2.description .. "拿了起來"
+					end
+				elseif is_part then
+					-- 架子、櫃子拆掉：上面、裡面的東西落在地上
+					if is_store then
+						island_crate.spill(p)
+					end
 					-- 拆下來得回的是材料、有損耗（SPEC §4.5「拆除得回」）：得回什麼由 island_items 照配方算好放在 _salvage
 					core.remove_node(p)
 					for _, g in ipairs(def2._salvage) do
@@ -1689,16 +1773,21 @@ dispatch = function(st, intent)
 	end
 
 	if act == "put_down" then
-		local plain, into_crate = split_crate(target)
+		local plain, into_crate, store = split_crate(target)
 		local want, n = parse_item_ref(plain)
+		if store and want == "" and island_actors.holds(st, store) then
+			-- 對象只寫了「竹籃」、手上正拿著一個：是把籃子放下，不是把東西放進籃子
+			want, n = parse_item_ref(target)
+			into_crate, store = false, nil
+		end
 		local best, named = island_actors.pick_held(st, want)
 		if want == "" then
 			best = st.held[1] and st.held[1].name
 		end
 		if best and into_crate then
-			local cpos = island_crate.near(pos, CRATE_REACH_M)
+			local cpos = island_crate.near(pos, CRATE_REACH_M, store_kind(store))
 			if not cpos then
-				st.wake = "這附近沒有貨箱"
+				st.wake = "這附近沒有" .. (store and core.registered_nodes[store].description or "貨箱")
 				st.act = { kind = "idle" }
 				return
 			end
@@ -1881,6 +1970,10 @@ dispatch = function(st, intent)
 	end
 	if act == "open" or act == "close" then
 		island_actors.do_door(st, act == "open")
+		return
+	end
+	if act == "write" then
+		island_actors.do_write(st, intent.target)
 		return
 	end
 	if act == "attack" then

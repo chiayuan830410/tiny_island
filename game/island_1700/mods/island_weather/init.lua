@@ -154,13 +154,14 @@ function island_weather.dry_days()
 	return 60
 end
 
--- 頭上有沒有東西遮著（樹葉不算：久雨照樣淋透）
+-- 頭上有沒有東西遮著（樹葉不算：久雨照樣淋透；柱子、籬笆、架子這類有縫的構件也不算，
+-- 資料上是 rain_open 群組，SPEC §4.5「構件總表」的「遮雨」欄）
 function island_weather.sheltered(pos)
 	local p = vector.round(pos)
 	for dy = 1, SHELTER_SCAN do
 		local n = core.get_node({ x = p.x, y = p.y + dy, z = p.z }).name
 		local def = core.registered_nodes[n]
-		if def and def.walkable and (def.groups.leaves or 0) == 0 then
+		if def and def.walkable and (def.groups.leaves or 0) == 0 and (def.groups.rain_open or 0) == 0 then
 			return true
 		end
 	end

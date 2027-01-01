@@ -222,6 +222,11 @@ for _, m in ipairs(island_items.MEATS) do
 	}
 end
 
+-- 第三批構件、家具、存放、照明（furnishing.lua）：要在算「拆除得回」之前接進來
+for _, r in ipairs(island_items.FURNISHING_RECIPES) do
+	island_items.RECIPES[#island_items.RECIPES + 1] = r
+end
+
 -- ------------------------------------------------------------------
 -- 拆除得回（SPEC §4.5「拆除得回」）：照配方的 salvage 比例算好，填進每個構件方塊的 _salvage、_salvage_lost。
 -- 拆（island_actors）和被雨沖垮（island_weather）都讀這兩個欄位，同一份資料。

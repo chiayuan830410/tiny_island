@@ -436,6 +436,28 @@ local SALVAGE = {
 	{ "island_nodes:stone_wall", "石砌牆", { ["island_items:stone"] = 8 }, "得回石塊×8" },
 	{ "island_nodes:stove", "灶", { ["island_items:stone"] = 3 }, "得回石塊×3；土堆收不回來" },
 	{ "island_nodes:stove_lit", "灶", { ["island_items:stone"] = 3 }, "得回石塊×3；土堆收不回來" },
+	-- 第三批（SPEC §4.5「拆除得回」表）
+	{ "island_nodes:plank_wall", "木板牆", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:ladder", "竹梯", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子收不回來；竹竿只剩 2 個能用" },
+	{ "island_nodes:scaffold", "竹鷹架", { ["island_items:bamboo_pole"] = 4 }, "得回竹竿×4；繩子收不回來" },
+	{ "island_nodes:fence_gate", "籬笆門", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子收不回來" },
+	{ "island_nodes:fence_gate_open", "籬笆門", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子收不回來" },
+	{ "island_nodes:plank_door", "木門", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:plank_door_open", "木門", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:bamboo_bed", "竹床", { ["island_items:bamboo_pole"] = 6 }, "得回竹竿×6；繩子收不回來" },
+	{ "island_nodes:table", "木桌", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:stool", "木凳", { ["island_items:plank"] = 1 }, "得回木板×1；竹竿、繩子收不回來" },
+	{ "island_nodes:flag", "旗", { ["island_items:bamboo_pole"] = 1, ["island_items:cloth"] = 1 }, "得回竹竿×1、布×1" },
+	{ "island_nodes:bamboo_shelf", "竹架", { ["island_items:bamboo_pole"] = 4 }, "得回竹竿×4；繩子收不回來" },
+	{ "island_nodes:cabinet", "木櫃", { ["island_items:plank"] = 6 }, "得回木板×6；藤條收不回來" },
+	{ "island_nodes:drying_rack", "曬架", { ["island_items:bamboo_pole"] = 4 }, "得回竹竿×4；繩子收不回來" },
+	{ "island_nodes:sign", "木牌", { ["island_items:plank"] = 1 }, "得回木板×1" },
+}
+-- 整個拿得起來的（_portable）不拆：拿回來的是它自己（cases_furnishing 另外測）；點著的火把、油燈拿不起來
+local WHOLE = {
+	["island_nodes:straw_mat"] = true, ["island_nodes:wooden_chest"] = true, ["island_nodes:basket"] = true,
+	["island_nodes:cloth_sack"] = true, ["island_nodes:torch"] = true, ["island_nodes:oil_lamp"] = true,
+	["island_nodes:torch_lit"] = true, ["island_nodes:oil_lamp_lit"] = true,
 }
 
 case("拆除得回：每一種構件拆下來得回的是材料、有損耗；數量照規格的表", function()
@@ -446,7 +468,10 @@ case("拆除得回：每一種構件拆下來得回的是材料、有損耗；�
 	end
 	for name, def in pairs(core.registered_nodes) do
 		if def.groups and (def.groups.buildpart or 0) > 0 then
-			T.check(listed[name], "構件 " .. name .. " 沒有拆除得回的測試")
+			T.check(listed[name] or WHOLE[name], "構件 " .. name .. " 沒有拆除得回的測試")
+			-- 兩張表要跟資料對得上：整個拿得起來的（或它點著的樣子）才能列在 WHOLE
+			local base = core.registered_nodes[def._same_part or name]
+			T.eq(WHOLE[name] == true, base._portable == true, name .. " 是不是整個拿得起來")
 		end
 	end
 	local g = T.flat(-50, -300, 8)

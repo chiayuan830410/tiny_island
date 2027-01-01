@@ -215,13 +215,16 @@ core.register_node("island_nodes:sea_water_flowing", {
 --   _salvage   拆下來得回什麼 { { 物品, 幾個 }, ... }：不在這裡寫，island_items 照配方的 salvage 比例算好填進來
 --              （SPEC §4.5「拆除得回」）
 --   _rain_days 露天捱得住幾個大雨日（rain_soft 群組的牆才有；island_weather 結算）
+-- 結構規則也是資料（SPEC §4.5「構件總表」的三欄，規則只認這些、不比名字）：
+--   擋風＝實心（walkable）而且沒有 porous 群組；遮雨＝實心而且沒有 rain_open 群組（柱子、籬笆這類有縫的不算頂）；
+--   通行＝實心的過不去，碰撞箱比一格高的連最多跨一格的牲口也過不去，walkable=false 的走得過
 core.register_node("island_nodes:wooden_post", {
 	description = "木柱",
 	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
 	drawtype = "nodebox",
 	node_box = { type = "fixed", fixed = { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 } },
 	paramtype = "light",
-	groups = { choppy = 2, buildpart = 1, porous = 1 },
+	groups = { choppy = 2, buildpart = 1, porous = 1, rain_open = 1 },
 	_measure = "根",
 })
 -- 竹籬：一格半高（碰撞箱比方塊高半格），最多跨一格的動物過不去
@@ -234,7 +237,7 @@ core.register_node("island_nodes:bamboo_fence", {
 	} },
 	collision_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 1.0, 0.5 } },
 	paramtype = "light",
-	groups = { choppy = 3, buildpart = 1, porous = 1 },
+	groups = { choppy = 3, buildpart = 1, porous = 1, rain_open = 1 },
 })
 -- 竹門（SPEC §4.5 第二批）：《番俗六考》「織蓬為門」。
 -- door 群組＝可開關（1 關著、2 開著）；_toggle＝開關之後變成哪個方塊。
@@ -345,7 +348,7 @@ core.register_node("island_nodes:stove", {
 	drawtype = "nodebox",
 	node_box = STOVE_BOX,
 	paramtype = "light",
-	groups = { cracky = 3, buildpart = 1, porous = 1, hearth = 1 },
+	groups = { cracky = 3, buildpart = 1, porous = 1, rain_open = 1, hearth = 1 },
 	_measure = "口", _lit = "island_nodes:stove_lit",
 })
 core.register_node("island_nodes:stove_lit", {
@@ -355,11 +358,14 @@ core.register_node("island_nodes:stove_lit", {
 	node_box = STOVE_BOX,
 	paramtype = "light",
 	light_source = 10,
-	groups = { cracky = 3, buildpart = 1, porous = 1, fire = 1, not_in_creative_inventory = 1 },
+	groups = { cracky = 3, buildpart = 1, porous = 1, rain_open = 1, fire = 1, not_in_creative_inventory = 1 },
 	_measure = "口", _state_zh = "燒著火", _unlit = "island_nodes:stove",
 	_burn_s = 12 * 3600, _same_part = "island_nodes:stove",
 	on_timer = fire_timer,
 })
+
+-- 第三批構件、家具、存放、照明、木牌
+dofile(core.get_modpath("island_nodes") .. "/furnishing.lua")
 
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")
