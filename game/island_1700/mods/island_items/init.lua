@@ -197,7 +197,7 @@ island_items.KG["island_items:egg"] = 0.04
 table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, pathogen = 0.02, done = "吃了一顆雞蛋" })
 
 -- 每樣東西的用法（SPEC §0 常識、附錄 G 通則）：只講它是什麼、拿它做某個動作會怎樣。
--- 做法（配方）、重量、能不能吃由 island_guide 從上面的資料自動補，這裡不重寫。
+-- 做法（配方）、重量、能不能吃、構件拆下來得回什麼由 island_guide 從資料自動補，這裡不重寫。
 island_items.USE = {
 	["island_items:axe"] = "砍樹用（chop_tree）",
 	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
@@ -235,15 +235,15 @@ island_items.USE = {
 	["island_items:taro"] = "能種在整好的田裡（sow）；生的不能吃，要在火邊烤過",
 	["island_items:peanut"] = "能種在整好的田裡（sow）；剝了殼就能吃",
 	["island_nodes:thatch_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有柱子或牆撐著；頭上有它就淋不到雨",
-	["island_nodes:earth_wall"] = "和了茅草的泥就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；頭上沒有東西遮著的話，淋過幾場大雨泥就被沖掉、牆就垮了；拆掉（pick_up）得回土堆",
-	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到；露天淋大雨也會壞，但比土牆捱得久得多；拆掉（pick_up）得回土堆",
-	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨；拆掉（pick_up）得回石塊",
+	["island_nodes:earth_wall"] = "和了茅草的泥就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；頭上沒有東西遮著的話，淋過幾場大雨泥就被沖掉、牆就垮了",
+	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到；露天淋大雨也會壞，但比土牆捱得久得多",
+	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨",
 	["island_items:rammer"] = "築夯土牆的工具",
 	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
-	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風；拆得回來（pick_up）",
-	["island_nodes:stove"] = "石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得比露天的火堆久一倍；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風；拆掉（pick_up）得回石塊",
+	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
+	["island_nodes:stove"] = "石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得比露天的火堆久一倍；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風",
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
-	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",
+	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
 }

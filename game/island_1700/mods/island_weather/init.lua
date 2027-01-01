@@ -313,8 +313,9 @@ function island_weather.settle_wall(pos)
 		return false
 	end
 	core.remove_node(pos)
-	if def._salvage then -- 沖下來的土堆在牆腳
-		core.add_item(pos, def._salvage[1] .. " " .. def._salvage[2])
+	-- 沖垮落在牆腳的，跟拆下來得回的是同一份（SPEC §4.5「拆除得回」）：泥牆只有土，土不會被沖不見
+	for _, g in ipairs(def._salvage or {}) do
+		core.add_item(pos, g[1] .. " " .. g[2])
 	end
 	island_core.event("wall_washed", { x = pos.x, y = pos.y, z = pos.z, kind = def.description })
 	return true

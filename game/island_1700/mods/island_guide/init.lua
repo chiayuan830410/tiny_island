@@ -28,7 +28,7 @@ local WORLD = {
 	{ "fire", "火", "火邊可以煮飯、烤東西，人不會冷、濕衣服會乾；一根完好的枝柴大約燒半天，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地", { "營火", "火堆" } },
 	{ "crate", "貨箱", "裝東西的大木箱，搬不動，誰都打得開；走近才看得到裡面；拿用 pick_up，放進去是 put_down 的對象加「貨箱」",
 		{ "箱子", "箱" } },
-	{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up）",
+	{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件",
 		{ "構件", "屋頂", "遮蔽" } },
 }
 
@@ -138,6 +138,11 @@ local function build()
 			or (#made > 0 and ("可以拿來做" .. table.concat(made, "、")))
 			or (#more > 1 and more[1])
 			or "目前沒有派得上用場的地方"
+		-- 構件：拆下來得回什麼（SPEC §4.5「拆除得回」），跟拆的回報同一句
+		local ndef = core.registered_nodes[name]
+		if ndef and ndef._salvage then
+			brief = brief .. "；拆掉（pick_up）得回" .. island_items.salvage_zh(name)
+		end
 		add(name, "物品", zh, brief, more, aliases)
 	end
 

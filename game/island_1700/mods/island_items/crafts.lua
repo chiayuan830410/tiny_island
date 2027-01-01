@@ -5,6 +5,9 @@
 -- 哪些工時有文獻、哪些是【假設】：SPEC §4.5「構件工時」表。
 -- in_place=true＝就地砌的東西：對象要帶方位，做完直接立在那一格（不經過手上），
 -- 腳邊地上的材料也算數（SPEC §4.3.1）。
+-- salvage＝構件拆下來每種材料得回幾成（0～1，單位：比例；沒寫的材料＝0，收不回來）。
+-- 得回個數＝用量 × 比例，無條件捨去。每一種構件都必須寫；出處在 SPEC §4.5「拆除得回」表。
+-- 常用的兩種理由：綁的繩拆的時候割斷（收不回來）；竹竿、石塊、沒燒過的土拆了還能再用。
 
 island_items.RECIPES = {
 	{
@@ -60,6 +63,8 @@ island_items.RECIPES = {
 		ingredients = { ["island_items:log"] = 1 },
 		tool_group = "axe", -- 鐵斧、石斧都行
 		secs = 35,
+		-- 木柱就是一段削過的原木，拆下來還是一段木料（削的工夫不算回來）
+		salvage = { ["island_items:log"] = 1 },
 		known = true,
 	},
 	{
@@ -69,6 +74,7 @@ island_items.RECIPES = {
 		product = "island_nodes:bamboo_wall", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 4, ["island_items:rope"] = 1 },
 		secs = 45,
+		salvage = { ["island_items:bamboo_pole"] = 1 }, -- 繩割斷了
 		known = true,
 	},
 	{
@@ -78,6 +84,7 @@ island_items.RECIPES = {
 		product = "island_nodes:bamboo_roof", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 3, ["island_items:rope"] = 1 },
 		secs = 40,
+		salvage = { ["island_items:bamboo_pole"] = 1 }, -- 繩割斷了
 		known = true,
 	},
 	{
@@ -155,24 +162,31 @@ for _, r in ipairs({
 	-- 茅草頂、土牆的工時照研究文件的建議值 0.5 人日/m²（一人日 8 小時【假設】→ 一格 240 模擬分鐘＝200 秒）。
 	-- 這個數本身也是【假設】：文獻查不到台灣的工時，茅草頂只有英國造價反推的 0.6–1.75 人日/m²（可信度低）
 	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,
-		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, secs = 200 },
+		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, secs = 200,
+		salvage = { ["island_items:bamboo_pole"] = 1 } }, -- 鋪過的茅草拆下來就散了、繩割斷了
 	{ id = "bamboo_fence", zh = "竹籬", also = { "籬笆", "圍籬", "竹籬笆" }, product = "island_nodes:bamboo_fence", count = 1,
-		ingredients = { ["island_items:bamboo_pole"] = 2 }, secs = 30 }, -- 【假設：工時查無】
+		ingredients = { ["island_items:bamboo_pole"] = 2 }, secs = 30, -- 【假設：工時查無】
+		salvage = { ["island_items:bamboo_pole"] = 1 } }, -- 插在地上的竹竿拔起來還是竹竿
 	-- 竹框編上茅草的門（「織蓬為門」）【假設：用料、工時查無】
 	{ id = "door", zh = "竹門", also = { "門", "草門", "門板" }, product = "island_nodes:door", count = 1,
-		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 2, ["island_items:rope"] = 1 }, secs = 45 },
+		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 2, ["island_items:rope"] = 1 }, secs = 45,
+		salvage = { ["island_items:bamboo_pole"] = 1 } }, -- 編進去的茅草拆了就散、繩割斷了
 	-- 三塊石支鍋、縫用泥糊（「泥以上或用石甃」）【假設：工時查無】
 	{ id = "stove", zh = "灶", also = { "爐灶", "石灶", "土灶", "爐子" }, product = "island_nodes:stove", count = 1,
-		ingredients = { ["island_items:stone"] = 3, ["island_items:dirt_pile"] = 1 }, secs = 60, in_place = true },
+		ingredients = { ["island_items:stone"] = 3, ["island_items:dirt_pile"] = 1 }, secs = 60, in_place = true,
+		salvage = { ["island_items:stone"] = 1 } }, -- 糊縫的泥被火燒過變質、碎了跟灰混在一起，不算一擔土
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
-		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 200, in_place = true },
+		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 200, in_place = true,
+		salvage = { ["island_items:dirt_pile"] = 1 } }, -- 泥敲碎了能再和；和進去的草挑不回成捆的茅草
 	-- 夯土：手工 4 人組一天 12–15 m² 牆面（約 3.5 m²/人日）；一人日算 8 小時【假設】→ 一格約 137 模擬分鐘。
 	-- 用土比土牆多：鬆土夯實後體積縮小【假設：3 擔】
 	{ id = "rammed_earth_wall", zh = "夯土牆", also = { "版築", "夯土" }, product = "island_nodes:rammed_earth_wall", count = 1,
-		ingredients = { ["island_items:dirt_pile"] = 3 }, tool_group = "rammer", secs = 114, in_place = true },
+		ingredients = { ["island_items:dirt_pile"] = 3 }, tool_group = "rammer", secs = 114, in_place = true,
+		salvage = { ["island_items:dirt_pile"] = 1 } }, -- 沒加石灰的夯土拆了土可以再用
 	-- 石塊乾砌：工時查無，用 0.5 人日/m²【假設】→ 一格 240 模擬分鐘；用幾塊石也是【假設】
 	{ id = "stone_wall", zh = "石砌牆", also = { "石牆", "石垣", "砌石" }, product = "island_nodes:stone_wall", count = 1,
-		ingredients = { ["island_items:stone"] = 8 }, secs = 200, in_place = true },
+		ingredients = { ["island_items:stone"] = 8 }, secs = 200, in_place = true,
+		salvage = { ["island_items:stone"] = 1 } }, -- 乾砌沒有灰漿，石頭拆不壞
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, secs = 30,
 		near_node = "group:fire", near_zh = "附近要有燒著的火" },
@@ -194,4 +208,85 @@ for _, m in ipairs(island_items.MEATS) do
 		near_node = "group:fire",
 		near_zh = "附近要有燒著的火",
 	}
+end
+
+-- ------------------------------------------------------------------
+-- 拆除得回（SPEC §4.5「拆除得回」）：照配方的 salvage 比例算好，填進每個構件方塊的 _salvage、_salvage_lost。
+-- 拆（island_actors）和被雨沖垮（island_weather）都讀這兩個欄位，同一份資料。
+-- ------------------------------------------------------------------
+local function by_product(name)
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.product == name then
+			return r
+		end
+	end
+end
+
+-- 一條配方拆下來得回什麼：got＝{ { 物品, 幾個 }, ... }；lost＝{ { 物品, 用了幾個, 剩幾個 }, ... }（照物品名排序，結果固定）
+function island_items.salvage_of(r)
+	local names = {}
+	for name in pairs(r.ingredients) do
+		names[#names + 1] = name
+	end
+	table.sort(names)
+	local got, lost = {}, {}
+	for _, name in ipairs(names) do
+		local used = r.ingredients[name]
+		local back = math.floor(used * (r.salvage[name] or 0) + 1e-9) -- 無條件捨去（1e-9 只擋浮點誤差）
+		if back > 0 then
+			got[#got + 1] = { name, back }
+		end
+		if back < used then
+			lost[#lost + 1] = { name, used, back }
+		end
+	end
+	return got, lost
+end
+
+local parts = {}
+for name, def in pairs(core.registered_nodes) do
+	if def.groups and (def.groups.buildpart or 0) > 0 then
+		parts[#parts + 1] = name
+	end
+end
+table.sort(parts)
+for _, name in ipairs(parts) do
+	local def = core.registered_nodes[name]
+	local r = by_product(def._same_part or name)
+	assert(r, "構件 " .. name .. " 沒有配方，算不出拆下來得回什麼")
+	assert(r.salvage, "構件 " .. name .. " 的配方沒寫 salvage（拆下來每種材料得回幾成）")
+	for item, rate in pairs(r.salvage) do
+		assert(r.ingredients[item] and rate >= 0 and rate <= 1, "構件 " .. name .. " 的 salvage 寫錯：" .. item)
+	end
+	local got, lost = island_items.salvage_of(r)
+	core.override_item(name, { _salvage = got, _salvage_lost = lost })
+end
+
+-- 講成一句話：「竹竿×4；繩子收不回來」（拆除的回報、通則共用）
+local function zh(name)
+	local d = core.registered_items[name]
+	return ((d and d.description or name):gsub("（.*）", ""))
+end
+function island_items.salvage_zh(node_name)
+	local def = core.registered_nodes[node_name]
+	local got = {}
+	for _, g in ipairs(def._salvage or {}) do
+		got[#got + 1] = zh(g[1]) .. "×" .. g[2]
+	end
+	local s = #got > 0 and table.concat(got, "、") or "什麼都沒有"
+	local gone, part = {}, {}
+	for _, l in ipairs(def._salvage_lost or {}) do
+		if l[3] == 0 then
+			gone[#gone + 1] = zh(l[1])
+		else
+			part[#part + 1] = zh(l[1]) .. "只剩 " .. l[3] .. " 個能用"
+		end
+	end
+	if #gone > 0 then
+		s = s .. "；" .. table.concat(gone, "、") .. "收不回來"
+	end
+	if #part > 0 then
+		s = s .. "；" .. table.concat(part, "、")
+	end
+	return s
 end

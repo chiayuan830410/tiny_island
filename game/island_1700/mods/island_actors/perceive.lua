@@ -988,7 +988,7 @@ dispatch = function(st, intent)
 			return
 		end
 		target = want
-		-- 地上沒有：指名的是裝好的構件就拆回來（SPEC §4.5 構件可加拆換）
+		-- 地上沒有：指名的是裝好的構件就拆下來，得回材料（SPEC §4.5 構件可加拆換、拆除得回）
 		local parts = core.find_nodes_in_area(
 			vector.offset(pos, -4, -2, -4), vector.offset(pos, 4, 4, 4),
 			{ "group:buildpart" })
@@ -1012,12 +1012,13 @@ dispatch = function(st, intent)
 				local n2 = core.get_node(p).name
 				local def2 = core.registered_nodes[n2]
 				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
-					-- 拆下來得回什麼寫在方塊定義裡（_salvage）；沒寫＝整個構件拿回手上
-					local back = def2._salvage or { n2, 1 }
+					-- 拆下來得回的是材料、有損耗（SPEC §4.5「拆除得回」）：得回什麼由 island_items 照配方算好放在 _salvage
 					core.remove_node(p)
-					island_actors.add_to_held(st2, back[1], back[2])
-					st2.wake = "把" .. def2.description .. "拆了下來"
-					island_actors.log_event(st2, "拆回" .. def2.description)
+					for _, g in ipairs(def2._salvage) do
+						island_actors.add_to_held(st2, g[1], g[2])
+					end
+					st2.wake = "把" .. def2.description .. "拆了下來，得回" .. island_items.salvage_zh(n2)
+					island_actors.log_event(st2, "拆下" .. def2.description)
 				end
 			end }
 			return
