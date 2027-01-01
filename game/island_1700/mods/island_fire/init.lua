@@ -184,7 +184,7 @@ function world.on_out(cell, how)
 	if how == "doused" and burned < PARTIAL_FRAC and cell.was then
 		-- 才剛燒起來就熄了：東西還在
 		if cell.items and crate then
-			crate.place(cell, cell.items)
+			crate.place(cell, cell.items, { name = cell.was, param2 = cell.p2 }) -- 放回原本那一種箱籃架櫃，不是開局的貨箱
 		else
 			core.set_node(cell, { name = cell.was, param2 = cell.p2 })
 		end

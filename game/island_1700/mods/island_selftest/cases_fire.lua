@@ -328,3 +328,27 @@ case("生火清地：乾季草地上用 start_fire 生的營火先清掉四周�
 	core.remove_node(crate)
 	cleanup()
 end)
+
+case("剛燒起來就澆熄的木箱還是木箱，裡面的東西都在（不會變成開局的貨箱）", function()
+	local g = arena(540, 60, 6)
+	dry_weather(0)
+	-- 木箱擺在一塊沙地中間：只燒點著的那一格
+	local chest = vector.offset(g, 0, 0, 0)
+	for dx = -2, 2 do
+		for dz = -2, 2 do
+			core.set_node(vector.offset(chest, dx, -1, dz), { name = SAND })
+		end
+	end
+	core.set_node(chest, { name = "island_nodes:wooden_chest", param2 = 2 })
+	island_crate.put(chest, "island_items:branches", 5)
+	island_crate.put(chest, "island_items:axe", 1)
+	island_fire.ignite(chest)
+	T.wait(function() return name_at(chest) == FLAME end, 20, "木箱燒起來")
+	T.check(island_fire.put_out(chest), "澆熄")
+	T.eq(name_at(chest), "island_nodes:wooden_chest", "還是木箱")
+	T.eq(core.get_node(chest).param2, 2, "朝向也一樣")
+	T.eq(island_crate.count(chest, "island_items:branches"), 5, "裡面的枝柴還在")
+	T.eq(island_crate.count(chest, "island_items:axe"), 1, "裡面的斧頭還在")
+	core.remove_node(chest)
+	cleanup()
+end)

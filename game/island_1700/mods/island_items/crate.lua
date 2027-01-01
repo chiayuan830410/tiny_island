@@ -97,9 +97,10 @@ function island_crate.kg(pos)
 	return kg
 end
 
--- 在 pos 放一個貨箱，裝進 items（{ {name=, count=}, ... }）
-function island_crate.place(pos, items)
-	core.set_node(pos, { name = NODE })
+-- 在 pos 放一個貨箱，裝進 items（{ {name=, count=}, ... }）。
+-- node＝放別的放得了東西的方塊（{ name=, param2= }；延燒澆熄時把原本的木箱、竹籃放回去）；不給＝開局的貨箱
+function island_crate.place(pos, items, node)
+	core.set_node(pos, node or { name = NODE })
 	save(pos, items)
 end
 
