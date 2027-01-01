@@ -345,7 +345,8 @@ end
 -- 工具磨損（SPEC §4.6）。每種工具用得了多久、怎麼算：island_items.WEAR
 -- ------------------------------------------------------------------
 -- 用了 entry 這一件：minutes＝這次做了幾模擬分鐘的工（照次數算的工具不看它；沒給＝揮擊一下）。
--- 用到底就壞：從身上少一件、「剛剛」照實講。回傳壞了沒
+-- 柄斷了或整件用到底：那一件從身上拿掉、換成表上寫的剩下的東西（island_items.wear_step），「剛剛」照實講。
+-- 回傳這件工具還能不能接著用（false＝還能用；true＝柄斷了或壞了，手上已經不是這件工具）
 function island_actors.wear_tool(st, entry, minutes)
 	local w = entry and island_items.WEAR[entry.name]
 	if not w then
@@ -356,14 +357,18 @@ function island_actors.wear_tool(st, entry, minutes)
 		entry = { name = entry.name, count = 1 }
 		st.held[#st.held + 1] = entry
 	end
-	entry.used = (entry.used or 0) + island_items.wear_cost(entry.name, minutes)
-	if entry.used < w.life then
+	local used, part, left = island_items.wear_step(entry.name, entry.used, island_items.wear_cost(entry.name, minutes))
+	entry.used = used
+	if not part then
 		return false
 	end
 	drop_entry(st, entry)
-	island_actors.add_note(st, w.broken)
-	island_actors.log_event(st, island_actors.item_zh(entry.name) .. "用壞了")
-	island_core.event("tool_broken", { who = st.name, item = entry.name })
+	for _, l in ipairs(left) do
+		island_actors.add_to_held(st, l.name, l.count, l.used)
+	end
+	island_actors.add_note(st, island_items.broken_zh(entry.name, part, left))
+	island_actors.log_event(st, island_actors.item_zh(entry.name) .. (part == "handle" and "的柄斷了" or "用壞了"))
+	island_core.event("tool_broken", { who = st.name, item = entry.name, part = part })
 	return true
 end
 
@@ -1133,9 +1138,17 @@ function island_actors.do_craft(st, target, reason)
 			local wi = island_items.WATER_ITEM[iname]
 			same = same or (wp and wi and wi.c == wp.c and iname)
 		end
+		-- 換柄這類「成品就是材料裡那一件」的配方（keep_wear）：成品接著記那一件用掉多少，鐵頭的新舊不歸零
+		local kept
+		if not same and recipe.keep_wear then
+			local got = island_actors.take_units(st2, recipe.keep_wear, 1)
+			kept = got and got[1].used
+		end
 		if not same then
 			for iname, cnt in pairs(recipe.ingredients) do
-				use_material(st2, iname, cnt, recipe.in_place)
+				if iname ~= recipe.keep_wear then
+					use_material(st2, iname, cnt, recipe.in_place)
+				end
 			end
 		end
 		-- 工具照這件東西的工時磨損；做到最後才壞的，東西還是做出來了
@@ -1147,7 +1160,7 @@ function island_actors.do_craft(st, target, reason)
 			core.set_node(cell, { name = recipe.product })
 			st2.wake = "做好了：" .. recipe.zh .. "，就立在那裡"
 		else
-			island_actors.add_to_held(st2, recipe.product, recipe.count)
+			island_actors.add_to_held(st2, recipe.product, recipe.count, kept)
 			st2.wake = "做好了：" .. recipe.zh
 		end
 		island_actors.remember(st2, "我做了" .. recipe.zh)

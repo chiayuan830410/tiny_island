@@ -1,4 +1,4 @@
--- 工具磨損（SPEC §4.6）：每一種耗損路徑、用壞、同種兩件各自磨損、磨損跟著東西走。
+-- 工具磨損（SPEC §4.6）：每一種耗損路徑、用壞、壞了留下什麼、換柄、同種兩件各自磨損、磨損跟著東西走、十分制。
 
 local case, T = island_selftest.case, island_selftest.T
 
@@ -40,11 +40,11 @@ end
 case("砍樹磨斧頭：照揮了多久磨損；同種的幾把各磨各的；砍到一半用壞了樹沒倒", function()
 	local p = T.flat(300, 40)
 	local axe = "island_items:axe"
-	local worn = W[axe].life * 0.4
+	local worn = W[axe].life * 0.51 -- 鐵頭五成、柄剛換過不久（柄的壽命是鐵頭的四分之一）
 	-- 一把用過的、兩把沒用過的：用的是舊的那一把，新的兩把原封不動
 	local st = T.actor(p, { { name = axe, count = 2 }, { name = axe, count = 1, used = worn } })
 	T.sleep(1)
-	T.check(held_txt(st):find("斧頭×2", 1, true) and held_txt(st):find("斧頭（用舊了）", 1, true),
+	T.check(held_txt(st):find("斧頭×2", 1, true) and held_txt(st):find("斧頭（用舊了 5/10）", 1, true),
 		"身上看得出哪一把用舊了：" .. held_txt(st))
 	local h = 3
 	local ref = tree(vector.offset(p, 3, 0, 0), h)
@@ -62,12 +62,14 @@ case("砍樹磨斧頭：照揮了多久磨損；同種的幾把各磨各的；�
 	local sa = "island_items:stone_axe"
 	local st2 = T.actor(q, { { name = sa, count = 1, used = W[sa].life - 10 } })
 	T.sleep(1)
-	T.check(held_txt(st2):find("石斧（快壞了）", 1, true), "看得出快壞了：" .. held_txt(st2))
+	T.check(held_txt(st2):find("石斧（快壞了 9/10）", 1, true), "看得出快壞了：" .. held_txt(st2))
 	local base = vector.offset(q, 3, 0, 0)
 	ref = tree(base, 3)
 	T.eq(T.intent(st2, { action = "chop_tree", target = ref }, 60), "砍到一半停下了，樹還沒倒", "砍到一半")
 	T.check(just(st2):find(W[sa].broken, 1, true), "剛剛講了石斧壞了：" .. just(st2))
 	T.eq(T.count(st2, sa), 0, "石斧沒了")
+	T.eq(T.count(st2, "island_items:handle"), 1, "石頭碎了，木柄還在")
+	T.check(just(st2):find("剩下木柄", 1, true), "剛剛講了剩下木柄：" .. just(st2))
 	T.eq(core.get_node(base).name, "island_nodes:tree", "樹還站著")
 	T.eq(T.intent(st2, { action = "chop_tree", target = ref }), "手上沒有斧頭，砍不了樹", "沒斧頭了")
 	T.remove(st2)
@@ -183,7 +185,7 @@ case("生火磨火石、煮飯磨鐵鍋、裝水磨水囊：用一次算一次�
 	core.set_node(wpos, { name = "island_nodes:water_source" })
 	st = T.actor(q, { { name = empty, count = 1, used = W[empty].life - 1 } })
 	T.sleep(1)
-	T.check(held_txt(st):find("水囊（空）（快壞了）", 1, true), "看得出快壞了：" .. held_txt(st))
+	T.check(held_txt(st):find("水囊（空）（快壞了 9/10）", 1, true), "看得出快壞了：" .. held_txt(st))
 	island_actors.apply_intent(st, { action = "fill_waterskin" })
 	T.check(just(st):find(W[empty].broken, 1, true), "裝到裂了：" .. just(st))
 	T.eq(T.count(st, empty) + T.count(st, full), 0, "水囊沒了")
@@ -249,16 +251,16 @@ end)
 case("磨損跟著那一件走：放下、撿起、進出貨箱、死後掉落、存檔讀檔；負重照件數算", function()
 	local p = T.flat(260, 80)
 	local axe = "island_items:axe"
-	local worn = W[axe].life * 0.7
+	local worn = W[axe].life * 0.76 -- 鐵頭七成多、柄剛換過（柄的新舊見下一個案例）
 	local st = T.actor(p, { { name = axe, count = 1, used = worn } })
 	T.sleep(1)
-	T.check(held_txt(st):find("斧頭（很舊了）", 1, true), "身上：" .. held_txt(st))
+	T.check(held_txt(st):find("斧頭（很舊了 7/10）", 1, true), "身上：" .. held_txt(st))
 
 	-- 放到地上：看得出是舊的；撿回來還是那一把
 	T.eq(T.intent(st, { action = "put_down", target = "斧頭" }), "放下了斧頭", "放下")
 	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
-	T.check(seen:find("地上有斧頭（很舊了）", 1, true), "地上的看得出舊：" .. seen)
-	T.eq(T.intent(st, { action = "pick_up", target = "斧頭（很舊了）" }), "撿起了地上的東西", "撿回來")
+	T.check(seen:find("地上有斧頭（很舊了 7/10）", 1, true), "地上的看得出舊：" .. seen)
+	T.eq(T.intent(st, { action = "pick_up", target = "斧頭" }), "撿起了地上的東西", "撿回來")
 	T.eq(useds(st, axe)[1], worn, "還是那一把")
 
 	-- 放進有兩把新斧頭的貨箱：舊的另外一筆；先拿到的是原本箱裡的新的
@@ -266,7 +268,7 @@ case("磨損跟著那一件走：放下、撿起、進出貨箱、死後掉落�
 	island_crate.place(cpos, { { name = axe, count = 2 } })
 	T.eq(T.intent(st, { action = "put_down", target = "斧頭 貨箱" }), "把斧頭放進了貨箱", "放進貨箱")
 	local inside = table.concat(island_actors.snapshot(st)["貨箱裡"], "｜")
-	T.eq(inside, "斧頭×2｜斧頭（很舊了）×1", "貨箱裡新的舊的分開列")
+	T.eq(inside, "斧頭×2｜斧頭（很舊了 7/10）×1", "貨箱裡新的舊的分開列")
 	T.eq(T.intent(st, { action = "pick_up", target = "斧頭 1" }), "從貨箱拿了斧頭 1 個", "拿一把")
 	T.eq(useds(st, axe)[1], 0, "拿到的是新的")
 	-- 從貨箱拿沒寫幾個只拿 1 個（SPEC §4.3 拿取，2027-01-01 改），要全拿得寫數量
@@ -303,6 +305,102 @@ case("磨損跟著那一件走：放下、撿起、進出貨箱、死後掉落�
 	T.check(#found == 2 and found[1][1] == 2 and found[1][2] == 0 and found[2][1] == 1 and found[2][2] == worn,
 		"地上一疊兩把新的、一把舊的")
 	for _, o in ipairs(core.get_objects_inside_radius(at, 3)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" then
+			o:remove()
+		end
+	end
+end)
+
+case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨損、斷柄能當柴；換上木柄接著用，鐵頭的新舊不歸零", function()
+	local p = T.flat(260, 120)
+	local axe, head = "island_items:axe", "island_items:axe_head"
+	local H = W[axe].handle.life
+	-- 這把斧頭的鐵頭已經用了一支柄又多，現在這支柄只剩 10 分鐘
+	local used0 = 2 * H - 10
+	local st = T.actor(p, { { name = axe, count = 1, used = used0 }, { name = "island_items:knife", count = 1 } })
+	T.sleep(1)
+	T.check(held_txt(st):find("斧頭（柄快壞了 9/10）", 1, true), "看得出是柄快壞了：" .. held_txt(st))
+	local base = vector.offset(p, 3, 0, 0)
+	local ref = tree(base, 3)
+	T.eq(T.intent(st, { action = "chop_tree", target = ref }, 60), "砍到一半停下了，樹還沒倒", "柄斷了就停")
+	T.check(just(st):find(W[axe].handle.broken .. "，剩下斧頭的鐵頭、斷掉的木柄", 1, true), "剛剛照實講：" .. just(st))
+	T.eq(T.count(st, axe), 0, "手上沒有斧頭了")
+	T.eq(T.count(st, head), 1, "剩下鐵頭")
+	T.eq(T.count(st, island_items.BROKEN_HANDLE), 1, "剩下斷柄")
+	local hu = useds(st, head)[1]
+	T.check(hu >= 2 * H and hu < 2 * H + 20, "鐵頭記著用掉多少（" .. hu .. "）")
+	T.check(held_txt(st):find("斧頭的鐵頭（沒有柄）（", 1, true), "鐵頭看得出新舊：" .. held_txt(st))
+	T.eq(T.intent(st, { action = "chop_tree", target = ref }), "手上沒有斧頭，砍不了樹", "光有鐵頭砍不了樹")
+	T.eq(core.get_node(base).name, "island_nodes:tree", "樹還站著")
+
+	-- 沒有木柄換不了
+	T.eq(T.intent(st, { action = "craft", target = "斧頭換柄" }), "材料不夠，缺木柄", "缺木柄")
+	-- 有木柄、有刀：換上，鐵頭的磨損跟著；刀磨了換柄的工時
+	island_actors.add_to_held(st, "island_items:handle", 1)
+	T.eq(T.intent(st, { action = "craft", target = "斧頭換柄" }, 90), "做好了：斧頭換柄", "換柄")
+	T.eq(T.count(st, head), 0, "鐵頭裝回去了")
+	T.eq(T.count(st, "island_items:handle"), 0, "木柄用掉了")
+	T.eq(useds(st, axe)[1], hu, "換了柄的斧頭接著記鐵頭用掉多少")
+	local kr
+	for _, r in ipairs(island_items.RECIPES) do
+		kr = kr or (r.keep_wear == head and r)
+	end
+	near(useds(st, "island_items:knife")[1], kr.mins, 1e-6, "刀磨了換柄的工時")
+	T.check(held_txt(st):find("斧頭（用舊了 5/10）", 1, true), "新柄：講的是鐵頭的新舊：" .. held_txt(st))
+	-- 換好了接著砍
+	T.eq(T.intent(st, { action = "chop_tree", target = ref }, 60), "樹倒了，東西散落在地上", "換了柄砍得動")
+
+	-- 斷柄能當柴生火（對象指名）
+	island_actors.add_to_held(st, "island_items:flint_steel", 1)
+	T.eq(T.intent(st, { action = "start_fire", target = "斷掉的木柄" }), "火生起來了", "斷柄生火")
+	T.eq(T.count(st, island_items.BROKEN_HANDLE), 0, "斷柄燒掉了")
+	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))
+	T.remove(st)
+end)
+
+case("整件用到底留下的東西：鐵頭磨壞剩廢鐵和木柄、火石剩火鐮、鐵鍋剩裂鍋；漁網什麼都不剩", function()
+	local p = T.flat(260, 160)
+	local hoe = "island_items:hoe"
+	local per_cell = island_farm.TILL_MIN_PER_M2
+	local st = T.actor(p, { { name = hoe, count = 1, used = W[hoe].life - per_cell * 0.5 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "till" }, 120), "把身邊的地翻鬆了一部分，沒有整完", "整到鋤頭壞")
+	T.eq(T.count(st, hoe), 0, "鋤頭沒了")
+	T.eq(T.count(st, "island_items:scrap_iron"), W[hoe].left[1][2], "剩下廢鐵")
+	T.eq(T.count(st, "island_items:handle"), 1, "剩下木柄")
+	T.eq(T.count(st, "island_items:hoe_head"), 0, "不是柄斷，沒有鐵頭")
+	T.check(just(st):find(W[hoe].broken .. "，剩下廢鐵×", 1, true), "剛剛照實講：" .. just(st))
+	T.remove(st)
+
+	local flint, pot = "island_items:flint_steel", "island_items:iron_pot"
+	st = T.actor(p, {
+		{ name = flint, count = 1, used = W[flint].life - 1 }, { name = "island_items:branches", count = 1 },
+		{ name = pot, count = 1, used = W[pot].life - 1 }, { name = "island_items:rice", count = 1 },
+	})
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "start_fire" }), "火生起來了", "最後一次生火")
+	T.eq(T.count(st, "island_items:fire_steel"), 1, "火鐮還在")
+	T.eq(T.intent(st, { action = "start_fire" }), "沒有火石，生不了火", "光有火鐮生不了火")
+	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了", "最後一鍋")
+	T.eq(T.count(st, pot), 0, "鐵鍋沒了")
+	T.eq(T.count(st, "island_items:iron_pot_cracked"), 1, "剩下裂了的鐵鍋")
+	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))
+	T.remove(st)
+end)
+
+case("十分制：身上、地上都是「詞 n/10」；跟身體感覺同一個寫法", function()
+	local p = T.flat(260, 200)
+	local net = "island_items:fishing_net"
+	local st = T.actor(p, { { name = net, count = 1, used = W[net].life * 0.45 } })
+	T.sleep(1)
+	T.check(held_txt(st):find("漁網（用舊了 4/10）", 1, true), "身上：" .. held_txt(st))
+	T.check(table.concat(island_actors.snapshot(st)["身體"], "｜"):find("（0/10）", 1, true), "身體也是 n/10")
+	T.eq(T.intent(st, { action = "put_down", target = "漁網" }), "放下了漁網", "放下")
+	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(seen:find("地上有漁網（用舊了 4/10）", 1, true), "地上：" .. seen)
+	T.remove(st)
+	for _, o in ipairs(core.get_objects_inside_radius(p, 3)) do
 		local le = o:get_luaentity()
 		if le and le.name == "__builtin:item" then
 			o:remove()

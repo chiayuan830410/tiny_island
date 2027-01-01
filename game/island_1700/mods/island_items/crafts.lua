@@ -207,6 +207,36 @@ for _, r in ipairs({
 	island_items.RECIPES[#island_items.RECIPES + 1] = r
 end
 
+-- 換柄（SPEC §4.6）：柄斷了剩下的鐵頭＋一支木柄，削合柄頭、敲進鐵頭的孔、打楔子。
+-- 一種有柄的工具一條，照磨損表的 handle 產生（表裡多一種有柄的工具，這裡自動多一條）。
+-- keep_wear＝成品接著記這一件材料用掉多少（鐵頭的磨損不歸零；新柄從這一刻算起，見 wear.lua）。
+-- 工時【假設：半小時；查無】；要有刃的工具把柄頭削到合孔
+local REHAFT_MIN = 30 -- 模擬分鐘
+do
+	local tools = {}
+	for name, w in pairs(island_items.WEAR) do
+		if w.handle then
+			tools[#tools + 1] = name
+		end
+	end
+	table.sort(tools) -- 配方表的順序固定
+	for _, name in ipairs(tools) do
+		local head = island_items.WEAR[name].handle.head
+		local zh = core.registered_items[name].description
+		island_items.RECIPES[#island_items.RECIPES + 1] = {
+			id = "rehaft_" .. name:gsub("^island_items:", ""),
+			zh = zh .. "換柄",
+			also = { "換" .. zh .. "柄", "裝" .. zh .. "柄", zh .. "裝柄", zh .. "裝上木柄" },
+			product = name, count = 1,
+			ingredients = { [head] = 1, ["island_items:handle"] = 1 },
+			tool_group = "blade",
+			mins = REHAFT_MIN,
+			keep_wear = head,
+			known = true,
+		}
+	end
+end
+
 -- 各種肉在火邊烤熟（一種肉一條，從肉的資料表產生）
 for _, m in ipairs(island_items.MEATS) do
 	island_items.RECIPES[#island_items.RECIPES + 1] = {

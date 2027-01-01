@@ -1,36 +1,58 @@
--- 工具磨損（SPEC §4.6）：每一件工具各自記著用掉了多少（used），用到 life 就壞、從世界上少一件。
+-- 工具磨損（SPEC §4.6）：每一件工具各自記著用掉了多少（used），用到 life 就壞、留下表上寫的東西；
+-- 有木柄的鐵器柄先斷，剩下鐵頭（used 跟著鐵頭走），裝上新柄再用。
 -- 一筆持有物＝{ name, count, used }：used 沒寫＝還沒用過，沒用過的同種可以疊成一筆；
 -- 用過的一件一筆（count 一定是 1）。身上、貨箱裡、地上的掉落物都是同一個規則。
 -- 這個檔只有資料和算數，不碰世界（純計算測試也載得進來）。
 
 -- 每種工具一列。數字的出處與哪些是【假設】：SPEC §4.6「工具耐用度」表。
 --   per    單位："min"＝模擬分鐘的工時（做多久耗多少）、"use"＝次（用一次耗 1）
---   life   整件報廢前總共用得了多少（單位＝per）；日常磨利含在工時裡，不另外算
+--   life   整件（鐵器＝鐵頭）報廢前總共用得了多少（單位＝per）；日常磨利含在工時裡，不另外算
 --   hit_min 拿它揮中一下（attack）算多少分鐘的工（只有 per="min" 而且能當兵器的才有）
---   broken 壞掉那一刻照實回報的話
+--   broken 整件壞掉那一刻照實回報的話
+--   left   整件壞掉後留下的東西 { {物品, 個數}, ... }；沒寫＝什麼都不剩（爛掉、裂開的竹木皮革沒有規則用得到【假設】）
+--   handle 木柄會比鐵頭先壞的工具才有：
+--     life   一支柄用得了多少（單位＝per）。柄斷在 used 每跨過一個 life 的倍數的那一刻——
+--            柄和鐵頭用的是同一段工時，所以只要記一個數（used＝鐵頭累計用掉多少），換柄時不必另記柄的新舊
+--     head   柄斷了剩下的鐵頭（另一樣物品，used 照舊跟著它；裝上木柄又是原本那把工具，見 crafts.lua 換柄）
+--     broken 柄斷那一刻的回報
+--     left   除了鐵頭，柄斷了還留下什麼（斷柄能當柴；刀柄小，裂開就碎了，什麼都不剩）
+-- 「人可以攻擊人」的分支：拿工具打也走 hit_min（wear_cost），柄與鐵頭一起算；要讓揮擊特別傷柄，
+-- 再加一個欄位（例如 handle.hit_mult），不用改資料結構。「廢鐵重打」的接點：left 裡的廢鐵（scrap_iron）。
 local H = 60 -- 一小時幾分鐘
 local STONE_EDGE_HITS = 1000 -- 石刃揮擊幾下報廢（次）
 local STONE_AXE_LIFE = 10 * H
+local SCRAP = "island_items:scrap_iron" -- 廢鐵（一兩＝37.5 克）
+local HANDLE = "island_items:handle"
+island_items.BROKEN_HANDLE = "island_items:broken_handle"
 island_items.WEAR = {
 	-- 鐵器：FAO 非洲十村的更換年限（斧 2–15 年多數 2–5、鋤 1–4 年多數 1–2、柴刀 0.5–15 年）
-	-- × 一年用幾小時【假設：斧、刀 250 小時；鋤 500 小時】
+	-- × 一年用幾小時【假設：斧、刀 250 小時；鋤 500 小時】。這個年限拿來當鐵頭的壽命。
+	-- 柄：FAO「工具大致每年換新，柄也會斷」——一支柄約用一年的量【假設：斧 250 小時、鋤 500 小時】。
+	-- 鐵頭磨壞了剩下的廢鐵【假設：斧頭新的鐵頭約 1 公斤、磨到不能用約剩 0.9；鋤頭 1.5 → 0.75；刀身約剩 0.1】
 	["island_items:axe"] = { per = "min", life = 1000 * H, hit_min = 0.1,
-		broken = "斧頭的刃崩裂了，不能用了" },
+		broken = "斧頭的刃崩裂了，不能用了", left = { { SCRAP, 24 }, { HANDLE, 1 } },
+		handle = { life = 250 * H, head = "island_items:axe_head", broken = "斧頭的木柄斷了",
+			left = { { island_items.BROKEN_HANDLE, 1 } } } },
+	-- 刀不受斧、鋤那樣的敲擊，柄比較耐用【假設：一支柄用得了鐵頭壽命的一半】；刀柄小，裂了就碎，不留斷柄
 	["island_items:knife"] = { per = "min", life = 1000 * H, hit_min = 0.1,
-		broken = "刀磨得只剩窄窄一條，斷了，不能用了" },
+		broken = "刀磨得只剩窄窄一條，斷了，不能用了", left = { { SCRAP, 3 } },
+		handle = { life = 500 * H, head = "island_items:knife_blade", broken = "刀柄裂開、鬆脫了", left = {} } },
 	["island_items:hoe"] = { per = "min", life = 1000 * H,
-		broken = "鋤頭的刃磨到只剩一小截，裂了，不能用了" },
-	-- 打製石器：每砍 15–30 分鐘要重新打出刃口（Putz 等 2023）；打幾次石頭就太小【假設：20–30 次】
+		broken = "鋤頭的刃磨到只剩一小截，裂了，不能用了", left = { { SCRAP, 20 }, { HANDLE, 1 } },
+		handle = { life = 500 * H, head = "island_items:hoe_head", broken = "鋤頭的木柄斷了",
+			left = { { island_items.BROKEN_HANDLE, 1 } } } },
+	-- 打製石器：每砍 15–30 分鐘要重新打出刃口（Putz 等 2023）；打幾次石頭就太小【假設：20–30 次】。
+	-- 用到底是石頭沒了；綁繩割斷，柄還在（Hardy & Sillitoe 2003：柄和綁紮是另外重做的）
 	["island_items:stone_axe"] = { per = "min", life = STONE_AXE_LIFE, hit_min = STONE_AXE_LIFE / STONE_EDGE_HITS,
-		broken = "石斧的石刃碎了，不能用了" },
+		broken = "石斧的石刃碎了，不能用了", left = { { HANDLE, 1 } } },
 	["island_items:stone_sword"] = { per = "use", life = STONE_EDGE_HITS,
-		broken = "石劍的石刃碎了，不能用了" },
-	-- 薄壁生鐵鍋「很容易裂」，用幾年查無【假設：天天煮兩鍋、用五年】
+		broken = "石劍的石刃碎了，不能用了", left = { { HANDLE, 1 } } },
+	-- 薄壁生鐵鍋「很容易裂」，用幾年查無【假設：天天煮兩鍋、用五年】。生鐵打不得，裂了的鍋另成一樣（補鍋、回爐的接點）
 	["island_items:iron_pot"] = { per = "use", life = 3600,
-		broken = "鐵鍋的鍋底裂了，不能用了" },
-	-- 火石約敲 3000 下（出處弱）÷ 生一次火敲 10 下【假設】
+		broken = "鐵鍋的鍋底裂了，不能用了", left = { { "island_items:iron_pot_cracked", 1 } } },
+	-- 火石約敲 3000 下（出處弱）÷ 生一次火敲 10 下【假設】。用完的是火石，鋼片（火鐮）還在
 	["island_items:flint_steel"] = { per = "use", life = 300,
-		broken = "火石敲得只剩碎屑，捏不住，打不出火了" },
+		broken = "火石敲得只剩碎屑，捏不住，打不出火了", left = { { "island_items:fire_steel", 1 } } },
 	-- 沒處理過的棉、麻網泡在熱帶海水裡約 17 週爛掉（約 2,800 小時）；只算下網的時間【假設】
 	["island_items:fishing_net"] = { per = "min", life = 2000 * H,
 		broken = "漁網爛得到處是破洞，兜不住魚了" },
@@ -52,24 +74,58 @@ island_items.WEAR["island_items:waterskin_empty"] = { per = "use", life = 2000, 
 for name, w in pairs(island_items.WATER_ITEM or {}) do
 	island_items.WEAR[name] = island_items.WEAR[w.c.empty]
 end
-
--- 看得出來的樣子（角色看到的是這幾個詞，不是數字；SPEC §4.6）。from＝用掉幾成以上，由重到輕
-island_items.WEAR_GRADES = {
-	{ from = 0.9, zh = "快壞了" },
-	{ from = 2 / 3, zh = "很舊了" },
-	{ from = 1 / 3, zh = "用舊了" },
-}
-
--- 用掉幾成（0＝全新；不會磨損的東西永遠是 0）
-function island_items.wear_frac(name, used)
-	local w = island_items.WEAR[name]
-	return w and math.min(1, (used or 0) / w.life) or 0
+-- 柄斷了剩下的鐵頭 → 它是哪一種工具的（鐵頭的新舊照那一列的 life 算）
+island_items.HEAD_OF = {}
+for name, w in pairs(island_items.WEAR) do
+	if w.handle then
+		island_items.HEAD_OF[w.handle.head] = name
+	end
 end
 
+-- 看得出來的樣子（SPEC §4.2、§4.6）：十分制 0–9（10＝壞了，壞了就不在了），詞跟著數字走。from＝幾分以上，由重到輕
+island_items.WEAR_GRADES = {
+	{ from = 9, zh = "快壞了" },
+	{ from = 6, zh = "很舊了" },
+	{ from = 3, zh = "用舊了" },
+	{ from = 0, zh = "還新" },
+}
+
+-- 用掉幾成，分兩部分：鐵頭（整件）、柄（沒有柄這一層＝nil）。0＝全新；不會磨損的東西永遠是 0
+function island_items.wear_parts(name, used)
+	used = used or 0
+	local w = island_items.WEAR[name]
+	if not w then
+		local tool = island_items.HEAD_OF[name]
+		return tool and math.min(1, used / island_items.WEAR[tool].life) or 0, nil
+	end
+	local h = w.handle
+	return math.min(1, used / w.life), h and (used % h.life) / h.life
+end
+
+-- 用掉幾成：看壞得比較多的那一部分
+function island_items.wear_frac(name, used)
+	local head, handle = island_items.wear_parts(name, used)
+	return math.max(head, handle or 0)
+end
+
+-- 會不會磨損（工具本身，或柄斷了剩下的鐵頭）
+function island_items.wears(name)
+	return island_items.WEAR[name] ~= nil or island_items.HEAD_OF[name] ~= nil
+end
+
+-- 十分制：0–9（還沒壞就不到 10）
+function island_items.wear_tenths(name, used)
+	return math.min(9, math.floor(island_items.wear_frac(name, used) * 10 + 1e-9))
+end
+
+-- 看得出來的詞；沒用過（或不會磨損）＝nil，不加註
 function island_items.wear_grade(name, used)
-	local frac = island_items.wear_frac(name, used)
+	if not island_items.wears(name) or (used or 0) <= 0 then
+		return nil
+	end
+	local n = island_items.wear_tenths(name, used)
 	for _, g in ipairs(island_items.WEAR_GRADES) do
-		if frac >= g.from then
+		if n >= g.from then
 			return g.zh
 		end
 	end
@@ -91,14 +147,64 @@ local function zh_of(name)
 	local def = core.registered_items[name]
 	return def and def.description or name
 end
-
--- 名字＋看得出來的樣子：「斧頭（用舊了）」
-function island_items.label(name, used)
-	local g = island_items.wear_grade(name, used)
-	return zh_of(name) .. (g and ("（" .. g .. "）") or "")
+local function short_zh(name)
+	return (zh_of(name):gsub("（.*）", ""))
 end
 
--- 一串持有物講成一列：同一種、同一個樣子的併成一筆（「斧頭×3」「斧頭（用舊了）」）。
+-- 用了一次之後怎樣（純計算；island_actors.wear_tool 照這個改身上的東西）：
+-- 回傳 新的 used、壞了哪裡（nil＝沒壞、"handle"＝柄斷了、"whole"＝整件壞了）、留下的東西 { {name=, count=, used=}, ... }
+function island_items.wear_step(name, used, cost)
+	local w = island_items.WEAR[name]
+	local before = used or 0
+	local after = before + cost
+	if after >= w.life then
+		local left = {}
+		for _, l in ipairs(w.left or {}) do
+			left[#left + 1] = { name = l[1], count = l[2] }
+		end
+		return after, "whole", left
+	end
+	local h = w.handle
+	if h and math.floor(after / h.life) > math.floor(before / h.life) then
+		local left = { { name = h.head, count = 1, used = after } }
+		for _, l in ipairs(h.left) do
+			left[#left + 1] = { name = l[1], count = l[2] }
+		end
+		return after, "handle", left
+	end
+	return after, nil, {}
+end
+
+-- 留下的東西講成一串：「斧頭的鐵頭、斷掉的木柄」「廢鐵×24、木柄」
+function island_items.left_zh(left)
+	local out = {}
+	for _, l in ipairs(left) do
+		local name, count = l.name or l[1], l.count or l[2]
+		out[#out + 1] = short_zh(name) .. (count > 1 and ("×" .. count) or "")
+	end
+	return table.concat(out, "、")
+end
+
+-- 壞掉那一刻的回報：「斧頭的木柄斷了，剩下斧頭的鐵頭、斷掉的木柄」
+function island_items.broken_zh(name, part, left)
+	local w = island_items.WEAR[name]
+	local s = part == "handle" and w.handle.broken or w.broken
+	return #left > 0 and (s .. "，剩下" .. island_items.left_zh(left)) or s
+end
+
+-- 名字＋看得出來的樣子＋十分制：「斧頭（用舊了 4/10）」；柄比鐵頭舊時講柄：「斧頭（柄很舊了 7/10）」。
+-- 十分制跟身體感覺同一個寫法（island_core.of_ten）
+function island_items.label(name, used)
+	local g = island_items.wear_grade(name, used)
+	if not g then
+		return zh_of(name)
+	end
+	local head, handle = island_items.wear_parts(name, used)
+	local part = handle and handle > head and "柄" or ""
+	return zh_of(name) .. "（" .. part .. g .. " " .. island_core.of_ten(island_items.wear_tenths(name, used)) .. "）"
+end
+
+-- 一串持有物講成一列：同一種、同一個樣子的併成一筆（「斧頭×3」「斧頭（用舊了 4/10）」）。
 -- always_count＝只有一個也寫「×1」（貨箱的寫法）
 function island_items.list_zh(entries, always_count)
 	local order, n = {}, {}
@@ -116,20 +222,49 @@ function island_items.list_zh(entries, always_count)
 	return order
 end
 
--- 通則用的一句：這樣東西用得了多久
+-- 換柄的配方（crafts.lua 照 WEAR 的 handle 產生）：鐵頭 → 配方
+local function rehaft_recipe(head)
+	for _, r in ipairs(island_items.RECIPES or {}) do
+		if r.keep_wear == head then
+			return r
+		end
+	end
+end
+
+-- 「累計大約用得了 N 個小時」「大約用得了 N 次」
+local function span_zh(per, life)
+	return per == "use" and ("大約用得了 %d 次"):format(life)
+		or life >= 100 * H and ("累計大約用得了 %d 個小時"):format(life / H)
+		or ("累計大約用得了 %s 個小時"):format((("%.1f"):format(life / H):gsub("%.0$", "")))
+end
+
+-- 通則用的一句：這樣東西用得了多久、壞了剩下什麼
 function island_items.wear_line(name)
 	local w = island_items.WEAR[name]
 	if not w then
 		return nil
 	end
-	local span = w.per == "use" and ("大約用得了 %d 次"):format(w.life)
-		or w.life >= 100 * H and ("累計大約用得了 %d 個小時"):format(w.life / H)
-		or ("累計大約用得了 %s 個小時"):format((("%.1f"):format(w.life / H):gsub("%.0$", "")))
+	local left = island_items.left_zh(w.left or {})
+	local whole = span_zh(w.per, w.life) .. "，壞了" .. (left ~= "" and ("剩下" .. left) or "就沒了")
+	local s
+	if w.handle then
+		local r = rehaft_recipe(w.handle.head)
+		local hl = { { w.handle.head, 1 } }
+		for _, l in ipairs(w.handle.left) do
+			hl[#hl + 1] = l
+		end
+		s = "木柄" .. span_zh(w.per, w.handle.life) .. "就會壞，剩下" .. island_items.left_zh(hl)
+			.. (r and ("，鐵頭裝上新的木柄（craft，對象寫「" .. r.zh .. "」）還能接著用") or "")
+			.. "；鐵頭" .. whole
+	else
+		s = whole
+	end
 	local grades = {}
 	for i = #island_items.WEAR_GRADES, 1, -1 do
 		grades[#grades + 1] = island_items.WEAR_GRADES[i].zh
 	end
-	return "會用壞：" .. span .. "，壞了就少一件；看得出用了多少（" .. table.concat(grades, "→") .. "）"
+	return "會用壞：" .. s .. "；看得出用了多少（" .. table.concat(grades, "→")
+		.. "，後面附十分制：0/10 是全新，10/10 是壞了）"
 end
 
 -- ------------------------------------------------------------------

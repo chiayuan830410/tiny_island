@@ -133,7 +133,7 @@ case("構件工時：土牆、茅草頂一格半個人日，夯土牆照文獻�
 	T.check(mins.rammed_earth_wall < mins.earth_wall, "夯土牆比塗泥的土牆快")
 end)
 
-case("工具磨損表：每一列都是真的物品、單位和數字齊全；看得出來的樣子照用掉幾成分級", function()
+case("工具磨損表：每一列都是真的物品、單位和數字齊全；看得出來的樣子照十分制分級", function()
 	local n = 0
 	for name, w in pairs(island_items.WEAR) do
 		n = n + 1
@@ -142,6 +142,23 @@ case("工具磨損表：每一列都是真的物品、單位和數字齊全；�
 		T.check(type(w.life) == "number" and w.life > 0, name .. " 的耐用度")
 		T.check(type(w.broken) == "string" and w.broken ~= "", name .. " 壞掉時的回報")
 		T.check(island_items.wear_line(name), name .. " 在通則裡有一句")
+		-- 壞了留下的東西都是登記過的物品、個數是正整數
+		for _, l in ipairs(w.left or {}) do
+			T.check(core.registered_items[l[1]] and l[2] >= 1 and l[2] % 1 == 0, name .. " 壞了留下的 " .. tostring(l[1]))
+		end
+		-- 有柄這一層的：柄比鐵頭先壞、鐵頭是登記過的物品、有換柄的配方
+		if w.handle then
+			T.check(w.handle.life < w.life, name .. " 的柄比鐵頭先壞")
+			T.check(core.registered_items[w.handle.head], name .. " 的鐵頭是物品")
+			T.eq(island_items.HEAD_OF[w.handle.head], name, name .. " 的鐵頭認得回原本的工具")
+			local r
+			for _, x in ipairs(island_items.RECIPES) do
+				if x.keep_wear == w.handle.head then
+					r = x
+				end
+			end
+			T.check(r and r.product == name and r.ingredients["island_items:handle"] == 1, name .. " 有換柄的配方")
+		end
 		-- 能當兵器的工時制工具要寫揮中一下算多少
 		local g = core.registered_items[name].groups or {}
 		if w.per == "min" and ((g.weapon or 0) > 0 or (g.axe or 0) > 0) then
@@ -152,15 +169,109 @@ case("工具磨損表：每一列都是真的物品、單位和數字齊全；�
 	T.eq(island_items.WEAR["island_items:waterskin_full"], island_items.WEAR["island_items:waterskin_empty"],
 		"水囊滿的空的是同一列")
 
-	local axe = "island_items:axe"
-	local life = island_items.WEAR[axe].life
-	T.eq(island_items.wear_grade(axe, nil), nil, "沒用過：不加註")
-	T.eq(island_items.wear_grade(axe, life * 0.3), nil, "用掉三成：不加註")
-	T.eq(island_items.wear_grade(axe, life * 0.34), "用舊了", "用掉三分之一以上")
-	T.eq(island_items.wear_grade(axe, life * 0.67), "很舊了", "用掉三分之二以上")
-	T.eq(island_items.wear_grade(axe, life * 0.9), "快壞了", "用掉九成以上")
+	-- 沒有柄這一層的（漁網）：十分制 0–9，詞跟著數字走
+	local net = "island_items:fishing_net"
+	local life = island_items.WEAR[net].life
+	T.eq(island_items.wear_grade(net, nil), nil, "沒用過：不加註")
+	T.eq(island_items.label(net, nil), "漁網", "沒用過的就是名字")
+	T.eq(island_items.label(net, life * 0.05), "漁網（還新 0/10）", "用過一點：還新 0/10")
+	T.eq(island_items.label(net, life * 0.29), "漁網（還新 2/10）", "不到三成：還新")
+	T.eq(island_items.label(net, life * 0.3), "漁網（用舊了 3/10）", "三成以上：用舊了")
+	T.eq(island_items.label(net, life * 0.6), "漁網（很舊了 6/10）", "六成以上：很舊了")
+	T.eq(island_items.label(net, life * 0.9), "漁網（快壞了 9/10）", "九成以上：快壞了")
+	T.eq(island_items.label(net, life * 0.999), "漁網（快壞了 9/10）", "還沒壞就不到 10")
 	T.eq(island_items.wear_grade("island_items:rice", 999), nil, "不會磨損的東西沒有這回事")
-	T.eq(island_items.label(axe, life * 0.5), "斧頭（用舊了）", "名字後面加註")
+	T.eq(island_items.label("island_items:rice", 999), "米（一斤裝）", "不會磨損的東西不加註")
+	-- 十分制跟身體感覺是同一個寫法
+	T.eq(island_core.of_ten(3), "3/10", "十分制的寫法")
+	T.eq(island_core.of_ten(12), "10/10", "十分制不超過 10")
+
+	-- 有柄的（斧頭）：看壞得比較多的那一部分；柄比較舊就講柄
+	local axe = "island_items:axe"
+	local aw = island_items.WEAR[axe]
+	local H = aw.handle.life
+	T.eq(island_items.label(axe, H * 0.7), "斧頭（柄很舊了 7/10）", "柄用了七成、鐵頭還新：講柄")
+	-- 換過三次柄、鐵頭用了 3.2 支柄的量：新柄 0.2、鐵頭 3.2×H/life
+	local u = H * 3.2
+	local head_n = math.floor(u / aw.life * 10)
+	T.eq(island_items.label(axe, u), ("斧頭（%s %d/10）"):format(island_items.wear_grade(axe, u), head_n), "新柄、舊鐵頭：講鐵頭")
+	-- 柄斷了剩下的鐵頭：照鐵頭算
+	T.eq(island_items.label("island_items:axe_head", u), ("斧頭的鐵頭（沒有柄）（%s %d/10）"):format(island_items.wear_grade(axe, u), head_n),
+		"鐵頭看得出用了多少")
+end)
+
+case("工具壞了留下什麼：柄先斷剩下鐵頭和斷柄；鐵頭用到底剩廢鐵；石器剩木柄；火石剩火鐮；沒有東西留下的照實", function()
+	local W = island_items.WEAR
+	local axe, hoe = "island_items:axe", "island_items:hoe"
+	local H = W[axe].handle.life
+	-- 還沒跨過柄的壽命：沒壞
+	local used, part, left = island_items.wear_step(axe, H - 10, 5)
+	T.eq(part, nil, "柄還沒到")
+	T.eq(used, H - 5, "照工時加上去")
+	-- 跨過：柄斷了，鐵頭帶著磨損留下、另外一支斷柄
+	used, part, left = island_items.wear_step(axe, H - 10, 20)
+	T.eq(part, "handle", "柄斷了")
+	T.eq(#left, 2, "留下兩樣")
+	T.eq(left[1].name, "island_items:axe_head", "斧頭的鐵頭")
+	T.eq(left[1].used, H + 10, "鐵頭記著用掉多少")
+	T.eq(left[2].name, island_items.BROKEN_HANDLE, "斷掉的木柄")
+	T.eq(island_items.broken_zh(axe, part, left), "斧頭的木柄斷了，剩下斧頭的鐵頭、斷掉的木柄", "回報")
+	-- 換了新柄（鐵頭的 used 接著算）：下一支柄在下一個倍數斷，用得了差不多一整支柄
+	used, part = island_items.wear_step(axe, H + 10, H - 20)
+	T.eq(part, nil, "新柄還沒到")
+	used, part = island_items.wear_step(axe, used, 20)
+	T.eq(part, "handle", "新柄用滿一支柄的量也斷")
+	-- 鐵頭用到底：整件壞了，剩廢鐵和木柄（不是柄斷）
+	used, part, left = island_items.wear_step(axe, W[axe].life - 1, 5)
+	T.eq(part, "whole", "鐵頭磨壞了")
+	T.eq(island_items.broken_zh(axe, part, left), "斧頭的刃崩裂了，不能用了，剩下廢鐵×24、木柄", "回報")
+	-- 鋤頭一樣分兩層
+	used, part, left = island_items.wear_step(hoe, W[hoe].handle.life - 1, 2)
+	T.eq(part .. left[1].name, "handleisland_items:hoe_head", "鋤頭柄斷剩鐵頭")
+	-- 刀：柄比斧頭耐用，裂了只剩刀身（刀柄碎了不留斷柄）；刀身用到底剩一點廢鐵
+	local KH = W["island_items:knife"].handle.life
+	used, part, left = island_items.wear_step("island_items:knife", H - 1, 2)
+	T.eq(part, nil, "刀柄比斧頭柄耐用")
+	used, part, left = island_items.wear_step("island_items:knife", KH - 1, 2)
+	T.eq(part .. island_items.left_zh(left), "handle刀身", "刀柄壞了只剩刀身")
+	T.eq(island_items.broken_zh("island_items:knife", part, left), "刀柄裂開、鬆脫了，剩下刀身", "回報")
+	used, part, left = island_items.wear_step("island_items:knife", W["island_items:knife"].life - 1, 2)
+	T.eq(part .. island_items.left_zh(left), "whole廢鐵×3", "刀磨壞了剩一點廢鐵")
+	-- 石器：石頭碎了、綁繩斷了，柄還在
+	for _, name in ipairs({ "island_items:stone_axe", "island_items:stone_sword" }) do
+		used, part, left = island_items.wear_step(name, W[name].life - 1, 1)
+		T.eq(part .. island_items.left_zh(left), "whole木柄", name .. " 剩木柄")
+	end
+	-- 火石：火石用完了，火鐮還在
+	used, part, left = island_items.wear_step("island_items:flint_steel", W["island_items:flint_steel"].life - 1, 1)
+	T.eq(island_items.left_zh(left), "火鐮", "火石剩火鐮")
+	T.eq(island_items.broken_zh("island_items:flint_steel", part, left), W["island_items:flint_steel"].broken .. "，剩下火鐮", "回報")
+	-- 鐵鍋：剩裂了的鍋
+	used, part, left = island_items.wear_step("island_items:iron_pot", 3599, 1)
+	T.eq(island_items.left_zh(left), "裂了的鐵鍋", "鐵鍋剩裂鍋")
+	-- 爛掉、裂開就沒了的：回報照原本那句
+	for _, name in ipairs({ "island_items:fishing_net", "island_items:sharp_bamboo", "island_items:mortar",
+		"island_items:rammer", "island_items:waterskin_empty" }) do
+		used, part, left = island_items.wear_step(name, W[name].life - 1, W[name].per == "use" and 1 or 5)
+		T.eq(#left, 0, name .. " 什麼都不剩")
+		T.eq(island_items.broken_zh(name, part, left), W[name].broken, name .. " 的回報")
+	end
+	-- 重量：柄斷了剩下的（鐵頭＋斷柄）＝原本那一把
+	T.check(math.abs(island_items.kg("island_items:axe_head") + island_items.kg(island_items.BROKEN_HANDLE) - island_items.kg(axe)) < 1e-9,
+		"斧頭的鐵頭＋斷柄＝一把斧頭的重量")
+	T.check(math.abs(island_items.kg("island_items:hoe_head") + island_items.kg(island_items.BROKEN_HANDLE) - island_items.kg(hoe)) < 1e-9,
+		"鋤頭的鐵頭＋斷柄＝一把鋤頭的重量")
+	-- 斷柄能當柴
+	local fuel
+	for _, f in ipairs(island_items.FUEL) do
+		fuel = fuel or (f.name == island_items.BROKEN_HANDLE and f)
+	end
+	T.check(fuel and fuel.frac > 0 and fuel.frac < 1, "斷掉的木柄在柴表裡")
+	T.check(island_items.fuel_zh():find("斷掉的木柄", 1, true), "生火的用法講到斷柄：" .. island_items.fuel_zh())
+	-- 通則講得出柄會斷、怎麼換柄、鐵頭壞了剩什麼
+	local line = island_items.wear_line(axe)
+	T.check(line:find("木柄累計大約用得了 250 個小時就會壞，剩下斧頭的鐵頭、斷掉的木柄", 1, true) and line:find("斧頭換柄", 1, true)
+		and line:find("剩下廢鐵×24、木柄", 1, true) and line:find("0/10", 1, true), "通則：" .. line)
 end)
 
 case("磨損怎麼算：照工時的耗工時、照次數的一次耗一、揮中一下另有定數；持有物併成一列", function()
@@ -177,12 +288,13 @@ case("磨損怎麼算：照工時的耗工時、照次數的一次耗一、揮�
 
 	local axe = "island_items:axe"
 	local life = W[axe].life
+	-- 十分制相同的併一筆（鐵頭 0.51、0.55 都是 5/10，柄都是 0.04–0.2）
 	local list = island_items.list_zh({
 		{ name = axe, count = 2 }, { name = "island_items:rice", count = 7 },
-		{ name = axe, count = 1, used = life * 0.5 }, { name = axe, count = 1, used = life * 0.4 },
+		{ name = axe, count = 1, used = life * 0.51 }, { name = axe, count = 1, used = life * 0.55 },
 		{ name = axe, count = 1, used = life * 0.95 }, { name = "island_items:knife", count = 1 },
 	})
-	T.eq(table.concat(list, "｜"), "斧頭×2｜米（一斤裝）×7｜斧頭（用舊了）×2｜斧頭（快壞了）｜刀", "同一種同一個樣子的併一筆")
+	T.eq(table.concat(list, "｜"), "斧頭×2｜米（一斤裝）×7｜斧頭（用舊了 5/10）×2｜斧頭（快壞了 9/10）｜刀", "同一種同一個樣子的併一筆")
 	T.eq(island_items.list_zh({ { name = axe, count = 1 } }, true)[1], "斧頭×1", "貨箱的寫法一個也寫數量")
 end)
 

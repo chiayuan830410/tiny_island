@@ -866,7 +866,7 @@ function island_actors.snapshot(st)
 		seen_txt[i] = seen[i][2]
 	end
 
-	-- 工具看得出用了多少（「斧頭（用舊了）」；SPEC §4.6）
+	-- 工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
 	local held = island_items.list_zh(st.held)
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）

@@ -183,7 +183,7 @@ local FATIGUE_PTS = { { 0.5, 4 }, { 0.75, 7 }, { 0.9, 9 }, { 1, 10 } }
 function island_body.feelings(b)
 	local out = {}
 	local function add(word, n)
-		out[#out + 1] = ("%s（%d/10）"):format(word, n)
+		out[#out + 1] = word .. "（" .. island_core.of_ten(n) .. "）"
 	end
 	local th = b.water_deficit / (b.weight * 0.02)
 	add(th > 2.0 and "渴得頭昏" or th > 1.2 and "很渴" or th > island_body.NOT_THIRSTY and "有點渴" or "不渴", score(th, THIRST_PTS))
