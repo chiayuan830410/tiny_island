@@ -316,6 +316,20 @@ case("生成出來的地跟規則對得上：樹冠跨過區塊邊界也是完�
 			end
 		end
 		T.eq(bases, planned, "x=" .. b[1] .. " 這一塊的樹和竹的棵數")
+		-- 樹葉、灌叢是不是「有果」的樣子跟著季節走，由 ABM 慢慢換（每 20 真實秒輪到六分之一，island_actors/gather.lua）：
+		-- 剛生成的兩塊地換到哪裡看運氣，不是生成的事。兩塊都先照現在的規則換一次再比，比的才是生成本身
+		-- （這一條以前時好時壞：差 32 格、138 格，差的全是「有果／沒果」的葉和刺莓叢）
+		for _, box in ipairs({ { minp, maxp }, { rmin, rmax } }) do
+			local a, b = vector.offset(box[1], -2, 0, -2), vector.offset(box[2], 2, 0, 2) -- 樹冠伸出樹幹 2 格
+			for _, p in ipairs(core.find_nodes_in_area(a, b, island_nodes.TRUNK_GROUPS)) do
+				if not island_items.is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) then
+					island_actors.refresh_tree(p)
+				end
+			end
+			for _, p in ipairs(core.find_nodes_in_area(a, b, { "group:bush" })) do
+				island_actors.refresh_bush(p)
+			end
+		end
 		-- 整塊地一格一格比：轉過去的那一塊，每一格是同一種方塊
 		local diff = 0
 		for z = b[3], b[4], 1 do
