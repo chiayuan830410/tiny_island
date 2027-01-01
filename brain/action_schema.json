@@ -27,7 +27,8 @@
         "sleep",
         "rest",
         "observe",
-        "gather", "give"
+        "gather",
+        "give"
       ]
     },
     "target": {
