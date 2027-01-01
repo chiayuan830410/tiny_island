@@ -93,41 +93,8 @@ core.register_node("island_nodes:grass_dark", {
 	groups = { crumbly = 3 },
 })
 
--- 樹：砍伐規則之後在 island_actors 做（AI 的動作），這裡先定義材質。
-core.register_node("island_nodes:tree", {
-	description = "樹幹",
-	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
-	groups = { choppy = 2, tree = 1 },
-})
-core.register_node("island_nodes:leaves", {
-	description = "樹葉",
-	tiles = { "island_leaves.png" },
-	drawtype = "allfaces_optional",
-	paramtype = "light",
-	groups = { snappy = 3, leaves = 1 },
-})
-core.register_node("island_nodes:leaves_fruit", {
-	description = "掛著果子的樹葉",
-	tiles = { "island_leaves_fruit.png" },
-	drawtype = "allfaces_optional",
-	paramtype = "light",
-	groups = { snappy = 3, leaves = 1, fruit = 1 },
-})
-core.register_node("island_nodes:bamboo", {
-	description = "竹",
-	tiles = { "island_bamboo.png" },
-	drawtype = "nodebox", -- 細竹竿，不是整格方塊
-	node_box = { type = "fixed", fixed = { -0.16, -0.5, -0.16, 0.16, 0.5, 0.16 } },
-	paramtype = "light",
-	groups = { choppy = 3, bamboo = 1, porous = 1 }, -- porous＝透風，不算擋風的牆
-})
-core.register_node("island_nodes:bush", {
-	description = "灌叢",
-	tiles = { "island_bush.png" },
-	drawtype = "allfaces_optional",
-	paramtype = "light",
-	groups = { snappy = 3, bush = 1 },
-})
+-- 樹、竹、灌叢：每一種有自己的方塊、貼圖與樹形（SPEC §3.5.3），定義在 plants.lua
+dofile(core.get_modpath("island_nodes") .. "/plants.lua")
 
 core.register_node("island_nodes:water_source", {
 	description = "水",

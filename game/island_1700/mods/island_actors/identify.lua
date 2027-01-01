@@ -75,7 +75,7 @@ function island_actors.identify(st, text)
 	end
 	for _, base in ipairs(island_actors.tree_bases_near(pos, SEE_M)) do
 		local code = ("樹#%d,%d"):format(base.x, base.z)
-		if core.get_node(base).name == "island_nodes:bamboo" then
+		if core.get_item_group(core.get_node(base).name, "bamboo") > 0 then
 			add({ code, "竹子", "竹叢" }, { kind = "bamboo", label = "竹子", where = at(pos, base) }, base)
 		else
 			local sp = island_items.tree_species(base)

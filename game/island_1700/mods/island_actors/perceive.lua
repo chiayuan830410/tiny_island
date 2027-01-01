@@ -54,11 +54,10 @@ end
 local function tree_bases_near(pos, r)
 	local trunks = core.find_nodes_in_area(
 		vector.offset(pos, -r, -6, -r), vector.offset(pos, r, 6, r),
-		{ "island_nodes:tree", "island_nodes:bamboo" })
+		island_nodes.TRUNK_GROUPS)
 	local bases = {}
 	for _, p in ipairs(trunks) do
-		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
-		if below ~= "island_nodes:tree" and below ~= "island_nodes:bamboo" then
+		if not island_items.is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) then
 			bases[#bases + 1] = p
 		end
 	end
@@ -589,7 +588,7 @@ function island_actors.snapshot(st)
 	for i = 1, math.min(4, #bases) do
 		local p = bases[i]
 		local d = vector.distance(pos, p)
-		local is_bamboo = core.get_node(p).name == "island_nodes:bamboo"
+		local is_bamboo = core.get_item_group(core.get_node(p).name, "bamboo") > 0
 		local kind = is_bamboo and "一叢竹子" or island_actors.tree_text(p)
 		local _, sp_id = island_items.tree_species(p)
 		gkeys[#gkeys + 1] = is_bamboo and "bamboo" or "tree"

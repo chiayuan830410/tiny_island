@@ -204,7 +204,7 @@ function island_actors.tree_entries()
 	return tree_entry_list
 end
 function island_actors.tree_kind(base)
-	if core.get_node(base).name == "island_nodes:bamboo" then
+	if core.get_item_group(core.get_node(base).name, "bamboo") > 0 then
 		return "bamboo"
 	end
 	local _, id = island_items.tree_species(base)

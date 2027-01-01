@@ -226,38 +226,16 @@ case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少�
 end)
 
 case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做石斧、割茅草蓋茅草頂、種芋頭", function()
-	-- 海邊那一帶（離島心 430 公尺以上）：找一個位置算出來是椰子樹的地方立一棵樹
+	-- 海邊那一帶：立一棵椰子樹（是哪一種樹看方塊，不看長在哪裡）
 	local g = T.flat(440, -60, 14)
 	T.set_day(1)
 	-- 看多遠照引擎的時刻算：傍晚、夜裡看不到九公尺外的月桃。不固定在正午的話，
 	-- 這個案例過不過就看前面的案例跑了多久（構件工時調長後曾經這樣失敗一次）
 	core.set_timeofday(0.5)
-	local base
-	for dx = 3, 9 do
-		local p = vector.offset(g, dx, 1, 2)
-		local _, id = island_items.tree_species(p)
-		if id == "coconut" then
-			base = p
-			break
-		end
-	end
-	T.check(base, "附近有位置算出來是椰子樹")
-	for dy = 0, 3 do
-		core.set_node(vector.offset(base, 0, dy, 0), { name = "island_nodes:tree" })
-	end
-	core.set_node(vector.offset(base, 0, 4, 0), { name = "island_nodes:leaves" })
-	-- 月桃：找一格算出來是月桃的地方放灌叢
-	local bush
-	for dx = -9, -3 do
-		local p = vector.offset(g, dx, 1, -2)
-		local _, id = island_items.bush_species(p)
-		if id == "alpinia" then
-			bush = p
-			break
-		end
-	end
-	T.check(bush, "附近有位置算出來是月桃")
-	core.set_node(bush, { name = "island_nodes:bush" })
+	local base = vector.offset(g, 5, 1, 2)
+	island_nodes.place_tree(vector.offset(base, 0, -1, 0), "coconut", 4)
+	local bush = vector.offset(g, -5, 1, -2)
+	core.set_node(bush, { name = "island_nodes:bush_alpinia" })
 	core.set_node(vector.offset(g, 0, 0, 6), { name = "island_nodes:gravel" })
 
 	local st = T.actor(g, {})
@@ -316,34 +294,11 @@ end)
 case("對象在場、但不是這個動作作用的東西：回報承認它在、講它在哪、講它不是這一類；不在場照原本的回報", function()
 	local g = T.flat(440, -60, 14)
 	T.set_day(1)
-	local function tree_at(row, want, dxs)
-		for _, dx in ipairs(dxs) do
-			local p = vector.offset(g, dx, 1, row)
-			local _, id = island_items.tree_species(p)
-			if id == want then
-				for dy = 0, 3 do
-					core.set_node(vector.offset(p, 0, dy, 0), { name = "island_nodes:tree" })
-				end
-				core.set_node(vector.offset(p, 0, 4, 0), { name = "island_nodes:leaves" })
-				return p
-			end
-		end
-	end
 	-- 椰子樹在遠一點、欖仁樹（登島的四月不結果）在近一點：指名砍椰子樹要去砍椰子樹，不是最近那棵
-	local coconut = tree_at(-8, "coconut", { 6, 7, 8, 9, 10, 11, 5, 4 })
-	local terminalia = tree_at(3, "terminalia", { -1, 0, 1, 2, -2, 3, -3 })
-	T.check(coconut and terminalia, "附近有位置算出來是椰子樹、欖仁樹")
-	local bush
-	for dx = -11, -3 do
-		local p = vector.offset(g, dx, 1, 7)
-		local _, id = island_items.bush_species(p)
-		if id == "alpinia" then
-			bush = p
-			break
-		end
-	end
-	T.check(bush, "附近有位置算出來是月桃")
-	core.set_node(bush, { name = "island_nodes:bush" })
+	island_nodes.place_tree(vector.offset(g, 7, 0, -8), "coconut", 4)
+	island_nodes.place_tree(vector.offset(g, 0, 0, 3), "terminalia", 4)
+	local bush = vector.offset(g, -6, 1, 7)
+	core.set_node(bush, { name = "island_nodes:bush_alpinia" })
 	local st = T.actor(g, {
 		{ name = "island_items:iron_pot", count = 1 }, { name = "island_items:rice", count = 1 },
 		{ name = "island_items:cloth", count = 1 }, { name = "island_items:flint_steel", count = 1 },

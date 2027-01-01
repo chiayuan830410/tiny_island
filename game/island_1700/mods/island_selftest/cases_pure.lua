@@ -452,3 +452,59 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
 end)
+
+case("樹種是資料：每一種有自己的樹幹、樹葉方塊與貼圖；樹冠都是同樣多格、不比以前低、不超出兩格；樹形各不相同", function()
+	local tex_dir = core.get_modpath("island_nodes") .. "/textures/"
+	local seen_tile, seen_shape, n_species = {}, {}, 0
+	for id, sp in pairs(island_items.TREE_SPECIES) do
+		n_species = n_species + 1
+		T.check(sp.zh and sp.zh ~= "", id .. " 有名字")
+		for _, name in ipairs({ "trunk_" .. id, "leaves_" .. id, "leaves_" .. id .. "_fruit" }) do
+			local def = core.registered_nodes["island_nodes:" .. name]
+			T.check(def, "有方塊 " .. name)
+			T.eq(def._species, id, name .. " 寫著是哪一種樹")
+			local side = def.tiles[#def.tiles]
+			T.check(not seen_tile[side], name .. " 的貼圖沒有跟別的方塊共用：" .. side)
+			seen_tile[side] = true
+			for _, tile in ipairs(def.tiles) do
+				local f = io.open(tex_dir .. tile, "rb")
+				T.check(f, "貼圖檔在：" .. tile)
+				f:close()
+			end
+		end
+		T.eq(core.registered_nodes["island_nodes:trunk_" .. id].groups.tree, 1, id .. " 樹幹在 tree 群組")
+		T.eq(core.registered_nodes["island_nodes:leaves_" .. id].groups.leaves, 1, id .. " 樹葉在 leaves 群組")
+		T.eq(core.registered_nodes["island_nodes:leaves_" .. id .. "_fruit"].groups.fruit, 1, id .. " 掛果的樹葉在 fruit 群組")
+		for ht = 4, 6 do
+			local trunk, leaf, shape = 0, 0, {}
+			for _, c in ipairs(island_nodes.tree_cells(id, ht, false)) do
+				local def = T.check(core.registered_nodes[c[4]], "樹形用到的方塊有註冊：" .. c[4]) and core.registered_nodes[c[4]]
+				T.eq(def._species, id, c[4] .. " 是這種樹的方塊")
+				if c[5] then
+					leaf = leaf + 1
+					T.check(math.abs(c[1]) <= 2 and math.abs(c[3]) <= 2, id .. " 樹冠不超出樹幹兩格")
+					T.check(c[2] >= ht + island_nodes.CROWN_LOWEST and c[2] <= ht + 3, id .. " 樹冠的高度在範圍內")
+					shape[#shape + 1] = ("%d,%d,%d"):format(c[1], c[2] - ht, c[3])
+				else
+					trunk = trunk + 1
+					T.check(c[1] == 0 and c[3] == 0 and (def.groups.tree or 0) > 0, id .. " 樹幹是直的一柱")
+				end
+			end
+			T.eq(trunk, ht, id .. " 樹幹格數")
+			T.eq(leaf, island_nodes.CROWN_LEAVES, id .. " 樹葉格數")
+			if ht == 4 then
+				table.sort(shape)
+				local key = table.concat(shape, " ")
+				T.check(not seen_shape[key], id .. " 的樹形跟 " .. tostring(seen_shape[key]) .. " 不一樣")
+				seen_shape[key] = id
+			end
+		end
+	end
+	T.eq(n_species, 7, "七種樹")
+	T.eq(island_nodes.CROWN_LEAVES, 50, "樹葉格數跟分樹種之前的單一樹形一樣（50 格；砍倒掉的枝柴照這個算）")
+	for id, sp in pairs(island_items.BUSH_SPECIES) do
+		local def = core.registered_nodes["island_nodes:" .. island_nodes.BUSHES[id].node]
+		T.check(def and def._species == id and def.groups.bush == 1, sp.zh .. " 有自己的方塊、在 bush 群組")
+		T.check(def.tiles[1] ~= core.registered_nodes["island_nodes:bush"].tiles[1], sp.zh .. " 的貼圖跟一般的灌叢不同")
+	end
+end)

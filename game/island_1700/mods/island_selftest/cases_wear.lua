@@ -32,7 +32,7 @@ end
 -- 在 base 立一棵 h 格高的樹（只有幹），回傳給 chop_tree 用的代號
 local function tree(base, h)
 	for i = 0, h - 1 do
-		core.set_node(vector.offset(base, 0, i, 0), { name = "island_nodes:tree" })
+		core.set_node(vector.offset(base, 0, i, 0), { name = "island_nodes:trunk_camphor" })
 	end
 	return ("樹#%d,%d"):format(base.x, base.z)
 end
@@ -68,7 +68,7 @@ case("砍樹磨斧頭：照揮了多久磨損；同種的幾把各磨各的；�
 	T.eq(T.intent(st2, { action = "chop_tree", target = ref }, 60), "砍到一半停下了，樹還沒倒", "砍到一半")
 	T.check(just(st2):find(W[sa].broken, 1, true), "剛剛講了石斧壞了：" .. just(st2))
 	T.eq(T.count(st2, sa), 0, "石斧沒了")
-	T.eq(core.get_node(base).name, "island_nodes:tree", "樹還站著")
+	T.eq(core.get_node(base).name, "island_nodes:trunk_camphor", "樹還站著")
 	T.eq(T.intent(st2, { action = "chop_tree", target = ref }), "手上沒有斧頭，砍不了樹", "沒斧頭了")
 	T.remove(st2)
 end)

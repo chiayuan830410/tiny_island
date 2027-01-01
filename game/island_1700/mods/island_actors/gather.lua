@@ -33,7 +33,7 @@ local function fruit_of(base)
 		-- 樹冠掛著果子的雜樹：野果
 		local tree = island_items.collect_tree(base)
 		for _, lp in ipairs(tree and tree.leaves or {}) do
-			if core.get_node(lp).name == "island_nodes:leaves_fruit" then
+			if core.get_item_group(core.get_node(lp).name, "fruit") > 0 then
 				f = WILD_FRUIT
 				break
 			end
@@ -54,7 +54,7 @@ end
 function island_actors.named_bushes(pos, r)
 	local out = {}
 	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -r, -6, -r), vector.offset(pos, r, 6, r),
-		{ "island_nodes:bush" })) do
+		{ "group:bush" })) do
 		local sp = island_items.bush_species(p)
 		if sp then
 			out[#out + 1] = { pos = p, zh = sp.zh, sp = sp }
@@ -100,7 +100,7 @@ function island_actors.do_gather(st, target)
 	-- 附近採得到的東西：{ names＝叫法, loose＝統稱（「果」「草」，沒有叫法對得上時才算）, at＝位置, run＝到了之後做什麼 }
 	local cands = {}
 	for _, base in ipairs(island_actors.tree_bases_near(pos, GATHER_SEE_M)) do
-		if core.get_node(base).name == "island_nodes:tree" then
+		if core.get_item_group(core.get_node(base).name, "tree") > 0 then
 			local sp = island_items.tree_species(base)
 			local f = fruit_of(base)
 			if f then

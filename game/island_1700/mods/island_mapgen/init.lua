@@ -110,6 +110,126 @@ end
 -- 給別的 mod 查天然地形用（遠處的火光有沒有被山擋住，SPEC §4.2）：不必把那一帶的區塊載進來
 island_mapgen = { height = height, R = R }
 
+-- ------------------------------------------------------------------
+-- 植被（SPEC §3.5.3）：哪裡長什麼，全部由座標算出來（決定性雜湊）。
+-- 數字集中在這裡：
+-- ------------------------------------------------------------------
+local VEG = {
+	t_max = 0.93,          -- 離島心超過這個比例（×R）就不長樹（海灘）
+	forest_t = 0.58,       -- 這個比例以內是山坡密林，以外是平原疏林
+	forest_every = 18,     -- 密林：每幾格有一棵
+	plain_every = 90,      -- 疏林：每幾格有一棵
+	bamboo_in_10 = 2,      -- 十棵裡幾棵是竹
+	fruit_in_20 = 3,       -- 二十棵樹裡幾棵樹冠掛著野果
+	tree_ht = { 4, 3 },    -- 樹幹幾格高：最矮、有幾種高度
+	bamboo_ht = { 5, 3 },  -- 竹
+	bush_every = 61,       -- 沒長樹的地方，每幾格有一叢灌叢
+	margin = 2,            -- 樹冠伸出去幾格：離區塊邊緣這麼近的不種（放不完整）
+	room_up = 9,           -- 一棵樹從地面往上最多佔幾格
+}
+-- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
+local ZONE_COAST_M, ZONE_SLOPE_M = 380, 290 -- 樹長到離島心約 465 公尺；290 以內是山坡密林
+local ZONES = {
+	coast = { "coconut", "terminalia", "pandanus" },
+	lowland = { "camphor", "melia", "acacia" },
+	slope = { "acacia", "jiuqiong" },
+}
+for _, list in pairs(ZONES) do
+	for _, id in ipairs(list) do
+		assert(island_nodes.TREES[id], "island_nodes.TREES 沒有這種樹：" .. id)
+	end
+end
+-- (x,z) 屬於哪一帶
+local function zone_at(x, z)
+	local r = sqrt(x * x + z * z)
+	return r >= ZONE_COAST_M and "coast" or r >= ZONE_SLOPE_M and "lowland" or "slope"
+end
+local function tree_species_at(x, z)
+	local list = ZONES[zone_at(x, z)]
+	return list[(x * 7 + z * 13) % #list + 1]
+end
+-- 三叢裡一叢月桃、一叢黃藤（海邊那一帶沒有黃藤），其餘是叫不出名字的灌叢
+local function bush_species_at(x, z)
+	local k = (x * 11 + z * 5) % 3
+	return k == 0 and "alpinia" or (k == 1 and zone_at(x, z) ~= "coast" and "rattan") or "generic"
+end
+
+-- 混淆雜湊：避免線性雜湊的斜紋相關（竹子排柵欄 bug）
+local function hash(x, z)
+	local h = bit.bxor(x * 73856093, z * 19349663)
+	h = bit.bxor(h, bit.rshift(h, 13))
+	h = bit.tobit(h * 1274126177)
+	h = bit.bxor(h, bit.rshift(h, 16))
+	return bit.band(h, 0x7fffffff)
+end
+
+-- (x,z) 這一柱長什麼：nil＝沒有；否則 { x, z, h＝地面高度, kind＝"tree"／"bamboo"／"bush", species, ht, fruit }。
+-- y0..y1＝這個區塊寫得到的高度：整棵放不進去的不種。
+local function plant_at(x, z, y0, y1)
+	local h, channel, t = height(x, z)
+	if channel or t >= VEG.t_max or t <= RIM_T or h <= SEA + 1 or h >= 190
+		or h + VEG.room_up > y1 or h + 1 < y0 then
+		return nil
+	end
+	local hv = hash(x, z)
+	local forest = t < VEG.forest_t
+	local every = forest and VEG.forest_every or VEG.plain_every
+	if hv % every == 0 then
+		-- 是竹還是樹、多高、掛不掛果，各抽一次。
+		-- 密林照原本的抽法（三樣都直接拿 hv 來除）：hv 已經是 18 的倍數，所以其實抽不開——
+		-- 樹一律 4 格高、竹一律 5 格高；這是既有世界的樣子，先不動（SPEC §3.5.3「已知的偏差」）。
+		-- 疏林不能照抄：hv 是 90 的倍數，尾數一定是 0，每一棵都會抽到竹，平原和海邊就一棵樹都沒有
+		-- （改成分樹種時量到的：椰子樹、欖仁樹、林投、樟樹、苦楝在世界上一棵都不存在）。
+		-- 疏林改用 hv ÷ 90 之後的商來抽，三樣各用不同的位數，彼此才不相干。
+		local q = forest and hv or floor(hv / every)
+		local a, b, c = q, forest and q or floor(q / 10), forest and q or floor(q / 30)
+		if a % 10 < VEG.bamboo_in_10 then
+			return { x = x, z = z, h = h, kind = "bamboo", ht = VEG.bamboo_ht[1] + b % VEG.bamboo_ht[2] }
+		end
+		return { x = x, z = z, h = h, kind = "tree", species = tree_species_at(x, z),
+			ht = VEG.tree_ht[1] + b % VEG.tree_ht[2], fruit = c % 20 < VEG.fruit_in_20 }
+	elseif hv % VEG.bush_every == 0 then
+		return { x = x, z = z, h = h, kind = "bush", species = bush_species_at(x, z) }
+	end
+end
+
+-- 一個區塊（minp..maxp）裡長的東西，照種下去的順序
+local function plants_in(minp, maxp)
+	local out = {}
+	if minp.y > PEAK + 20 or maxp.y < -60 then
+		return out
+	end
+	local y0, y1 = max(minp.y, -48), min(maxp.y, PEAK + 12)
+	for z = minp.z + VEG.margin, maxp.z - VEG.margin do
+		for x = minp.x + VEG.margin, maxp.x - VEG.margin do
+			out[#out + 1] = plant_at(x, z, y0, y1)
+		end
+	end
+	return out
+end
+
+-- 整座島照規則會長出的東西（不必真的生成地形；測試拿來數每一種有幾棵、跟生成出來的對不對得上）。
+-- 區塊怎麼切跟引擎一樣：一個區塊 chunksize×16 格，第 0 個區塊以原點為中心。
+function island_mapgen.plan()
+	local side = (tonumber(core.get_mapgen_setting("chunksize")) or 5) * 16
+	local off = -floor(side / 16 / 2) * 16
+	local k0, k1 = floor((-R - off) / side), floor((R - off) / side)
+	local out = {}
+	for ky = floor((-60 - off) / side), floor((PEAK + 20 - off) / side) do
+		for kz = k0, k1 do
+			for kx = k0, k1 do
+				local minp = { x = off + side * kx, y = off + side * ky, z = off + side * kz }
+				for _, p in ipairs(plants_in(minp, vector.offset(minp, side - 1, side - 1, side - 1))) do
+					out[#out + 1] = p
+				end
+			end
+		end
+	end
+	return out
+end
+island_mapgen.zone_at = zone_at
+island_mapgen.ZONES = ZONES
+
 core.register_on_generated(function(minp, maxp, blockseed)
 	if minp.y > PEAK + 20 or maxp.y < -60 then
 		return
@@ -126,12 +246,6 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	local c_gravel = core.get_content_id("island_nodes:gravel")
 	local c_water = core.get_content_id("island_nodes:water_source")
 	local c_sea = core.get_content_id("island_nodes:sea_water_source")
-	local c_tree = core.get_content_id("island_nodes:tree")
-	local c_leaves = core.get_content_id("island_nodes:leaves")
-	local c_leavesf = core.get_content_id("island_nodes:leaves_fruit")
-	local c_bamboo = core.get_content_id("island_nodes:bamboo")
-	local c_bush = core.get_content_id("island_nodes:bush")
-
 	local y0 = max(minp.y, -48)
 	local y1 = min(maxp.y, PEAK + 12)
 
@@ -179,56 +293,25 @@ core.register_on_generated(function(minp, maxp, blockseed)
 		end
 	end
 
-	-- 第二輪：植被（決定性雜湊；只在本 chunk 內完整放得下才放）
-	local seed = core.get_mapgen_setting("seed") or 0
-	-- 混淆雜湊：避免線性雜湊的斜紋相關（竹子排柵欄 bug）
-	local function hash(x, z)
-		local h = bit.bxor(x * 73856093, z * 19349663)
-		h = bit.bxor(h, bit.rshift(h, 13))
-		h = bit.tobit(h * 1274126177)
-		h = bit.bxor(h, bit.rshift(h, 16))
-		return bit.band(h, 0x7fffffff)
-	end
-	for z = minp.z + 2, maxp.z - 2 do
-		for x = minp.x + 2, maxp.x - 2 do
-			local h, channel, t = height(x, z)
-			if not channel and t < 0.93 and t > RIM_T and h > SEA + 1 and h < 190
-				and h + 9 <= y1 and h + 1 >= y0 then
-				local hv = hash(x, z)
-				-- 密度：山坡密林（~1/18）、平原疏林（~1/90）
-				local density = (t < 0.58) and 18 or 90
-				if hv % density == 0 then
-					local kind = hv % 10
-					if kind < 2 then
-						-- 竹：細高一柱
-						local ht = 5 + hv % 3
-						for dy = 1, ht do
-							data[area:index(x, h + dy, z)] = c_bamboo
-						end
-					else
-						-- 樹：幹＋葉冠（果樹 15%）
-						local ht = 4 + hv % 3
-						for dy = 1, ht do
-							data[area:index(x, h + dy, z)] = c_tree
-						end
-						local leaf = (hv % 20 < 3) and c_leavesf or c_leaves
-						for dz = -2, 2 do
-							for dx = -2, 2 do
-								for dy = ht - 1, ht + 2 do
-									if abs(dx) + abs(dz) + abs(dy - ht) <= 3 then
-										local vi = area:index(x + dx, h + dy, z + dz)
-										if data[vi] == core.CONTENT_AIR then
-											data[vi] = leaf
-										end
-									end
-								end
-							end
-						end
-					end
-				elseif hv % 61 == 0 then
-					data[area:index(x, h + 1, z)] = c_bush
+	-- 第二輪：植被。樹幹、竹、灌叢直接種下去；樹葉只長在空的地方
+	local cid = setmetatable({}, { __index = function(t, name)
+		t[name] = core.get_content_id(name)
+		return t[name]
+	end })
+	for _, p in ipairs(plants_in(minp, maxp)) do
+		if p.kind == "bamboo" then
+			for dy = 1, p.ht do
+				data[area:index(p.x, p.h + dy, p.z)] = cid[island_nodes.bamboo_at(dy, p.ht)]
+			end
+		elseif p.kind == "tree" then
+			for _, c in ipairs(island_nodes.tree_cells(p.species, p.ht, p.fruit)) do
+				local vi = area:index(p.x + c[1], p.h + c[2], p.z + c[3])
+				if not c[5] or data[vi] == core.CONTENT_AIR then
+					data[vi] = cid[c[4]]
 				end
 			end
+		else
+			data[area:index(p.x, p.h + 1, p.z)] = cid["island_nodes:" .. island_nodes.BUSHES[p.species].node]
 		end
 	end
 

@@ -211,40 +211,42 @@ for _, f in ipairs({
 	island_items.FOOD[#island_items.FOOD + 1] = f
 end
 
--- 樹種（SPEC §3.5.3）：地圖上的樹是同一種方塊，是哪一種由位置決定（海邊、平地、山坡各有幾種）。
+-- 樹種（SPEC §3.5.3）：每一種樹有自己的樹幹、樹葉方塊（island_nodes.TREES：名字、樹形），
+-- 是哪一種寫在方塊上；哪一帶長哪幾種由 island_mapgen 決定。這裡只管「拿得到什麼」：
 -- fruit：結的果（item、一次摘幾個 n、月份 months、摘過幾天後再有 regrow_days）；fiber：葉子能撕成纖維
 island_items.TREE_SPECIES = {
-	coconut = { zh = "椰子樹", fruit = { item = "island_items:coconut", n = 4, months = { 1, 12 }, regrow_days = 90 } },
-	terminalia = { zh = "欖仁樹", fruit = { item = "island_items:terminalia_nut", n = 8, months = { 7, 10 }, regrow_days = 300 } },
-	pandanus = { zh = "林投", fiber = true,
+	coconut = { fruit = { item = "island_items:coconut", n = 4, months = { 1, 12 }, regrow_days = 90 } },
+	terminalia = { fruit = { item = "island_items:terminalia_nut", n = 8, months = { 7, 10 }, regrow_days = 300 } },
+	pandanus = { fiber = true,
 		fruit = { item = "island_items:pandanus_fruit", n = 2, months = { 5, 6 }, regrow_days = 300 } },
-	camphor = { zh = "樟樹" },
-	melia = { zh = "苦楝" },
-	acacia = { zh = "相思樹" },
-	jiuqiong = { zh = "九芎" },
+	camphor = {},
+	melia = {},
+	acacia = {},
+	jiuqiong = {},
 }
--- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
-local ZONE_COAST_M, ZONE_SLOPE_M = 380, 290 -- 樹長到離島心約 465 公尺；290 以內是山坡密林
-local ZONES = {
-	coast = { "coconut", "terminalia", "pandanus" },
-	lowland = { "camphor", "melia", "acacia" },
-	slope = { "acacia", "jiuqiong" },
-}
-function island_items.tree_species(pos)
-	local r = math.sqrt(pos.x * pos.x + pos.z * pos.z)
-	local list = r >= ZONE_COAST_M and ZONES.coast or r >= ZONE_SLOPE_M and ZONES.lowland or ZONES.slope
-	local id = list[(pos.x * 7 + pos.z * 13) % #list + 1]
-	return island_items.TREE_SPECIES[id], id
-end
--- 灌叢也分種：月桃（葉鞘撕成纖維）、黃藤（藤條；林子裡才有）、其餘是一般的灌叢
+-- 灌叢也分種：月桃（葉鞘撕成纖維）、黃藤（藤條；林子裡才有）、其餘是叫不出名字的灌叢（沒有東西可採，不列在這裡）
 island_items.BUSH_SPECIES = {
-	alpinia = { zh = "月桃", gives = "island_items:fiber", n = 3, regrow_days = 120 },
-	rattan = { zh = "黃藤", gives = "island_items:rattan", n = 2, regrow_days = 180, loose = { "藤" } }, -- loose：對象裡的統稱
+	alpinia = { gives = "island_items:fiber", n = 3, regrow_days = 120 },
+	rattan = { gives = "island_items:rattan", n = 2, regrow_days = 180, loose = { "藤" } }, -- loose：對象裡的統稱
 }
+-- 名字只寫一次（在方塊那邊）；兩邊的種類要對得上，少一邊開機就報錯
+for id, sp in pairs(island_items.TREE_SPECIES) do
+	sp.zh = assert(island_nodes.TREES[id], "island_nodes.TREES 沒有這種樹：" .. id).zh
+end
+for id in pairs(island_nodes.TREES) do
+	assert(island_items.TREE_SPECIES[id], "island_items.TREE_SPECIES 沒有這種樹：" .. id)
+end
+for id, sp in pairs(island_items.BUSH_SPECIES) do
+	sp.zh = assert(island_nodes.BUSHES[id], "island_nodes.BUSHES 沒有這種灌叢：" .. id).zh
+end
+-- pos 那個方塊是哪一種樹／哪一種叫得出名字的灌叢：回傳資料與代號；不是就 nil
+function island_items.tree_species(pos)
+	local id = island_nodes.species_of(core.get_node(pos).name)
+	return island_items.TREE_SPECIES[id or ""], island_items.TREE_SPECIES[id or ""] and id or nil
+end
 function island_items.bush_species(pos)
-	local k = (pos.x * 11 + pos.z * 5) % 3
-	local id = k == 0 and "alpinia" or (k == 1 and math.sqrt(pos.x * pos.x + pos.z * pos.z) < ZONE_COAST_M and "rattan") or nil
-	return id and island_items.BUSH_SPECIES[id], id
+	local id = island_nodes.species_of(core.get_node(pos).name)
+	return island_items.BUSH_SPECIES[id or ""], island_items.BUSH_SPECIES[id or ""] and id or nil
 end
 
 -- 各種肉（SPEC 附錄 C「肉與蛋」）：一塊＝生 0.45 公斤、烤過 0.35 公斤。
@@ -370,39 +372,40 @@ end
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，
 -- 倒下＝節點消失、掉落物落地（SPEC §4.3 砍伐）。
 -- ------------------------------------------------------------------
-local TRUNKS = { ["island_nodes:tree"] = true, ["island_nodes:bamboo"] = true }
-local LEAVES = { ["island_nodes:leaves"] = true, ["island_nodes:leaves_fruit"] = true }
+-- 認群組，不認名字：樹幹（tree）和竹（bamboo）都是「幹」
+local function is_trunk(name)
+	return core.get_item_group(name, "tree") > 0 or core.get_item_group(name, "bamboo") > 0
+end
+island_items.is_trunk = is_trunk
 
 -- 回傳這棵樹的所有節點（幹向上延伸，葉在幹頂周圍 2 格內）
 function island_items.collect_tree(base_pos)
 	local trunk, leaves = {}, {}
 	local p = vector.new(base_pos)
 	local trunk_name = core.get_node(p).name
-	if not TRUNKS[trunk_name] then
+	if not is_trunk(trunk_name) then
 		return nil
 	end
 	-- 往下找到幹的最底（避免從半腰砍的計算誤差）
-	while TRUNKS[core.get_node(vector.offset(p, 0, -1, 0)).name] do
+	while is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) do
 		p = vector.offset(p, 0, -1, 0)
 	end
 	local base = vector.new(p)
-	while TRUNKS[core.get_node(p).name] do
+	while is_trunk(core.get_node(p).name) do
 		trunk[#trunk + 1] = vector.new(p)
 		p = vector.offset(p, 0, 1, 0)
 	end
 	local top = vector.offset(p, 0, -1, 0)
 	local minp = vector.offset(top, -2, -2, -2)
 	local maxp = vector.offset(top, 2, 3, 2)
-	for _, lp in ipairs(core.find_nodes_in_area(minp, maxp, {
-		"island_nodes:leaves", "island_nodes:leaves_fruit",
-	})) do
+	for _, lp in ipairs(core.find_nodes_in_area(minp, maxp, { "group:leaves" })) do
 		leaves[#leaves + 1] = lp
 	end
 	return {
 		base = base,
 		trunk = trunk,
 		leaves = leaves,
-		is_bamboo = trunk_name == "island_nodes:bamboo",
+		is_bamboo = core.get_item_group(trunk_name, "bamboo") > 0,
 	}
 end
 
@@ -410,7 +413,7 @@ end
 function island_items.fell_tree(tree)
 	local fruit = 0
 	for _, lp in ipairs(tree.leaves) do
-		if core.get_node(lp).name == "island_nodes:leaves_fruit" then
+		if core.get_item_group(core.get_node(lp).name, "fruit") > 0 then
 			fruit = fruit + 1
 		end
 		core.remove_node(lp)
