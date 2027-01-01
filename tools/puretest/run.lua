@@ -6,7 +6,7 @@
 local MODS_DIR = "/game/mods/"
 -- 案例用得到的 mod，照相依順序
 local LOAD = { "island_core", "island_nodes", "island_items", "island_body", "island_weather",
-	"island_actors", "island_brain", "island_opening" }
+	"island_animals", "island_actors", "island_brain", "island_opening" }
 
 local function json(v)
 	local t = type(v)

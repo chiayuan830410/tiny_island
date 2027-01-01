@@ -144,8 +144,8 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 		return deer._bout <= 0
 	end, 30, "鹿走完一段")
 	T.check(far_x > 2.5, "鹿跳過了籬笆（最遠到 x 差 " .. far_x .. "）")
-	island_animals.die(pig, island_animals.SPECIES.pig, "測試結束")
-	island_animals.die(deer, island_animals.SPECIES.deer, "測試結束")
+	island_animals.remove(pig) -- 收場用 remove：die 會在平台上留下屍體
+	island_animals.remove(deer)
 end)
 
 -- 地上某一種東西一共幾個（半徑 r 公尺內）
@@ -356,7 +356,7 @@ case("竹門：關著擋風擋路、開著走得過；門口有人關不上；�
 	local pp = pig.object:get_pos()
 	T.check(pp and math.abs(pp.x - pen.x) < 0.8 and math.abs(pp.z - pen.z) < 0.8,
 		"豬還關在門裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")
-	island_animals.die(pig, island_animals.SPECIES.pig, "測試結束")
+	island_animals.remove(pig)
 	-- 開著的時候拆下來：得回竹竿，編進去的茅草、綁的繩收不回來
 	T.intent(st, { action = "open" }, 20)
 	T.eq(T.intent(st, { action = "pick_up", target = "竹門" }, 40), "把竹門拆了下來，得回竹竿×2；繩子、茅草收不回來", "拆門")

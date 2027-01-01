@@ -104,6 +104,10 @@ function island_actors.identify(st, text)
 			add({ sp.zh }, { kind = "animal", label = sp.zh, where = at(pos, op), pron = "牠" }, op)
 		end
 	end
+	for _, c in ipairs(island_actors.carcasses_near(pos, SEE_M)) do
+		local name = island_carcass.describe(c.rec, c.stage)
+		add({ name, "屍體", "骨骸" }, { kind = "carcass", label = name, where = at(pos, c.pos), pron = "牠" }, c.pos)
+	end
 	if island_farm then
 		local near = {}
 		local minp, maxp = vector.offset(pos, -FIELD_M, -4, -FIELD_M), vector.offset(pos, FIELD_M, 4, FIELD_M)
@@ -220,8 +224,10 @@ island_actors.ACTS_ON = {
 	-- 砍樹的對象欄常順帶講到身上的東西（「砍樹生火要枝柴」），物品不拿來講
 	chop_tree = { on = "樹或竹子", none = "沒砍", skip = { held = true, ground = true, crate = true },
 		fits = function(t) return t.kind == "tree" or t.kind == "bamboo" end },
-	attack = { on = "動物", none = "沒動手",
+	attack = { on = "活的動物", none = "沒動手",
 		fits = function(t) return t.kind == "animal" end },
+	butcher = { on = "動物的屍體", none = "沒動手",
+		fits = function(t) return t.kind == "carcass" end },
 	pick_up = { on = "擺在地上或貨箱裡的東西", none = "沒拿到", skip = { held = true },
 		fits = function(t) return item_of(t) end },
 	eat = { on = "能直接吃的東西", none = "沒吃",

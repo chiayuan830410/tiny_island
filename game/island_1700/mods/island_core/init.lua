@@ -8,6 +8,7 @@ dofile(MP .. "/events.lua")
 dofile(MP .. "/loaded.lua")
 dofile(MP .. "/move.lua")
 dofile(MP .. "/fires.lua")
+dofile(MP .. "/corpse.lua")
 
 
 local http = core.request_http_api()

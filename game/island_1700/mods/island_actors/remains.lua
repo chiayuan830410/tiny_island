@@ -5,9 +5,11 @@
 
 island_remains = {}
 
-local DAY_S = 86400 -- 一天幾模擬秒
+local DAY_S = island_corpse.DAY_S
+local GROUP = "remains" -- 節點的群組名，也是 meta 的鍵名（island_core/corpse.lua）
 
--- 隨時間的變化（SPEC §4.1 的表；出處見附錄 D「遺體」）。from_day＝死後第幾天（模擬日）起算這一階段。
+-- 隨時間的變化（SPEC §4.1 的表；出處見附錄 D「遺體」）。from_day＝死後第幾天（模擬日）起算這一階段；
+-- 天數跟動物的屍體共用同一組（island_corpse）。
 --   word     ＝叫它什麼
 --   note     ＝外觀上多看得出來的一句（接在後面）
 --   face     ＝看不看得出性別與大概年紀（看不出來就只分大人、孩子）
@@ -15,30 +17,21 @@ local DAY_S = 86400 -- 一天幾模擬秒
 --   dead_looks＝看不看得出死的時候身體的樣子（很瘦、嘴唇乾裂、全身濕透）
 island_remains.STAGES = {
 	{ id = "fresh", zh = "新鮮", from_day = 0, word = "遺體", face = true, identify = true, dead_looks = true },
-	{ id = "decay", zh = "腐爛", from_day = 2, word = "遺體", note = "已經腐爛", identify = true,
-		stranger_note = "面目認不出來", tint = "#4b5a3c:150" },
-	{ id = "bones", zh = "白骨", from_day = 40, word = "骨骸", tint = "#e9e3d0:255" },
+	{ id = "decay", zh = "腐爛", from_day = island_corpse.DECAY_FROM_DAY, word = "遺體", note = "已經腐爛", identify = true,
+		stranger_note = "面目認不出來", tint = island_corpse.TINT.decay },
+	{ id = "bones", zh = "白骨", from_day = island_corpse.BONES_FROM_DAY, word = "骨骸", tint = island_corpse.TINT.bones },
 }
 local CHILD_BELOW = 15     -- 幾歲以下的體型看得出是孩子（歲）【假設】
 local AGE_ROUND = 10       -- 陌生人的年紀只看得出大概：四捨五入到幾歲（歲；SPEC §4.2 生人無名「年約三十」）
-local SEARCH_R = 2         -- 腳下那一格放不下時，往旁邊找幾格（格）
-local FALL_MAX = 64        -- 遺體最多往下沉／掉幾格（格）
-local REFRESH_S = 30       -- 每隔幾秒檢查外觀要不要換階段（真實秒）
 local SKINS = { "blue", "orange", "green", "purple" }
 
 -- 死後過了 days 天是哪個階段
 function island_remains.stage_at(days)
-	local stage = island_remains.STAGES[1]
-	for _, s in ipairs(island_remains.STAGES) do
-		if days >= s.from_day then
-			stage = s
-		end
-	end
-	return stage
+	return island_corpse.stage_at(island_remains.STAGES, days)
 end
 
 local function stage_now(rec)
-	return island_remains.stage_at((island_clock.now() - rec.t) / DAY_S)
+	return island_corpse.stage_of(island_remains.STAGES, rec)
 end
 
 -- 別人看到的叫法與外觀（純文字；方位距離由感知那邊加）。
@@ -84,11 +77,7 @@ local function node_name(stage, skin)
 end
 
 local function read(pos)
-	local def = core.registered_nodes[core.get_node(pos).name]
-	if not (def and def.groups and def.groups.remains) then
-		return nil
-	end
-	return core.deserialize(core.get_meta(pos):get_string("remains"))
+	return island_corpse.read(pos, GROUP)
 end
 island_remains.read = read
 
@@ -108,15 +97,9 @@ end
 
 local function show(pos, _, clicker)
 	local rec = read(pos)
-	if not (rec and clicker and clicker:is_player()) then
-		return
+	if rec then
+		island_corpse.show(clicker, "island_remains:view", observer_lines(rec))
 	end
-	local rows = {}
-	for i, line in ipairs(observer_lines(rec)) do
-		rows[i] = core.formspec_escape(line)
-	end
-	core.show_formspec(clicker:get_player_name(), "island_remains:view",
-		"formspec_version[6]size[9,4.2]textlist[0.4,0.4;8.2,3.4;info;" .. table.concat(rows, ",") .. ";0;false]")
 end
 
 for _, stage in ipairs(island_remains.STAGES) do
@@ -134,7 +117,7 @@ for _, stage in ipairs(island_remains.STAGES) do
 			floodable = false,
 			on_blast = function() end,
 			selection_box = { type = "fixed", fixed = { -0.45, -0.5, -0.9, 0.45, 0.0, 0.9 } },
-			groups = { remains = 1 },
+			groups = { [GROUP] = 1 },
 			on_rightclick = show,
 		})
 	end
@@ -155,58 +138,11 @@ local function refresh(pos)
 	local lines = observer_lines(rec)
 	core.get_meta(pos):set_string("infotext", lines[1] .. "｜" .. lines[4] .. "｜" .. lines[5])
 end
-core.register_abm({
-	label = "遺體隨時間變化",
-	nodenames = { "group:remains" },
-	interval = REFRESH_S,
-	chance = 1,
-	action = refresh,
-})
-
--- ------------------------------------------------------------------
--- 放下遺體
--- ------------------------------------------------------------------
-local function liquid(p)
-	local def = core.registered_nodes[core.get_node(p).name]
-	return def and def.liquidtype and def.liquidtype ~= "none" or false
-end
-local function free(p)
-	return core.get_node(p).name == "air" or liquid(p)
-end
-
--- 遺體落在哪一格：腳下那一格；被東西佔著就找旁邊最近的空位。
--- 底下是空的或是水就往下（掉到地上、沉到水底）
-local function resting_place(pos)
-	local foot = vector.round(vector.offset(pos, 0, 0.5, 0))
-	local at = free(foot) and foot or nil
-	for r = 1, SEARCH_R do
-		for dy = 0, r do
-			for dx = -r, r do
-				for dz = -r, r do
-					local p = vector.offset(foot, dx, dy, dz)
-					if not at and free(p) then
-						at = p
-					end
-				end
-			end
-		end
-	end
-	if not at then
-		return nil
-	end
-	for _ = 1, FALL_MAX do
-		local below = vector.offset(at, 0, -1, 0)
-		if not free(below) then
-			break
-		end
-		at = below
-	end
-	return at
-end
+island_corpse.keep_looks(GROUP, "遺體隨時間變化", refresh)
 
 -- st 死在 pos，死因 cause（內部字串，只給觀察者）。回傳遺體的位置
 function island_remains.place(pos, st, cause)
-	local at = resting_place(pos)
+	local at = island_corpse.resting_place(pos)
 	if not at then
 		core.log("error", "[island_actors] " .. st.name .. " 的遺體找不到地方放")
 		return nil
@@ -218,25 +154,15 @@ function island_remains.place(pos, st, cause)
 		looks = st.body and island_body.looks(st.body, true) or nil,
 	}
 	core.set_node(at, { name = node_name(island_remains.STAGES[1], rec.skin) })
-	core.get_meta(at):set_string("remains", core.serialize(rec))
+	island_corpse.write(at, GROUP, rec)
 	refresh(at)
 	return at
 end
 
 -- 水面下的遺體從外面看不到（上面那一格還是水）
-function island_remains.under_water(pos)
-	return liquid(vector.offset(pos, 0, 1, 0))
-end
+island_remains.under_water = island_corpse.under_water
 
 -- pos 周圍 r 公尺內的遺體：{ { pos=, rec=, stage= }, ... }
 function island_remains.near(pos, r)
-	local out = {}
-	for _, p in ipairs(core.find_nodes_in_area(
-		vector.offset(pos, -r, -24, -r), vector.offset(pos, r, 24, r), { "group:remains" })) do
-		local rec = read(p)
-		if rec then
-			out[#out + 1] = { pos = p, rec = rec, stage = stage_now(rec) }
-		end
-	end
-	return out
+	return island_corpse.near(pos, r, GROUP, island_remains.STAGES)
 end

@@ -239,7 +239,7 @@ case("打獵磨兵器：每揮中一下磨一次；舊的那把碎了接著用�
 	local cow = island_animals.spawn_at("buffalo", vector.offset(p, 2, 0.5, 0), 1)
 	T.check(cow, "水牛放得上去")
 	local hits = math.ceil((cow._hp or def.hp) / core.registered_craftitems[sword].groups.weapon)
-	T.eq(T.intent(st, { action = "attack", target = "水牛" }, 90), "水牛倒下了，東西散落在地上", "打倒")
+	T.eq(T.intent(st, { action = "attack", target = "水牛" }, 90), "水牛倒下了，屍體留在原地", "打倒")
 	T.eq(T.count(st, sword), 1, "舊的那把碎了，剩一把")
 	T.eq(useds(st, sword)[1], hits - 2, "新的那把接著揮了剩下的幾下")
 	T.check(just(st):find(W[sword].broken, 1, true), "剛剛講了石劍碎了：" .. just(st))

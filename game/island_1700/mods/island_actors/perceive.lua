@@ -343,6 +343,7 @@ local PERSON_SEE_M = 60   -- 再遠到這裡，中間沒東西擋著才看得到
 local EYE_M = 1.5         -- 眼睛離腳多高（公尺）
 local SEEN_MAX = 6        -- 「方位」欄最多講幾個「最後看到的人」
 local ANIMAL_SEEN_MAX = 4 -- 「方位」欄最多講幾種「最後看到的動物」
+local CARCASS_SEE_M = 20  -- 動物的屍體白天看多遠（公尺；跟看活的動物一樣）
 local ANIMAL_SEEN_S = 86400 -- 看到動物之後多久就不再講牠在哪（模擬秒；一天）
 local function sees_person(pos, op, vf)
 	if visible(pos, op, PERSON_NEAR_M, vf) then
@@ -582,6 +583,21 @@ function island_actors.snapshot(st)
 	local gkeys = {}
 	for _, it in ipairs(st.held) do
 		gkeys[#gkeys + 1] = it.name
+	end
+
+	-- 動物的屍體（SPEC §4.2 屍體）：什麼動物、現在什麼樣子（新鮮、發臭、腐爛、只剩骨頭；皮和肉被取走多少）。
+	-- 看得到的距離跟看活的動物一樣；水面下的看不到
+	for _, c in ipairs(island_actors.carcasses_near(pos, CARCASS_SEE_M)) do
+		if visible(pos, c.pos, CARCASS_SEE_M, vf) then
+			local name, note = island_carcass.describe(c.rec, c.stage)
+			gkeys[#gkeys + 1] = "carcass"
+			sight["carcass:" .. c.rec.sp] = name
+			seen[#seen + 1] = { c.d, "一具" .. name .. "（" .. dir_word(c.pos.x - pos.x, c.pos.z - pos.z)
+				.. "，" .. dist_word(c.d) .. "）" .. (note and ("，" .. note) or "") }
+		end
+	end
+	if st.carcass then
+		gkeys[#gkeys + 1] = "carcass"
 	end
 
 	-- 樹（最近 4 棵，含座標代號供指認）
@@ -868,6 +884,7 @@ function island_actors.snapshot(st)
 
 	-- 工具看得出用了多少（「斧頭（用舊了）」；SPEC §4.6）
 	local held = island_items.list_zh(st.held)
+	held[#held + 1] = island_actors.carried_carcass_zh(st) -- 扛著的屍體（SPEC §3.6）
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）
 	local function or_none(list)
@@ -972,7 +989,8 @@ local function split_crate(text)
 end
 
 -- 走到一樣東西旁邊要站的位置（離它 standoff 公尺）；已經在旁邊回 nil
-local function side_of(pos, at, standoff)
+local side_of
+function island_actors.side_of(pos, at, standoff)
 	local dx, dz = pos.x - at.x, pos.z - at.z
 	local d = math.sqrt(dx * dx + dz * dz)
 	if d <= standoff + 0.3 then
@@ -980,6 +998,7 @@ local function side_of(pos, at, standoff)
 	end
 	return { x = at.x + dx / d * standoff, y = pos.y, z = at.z + dz / d * standoff }
 end
+side_of = island_actors.side_of
 local function crate_side(pos, cpos)
 	return side_of(pos, cpos, CRATE_STANDOFF)
 end
@@ -1421,6 +1440,14 @@ dispatch = function(st, intent)
 				return
 			end
 		end
+		-- 動物的屍體：看得到的裡面，指名的那一種（沒指名＝最近的那一具）
+		if island_actors.says_carcass(target) then
+			local hit = island_actors.carcass_named(pos, target, CARCASS_SEE_M)
+			if hit and visible(pos, hit.pos, CARCASS_SEE_M, vision_factor()) then
+				walk_known(hit.pos, (island_carcass.describe(hit.rec, hit.stage)) .. "那裡")
+				return
+			end
+		end
 		-- 看過的流水（現在看不到了）：照記得的位置走回去；走近了上面那段「看得到水」會接手停在水邊
 		if st.stream and (target:find("溪") or target:find("水")) then
 			walk_known(st.stream, "看過流水的地方")
@@ -1623,6 +1650,14 @@ dispatch = function(st, intent)
 				return
 			end
 		end
+		-- 地上、貨箱裡都沒有那樣東西，而對象講的是屍體、或寫了附近某一具屍體是哪一種動物：整具扛起來（SPEC §3.6）
+		if not where then
+			local hit, _, picked = island_actors.carcass_named(pos, want, CRATE_REACH_M)
+			if hit and (picked or island_actors.says_carcass(want)) then
+				island_actors.do_lift_carcass(st, hit)
+				return
+			end
+		end
 		if where then
 			if island_actors.fits(st, iname) < 1 then
 				st.wake = "身上的東西已經重得拿不動了"
@@ -1694,6 +1729,14 @@ dispatch = function(st, intent)
 		local best, named = island_actors.pick_held(st, want)
 		if want == "" then
 			best = st.held[1] and st.held[1].name
+		end
+		-- 扛著的屍體：對象講的是屍體、寫了牠是哪一種動物，或沒寫對象而身上沒有別的東西＝放在腳邊
+		if st.carcass and not best and (want == "" or island_actors.says_carcass(want)
+			or island_actors.pick_named(want, island_actors.animal_entries(), { st.carcass.sp },
+				{ extra = island_actors.item_vocab() })) then
+			st.wake = island_actors.drop_carcass(st)
+			st.act = { kind = "idle" }
+			return
 		end
 		if best and into_crate then
 			local cpos = island_crate.near(pos, CRATE_REACH_M)
@@ -1877,6 +1920,10 @@ dispatch = function(st, intent)
 	end
 	if act == "dig" then
 		island_actors.do_dig(st, intent.target, intent.reason)
+		return
+	end
+	if act == "butcher" then
+		island_actors.do_butcher(st, target)
 		return
 	end
 	if act == "open" or act == "close" then

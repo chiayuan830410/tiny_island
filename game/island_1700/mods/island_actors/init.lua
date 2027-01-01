@@ -668,7 +668,7 @@ function island_actors.step(st, dt, real_dt, first)
 				island_actors.wear_tool(st, weapon and island_actors.entry_by_name(st, weapon))
 				if dead then
 					island_actors.log_event(st, "獵倒了一隻" .. (zh or "動物"))
-					st.wake = (zh or "獵物") .. "倒下了，東西散落在地上"
+					st.wake = (zh or "獵物") .. "倒下了，屍體留在原地"
 					st.act = { kind = "idle" }
 					return
 				end
@@ -901,6 +901,7 @@ dofile(core.get_modpath("island_actors") .. "/actions.lua")
 dofile(core.get_modpath("island_actors") .. "/gather.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
 dofile(core.get_modpath("island_actors") .. "/identify.lua")
+dofile(core.get_modpath("island_actors") .. "/butcher.lua")
 
 -- ------------------------------------------------------------------
 -- 存檔與接續（SPEC §9）：每個活人的狀態存進世界資料夾，重開機放回原地。

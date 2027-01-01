@@ -387,10 +387,10 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	st.act, st.queue = { kind = "idle" }, nil
 	island_actors.take_from_held(st, "island_items:axe", 1)
 	-- 攻擊、放構件、放下、播種
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是動物，沒動手", "打月桃")
+	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是活的動物，沒動手", "打月桃")
 	-- 旁邊剛好有動物也一樣：指名月桃不拿最近的動物來打（整合時偶發：附近有野生的椰子蟹就追過去了）
 	local crab = island_animals.spawn_at("crab", vector.offset(st.obj:get_pos(), 3, 0.5, 0), 1)
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是動物，沒動手", "旁邊有動物時打月桃")
+	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是活的動物，沒動手", "旁邊有動物時打月桃")
 	island_animals.remove(crab)
 	T.eq(T.intent(st, { action = "place", target = "布 北邊" }, 30), "布在身上，可是它不是能搭起來的構件或土堆，沒擺", "拿布當構件擺")
 	says({ action = "put_down", target = "月桃" }, "月桃在", "，可是它不是身上帶著的東西，沒放下", "放下月桃")
@@ -409,5 +409,203 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.eq(island_actors.report(st, "give", "月桃", "身上沒有那樣東西"):match("，可是它不是身上帶著的東西，東西沒給出去$"),
 		"，可是它不是身上帶著的東西，東西沒給出去", "給月桃")
 	T.eq(island_actors.report(st, "give", "布", "身上沒有那樣東西"), "身上沒有那樣東西", "指名的東西不在場：照原本的回報")
+	T.remove(st)
+end)
+
+-- ------------------------------------------------------------------
+-- 解體與屍體（SPEC §4.3 解體、§3.6 屍體）。後兩個案例會把世界時鐘往後撥幾十天，排在這一組最後
+-- ------------------------------------------------------------------
+local function seen(st)
+	return table.concat(island_actors.snapshot(st)["看到"] or {}, "｜")
+end
+
+-- 在平台上放一隻、讓牠死，回傳牠的屍體（{ pos, rec, stage }）和死前算好的（體重, 肉的物品, 幾塊）
+local function dead_animal(g, sp, dx, dz, cause)
+	local le = island_animals.spawn_at(sp, vector.offset(g, dx, 0.5, dz), 1)
+	T.check(le, sp .. " 放得上去")
+	local kg, item, meat = island_animals.body_of(le, island_animals.SPECIES[sp])
+	local t = island_clock.now()
+	island_animals.die(le, island_animals.SPECIES[sp], cause or "被獵殺")
+	for _, c in ipairs(island_carcass.near(g, 14)) do
+		if c.rec.sp == sp and c.rec.t >= t then
+			return c, kg, item, meat
+		end
+	end
+	error(sp .. " 死了沒有留下屍體")
+end
+
+local function clear_wild(g)
+	for _, o in ipairs(core.get_objects_inside_radius(g, 60)) do
+		local le = o:get_luaentity()
+		if le and le._sp then
+			island_animals.remove(le)
+		end
+	end
+end
+
+case("解體：要利器（尖石、刀都行）、一輪一輪做、兩個人的工加在一起、肉的總量跟原本一樣、獸皮一張；沒解完剩多少記在屍體上", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(-260, -120, 14)
+	clear_wild(g)
+	local cfg = island_carcass.CFG
+	local c, kg, item, meat = dead_animal(g, "boar", 2, 0)
+	T.eq(island_carcass.total_min(c.rec), kg * cfg.min_per_kg, "工時照體重")
+	T.check(island_carcass.total_min(c.rec) > cfg.round_min, "一頭山豬一輪解不完")
+	local HIDE = "island_items:hide_medium"
+
+	local a = T.actor(vector.offset(g, -2, 0, 0), {}, { name = "甲某" })
+	T.sleep(1)
+	T.check(seen(a):find("一具山豬的屍體（東，幾步外），還新鮮", 1, true), "快照看得到是什麼動物、新不新鮮：" .. seen(a))
+	T.check(table.concat(island_actors.snapshot(a)["通則"] or {}, "｜"):find("動物的屍體：", 1, true), "附上屍體那一條通則")
+	T.eq(T.intent(a, { action = "butcher", target = "山豬" }, 30), "手上沒有割得開皮肉的利器，山豬的屍體解不開", "徒手解不開山豬")
+	T.eq(T.intent(a, { action = "butcher", target = "梅花鹿" }, 30), "附近沒看到梅花鹿的屍體", "指名的那一種沒有")
+	a.held = { { name = "island_items:hoe", count = 1 } }
+	T.eq(T.intent(a, { action = "butcher" }, 30), "手上沒有割得開皮肉的利器，山豬的屍體解不開", "鋤頭不是利器")
+	T.eq(island_carcass.read(c.pos).done_min, 0, "沒做成就沒有進度")
+
+	-- 尖石：做一輪
+	a.held = { { name = "island_items:sharp_stone", count = 1 } }
+	island_actors.apply_intent(a, { action = "butcher", target = "山豬的屍體" })
+	T.wait(function() return a.act.kind == "work" end, 30, "走到屍體旁邊動手")
+	T.eq(a.act.zh, "在解體山豬的屍體", "別人看到的是在解體")
+	T.wait(function() return a.act.kind == "idle" end, 120, "做完一輪")
+	local w = a.wake
+	T.check(w:find("^解體了一陣山豬的屍體，得到中張獸皮×1、生豬肉×%d+；還沒解體完$"), "一輪的回報：" .. tostring(w))
+	local rec = island_carcass.read(c.pos)
+	T.eq(rec.done_min, cfg.round_min, "一輪的工記在屍體上")
+	T.check(rec.skinned and rec.hide == nil, "皮剝下來了")
+	T.eq(T.count(a, HIDE), 1, "獸皮一張到手")
+	local got_a = T.count(a, item)
+	T.check(got_a > 0 and got_a < meat, "割了一部分（" .. got_a .. "／" .. meat .. " 塊）")
+	T.eq(rec.meat_left, meat - got_a, "還剩多少肉記在屍體上")
+	T.check(seen(a):find("還新鮮，皮已經剝掉，肉割走了一部分", 1, true), "看得出被解過：" .. seen(a))
+
+	-- 另一個人拿刀接著做：工加在一起，做滿就解完
+	local b = T.actor(vector.offset(g, 2, 0, -2), { { name = "island_items:knife", count = 1 } }, { name = "乙某" })
+	T.sleep(1)
+	w = T.intent(b, { action = "butcher" }, 120)
+	T.check(w:find("^把山豬的屍體解體完了，得到生豬肉×%d+$"), "解完的回報：" .. tostring(w))
+	rec = island_carcass.read(c.pos)
+	T.eq(rec.done_min, island_carcass.total_min(rec), "兩個人的工加起來剛好是全部")
+	T.eq(rec.meat_left, 0, "肉割完了")
+	-- 肉的總量：兩個人手上的加上落在腳邊的
+	local total = got_a + T.count(b, item)
+	for _, o in ipairs(core.get_objects_inside_radius(g, 14)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" then
+			local iname, cnt = island_items.parse_stack(le.itemstring)
+			total = total + (iname == item and cnt or 0)
+		end
+	end
+	T.eq(total, meat, "肉一共 " .. meat .. " 塊，跟原本打倒就掉的一樣")
+	T.eq(T.count(a, HIDE) + T.count(b, HIDE), 1, "獸皮一頭一張")
+	T.check(island_items.wear_frac("island_items:knife", b.held[1].used) > 0, "刀照工時磨損")
+	T.eq(T.intent(b, { action = "butcher" }, 30), "山豬的屍體上的肉和皮都已經取完了", "取完了再解")
+	T.check(seen(b):find("皮已經剝掉，肉已經割光", 1, true), "解完的樣子：" .. seen(b))
+	-- 對象在場、但不是屍體
+	local crab = island_animals.spawn_at("crab", vector.offset(g, 0, 0.5, 5), 1)
+	T.sleep(1)
+	w = T.intent(b, { action = "butcher", target = "椰子蟹" }, 30)
+	T.check(w:find("^椰子蟹在") and w:find("，可是牠不是動物的屍體，沒動手$"), "活的動物不能解體：" .. tostring(w))
+	island_animals.remove(crab)
+	T.check(island_guide.lookup("解體"):find("butcher", 1, true), "通則查得到解體")
+	T.check(island_guide.lookup("中張獸皮"), "通則有獸皮")
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("小動物與扛屍體：雞整隻扛得走、算負重、放得下、徒手解得開；鹿太重扛不動；存檔接續；扛著的人死了屍體落在原地", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(-220, -160, 14)
+	clear_wild(g)
+	local hen, hen_kg, hen_item, hen_meat = dead_animal(g, "chicken", 3, 0, "老死")
+	dead_animal(g, "deer", -4, 0)
+	local st = T.actor(g, {}, { name = "甲某" })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "pick_up", target = "梅花鹿的屍體" }, 30), "梅花鹿的屍體太重，扛不動", "一頭鹿超過負重")
+	T.eq(T.intent(st, { action = "pick_up", target = "雞的屍體" }, 60), "把雞的屍體扛起來了", "雞整隻扛得走")
+	T.check(st.carcass and st.carcass.sp == "chicken", "扛在身上")
+	T.eq(island_carcass.read(hen.pos), nil, "原地那一具不在了")
+	T.check(math.abs(island_actors.carried_kg(st) - hen_kg) < 1e-6, "重量算在身上（" .. hen_kg .. " 公斤）")
+	local held = table.concat(island_actors.snapshot(st)["身上"], "｜")
+	T.check(held:find("扛著雞的屍體（還新鮮）", 1, true), "身上欄看得到：" .. held)
+	T.eq(T.intent(st, { action = "pick_up", target = "梅花鹿的屍體" }, 30), "身上已經扛著雞的屍體，沒辦法再扛一具", "一次一具")
+
+	-- 存檔接續：扛著的那一具跟著人
+	local saved = core.deserialize(core.serialize(island_actors.record(st)))
+	island_actors.despawn(st)
+	local back = island_actors.restore(saved)
+	T.check(back, "放回來")
+	T.sleep(1)
+	T.check(back.carcass and back.carcass.sp == "chicken" and back.carcass.t == hen.rec.t, "讀檔後還扛著同一具")
+
+	-- 走開再放下：屍體在新的地方
+	back.obj:set_pos(vector.offset(g, 0, 0, 6))
+	T.sleep(1)
+	T.eq(T.intent(back, { action = "put_down", target = "屍體" }, 30), "把雞的屍體放下了", "放下")
+	T.eq(back.carcass, nil, "身上沒有了")
+	local put = island_carcass.near(vector.offset(g, 0, 0, 6), 2)[1]
+	T.check(put and put.rec.sp == "chicken" and put.rec.t == hen.rec.t, "同一具放在腳邊，什麼時候死的照舊")
+	T.eq(island_actors.carried_kg(back), 0, "身上輕了")
+
+	-- 徒手解得開，沒有皮
+	local w = T.intent(back, { action = "butcher", target = "雞" }, 120)
+	T.eq(w, "把雞的屍體解體完了，得到生雞肉×" .. hen_meat, "徒手解雞")
+	T.eq(T.count(back, hen_item), hen_meat, "雞肉到手")
+	for _, h in ipairs(island_items.HIDES) do
+		T.eq(T.count(back, h.item), 0, "雞沒有皮")
+	end
+
+	-- 解過的還是扛得走，輕了；扛著屍體的人死了：屍體落在原地
+	T.eq(T.intent(back, { action = "pick_up", target = "雞" }, 60), "把雞的屍體扛起來了", "只寫動物的名字也認")
+	T.check(island_actors.carcass_kg(back) < hen_kg, "割走的肉不算在屍體的重量裡")
+	back.obj:set_pos(vector.offset(g, 6, 0, -6))
+	T.sleep(1)
+	local at = back.obj:get_pos()
+	island_actors.die(back, "測試")
+	T.sleep(1)
+	local fell
+	for _, x in ipairs(island_carcass.near(at, 3)) do
+		fell = fell or (x.rec.sp == "chicken" and x.rec.t == hen.rec.t)
+	end
+	T.check(fell, "扛著的那一具落在他死的地方")
+end)
+
+case("屍體會腐敗：過一天發臭（割下來的是發臭的肉，吃了生病）、過三天腐爛解不了、過四十幾天只剩骨骸；快照照實講", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(-180, -200, 14)
+	clear_wild(g)
+	local c1, _, item = dead_animal(g, "muntjac", 2, 0)
+	local c2 = dead_animal(g, "muntjac", -2, 7) -- 遠一點那一具留到腐爛
+	local st = T.actor(vector.offset(g, -2, 0, 0), { { name = "island_items:knife", count = 1 } }, { name = "甲某" })
+	T.sleep(1)
+	T.check(seen(st):find("一具山羌的屍體（東，幾步外），還新鮮", 1, true), "剛死：" .. seen(st))
+	T.check(core.get_node(c1.pos).name:find("carcass_muntjac_fresh", 1, true), "畫面上是新鮮的樣子")
+
+	-- 過一天：發臭
+	island_clock.advance(86400)
+	T.check(seen(st):find("一具山羌的屍體（東，幾步外），已經發臭", 1, true), "過一天：" .. seen(st))
+	local spoiled = island_items.SPOILED[item]
+	local w = T.intent(st, { action = "butcher", target = "山羌的屍體" }, 120)
+	T.check(w:find("^把山羌的屍體解體完了，得到小張獸皮×1、發臭的生山羌肉×%d+$"), "發臭的屍體割下來的是發臭的肉：" .. tostring(w))
+	T.check(T.count(st, spoiled) > 0 and T.count(st, item) == 0, "到手的是發臭的那一樣")
+	-- 吃腐肉：接到原本的病原
+	T.eq(T.intent(st, { action = "eat", target = "發臭的生山羌肉" }, 60), "吃了一塊發臭的生山羌肉，又酸又臭", "吃得下去")
+	T.check(st.body.pathogen > 1.0, "吃了就病（病原 " .. st.body.pathogen .. "）")
+	T.check(table.concat(island_actors.snapshot(st)["身體"], "｜"):find("身體發熱", 1, true), "身體的感覺講得出來")
+	st.body.pathogen = 0 -- 後面還要撥四十幾天，別讓他病死
+
+	-- 過三天：腐爛，解不了
+	island_clock.advance(2 * 86400)
+	T.check(seen(st):find("已經腐爛", 1, true), "過三天：" .. seen(st))
+	T.eq(T.intent(st, { action = "butcher" }, 30), "山羌的屍體已經腐爛，割不出能用的肉和皮", "腐爛的解不了")
+	T.eq(island_carcass.read(c2.pos).meat_left, c2.rec.meat_total, "沒取到東西")
+	T.wait(function() return core.get_node(c2.pos).name:find("carcass_muntjac_decay", 1, true) end, 50, "畫面上的樣子換成腐爛")
+
+	-- 過四十幾天：只剩骨骸
+	island_clock.advance(40 * 86400)
+	T.check(seen(st):find("一具山羌的骨骸（", 1, true), "過四十幾天：" .. seen(st))
+	T.eq(T.intent(st, { action = "butcher" }, 30), "山羌的骨骸上沒有肉和皮可取", "骨骸")
+	T.wait(function() return core.get_node(c2.pos).name:find("carcass_muntjac_bones", 1, true) end, 50, "畫面上的樣子換成白骨")
 	T.remove(st)
 end)

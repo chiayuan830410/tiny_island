@@ -13,14 +13,15 @@ local function item(name, desc, tex, stackmax, groups)
 end
 
 -- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）；
--- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）
-item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1 })
-item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
+-- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）；
+-- groups.cut＝有割得開皮肉的刃口，能拿來解體動物的屍體（butcher；SPEC §4.3 解體）
+item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1, cut = 1 })
+item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1, cut = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
-item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
+item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2, cut = 1 }) -- weapon 的群組值＝殺傷力
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
-item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
+item("knife", "刀", "knife", 1, { weapon = 1, blade = 1, cut = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -52,7 +53,7 @@ item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- �
 item("bamboo_tube_empty", "竹筒（空）", "bamboo", 10)
 item("bamboo_tube_full", "竹筒（滿）", "bamboo", 10)
 item("handle", "木柄", "handle", 10)
-item("sharp_stone", "尖石", "sharp_stone", 10)
+item("sharp_stone", "尖石", "sharp_stone", 10, { cut = 1 }) -- 打出來的石刃：割得開皮肉
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
 item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 60)
 item("dirt_pile", "土堆", "dirt_pile", 30)
@@ -269,6 +270,57 @@ for _, m in ipairs(island_items.MEATS) do
 	island_items.FOOD[#island_items.FOOD + 1] = { name = raw, kcal = kcal, pathogen = 0.25,
 		done = "生吞了一塊生" .. m.zh .. "，腥味很重" }
 end
+-- 放到發臭的生肉（SPEC §3.6 屍體：死後過了半天才割下來的肉）。一種生肉一樣，熱量跟那種生肉一樣；
+-- 吃下去的病原量＝SPOILED_PATHOGEN（一塊就超過「生病」那條線 1.0，三塊超過致死量 3.0）【假設】。
+-- island_items.SPOILED[生肉的物品名]＝發臭的那一樣
+local SPOILED_PATHOGEN = 1.2
+island_items.SPOILED = {}
+do
+	local raws = { { item = "island_items:venison_raw", id = "venison", zh = "鹿肉" } }
+	for _, m in ipairs(island_items.MEATS) do
+		raws[#raws + 1] = { item = "island_items:" .. m.id .. "_raw", id = m.id, zh = m.zh }
+	end
+	for _, r in ipairs(raws) do
+		local name = "island_items:" .. r.id .. "_spoiled"
+		local kcal
+		for _, f in ipairs(island_items.FOOD) do
+			kcal = f.name == r.item and f.kcal or kcal
+		end
+		item(r.id .. "_spoiled", "發臭的生" .. r.zh .. "（一塊）", "venison_raw", 60)
+		island_items.KG[name] = island_items.KG[r.item]
+		island_items.SPOILED[r.item] = name
+		island_items.FOOD[#island_items.FOOD + 1] = { name = name, kcal = kcal, pathogen = SPOILED_PATHOGEN,
+			done = "吃了一塊發臭的生" .. r.zh .. "，又酸又臭" }
+	end
+end
+
+-- 獸皮（SPEC §3.6 屍體）：解體時整張剝下來的生皮，一頭一張，大小照那頭動物死的時候多重分三級。
+-- 名字不用括號寫大小：回報裡括號會被當成份量去掉（「生鹿肉（一塊）」→「生鹿肉」），大小要留著。
+--   from_body_kg 體重到這個數以上算這一級（公斤）；比最小那一級還輕的（雞、剛出生的小豬）剝不成一張
+--   kg           這一級一張算多重（公斤；皮約佔活體重 7%，取這一級裡常見體重的數）
+--   area_m2      一張大約多大（平方公尺）【假設】——留給以後鞣皮、做風箱時算用料，現在沒有規則用到
+-- 出處見 SPEC 附錄 C「屍體、解體與獸皮」
+island_items.HIDES = {
+	{ id = "hide_small", zh = "小張獸皮", from_body_kg = 3, kg = 0.6, area_m2 = 0.3 },
+	{ id = "hide_medium", zh = "中張獸皮", from_body_kg = 20, kg = 4, area_m2 = 1.0 },
+	{ id = "hide_large", zh = "大張獸皮", from_body_kg = 150, kg = 25, area_m2 = 4.0 },
+}
+for _, h in ipairs(island_items.HIDES) do
+	h.item = "island_items:" .. h.id
+	item(h.id, h.zh, "cloth", 10, { hide = 1 })
+	island_items.KG[h.item] = h.kg
+end
+-- 體重 body_kg 的動物剝得下哪一級的皮（太小＝nil）
+function island_items.hide_for(body_kg)
+	local best
+	for _, h in ipairs(island_items.HIDES) do
+		if body_kg >= h.from_body_kg then
+			best = h
+		end
+	end
+	return best
+end
+
 -- 雞蛋：母雞下的。一顆 40 克、約 46 大卡（土雞蛋 129 kcal/100 g，扣殼）
 item("egg", "雞蛋", "fruit", 60)
 island_items.KG["island_items:egg"] = 0.04
@@ -282,7 +334,7 @@ island_items.USE = {
 	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
-	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
+	["island_items:knife"] = "削竹竿、削木柄的工具；割得開皮肉（butcher）；也能傷人和野獸（attack）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
@@ -299,12 +351,12 @@ island_items.USE = {
 	["island_items:mortar"] = "舂米的工具",
 	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
-	["island_items:venison_raw"] = "打倒梅花鹿得到",
+	["island_items:venison_raw"] = "從梅花鹿的屍體上割下來（butcher）",
 	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子",
 	["island_items:rattan"] = "從黃藤採來（gather）；可以當繩子用",
 	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆",
 	["island_items:stone"] = "在碎石地、溪床撿來（gather）；敲成尖石",
-	["island_items:sharp_stone"] = "石塊敲出來的；綁上木柄就是石斧、石劍",
+	["island_items:sharp_stone"] = "石塊敲出來的，有刃口，割得開皮肉（butcher）；綁上木柄就是石斧、石劍",
 	["island_items:coconut"] = "從椰子樹摘來（gather）；吃的時候連椰子水一起喝，解一點渴",
 	["island_items:terminalia_nut"] = "夏秋從欖仁樹摘來（gather）",
 	["island_items:pandanus_fruit"] = "五六月從林投摘來（gather）",
@@ -359,7 +411,13 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 end
 
 for _, m in ipairs(island_items.MEATS) do
-	island_items.USE["island_items:" .. m.id .. "_raw"] = "打倒" .. m.from .. "得到（attack）"
+	island_items.USE["island_items:" .. m.id .. "_raw"] = "從" .. m.from .. "的屍體上割下來（butcher）"
+end
+for _, spoiled in pairs(island_items.SPOILED) do
+	island_items.USE[spoiled] = "從已經發臭的屍體上割下來的肉（butcher）"
+end
+for _, h in ipairs(island_items.HIDES) do
+	island_items.USE[h.item] = "解體動物的屍體時整張剝下來的皮（butcher）；還沒有處理過"
 end
 
 function island_items.kg(name)

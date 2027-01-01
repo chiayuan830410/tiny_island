@@ -79,6 +79,10 @@ local function die(st, cause)
 	for _, it in ipairs(st.held) do
 		island_items.drop(pos, it.name, it.count or 1, it.used)
 	end
+	if st.carcass then -- 扛著的屍體落在原地（SPEC §3.6）
+		island_carcass.place(pos, st.carcass)
+		st.carcass = nil
+	end
 	island_remains.place(pos, st, cause)
 	island_actors.release_loaded(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
@@ -278,7 +282,7 @@ function island_actors.carried_kg(st)
 	for _, it in ipairs(st.held) do
 		kg = kg + island_items.kg(it.name) * (it.count or 1)
 	end
-	return kg
+	return kg + island_actors.carcass_kg(st) -- 扛著的屍體也算（SPEC §3.6）
 end
 
 -- 還拿得動幾公斤（沒有身體的測試假人不限）
