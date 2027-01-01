@@ -19,8 +19,9 @@ item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
-item("iron_pot", "鐵鍋", "pot")
-item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
+item("iron_pot", "鐵鍋", "pot", 1, { cook_pot = 1 }) -- cook_pot＝能架在火上久熬東西的鍋（煎膠）
+-- scraper＝刮得了皮、削得了骨的刃；awl＝扎得穿皮的尖（SPEC §4.3.1 工具群組）
+item("knife", "刀", "knife", 1, { weapon = 1, blade = 1, scraper = 1, awl = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -52,7 +53,7 @@ item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- �
 item("bamboo_tube_empty", "竹筒（空）", "bamboo", 10)
 item("bamboo_tube_full", "竹筒（滿）", "bamboo", 10)
 item("handle", "木柄", "handle", 10)
-item("sharp_stone", "尖石", "sharp_stone", 10)
+item("sharp_stone", "尖石", "sharp_stone", 10, { scraper = 1 }) -- 打製的石片刮得了皮
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
 item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 60)
 item("dirt_pile", "土堆", "dirt_pile", 30)
@@ -451,4 +452,5 @@ end
 
 dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
+dofile(core.get_modpath("island_items") .. "/animal_parts.lua") -- 要接在配方表之後
 dofile(core.get_modpath("island_items") .. "/crate.lua")

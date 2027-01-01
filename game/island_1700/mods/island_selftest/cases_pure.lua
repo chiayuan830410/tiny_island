@@ -347,7 +347,8 @@ end)
 case("對象指名：要做的東西沒有做法，不會把提到的材料當成品", function()
 	local st = fake({ { name = "island_items:cloth", count = 1 }, { name = "island_items:rope", count = 1 },
 		{ name = "island_items:bamboo_pole", count = 4 } })
-	for _, t in ipairs({ "水囊（空）：用布、繩子", "水囊（空）：用身上的竹竿和繩子試做", "用身上的布和繩子做水囊", "水囊（空）" }) do
+	-- 水囊在島上做得出來了（皮囊，SPEC §3.5.3）；沒有做法的例子改用神像
+	for _, t in ipairs({ "神像：用布、繩子", "神像：用身上的竹竿和繩子試做", "用身上的布和繩子做神像", "神像" }) do
 		st.act = { kind = "idle" }
 		st.wake = nil
 		island_actors.do_craft(st, t)
@@ -368,7 +369,9 @@ case("對象指名：加工的成品照最先出現的配方名稱認，材料�
 	T.eq(id("竹牆片，放北邊"), "bamboo_wall", "竹牆片")
 	T.eq(id("用竹竿和繩子做竹籬"), "bamboo_fence", "「做」後面寫的是成品")
 	T.eq(id("漁網"), false, "沒有做法的東西＝試做")
-	T.eq(id("繩子和布做水囊"), false, "「做」後面的水囊沒有做法")
+	T.eq(id("繩子和布做神像"), false, "「做」後面的神像沒有做法")
+	T.eq(id("水囊（空）：用皮革、筋"), "leather_waterskin", "水囊有做法了：皮囊")
+	T.eq(id("用骨頭磨一根骨針"), "bone_needle", "「磨」後面的骨針")
 	T.eq(id("把石頭磨成鏡子"), nil, "一樣也認不出來")
 end)
 
@@ -451,4 +454,70 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+case("皮骨角羽筋脂（SPEC §3.5.3）：解體表照性別、長成與肥瘦；配方用到的東西都是登記過的物品；鹿角膠照〈使槎錄〉的比例", function()
+	local function got(sp, sex, adult, factor)
+		local out = {}
+		for _, g in ipairs(island_items.animal_parts(sp, sex, adult, factor)) do
+			out[g[1]] = g[2]
+		end
+		return out
+	end
+	for sp, list in pairs(island_items.ANIMAL_PARTS) do
+		for _, p in ipairs(list) do
+			T.check(core.registered_items[p.item], sp .. " 出的 " .. p.item .. " 是物品")
+			T.check(p.by == "fixed" or p.by == "weight", sp .. " 的 by")
+			T.check(p.n >= 1, sp .. " 的個數")
+		end
+	end
+	local stag, doe = got("deer", "m", true), got("deer", "f", true)
+	T.eq(stag["island_items:antler"], 2, "成年公鹿兩支角")
+	T.eq(doe["island_items:antler"], nil, "母鹿沒有角")
+	T.eq(got("deer", "m", false)["island_items:antler"], nil, "沒長成的公鹿沒有角")
+	T.eq(stag["island_items:bone"], 8, "骨頭不看大小")
+	T.eq(got("deer", "f", true, 0.1)["island_items:fat"], 1, "瘦小的也至少一塊脂肪")
+	T.check(got("pig", "f", true)["island_items:fat"] > got("deer", "f", true)["island_items:fat"], "家豬比鹿肥")
+	T.eq(got("chicken", "f", true)["island_items:feather"], 1, "雞有羽毛")
+	T.eq(#island_items.animal_parts("rat", "f", true), 0, "表裡沒有的動物什麼也不出")
+
+	-- 配方用到的材料、成品、工具都得是登記過的物品或方塊（獸皮還沒註冊時，用到它的配方不上表）
+	for _, r in ipairs(island_items.RECIPES) do
+		T.check(core.registered_items[r.product] or core.registered_nodes[r.product], r.zh .. " 的成品是物品：" .. r.product)
+		for name in pairs(r.ingredients) do
+			T.check(core.registered_items[name], r.zh .. " 的材料是物品：" .. name)
+		end
+		T.check(not r.tool or core.registered_items[r.tool], r.zh .. " 的工具是物品")
+		if r.tool_group then
+			local any = false
+			for _, def in pairs(core.registered_items) do
+				any = any or ((def.groups or {})[r.tool_group] or 0) > 0
+			end
+			T.check(any, r.zh .. " 的工具群組有東西：" .. r.tool_group)
+		end
+	end
+	local by = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		by[r.id] = r
+	end
+	T.eq(by.flesh_hide ~= nil, core.registered_items["island_items:hide"] ~= nil, "有獸皮才有刮皮")
+	-- 〈使槎3〉「角百對，只可煎膠二十餘觔」：兩百支約 12 公斤 → 一支約 0.06 公斤
+	local g = by.antler_glue
+	T.check(math.abs(island_items.kg(g.product) * g.count / g.ingredients["island_items:antler"] - 0.06) < 1e-9, "一支角出 0.06 公斤膠")
+	T.eq(g.near_node, "group:fire", "煎膠要在火邊")
+	-- 皮囊做出來的是容器表裡的那一種（跟船上帶來的水囊同一樣東西）
+	local skin = by.leather_waterskin
+	local is_container = false
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		is_container = is_container or c.empty == skin.product
+	end
+	T.check(is_container, "皮囊是裝水的容器")
+	T.eq(by.tan_leather.near_node, "group:fire", "鞣皮要燻：在火邊")
+	-- 工具群組是資料：刀、尖石刮得了皮；骨錐、刀扎得了孔；鐵鍋熬得了膠
+	local function has(name, grp)
+		return ((core.registered_items[name].groups or {})[grp] or 0) > 0
+	end
+	T.check(has("island_items:knife", "scraper") and has("island_items:sharp_stone", "scraper"), "刮皮的刃")
+	T.check(has("island_items:bone_awl", "awl") and has("island_items:knife", "awl"), "扎孔的尖")
+	T.check(has("island_items:iron_pot", "cook_pot"), "熬膠的鍋")
 end)

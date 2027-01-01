@@ -411,3 +411,54 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.eq(island_actors.report(st, "give", "布", "身上沒有那樣東西"), "身上沒有那樣東西", "指名的東西不在場：照原本的回報")
 	T.remove(st)
 end)
+
+case("皮骨角（SPEC §3.5.3）：獸皮刮成生皮、鞣成皮革要在火邊；皮革縫成水囊就是裝水的容器；骨頭磨針、錐、魚鉤；鹿角在鍋裡煎成膠", function()
+	local p = T.flat(262, 150)
+	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	-- 解體表的每一種動物都是真的物種
+	for sp in pairs(island_items.ANIMAL_PARTS) do
+		T.check(island_animals.SPECIES[sp], "解體表的動物是物種表裡的：" .. sp)
+	end
+	local st = T.actor(p, {
+		{ name = "island_items:knife", count = 1 }, { name = "island_items:bone", count = 3 },
+		{ name = "island_items:leather", count = 1 }, { name = "island_items:sinew", count = 1 },
+		{ name = "island_items:fat", count = 2 },
+	})
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "骨錐" }, 90), "做好了：骨錐", "刀削骨錐")
+	T.eq(T.intent(st, { action = "craft", target = "骨針" }, 120), "做好了：骨針", "骨針")
+	T.eq(T.count(st, "island_items:bone_needle"), 3, "一根骨頭磨三根針")
+	T.eq(T.intent(st, { action = "craft", target = "魚鉤" }, 120), "做好了：骨魚鉤", "魚鉤")
+	-- 皮囊：刀也扎得了孔，但身上有骨錐時拿哪一件照磨損的規則；縫好就是空水囊
+	T.eq(T.intent(st, { action = "craft", target = "皮囊" }, 150), "做好了：皮囊", "皮革縫成水囊")
+	T.eq(T.count(st, "island_items:leather"), 0, "皮革用掉了")
+	T.eq(T.count(st, "island_items:waterskin_empty"), 1, "做出來的是空水囊（裝水的容器）")
+	T.remove(st)
+
+	-- 煎膠：要空鍋、要在火邊
+	st = T.actor(p, { { name = "island_items:antler", count = 2 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "煎膠" }, 30), "沒有趁手的工具，做不了", "沒有鍋")
+	st.held[#st.held + 1] = { name = "island_items:iron_pot", count = 1 }
+	T.eq(T.intent(st, { action = "craft", target = "煎膠" }, 30), "這裡做不了——附近要有燒著的火", "沒有火")
+	local fire = vector.offset(p, 1, 0, 0)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	T.eq(T.intent(st, { action = "craft", target = "煎膠" }, 200), "做好了：煎膠", "兩支鹿角煎成一塊膠")
+	T.eq(T.count(st, "island_items:antler"), 0, "角用掉了")
+	T.eq(T.count(st, "island_items:iron_pot"), 1, "鍋還在")
+	T.remove(st)
+
+	-- 獸皮由解體那一邊註冊；註冊了才有刮皮的配方
+	if core.registered_items["island_items:hide"] then
+		st = T.actor(p, { { name = "island_items:hide", count = 1 }, { name = "island_items:sharp_stone", count = 1 },
+			{ name = "island_items:fat", count = 1 } })
+		T.sleep(1)
+		T.eq(T.intent(st, { action = "craft", target = "刮皮" }, 120), "做好了：刮皮", "尖石刮皮")
+		T.eq(T.intent(st, { action = "craft", target = "鞣皮" }, 200), "做好了：鞣皮", "在火邊鞣皮、燻皮")
+		T.remove(st)
+	else
+		core.log("action", "[selftest] 　獸皮還沒註冊：刮皮這一段沒測")
+	end
+	core.remove_node(fire)
+	island_weather.force = nil
+end)
