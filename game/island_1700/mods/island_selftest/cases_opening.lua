@@ -76,6 +76,12 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	T.ground(other.x, other.z)
 	local plan = island_opening.validate(island_opening.default_plan(ship.id))
 	plan.people[1].relation = "陳石的哥哥"
+	-- 再帶兩隻雞：活的牲口不在貨箱裡，要另外講
+	for _, g in ipairs(island_opening.GOODS) do
+		if g.animal == "chicken" then
+			plan.cargo[#plan.cargo + 1] = { good = g, count = 2 }
+		end
+	end
 	local landed, err = island_opening.land(ship, plan, nil)
 	T.check(landed, "上岸：" .. tostring(err))
 	T.eq(#landed, 10, "十個人")
@@ -90,7 +96,9 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 
 	local inside, cpos = crate_items(ship)
 	for _, c in ipairs(plan.cargo) do
-		T.eq(inside[c.good.item], c.count, "貨箱裡有 " .. c.good.zh .. "×" .. c.count)
+		if not c.good.animal then
+			T.eq(inside[c.good.item], c.count, "貨箱裡有 " .. c.good.zh .. "×" .. c.count)
+		end
 	end
 	T.eq(next(ground_items(pos, 20)), nil, "沙灘上沒有散落的東西")
 
@@ -100,13 +108,22 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	local self_txt = table.concat(snap["自己"], "｜")
 	T.check(self_txt:find("林阿水，男，" .. age .. " 歲", 1, true), "自己：" .. self_txt)
 	T.check(self_txt:find("陳石的哥哥", 1, true), "出發前的關係原文照給")
-	T.check(self_txt:find("同船來的人：陳石", 1, true), "同船的人：" .. self_txt)
-	local mates_txt = self_txt:match("同船來的人：(.*)") or ""
+	-- 同船的人彼此認識：名字、性別、年紀、關係都知道
+	local mates_txt = self_txt:match("同船來的人（一起出發、一路同船，彼此都認識）：(.*)") or ""
+	local m2 = landed[2]
+	T.check(mates_txt:find(("%s（%s，%d 歲"):format(m2.name, m2.sex, m2.age + island_clock.years_since_landing()), 1, true),
+		"知道同船的人的性別年紀：" .. mates_txt)
+	local self2 = table.concat(island_actors.snapshot(m2)["自己"], "｜")
+	T.check(self2:find("林阿水（男，" .. age .. " 歲；陳石的哥哥）", 1, true), "別人也知道他跟誰是什麼關係：" .. self2)
+	T.check(not core.write_json(snap):find("不相識", 1, true), "同船的人不會互不相識")
 	T.check(mates_txt:find("鄭火", 1, true) and not mates_txt:find("林阿水", 1, true), "名單不含自己：" .. mates_txt)
 	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡", "第一句剛剛")
 	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
 	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
 		and self_txt:find(island_actors.item_zh(plan.cargo[1].good.item) .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
+	local cargo_txt = self_txt:match("出發時船上帶的東西（都裝在貨箱裡）：([^｜]*)") or ""
+	T.check(not cargo_txt:find("雞", 1, true), "牲口不列在「裝在貨箱裡」那一句：" .. cargo_txt)
+	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
 	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "人在貨箱旁邊，不給方向")
 	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
 	local seen = table.concat(snap["看到"], "｜")
