@@ -1906,6 +1906,14 @@ dispatch = function(st, intent)
 			st.act = { kind = "idle" }
 			return
 		end
+		-- 對象欄寫了東西、但不是哪一種動物：先看它是不是在場的別的東西（灌叢、樹、身上的東西），
+		-- 是就照實講，不拿最近的動物來打（跟砍樹同一個做法，identify.lua）
+		local said = not i and target ~= "" and island_actors.report(st, act, target, nil)
+		if said then
+			st.wake = said
+			st.act = { kind = "idle" }
+			return
+		end
 		local hit = near[i or 1]
 		local prey, pzh = hit and hit.obj, hit and island_animals.SPECIES[hit.id].zh
 		if prey then
