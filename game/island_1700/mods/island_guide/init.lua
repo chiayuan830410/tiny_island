@@ -393,11 +393,17 @@ local function build()
 			drops[#drops + 1] = bare(name)
 		end
 		table.sort(drops)
+		-- 骨、筋、脂肪、角、羽毛（island_items.ANIMAL_PARTS）：照表的順序列；只有長成的公的才有的另外講
+		local parts = {}
+		for _, pt in ipairs(island_items.ANIMAL_PARTS[id] or {}) do
+			parts[#parts + 1] = bare(pt.item) .. (pt.male_adult and "（只有長成的公的有）" or "")
+		end
+		local parts_zh = #parts > 0 and ("；整具解完還有" .. table.concat(parts, "、")) or ""
 		local brief = ACTIVE_ZH[sp.active]
 			.. ((sp.flee_dist or 0) > 0 and ("；人走到 " .. sp.flee_dist .. " 步內就逃") or "；不躲人")
 			.. (sp.school and "；在水邊可以捕（fish）" or
-				(#drops > 0 and ("；死了留下屍體，解體（butcher）得到" .. table.concat(drops, "、") .. (sp.hide and "和獸皮" or ""))
-					or "；死了留下屍體，上面沒有成塊的肉可取"))
+				(#drops > 0 and ("；死了留下屍體，解體（butcher）得到" .. table.concat(drops, "、") .. (sp.hide and "和獸皮" or "") .. parts_zh)
+					or ("；死了留下屍體，上面沒有成塊的肉可取" .. (#parts > 0 and ("，解體（butcher）得到" .. table.concat(parts, "、")) or ""))))
 			.. (sp.guide and ("；" .. sp.guide) or "")
 		local more = {}
 		local lf = sp.life
@@ -575,7 +581,7 @@ local function build()
 			.. table.concat(edges, "、") .. "），" .. cc.hand_max_kg .. " 公斤以下的小動物（雞那麼大）徒手也解得開",
 		{
 			("解體的工照體重算：每公斤約 %d 分鐘，最少 %d 分鐘；幾個人解同一具，工是加在一起算的"):format(cc.min_per_kg, cc.min_floor),
-			("一次做約 %d 分鐘就停下來；沒解完的留著，再下一次 butcher 就接著做；先開膛剝皮，皮整張下來之後才一塊一塊割下肉；太小的動物剝不成一張皮")
+			("一次做約 %d 分鐘就停下來；沒解完的留著，再下一次 butcher 就接著做；先開膛剝皮，皮整張下來之後才一塊一塊割下肉；骨、筋、脂肪、角、羽毛這些要整具解完才到手；太小的動物剝不成一張皮")
 				:format(cc.round_min),
 			("死後約 %d 個小時起發臭，這時割下來的是發臭的肉；約 %d 天起整具腐爛，肉和皮都取不了；約 %d 天後只剩骨頭")
 				:format(stages.stale.from_day * 24, stages.decay.from_day, stages.bones.from_day),

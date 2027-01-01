@@ -709,7 +709,7 @@ case("解體：要利器（尖石、刀都行）、一輪一輪做、兩個人�
 	local b = T.actor(vector.offset(g, 2, 0, -2), { { name = "island_items:knife", count = 1 } }, { name = "乙某" })
 	T.sleep(1)
 	w = T.intent(b, { action = "butcher" }, 120)
-	T.check(w:find("^把山豬的屍體解體完了，得到生豬肉×%d+$"), "解完的回報：" .. tostring(w))
+	T.check(w:find("^把山豬的屍體解體完了，得到生豬肉×%d+、獸骨×8、筋×2、脂肪×%d+$"), "解完的回報（骨、筋、脂肪整具解完才到手）：" .. tostring(w))
 	rec = island_carcass.read(c.pos)
 	T.eq(rec.done_min, island_carcass.total_min(rec), "兩個人的工加起來剛好是全部")
 	T.eq(rec.meat_left, 0, "肉割完了")
@@ -775,7 +775,7 @@ case("小動物與扛屍體：雞整隻扛得走、算負重、放得下、徒�
 
 	-- 徒手解得開，沒有皮
 	local w = T.intent(back, { action = "butcher", target = "雞" }, 120)
-	T.eq(w, "把雞的屍體解體完了，得到生雞肉×" .. hen_meat, "徒手解雞")
+	T.eq(w, "把雞的屍體解體完了，得到生雞肉×" .. hen_meat .. "、羽毛×1", "徒手解雞")
 	T.eq(T.count(back, hen_item), hen_meat, "雞肉到手")
 	for _, h in ipairs(island_items.HIDES) do
 		T.eq(T.count(back, h.item), 0, "雞沒有皮")
@@ -812,7 +812,7 @@ case("屍體會腐敗：過一天發臭（割下來的是發臭的肉，吃了�
 	T.check(seen(st):find("一具山羌的屍體（東，幾步外），已經發臭", 1, true), "過一天：" .. seen(st))
 	local spoiled = island_items.SPOILED[item]
 	local w = T.intent(st, { action = "butcher", target = "山羌的屍體" }, 120)
-	T.check(w:find("^把山羌的屍體解體完了，得到小張獸皮×1、發臭的生山羌肉×%d+$"), "發臭的屍體割下來的是發臭的肉：" .. tostring(w))
+	T.check(w:find("^把山羌的屍體解體完了，得到小張獸皮×1、發臭的生山羌肉×%d+、獸骨×8、筋×2、脂肪×%d+"), "發臭的屍體割下來的是發臭的肉：" .. tostring(w))
 	T.check(T.count(st, spoiled) > 0 and T.count(st, item) == 0, "到手的是發臭的那一樣")
 	-- 吃腐肉：接到原本的病原
 	T.eq(T.intent(st, { action = "eat", target = "發臭的生山羌肉" }, 60), "吃了一塊發臭的生山羌肉，又酸又臭", "吃得下去")
@@ -833,4 +833,53 @@ case("屍體會腐敗：過一天發臭（割下來的是發臭的肉，吃了�
 	T.eq(T.intent(st, { action = "butcher" }, 30), "山羌的骨骸上沒有肉和皮可取", "骨骸")
 	T.wait(function() return core.get_node(c2.pos).name:find("carcass_muntjac_bones", 1, true) end, 50, "畫面上的樣子換成白骨")
 	T.remove(st)
+end)
+
+case("皮骨角（SPEC §3.5.3）：獸皮刮成生皮、鞣成皮革要在火邊；皮革縫成水囊就是裝水的容器；骨頭磨針、錐、魚鉤；鹿角在鍋裡煎成膠", function()
+	local p = T.flat(262, 150)
+	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	-- 解體表的每一種動物都是真的物種
+	for sp in pairs(island_items.ANIMAL_PARTS) do
+		T.check(island_animals.SPECIES[sp], "解體表的動物是物種表裡的：" .. sp)
+	end
+	local st = T.actor(p, {
+		{ name = "island_items:knife", count = 1 }, { name = "island_items:bone", count = 3 },
+		{ name = "island_items:leather", count = 1 }, { name = "island_items:sinew", count = 1 },
+		{ name = "island_items:fat", count = 2 },
+	})
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "骨錐" }, 90), "做好了：骨錐", "刀削骨錐")
+	T.eq(T.intent(st, { action = "craft", target = "骨針" }, 120), "做好了：骨針", "骨針")
+	T.eq(T.count(st, "island_items:bone_needle"), 3, "一根骨頭磨三根針")
+	T.eq(T.intent(st, { action = "craft", target = "魚鉤" }, 120), "做好了：骨魚鉤", "魚鉤")
+	-- 皮囊：刀也扎得了孔，但身上有骨錐時拿哪一件照磨損的規則；縫好就是空水囊
+	T.eq(T.intent(st, { action = "craft", target = "皮囊" }, 150), "做好了：皮囊", "皮革縫成水囊")
+	T.eq(T.count(st, "island_items:leather"), 0, "皮革用掉了")
+	T.eq(T.count(st, "island_items:waterskin_empty"), 1, "做出來的是空水囊（裝水的容器）")
+	T.remove(st)
+
+	-- 煎膠：要空鍋、要在火邊
+	st = T.actor(p, { { name = "island_items:antler", count = 2 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "煎膠" }, 30), "沒有趁手的工具，做不了", "沒有鍋")
+	st.held[#st.held + 1] = { name = "island_items:iron_pot", count = 1 }
+	T.eq(T.intent(st, { action = "craft", target = "煎膠" }, 30), "這裡做不了——附近要有燒著的火", "沒有火")
+	local fire = vector.offset(p, 1, 0, 0)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	T.eq(T.intent(st, { action = "craft", target = "煎膠" }, 200), "做好了：煎膠", "兩支鹿角煎成一塊膠")
+	T.eq(T.count(st, "island_items:antler"), 0, "角用掉了")
+	T.eq(T.count(st, "island_items:iron_pot"), 1, "鍋還在")
+	T.remove(st)
+
+	-- 刮皮、鞣皮：獸皮認的是小、中、大張（hide 群組）；中張刮得三張生皮
+	st = T.actor(p, { { name = "island_items:hide_medium", count = 1 }, { name = "island_items:sharp_stone", count = 1 },
+		{ name = "island_items:fat", count = 1 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "刮皮" }, 1200), "做好了：刮皮", "尖石刮皮")
+	T.eq(T.count(st, "island_items:rawhide"), 3, "中張獸皮刮出三張生皮")
+	T.eq(T.intent(st, { action = "craft", target = "鞣皮" }, 400), "做好了：鞣皮", "在火邊鞣皮、燻皮")
+	T.eq(T.count(st, "island_items:leather"), 1, "一張生皮鞣成一張皮革")
+	T.remove(st)
+	core.remove_node(fire)
+	island_weather.force = nil
 end)

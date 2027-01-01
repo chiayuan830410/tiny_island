@@ -540,7 +540,8 @@ core.register_globalstep(function(dtime)
 	end
 end)
 
--- 這一隻現在多重（公斤）、身上有哪一種肉、幾塊（依體重與肥瘦；沒有肉的資料＝nil, 0）
+-- 這一隻現在多重（公斤）、身上有哪一種肉、幾塊（依體重與肥瘦；沒有肉的資料＝nil, 0）、
+-- 解體的副產物（骨、筋、脂肪、角、羽毛；island_items.animal_parts，脂肪跟肉用同一個體重肥瘦係數）
 function island_animals.carcass_of(le, def)
 	local kg, factor = def.kg or 1, 1
 	if def.life then
@@ -551,7 +552,9 @@ function island_animals.carcass_of(le, def)
 	for iname, cnt in pairs(def.drops or {}) do
 		meat_item, meat = iname, math.max(1, math.floor(cnt * factor + 0.5))
 	end
-	return kg, meat_item, meat
+	-- 長成了沒：沒有一生資料的外觀級動物一律算長成
+	local adult = not def.life or (island_clock.now() / 86400 - (le._born or 0)) >= def.life.maturity_days
+	return kg, meat_item, meat, island_items.animal_parts(le._sp, le._sex, adult, factor)
 end
 
 -- 死亡：不論怎麼死（被獵、餓死、老死……都走這裡），原地留下屍體、從世界移除（SPEC §3.6 屍體）。
@@ -559,9 +562,9 @@ end
 function island_animals.die(le, def, cause)
 	local p = le.object:get_pos()
 	if not def.school then
-		local kg, meat_item, meat = island_animals.carcass_of(le, def)
+		local kg, meat_item, meat, parts = island_animals.carcass_of(le, def)
 		island_carcass.place(p, island_carcass.new(le._sp, def.zh, kg, meat_item, meat, def.hide, cause,
-			island_clock.now(), le._id))
+			island_clock.now(), le._id, parts))
 	end
 	island_core.release_loaded(le)
 	if le._id then

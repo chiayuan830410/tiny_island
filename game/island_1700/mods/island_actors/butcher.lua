@@ -199,7 +199,12 @@ function island_actors.do_butcher(st, target, arrived)
 			end
 			local out = island_carcass.work(rec2, cfg.tick_min, stage2)
 			island_carcass.write(cell, rec2)
-			for _, g in ipairs({ { out.hide, out.hide and 1 or 0 }, { out.meat_item, out.meat } }) do
+			local gains = { { out.hide, out.hide and 1 or 0 }, { out.meat_item, out.meat } }
+			for _, g in ipairs(out.parts or {}) do
+				gains[#gains + 1] = g
+			end
+			a.meat = (a.meat or 0) + out.meat
+			for _, g in ipairs(gains) do
 				if g[1] and g[2] > 0 then
 					island_actors.add_to_held(st2, g[1], g[2])
 					if not a.got[g[1]] then
@@ -221,10 +226,9 @@ function island_actors.do_butcher(st, target, arrived)
 				parts[#parts + 1] = island_actors.short_zh(iname) .. "×" .. a.got[iname]
 				if core.registered_items[iname] and (core.registered_items[iname].groups or {}).hide then
 					hide = true
-				else
-					meat = meat + a.got[iname]
 				end
 			end
+			meat = a.meat or 0 -- 骨、筋、脂肪這些副產物不算肉
 			local gain = #parts > 0 and ("，得到" .. table.concat(parts, "、")) or "，還沒取下東西"
 			island_actors.log_event(st2, "解體" .. name .. gain)
 			island_core.event("butcher", { who = st2.name, sp = rec.sp, meat = meat, hide = hide, finished = a.finished or false })

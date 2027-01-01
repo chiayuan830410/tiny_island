@@ -63,9 +63,15 @@ island_items.STRIKE = {
 	[P .. "jar_dry"] = { len = 0.4 },
 	[P .. "bowl_dry"] = { len = 0.15 },
 	[P .. "potsherd"] = { len = 0.1 },
+	-- 骨與角（SPEC §3.5.3 獸皮骨角）：長骨、鹿角是硬的鈍物，骨錐有尖；長度、利度沒有量過【假設】。
+	-- 骨針、骨魚鉤太小，握在手裡打人跟徒手一樣，列在軟的那張表
+	[P .. "bone"] = { len = 0.3 },
+	[P .. "antler"] = { len = 0.4 },
+	[P .. "bone_awl"] = { len = 0.12, point = true, sharp = 0.4 },
 }
 island_items.SOFT = {}
 for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "fruit", "salt", "cloth", "rope",
+	"feather", "sinew", "fat", "rawhide", "leather", "leather_thong", "bone_needle", "bone_hook", "glue",
 	"clay", "sand", "pot_clay_raw", "jar_raw", "bowl_raw", "brick_raw", "roof_tile_raw",
 	"dirt_pile", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true

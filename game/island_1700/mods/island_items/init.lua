@@ -27,7 +27,8 @@ item("iron_pot", "鐵鍋", "pot")
 item("clay_pot", "陶鍋", "pot")
 item("clay_jar", "陶罐", "pot")
 item("glass_bottle", "玻璃瓶", "skin_empty", 10)
-item("knife", "刀", "knife", 1, { blade = 1, carve = 1, steel = 1, cut = 1 })
+-- scraper＝刮得了皮、削得了骨的刃；awl＝扎得穿皮的尖（SPEC §4.3.1 工具群組）
+item("knife", "刀", "knife", 1, { blade = 1, carve = 1, steel = 1, cut = 1, scraper = 1, awl = 1 })
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -100,7 +101,7 @@ item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- �
 item("bamboo_tube_empty", "竹筒（空）", "bamboo", 10)
 item("bamboo_tube_full", "竹筒（滿）", "bamboo", 10)
 item("handle", "木柄", "handle", 10)
-item("sharp_stone", "尖石", "sharp_stone", 10, { carve = 1, cut = 1 }) -- 打出來的石刃：削得動木頭，也割得開皮肉
+item("sharp_stone", "尖石", "sharp_stone", 10, { carve = 1, cut = 1, scraper = 1 }) -- 打出來的石刃：削得動木頭、割得開皮肉、刮得了皮
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
 item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 60)
 item("dirt_pile", "土堆", "dirt_pile", 30)
@@ -328,6 +329,15 @@ island_items.WATER_CONTAINERS = {
 		boiled_one = "island_items:glass_bottle_boiled", tex = "skin_full", stack = 10,
 		water_l = 0.8, empty_kg = 0.7 },
 }
+-- 放得上火的鍋（on_fire）：空的那一樣帶 on_fire 群組，配方的工具欄寫這一類就認得（熬膠）。
+-- 群組從上面這張表來，不另外手寫一份名單
+for _, c in ipairs(island_items.WATER_CONTAINERS) do
+	if c.on_fire then
+		local groups = table.copy(core.registered_items[c.empty].groups or {})
+		groups.on_fire = 1
+		core.override_item(c.empty, { groups = groups })
+	end
+end
 -- 每一樣裝著水的物品 → { c＝哪一種容器, n＝幾格, l＝幾公升, boiled＝燒開過沒有 }
 island_items.WATER_ITEM = {}
 local function fmt_l(l)
@@ -785,7 +795,7 @@ for _, spoiled in pairs(island_items.SPOILED) do
 	island_items.USE[spoiled] = "從已經發臭的屍體上割下來的肉（butcher）"
 end
 for _, h in ipairs(island_items.HIDES) do
-	island_items.USE[h.item] = "解體動物的屍體時整張剝下來的皮（butcher）；還沒有處理過"
+	island_items.USE[h.item] = "解體動物的屍體時整張剝下來的皮（butcher）；還沒有處理過，刮掉肉和油、晾乾了是生皮（craft 刮皮）"
 end
 
 function island_items.kg(name)
@@ -967,5 +977,6 @@ dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/strike.lua")
 dofile(core.get_modpath("island_items") .. "/firing.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
+dofile(core.get_modpath("island_items") .. "/animal_parts.lua") -- 要接在配方表之後
 dofile(core.get_modpath("island_items") .. "/crate.lua")
 dofile(core.get_modpath("island_items") .. "/charcoal.lua")

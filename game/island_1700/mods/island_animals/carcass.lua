@@ -26,12 +26,13 @@ island_carcass.CFG = CFG
 --   word  ＝叫它什麼；note＝外觀上看得出來的一句
 --   meat  ＝這時候割下來的肉是哪一種："fresh" 生肉／"spoiled" 發臭的生肉／nil 割不出能用的肉
 --   hide  ＝這時候皮還剝不剝得成一張
+--   parts ＝這時候骨、筋、脂肪、角、羽毛這些副產物還取不取得下來【假設：跟皮同一條線；白骨的骨頭沒做】
 --   refuse＝肉和皮都取不了的階段，有人要解體時照實回報的話（接在叫法後面）
 --   look  ＝畫面上用哪一種樣子（新鮮和發臭長得一樣）
 island_carcass.STAGES = {
-	{ id = "fresh", zh = "新鮮", from_day = 0, word = "屍體", note = "還新鮮", meat = "fresh", hide = true, look = "fresh" },
+	{ id = "fresh", zh = "新鮮", from_day = 0, word = "屍體", note = "還新鮮", meat = "fresh", hide = true, parts = true, look = "fresh" },
 	{ id = "stale", zh = "發臭", from_day = CFG.stale_from_day, word = "屍體", note = "已經發臭",
-		meat = "spoiled", hide = true, look = "fresh" },
+		meat = "spoiled", hide = true, parts = true, look = "fresh" },
 	{ id = "decay", zh = "腐爛", from_day = island_corpse.DECAY_FROM_DAY, word = "屍體", note = "已經腐爛",
 		refuse = "已經腐爛，割不出能用的肉和皮", look = "decay", tint = island_corpse.TINT.decay },
 	{ id = "bones", zh = "白骨", from_day = island_corpse.BONES_FROM_DAY, word = "骨骸",
@@ -50,12 +51,14 @@ end
 --   sp＝物種 id、zh＝叫法；kg＝死的時候的體重（公斤）
 --   meat_item／meat＝身上的肉是哪一種物品、共幾塊（沒有肉的資料＝nil, 0）
 --   has_hide＝這種動物有沒有皮可剝（物種表的 hide）
-function island_carcass.new(sp, zh, kg, meat_item, meat, has_hide, cause, t, id)
+--   parts＝身上的副產物 { { 物品, 個數 }, ... }（island_items.animal_parts；沒給＝沒有）
+function island_carcass.new(sp, zh, kg, meat_item, meat, has_hide, cause, t, id, parts)
 	local hide = has_hide and island_items.hide_for(kg) or nil
 	return {
 		sp = sp, zh = zh, id = id, cause = cause, t = t, kg = kg,
 		meat_item = meat_item, meat_total = meat or 0, meat_left = meat or 0,
 		hide = hide and hide.item or nil, -- 還在身上的皮（剝下來是哪一樣物品）；沒有皮、剝掉了＝nil
+		parts = (parts and #parts > 0) and parts or nil, -- 還在身上的副產物；整具解完才到手，取走了＝nil
 		skinned = false,                  -- 皮是不是被人剝走了（外觀看得出來）
 		done_min = 0,                     -- 已經花在解體上的工（模擬分鐘，幾個人的加在一起）
 		taken_kg = 0,                     -- 已經割走、剝走多少（公斤）
@@ -79,7 +82,8 @@ end
 
 -- 還有沒有東西可以取（照現在的階段）
 function island_carcass.anything_left(rec, stage)
-	return (stage.meat and rec.meat_left > 0) or (stage.hide and rec.hide ~= nil) or false
+	return (stage.meat and rec.meat_left > 0) or (stage.hide and rec.hide ~= nil)
+		or (stage.parts and rec.parts ~= nil) or false
 end
 
 -- 別人看到的叫法與外觀（純文字；方位距離由感知那邊加）。回傳：叫法、外觀補充
@@ -100,7 +104,9 @@ end
 
 -- 在這具屍體上做 minutes 分鐘的工（幾個人輪流、同時做都是加在同一個數上）。
 -- 先開膛剝皮：做滿前面 skin_frac 的工，皮整張下來；之後的工照比例一塊一塊割下肉，做滿＝割完。
--- 回傳這一次到手的東西 { hide＝皮的物品名（這一次剝下來才有）, meat＝幾塊, meat_item＝哪一種肉 }
+-- 骨、筋、脂肪、角、羽毛（rec.parts）：整具解完（工做滿）那一刻一起到手【假設：分支沒有分階段】。
+-- 回傳這一次到手的東西 { hide＝皮的物品名（這一次剝下來才有）, meat＝幾塊, meat_item＝哪一種肉,
+--   parts＝{ { 物品, 個數 }, ... }（這一次取下來才有） }
 function island_carcass.work(rec, minutes, stage)
 	local out = { meat = 0 }
 	local total = island_carcass.total_min(rec)
@@ -123,6 +129,13 @@ function island_carcass.work(rec, minutes, stage)
 			out.meat = n
 			out.meat_item = stage.meat == "spoiled" and island_items.SPOILED[rec.meat_item] or rec.meat_item
 		end
+	end
+	if rec.parts and stage.parts and rec.done_min >= total - 1e-6 then
+		out.parts = rec.parts
+		for _, g in ipairs(rec.parts) do
+			rec.taken_kg = rec.taken_kg + island_items.kg(g[1]) * g[2]
+		end
+		rec.parts = nil
 	end
 	return out
 end
