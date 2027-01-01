@@ -124,14 +124,19 @@ island_actors.release_loaded = island_core.release_loaded
 -- id：讀檔放回時沿用原來的編號（別人「認識的人」是用編號記的）
 -- 讓 st 在 pos 有一個身體（實體）。開局、讀檔、實體不見了要放回來都走這裡
 local function embody(st, pos)
+	-- 先鎖住並讀進腳下那一圈區塊，再放實體：實體腳下的區塊不在記憶體就會被引擎刪掉（SPEC §7）
+	st.fl_block = nil
+	keep_loaded(st, pos)
 	local obj = core.add_entity(pos, "island_actors:person")
 	if not obj then
 		return nil
 	end
 	st.obj = obj
 	obj:get_luaentity()._st = st
-	st.fl_block = nil -- 重新鎖住腳下那一圈區塊
-	keep_loaded(st, pos)
+	-- 上一個身體留下的持物顯示（身體被引擎收走時它不一定跟著走）
+	if st.hand_ent and st.hand_ent:get_pos() then
+		st.hand_ent:remove()
+	end
 	obj:set_properties({
 		textures = { "island_person_" .. (st.skin or "blue") .. ".png" },
 		nametag = island_actors.label(st),
@@ -168,6 +173,7 @@ function island_actors.spawn(name, pos, skin, id)
 		log = {}, -- 給觀察者的動作紀錄
 	}
 	if not embody(st, pos) then
+		island_actors.release_loaded(st) -- embody 先鎖了區塊才放實體；人沒放成，鎖要還回去
 		next_id = math.max(next_id, id)
 		return nil
 	end
@@ -175,6 +181,66 @@ function island_actors.spawn(name, pos, skin, id)
 	actors[st.id] = st
 	return st
 end
+
+-- 躺平（臉朝上）／站起來：睡覺用；身體被收走再接回來時也要照原來的姿勢
+function island_actors.pose(st, lying)
+	st.obj:set_properties({ selectionbox = lying and island_actors.SELECT_LYING or SELECT_STANDING })
+	st.obj:set_rotation({ x = lying and -math.pi / 2 or 0, y = st.obj:get_yaw() or 0, z = 0 })
+	st.lying = lying
+end
+
+-- 確認 st 的身體在世界裡，回傳 實體, 位置。引擎把實體收走了（SPEC §7）就在最後站的位置
+-- 當場接回去：正在做的事、後面排的事、走到一半的路都留著。死了、或真的放不回去＝回傳 nil。
+-- 每一步清點一次（下面的 globalstep）；大腦回覆、意圖落地、組快照這些進入點動手前也各叫一次，
+-- 因為它們可能排在清點之前執行（core.after、HTTP 回呼比本 mod 的 globalstep 早跑）。
+island_actors.lost = 0 -- 開機以來接回過幾次（自動測試與觀察用）
+local EMBODY_FAIL_LOG_EVERY = 10 -- 放不回去時多久記一次錯誤（秒），不要每一步洗版
+function island_actors.body(st)
+	if st.dead then
+		return nil
+	end
+	local pos = st.obj and st.obj:get_pos()
+	if pos then
+		return st.obj, pos
+	end
+	pos = st.last_pos
+	if not pos or not embody(st, pos) then
+		local now = core.get_us_time() / 1e6
+		if now - (st.embody_fail_at or -EMBODY_FAIL_LOG_EVERY) >= EMBODY_FAIL_LOG_EVERY then
+			st.embody_fail_at = now
+			core.log("error", "[island_actors] " .. st.name .. " 的實體不見了，而且放不回去")
+		end
+		return nil
+	end
+	island_actors.lost = island_actors.lost + 1
+	st.lost = (st.lost or 0) + 1
+	if st.last_yaw then
+		st.obj:set_yaw(st.last_yaw)
+	end
+	if st.act.kind == "sleep" then
+		island_actors.pose(st, true)
+		st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）" })
+	end
+	core.log("warning", ("[island_actors] %s 的實體不見了，已在原地接回（正在做的事照舊：%s）")
+		:format(st.name, st.act.kind))
+	return st.obj, pos
+end
+
+-- 別人要知道 st 在哪（看得到誰、誰聽得到）：身體暫時不在的人以最後站的位置為準。死了＝nil
+function island_actors.pos_of(st)
+	if st.dead then
+		return nil
+	end
+	return st.obj and st.obj:get_pos() or st.last_pos
+end
+
+-- 每一步清點：引擎在每一步最前面整理區塊、刪實體，之後才跑 globalstep 和每個實體的 on_step，
+-- 所以在這裡接回去的人，這一步的動作照常執行，一步都不會少
+core.register_globalstep(function()
+	for _, st in pairs(actors) do
+		island_actors.body(st)
+	end
+end)
 
 function island_actors.get(id)
 	return actors[id]
@@ -336,15 +402,14 @@ function island_actors.step(st, lua, dtime)
 	local obj = st.obj
 	-- 不在睡就恢復站姿（睡覺時是躺平的）
 	if st.lying and a.kind ~= "sleep" then
-		obj:set_properties({ selectionbox = SELECT_STANDING })
-		obj:set_rotation({ x = 0, y = obj:get_yaw() or 0, z = 0 })
-		st.lying = false
+		island_actors.pose(st, false)
 	end
 	update_hand(st) -- 手上的東西跟著動作換
 	-- 跨 mapblock 就換一批鎖住的區塊
 	local pos = obj:get_pos()
 	keep_loaded(st, pos)
-	st.last_pos = pos -- 實體萬一不見了，從這裡放回來
+	st.last_pos = pos -- 實體萬一被引擎收走，從這裡接回來（island_actors.body）
+	st.last_yaw = obj:get_yaw()
 
 	-- 水的物理（SPEC §4.1）：浮力、划水、憋氣與溺水
 	local function is_liquid(dy)
@@ -766,7 +831,8 @@ local storage = core.get_mod_storage()
 -- 只在這次開機有意義的欄位（實體、進行中的動作、鎖住的區塊……）不存
 local TRANSIENT = {
 	obj = true, hand_ent = true, act = true, queue = true, path = true, path_i = true,
-	fl_set = true, fl_block = true, awaiting = true, hand_shown = true, last_pos = true,
+	fl_set = true, fl_block = true, fl_settling = true, fl_refill_at = true,
+	awaiting = true, hand_shown = true, last_pos = true, last_yaw = true, lost = true, embody_fail_at = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 	sight = true, called = true,
 }
@@ -807,31 +873,6 @@ function island_actors.save()
 	storage:set_string("actors", core.serialize(list))
 	storage:set_string("next_id", tostring(next_id))
 end
-
--- 實體不見了的人放回原地。角色的實體不靠引擎存（static_save=false），所在的區塊一旦被引擎
--- 判成不活動，實體就被收走、人卻還活著（2027-01-01 測試局北船三人上岸十幾秒後全部消失）。
-local REVIVE_EVERY = 2 -- 秒
-local revive_t = 0
-core.register_globalstep(function(dtime)
-	revive_t = revive_t + dtime
-	if revive_t < REVIVE_EVERY then
-		return
-	end
-	revive_t = 0
-	for _, st in pairs(actors) do
-		if not st.dead and st.last_pos and not (st.obj and st.obj:get_pos()) then
-			local p = st.last_pos
-			core.load_area(vector.offset(p, -16, -16, -16), vector.offset(p, 16, 16, 16))
-			if embody(st, p) then
-				core.log("warning", "[island_actors] " .. st.name .. " 的實體不見了，已放回原地")
-				if st.act.kind ~= "sleep" then
-					st.act = { kind = "idle" }
-				end
-				st.queue, st.path, st.lying = nil, nil, false
-			end
-		end
-	end
-end)
 
 next_id = tonumber(storage:get_string("next_id")) or 0
 local SAVE_EVERY = 30 -- 秒

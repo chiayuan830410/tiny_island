@@ -323,8 +323,12 @@ function island_actors.load_sight(pos)
 		vector.offset(pos, SIGHT_LOAD, 24, SIGHT_LOAD))
 end
 
+-- 回傳快照；身體暫時不在而且放不回去（SPEC §7）＝回傳 nil, 原因，呼叫端稍後再問
 function island_actors.snapshot(st)
-	local pos = st.obj:get_pos()
+	local _, pos = island_actors.body(st)
+	if not pos then
+		return nil, "身體暫時不在"
+	end
 	island_actors.load_sight(pos)
 	local seen = {}
 	local in_view = {}
@@ -334,8 +338,8 @@ function island_actors.snapshot(st)
 
 	-- 人（其他角色；玩家＝觀察者，一律不可見）
 	for _, other in pairs(island_actors.all()) do
-		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
-			local op = other.obj:get_pos()
+		local op = other.id ~= st.id and island_actors.pos_of(other)
+		if op then
 			local d = vector.distance(pos, op)
 			if sees_person(pos, op, vf) then
 				local who = st.known[other.id] or "一個陌生人"
@@ -788,7 +792,7 @@ end
 local APPROACH_LEGS = 16 -- 最多接幾段（一段 25 m；16 段＝400 m）
 local function approach(st, pos, other, intent, reach)
 	local label = st.known[other.id]
-	local op = not other.dead and other.obj:get_pos()
+	local op = island_actors.pos_of(other)
 	local goal, near
 	if op and sees_person(pos, op, vision_factor()) then
 		if vector.distance(pos, op) <= reach then
@@ -844,7 +848,8 @@ local dispatch
 -- 真人反覆試同一件做不成的事也是越試越久；沒有這條，模型會每四秒問一次
 -- 一模一樣的問題（蓋屋測試 35 連發事件）。
 function island_actors.apply_intent(st, intent)
-	if st.dead then
+	-- 身體暫時不在而且放不回去：意圖作廢，「剛剛」原封不動（SPEC §7）
+	if st.dead or not island_actors.body(st) then
 		return
 	end
 	dispatch(st, intent)
@@ -962,7 +967,7 @@ dispatch = function(st, intent)
 		if target:find("陌生人", 1, true) then
 			local near, nd
 			for _, other in pairs(island_actors.all()) do
-				local op = other.id ~= st.id and not st.known[other.id] and not other.dead and other.obj:get_pos()
+				local op = other.id ~= st.id and not st.known[other.id] and island_actors.pos_of(other)
 				if op and sees_person(pos, op, vision_factor()) and (not nd or vector.distance(pos, op) < nd) then
 					near, nd = op, vector.distance(pos, op)
 				end

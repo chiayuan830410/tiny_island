@@ -142,12 +142,24 @@ function T.actor(pos, held, opts)
 	return st
 end
 
--- 下一個意圖並等它做完（回到 idle）；回傳做完後的「剛剛」
+-- 角色的身體要在世界裡。實體被引擎收走時世界會當場接回去（SPEC §7），接不回去才會到這裡：
+-- 直接講明是身體不在，不要讓後面的檢查拿著 nil 報出看不懂的錯
+function T.body(st, when)
+	if not st.dead and not island_actors.body(st) then
+		error(("角色 %s 的身體不在世界裡，而且放不回去（%s）"):format(st.name, when), 2)
+	end
+end
+
+-- 下一個意圖並等它做完（回到 idle）；回傳做完後的「剛剛」。
+-- 身體不在的人 act 也可能是 idle，不能當成事情做完了
 function T.intent(st, intent, timeout)
+	local what = "動作 " .. tostring(intent.action)
+	T.body(st, what .. " 之前")
 	island_actors.apply_intent(st, intent)
 	T.wait(function()
+		T.body(st, what .. " 做到一半")
 		return st.dead or st.act.kind == "idle"
-	end, timeout or 60, "動作 " .. intent.action .. " 做完")
+	end, timeout or 60, what .. " 做完")
 	return st.wake
 end
 
@@ -173,13 +185,17 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people" }) do
+for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "body" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
 end
 
 local function finish()
+	if island_actors.lost > 0 then
+		core.log("action", ("[selftest] 角色的實體不見了又當場接回：%d 次（不算失敗，SPEC §7）")
+			:format(island_actors.lost))
+	end
 	core.log("action", ("[selftest] 結果：%d 通過／%d 失敗"):format(results.pass, results.fail))
 	for _, n in ipairs(results.failed) do
 		core.log("action", "[selftest] 失敗清單：" .. n)
@@ -188,6 +204,7 @@ local function finish()
 end
 
 local queue, co
+local lost_before = 0 -- 這個案例開始時 island_actors.lost 是多少
 
 -- 全新的世界剛開機時，全島的動物同時要引擎生成牠們身邊的地形，載入佇列是塞住的；
 -- 這時候測試剛用過的區塊被卸載了會排不回來（讀到 ignore）。等動物身邊都載好再開始。
@@ -245,12 +262,21 @@ core.register_globalstep(function()
 			return
 		end
 		co = coroutine.create(current.fn)
+		lost_before = island_actors.lost
 	end
 	local ok, err = coroutine.resume(co, T)
 	if not ok then
 		results.fail = results.fail + 1
 		results.failed[#results.failed + 1] = current.name
 		core.log("action", "[selftest] ✗ " .. current.name .. "：" .. tostring(err))
+		-- 出錯的協程堆疊還留著：一行一行記下來（「　」開頭的行 tools/selftest.sh 會一起印出來）
+		for line in debug.traceback(co):gmatch("[^\n]+") do
+			core.log("action", "[selftest] 　" .. line)
+		end
+		if island_actors.lost > lost_before then
+			core.log("action", ("[selftest] 　這個案例期間角色的實體不見了又接回 %d 次")
+				:format(island_actors.lost - lost_before))
+		end
 		co = nil
 	elseif coroutine.status(co) == "dead" then
 		results.pass = results.pass + 1
