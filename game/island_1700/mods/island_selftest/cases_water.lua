@@ -846,7 +846,10 @@ case("裝水、喝水：看得到流水在幾步外，會先走過去再做", fu
 		core.set_node(vector.offset(g, 6, -1, dz), { name = "island_nodes:grass" })
 	end
 	st.held = { { name = "island_items:waterskin_empty", count = 1 } }
-	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身邊沒有水", "沒有水就說沒有")
+	-- 他剛在那裡裝過水、記得那裡有溪：就站在那裡（6 m 內）卻沒看到水＝不再記得，照實講（SPEC §4.2「記得的水」）
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "看過流水的地方現在沒看到水", "記得的溪不在了就照實說")
+	T.check(not st.stream, "不再記得那裡有水")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "附近沒看到淡水，也不記得哪裡有淡水", "看不到也不記得")
 	T.remove(st)
 end)
 
@@ -1232,5 +1235,45 @@ case("煮飯要水：鍋裡沒水照實講（不白走到火邊）；1–2 公�
 		and island_items.USE["island_items:rice"]:find("4 公升煮成八碗粥", 1, true), "米那一條講到水量、水多是粥")
 	island_weather.force = nil
 	core.remove_node(fire)
+end)
+
+-- 自動走過去只走向看得到、記得的水（SPEC §4.3「自動走過去」、§4.2「記得的水」）。
+-- 起因：原本喝水、裝水會自己走到 40 m 內的溪，不管看不看得到——半夜只看得到 6 m 的人也走得到，等於憑空知道水在哪
+case("自動走過去：半夜看不到的溪不會自己走過去；白天看過的記得、半夜也走得回去；走到了沒有水就不再記得", function()
+	local g = T.flat(-330, -200, 14) -- 同「看過流水的地方」：查過 45 m 內沒有天然的溪
+	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
+	local w = vector.offset(g, 10, -1, 0)
+	for dz = -1, 1 do
+		core.set_node(vector.offset(w, 0, 0, dz), { name = "island_nodes:water_source" })
+	end
+	core.set_timeofday(0) -- 半夜：只看得到身邊 6 m
+	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
+	T.sleep(1)
+	T.check(not seen_text(st):find("流水", 1, true), "半夜看不到十步外的流水：" .. seen_text(st))
+	T.eq(T.intent(st, { action = "drink" }, 20), "附近沒看到水，也不記得哪裡有水，身上也沒有水", "喝水：看不到也不記得就照實講")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "附近沒看到淡水，也不記得哪裡有淡水", "裝水也是")
+	T.eq(T.intent(st, { action = "walk", target = "溪邊" }, 20), "看不到那個地方，不知道往哪邊走，沒有動", "走路也不替他找")
+	T.check(vector.distance(st.obj:get_pos(), g) < 1, "人沒有動")
+	-- 白天看過一次：記得在哪
+	core.set_timeofday(0.5)
+	T.check(seen_text(st):find("東不遠處有流水", 1, true) or seen_text(st):find("東幾步外有流水", 1, true),
+		"白天看得到：" .. seen_text(st))
+	core.set_timeofday(0)
+	local where = table.concat(island_actors.snapshot(st)["方位"] or {}, "｜")
+	T.check(where:find("看過流水的地方在東", 1, true), "半夜看不到了、方位欄記得：" .. where)
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 60), "水囊裝滿了", "記得的溪：自己走回去裝")
+	T.check(not st.in_water, "沒有踩進水裡")
+	-- 溪沒了：記得的人走回去才知道，之後不再記得
+	st.obj:set_pos(g)
+	st.held = {}
+	for dz = -1, 1 do
+		core.set_node(vector.offset(w, 0, 0, dz), { name = "island_nodes:grass" })
+	end
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "drink" }, 60), "看過流水的地方現在沒看到水，身上也沒有水", "走到記得的地方沒有水：照實講")
+	T.check(vector.distance(st.obj:get_pos(), w) < 6, "是走到那裡才知道的")
+	T.check(not st.stream, "不再記得那裡有水")
+	T.eq(T.intent(st, { action = "drink" }, 20), "附近沒看到水，也不記得哪裡有水，身上也沒有水", "之後就不記得了")
+	core.set_timeofday(0.5)
 	T.remove(st)
 end)

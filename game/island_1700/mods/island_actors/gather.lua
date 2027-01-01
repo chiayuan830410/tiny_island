@@ -3,7 +3,7 @@
 
 local storage = core.get_mod_storage()
 local GATHER_S = 1800       -- 採一次花多久（模擬秒；半小時，SPEC §4.3）【假設】
-local GATHER_SEE_M = 20     -- 這麼近的才會自己走過去（公尺）
+local GATHER_SEE_M = 20     -- 這麼近、看得到的才會自己走過去（公尺；夜裡、晨昏照「看到」欄的範圍縮短）
 local GRASS = { ["island_nodes:grass"] = true, ["island_nodes:grass_dark"] = true } -- 割得到茅草的地面
 local THATCH_KG = 3         -- 一捆茅草幾公斤（從那一格草地的草量扣）
 local THATCH_MAX = 4        -- 一次最多割幾捆
@@ -99,7 +99,11 @@ function island_actors.do_gather(st, target)
 	local pos = st.obj:get_pos()
 	-- 附近採得到的東西：{ names＝叫法, loose＝統稱（「果」「草」，沒有叫法對得上時才算）, at＝位置, run＝到了之後做什麼 }
 	local cands = {}
-	for _, base in ipairs(island_actors.tree_bases_near(pos, GATHER_SEE_M)) do
+	-- 只找看得到的（跟「看到」欄同一個範圍，SPEC §4.3「自動走過去」）
+	local function seen_r(kind)
+		return math.min(GATHER_SEE_M, island_actors.sight_r(kind))
+	end
+	for _, base in ipairs(island_actors.tree_bases_near(pos, seen_r("tree"))) do
 		if core.get_node(base).name == "island_nodes:tree" then
 			local sp = island_items.tree_species(base)
 			local f = fruit_of(base)
@@ -117,7 +121,7 @@ function island_actors.do_gather(st, target)
 			end
 		end
 	end
-	for _, b in ipairs(island_actors.named_bushes(pos, GATHER_SEE_M)) do
+	for _, b in ipairs(island_actors.named_bushes(pos, seen_r("bush"))) do
 		if regrown("bush", b.pos, b.sp.regrow_days) then
 			cands[#cands + 1] = { names = { b.zh, zh(b.sp.gives) }, loose = b.sp.loose, at = b.pos, run = function(st2)
 				storage:set_string(key("bush", b.pos), tostring(island_clock.day()))
@@ -139,7 +143,7 @@ function island_actors.do_gather(st, target)
 			take(st2, "island_items:thatch", n, "割了茅草 " .. n .. " 捆")
 		end }
 	end
-	local gravel = core.find_node_near(pos, GATHER_SEE_M, { "island_nodes:gravel" }, true)
+	local gravel = core.find_node_near(pos, seen_r("ground"), { "island_nodes:gravel" }, true)
 	if gravel then
 		cands[#cands + 1] = { names = { zh("island_items:stone"), "卵石" }, loose = { "石" }, at = vector.offset(gravel, 0, 1, 0), run = function(st2)
 			take(st2, "island_items:stone", STONE_N, "撿了石塊 " .. STONE_N .. " 塊")

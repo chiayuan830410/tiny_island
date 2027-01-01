@@ -179,7 +179,8 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	T.remove(st)
 end)
 
-case("煮飯、烤東西：看得到火在幾步外，會先走到火邊；看不到火才說沒有", function()
+local FIRE_FORGET_M = island_actors.FIRE_SIGHT.forget_m
+case("煮飯、烤東西：看得到火在幾步外，會先走到火邊；記得的火先走過去看；看不到也不記得才說沒有", function()
 	local p = T.flat(260, 170)
 	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天
 	local fire = vector.offset(p, 6, 0, 0)
@@ -198,13 +199,20 @@ case("煮飯、烤東西：看得到火在幾步外，會先走到火邊；看�
 	st.obj:set_pos(p)
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 90), "做好了：烤地瓜", "烤東西也先走到火邊")
-	-- 看不到火：照實講（不白走）
+	-- 火熄了：他記得那裡有火（SPEC §4.2 最後看到的火），先走過去；走到了沒有火才照實講，之後不再記得（§4.3「自動走過去」）
 	core.remove_node(fire)
 	st.obj:set_pos(p)
 	T.sleep(1)
 	st.held[#st.held + 1] = { name = "island_items:iron_pot_water_1", count = 1 } -- 上一鍋把水煮乾了，換一鍋有水的
-	T.eq(T.intent(st, { action = "cook_rice" }, 20), "附近沒有燒著的火", "沒有火就說沒有")
+	T.eq(T.intent(st, { action = "cook_rice" }, 60), "附近沒有燒著的火", "走到記得的地方沒有火")
+	T.check(vector.distance(st.obj:get_pos(), fire) < FIRE_FORGET_M, "是走到那裡才知道的")
+	T.check(not st.fire_seen, "不再記得那裡有火")
 	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 20), "這裡做不了——附近要有燒著的火", "烤不了")
+	-- 從來沒看過火：不走
+	st.obj:set_pos(p)
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "cook_rice" }, 20), "附近沒有燒著的火", "沒有火就說沒有")
+	T.check(vector.distance(st.obj:get_pos(), p) < 1, "看不到也不記得：沒有走")
 	-- 沒鍋先講，不為了煮飯白走到火邊
 	core.set_node(fire, { name = "island_nodes:campfire" })
 	st.held = { { name = "island_items:rice", count = 1 } }

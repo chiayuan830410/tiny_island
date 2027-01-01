@@ -402,7 +402,8 @@ function island_actors.do_attack(st, intent, pos)
 		local sp = id and island_animals.SPECIES[id]
 		local op = sp and not sp.school and ent.object:get_pos()
 		local d = op and vector.distance(pos, op)
-		if d and d <= ANIMAL_M then
+		-- 只追看得到的（跟「看到」欄同一套，SPEC §4.3「自動走過去」）
+		if d and d <= ANIMAL_M and island_actors.animal_seen(pos, op) then
 			near[#near + 1] = { obj = ent.object, id = id, d = d }
 		end
 	end

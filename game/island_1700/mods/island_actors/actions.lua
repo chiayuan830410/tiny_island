@@ -456,8 +456,6 @@ local SEAW = { ["island_nodes:sea_water_source"] = true, ["island_nodes:sea_wate
 
 local FIRE = { ["group:fire"] = true } -- 燒著的火：營火、灶裡的火（認群組，不比名字）
 local NEAR_M = island_actors.NEAR_M
-island_actors.WATER_FIND_M = 40 -- 喝水、裝水、說去溪邊：這麼近的淡水會自己走過去（公尺）
-island_actors.SEA_FIND_M = 60   -- 說去海邊：這麼近的海會自己走過去（公尺）
 
 -- kinds（名稱 → true）裡離 pos 最近的一格；水平 radius、上下 dy（預設 3）公尺的範圍內找
 local function water_near(pos, radius, kinds, dy)
@@ -1073,13 +1071,14 @@ function island_actors.do_start_fire(st, target)
 	end }
 end
 
--- 火不在身邊：看得到火就先走到火邊，到了再做 redo（SPEC §4.3 生火/添柴）。看不到火回傳 false
+-- 火不在身邊：看得到、記得的火就先走過去，到了火邊再做 redo（SPEC §4.3 生火/添柴、「自動走過去」）。
+-- 記得的、遠處的火光和煙：走一段就再 redo 一次（近了看得出是一堆火才走到火邊）。看不到也不記得回傳 false
 local function go_to_fire(st, pos, redo)
-	local fire = island_actors.fire_seen(pos)
-	if not fire then
+	local where = island_actors.known_spot(st, pos, "fire")
+	if not where then
 		return false
 	end
-	island_actors.go_beside(st, pos, fire, FIRE, "火", { kind = "busy", effort = island_actors.EFFORT.wait, left = 0, done = redo })
+	island_actors.go_known(st, pos, where, FIRE, "火", { kind = "busy", effort = island_actors.EFFORT.wait, left = 0, done = redo }, redo)
 	return true
 end
 

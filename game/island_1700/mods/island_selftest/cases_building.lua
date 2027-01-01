@@ -551,7 +551,7 @@ case("井：一輪一輪往下挖，別人接著挖算同一口；挖到深度�
 	T.eq(T.count(st, DIRT), 0, "還沒挖滿一公尺，沒有土")
 	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(txt:find("一口挖到一半的井（北就在旁邊，才剛開挖）", 1, true), "快照看得到挖到一半的井：" .. txt)
-	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身邊沒有水", "還沒出水，裝不了")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "附近沒看到淡水，也不記得哪裡有淡水", "還沒出水，裝不了")
 	-- 挖了三公尺多：快照講得出多深
 	local per_m = cfg.hours_per_m * 60
 	meta:set_float("dug_min", per_m * 3.4)
