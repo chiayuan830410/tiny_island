@@ -21,7 +21,7 @@ item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝�
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
 item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
-item("flint_steel", "火石", "flint")
+item("flint_steel", "火石", "flint", 1, { kindle = 1 }) -- kindle＝點得著火的東西（炭坑點火認這個群組）
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
 item("fishing_net", "漁網", "net", 1, { net = 1 })
@@ -36,11 +36,19 @@ item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
 -- 能當柴燒的東西（SPEC §3.5.1 火堆）。frac＝燒得了「一根完好枝柴燒到熄」的幾分之幾；
 -- 順序＝生火沒指名用哪一種時先拿哪一種。
 -- 竹竿：能燒（SPEC §3.5.1，2027-01-01 加）；燒多久沒有文獻，暫與枝柴相同【假設】
+-- per_fire＝生一堆火用掉幾個（沒寫＝1）；ash＝燒到熄什麼都不剩（沒有殘柴）。木炭那一筆在 charcoal.lua 補上
 island_items.FUEL = {
 	{ name = island_nodes.FIRE.whole_item, frac = 1 },
 	{ name = "island_items:bamboo_pole", frac = 1 },
 	{ name = island_nodes.FIRE.stub_item, frac = island_nodes.FIRE.stub_frac },
 }
+function island_items.fuel_def(name)
+	for _, f in ipairs(island_items.FUEL) do
+		if f.name == name then
+			return f
+		end
+	end
+end
 item("bamboo_pole", "竹竿", "bamboo", 20)
 item("fruit", "野果", "fruit", 30)
 item("salt", "鹽（一斤裝）", "salt", 99)
@@ -283,7 +291,7 @@ island_items.USE = {
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
-	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
+	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿、一截殘柴或一把木炭",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
 	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米煮成三餐飯",
@@ -452,3 +460,4 @@ end
 dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")
+dofile(core.get_modpath("island_items") .. "/charcoal.lua")

@@ -28,7 +28,7 @@ local WORLD = {
 	{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快", { "沙", "沙灘" } },
 	{ "field", "田", "整好的空田可以撒種（sow）；作物靠雨水或旁邊的淡水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯",
 		{ "空田", "作物", "田土" } },
-	{ "fire", "火", "生火（start_fire）要火石，每次用掉一根枝柴、一根竹竿或一截殘柴；火邊可以煮飯、烤東西、把鍋裡的水燒開，人不會冷、濕衣服會乾；一根完好的柴大約燒半天，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地；夜裡的火光很遠都看得到，中間有山、有樹幹、有牆擋著就看不到；白天遠處看到的是煙，下雨、風大時煙會散掉", { "營火", "火堆" } },
+	{ "fire", "火", "生火（start_fire）要火石，每次用掉一根枝柴、一根竹竿、一截殘柴或 " .. island_items.CHARCOAL.fire_jin .. " 斤木炭；火邊可以煮飯、烤東西、把鍋裡的水燒開，人不會冷、濕衣服會乾；一根完好的柴大約燒半天，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地；夜裡的火光很遠都看得到，中間有山、有樹幹、有牆擋著就看不到；白天遠處看到的是煙，下雨、風大時煙會散掉", { "營火", "火堆" } },
 	{ "crate", "貨箱", "裝東西的大木箱，搬不動，誰都打得開；走近才看得到裡面；拿用 pick_up，放進去是 put_down 的對象加「貨箱」",
 		{ "箱子", "箱" } },
 	{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件",
@@ -89,6 +89,21 @@ local function recipe_line(r)
 	return s
 end
 
+-- 燒炭的一條做法（一種木頭一句）：「燒炭（craft）：原木×18、土堆×1……，照常燒完約得木炭 100 斤」
+local function charcoal_line(r)
+	local C = island_items.CHARCOAL
+	local load = C.load_by_id(r.pit)
+	local parts = {}
+	for name, n in pairs(r.ingredients) do
+		parts[#parts + 1] = item_zh(name):gsub("（.*）", "") .. "×" .. n
+	end
+	table.sort(parts)
+	return ("做法（craft，對象寫「%s」，站在挖好的炭坑旁邊；材料放在腳邊的地上也算；身上要有火石，或身邊有燒著的火）：%s；"
+		.. "約要 %s 個小時把%s堆進坑、點火、蓋上土；蓋土之後悶 %d 個小時燒透，照常燒完約得木炭 %d 斤（多少有出入）")
+		:format(r.zh, table.concat(parts, "、"), string.format("%.1f", r.mins / 60):gsub("%.0$", ""),
+			item_zh(load.item):gsub("（.*）", ""), C.burn_h, r.count)
+end
+
 local function build()
 	entries, by_key = {}, {}
 
@@ -115,7 +130,7 @@ local function build()
 				for _, a in ipairs(r.also or {}) do
 					aliases[#aliases + 1] = a
 				end
-				more[#more + 1] = r.in_place
+				more[#more + 1] = r.pit and charcoal_line(r) or r.in_place
 					and ("做法（craft，對象寫「" .. r.zh .. "」加方位，例如「" .. r.zh
 						.. " 北邊」；就地砌在身旁那一格，那格有東西就往上疊，做好就立在那裡；材料放在腳邊的地上也算）："
 						.. recipe_line(r))
@@ -237,6 +252,23 @@ local function build()
 			"每挖深一公尺，挖出來的一擔土到手上",
 			"石頭地挖不了",
 		}, { "水井", "井水", "挖井", "挖到一半的井" })
+	-- 炭坑：數字從 island_items.CHARCOAL 印
+	local C = island_items.CHARCOAL
+	local loads = {}
+	for _, l in ipairs(C.LOADS) do
+		loads[#loads + 1] = ("%s %d 個約得木炭 %d 斤"):format(item_zh(l.item):gsub("（.*）", ""), l.n,
+			math.floor(C.expected_jin(l) + 0.5))
+	end
+	add("charcoal_pit", "地方與東西", "炭坑",
+		"在土地上挖的坑，木頭堆進去點火、蓋上土悶燒，燒成木炭；挖坑是 dig，對象寫「炭坑」加方位（例如「炭坑 北邊」，挖在身旁那一格），挖出來的一擔土到手上",
+		{
+			"站在挖好的炭坑旁邊 craft「燒炭」：木頭和一擔土（材料放在腳邊的地上也算），身上要有火石或身邊有燒著的火；一坑裝一種木頭：" .. table.concat(loads, "；"),
+			("蓋上土之後悶約 %d 個小時才燒透；燒透了坑口就不冒煙"):format(C.burn_h),
+			("站在蓋著土的炭坑旁邊 dig「炭坑」＝扒開取炭，約要 %d 分鐘，蓋坑的那擔土拿回來，坑還在、可以再燒"):format(C.open_min),
+			"還沒燒透就扒開，一見風沒燒成炭的木頭會燒成灰，只剩燒成的那一部分",
+			"悶燒時碰上大雨、坑上沒有遮，蓋的土會被沖開，裡面大半燒成灰",
+			"石頭地挖不了",
+		}, { "炭窯", "土窯", "燒炭坑" })
 
 	table.sort(entries, function(a, b)
 		if a.cat ~= b.cat then

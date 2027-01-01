@@ -619,3 +619,134 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	T.check(island_guide.lookup("殘柴"):find("10 分之一", 1, true), "通則查得到殘柴：" .. island_guide.lookup("殘柴"))
 	T.remove(st)
 end)
+
+case("炭坑燒炭：挖坑、堆原木點火蓋土、悶滿時數扒開取炭；太早扒開、被大雨沖開只剩燒成的部分；木炭當柴燒得久、燒成灰", function()
+	local C = island_items.CHARCOAL
+	local LOG, DIRT, FLINT, COAL = "island_items:log", C.cover, "island_items:flint_steel", C.item
+	local g = T.flat(-50, -420, 8)
+	local st = T.actor(g, { { name = FLINT, count = 1 } }, { weight = 300 }) -- 背得動 150 公斤：三坑的炭加一擔土都在手上，不必數地上
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local pit = vector.offset(base, 0, -1, -1)
+	local roof = vector.offset(pit, 0, 4, 0)
+	local t_saved = island_clock.now()
+	local function logs_at_feet()
+		core.add_item(base, LOG .. " 10")
+		core.add_item(base, LOG .. " 8")
+		T.sleep(1)
+	end
+	local function seen()
+		return table.concat(island_actors.snapshot(st)["看到"], "｜")
+	end
+	-- 把悶燒的起點往前撥 hours 小時（點火的時刻記在坑上、拿世界時鐘算，不必真的等）
+	local function burned_for(hours)
+		core.get_meta(pit):set_float("start_s", island_clock.now() - hours * 3600)
+	end
+	local ok, err = pcall(function()
+	-- 挖坑：要講方位；挖出來的一擔土到手上
+	T.eq(T.intent(st, { action = "dig", target = "炭坑" }, 20), "要說清楚炭坑挖在哪邊（北、南、東、西）", "沒講挖哪邊")
+	T.eq(T.intent(st, { action = "dig", target = "炭坑 北邊" }, 40), "挖好了一個炭坑", "挖炭坑")
+	T.eq(core.get_node(pit).name, C.pit, "北邊地上是一個空的炭坑")
+	T.eq(T.count(st, DIRT), 1, "挖出來的一擔土在手上")
+	T.check(seen():find("一個挖好的炭坑（北就在旁邊）", 1, true), "快照看得到空的炭坑：" .. seen())
+	T.eq(T.intent(st, { action = "dig", target = "炭坑" }, 20), "身邊已經有一個挖好的炭坑了", "已經有坑")
+	-- 木頭不夠：照實講缺什麼
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 20), "材料不夠，缺原木", "沒有原木")
+	-- 沒有火石、身邊也沒有火：點不著，材料不動
+	logs_at_feet()
+	st.held = { { name = DIRT, count = 1 } }
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 20), "點不著：身上沒有火石，身邊也沒有燒著的火", "沒有火種")
+	T.eq(on_ground(base, LOG), 18, "原木還在腳邊")
+	island_actors.add_raw(st, FLINT, 1)
+	-- 有頂遮著（這一段不受天氣影響）：原木 18 根在腳邊＋手上一擔土，堆進坑、點火、蓋土
+	core.set_node(roof, { name = "island_nodes:thatch_roof" })
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 120), "木頭堆進炭坑、點著了火，蓋上了土", "燒炭")
+	T.eq(core.get_node(pit).name, C.pit_lit, "坑蓋上土在悶燒")
+	T.eq(on_ground(base, LOG), 0, "18 根原木都用掉了")
+	T.eq(T.count(st, DIRT), 0, "那擔土蓋在坑上")
+	T.check(seen():find("一個蓋著土的炭坑（北就在旁邊，冒著煙）", 1, true), "快照：悶燒的坑冒著煙：" .. seen())
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 20), "身邊的炭坑已經蓋上土在悶燒了", "悶燒的坑不能再裝")
+	-- 悶滿 48 小時：不冒煙了；扒開得整坑的炭（期望 100 斤、上下一成），土拿回來，坑還在
+	burned_for(C.burn_h + 1)
+	T.check(seen():find("一個蓋著土的炭坑（北就在旁邊，不冒煙了）", 1, true), "快照：燒透了不冒煙：" .. seen())
+	local want = C.yield_jin(C.load_by_id("log"), core.get_meta(pit):get_int("seed"), 1)
+	T.check(want >= 90 and want <= 110, "一坑原木出炭 " .. want .. " 斤")
+	T.eq(T.intent(st, { action = "dig", target = "炭坑" }, 60), "扒開了炭坑，取出了木炭 " .. want .. " 斤", "開坑取炭")
+	T.eq(T.count(st, COAL), want, "炭在手上")
+	T.eq(T.count(st, DIRT), 1, "蓋坑的土拿回來了")
+	T.eq(core.get_node(pit).name, C.pit, "坑還在，可以再燒")
+	-- 太早扒開：燒一天（一半）就扒開，一見風沒燒成的燒成灰，只剩一半左右
+	local coal_before = T.count(st, COAL)
+	logs_at_feet()
+	T.eq(T.intent(st, { action = "craft", target = "用原木燒炭" }, 120), "木頭堆進炭坑、點著了火，蓋上了土", "再燒一坑")
+	burned_for(C.burn_h / 2)
+	local w = T.intent(st, { action = "dig", target = "炭坑" }, 60)
+	T.check(w:find("扒開了炭坑，裡面還沒燒透", 1, true), "太早扒開：" .. w)
+	local early = T.count(st, COAL) - coal_before
+	T.check(early >= 40 and early <= 62, "燒一半只得約一半：" .. early .. " 斤")
+	-- 悶燒時碰上大雨日、頭上沒遮：蓋的土被沖開，只剩沖開之前燒成的
+	core.remove_node(roof)
+	T.set_day(400)
+	local heavy
+	for d = island_clock.day() - 3, 1, -1 do
+		if island_weather.heavy_days(d, d + 1) == 1 then
+			heavy = d
+			break
+		end
+	end
+	T.check(heavy, "四百天內找得到一個大雨日")
+	coal_before = T.count(st, COAL)
+	logs_at_feet()
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 120), "木頭堆進炭坑、點著了火，蓋上了土", "露天燒一坑")
+	-- 點火的時刻撥到那個大雨日的前一個小時：燒了一小時就被沖開
+	core.get_meta(pit):set_float("start_s", heavy * 86400 - 3600)
+	T.check(seen():find("一個炭坑（北就在旁邊，蓋的土被雨沖開了）", 1, true), "快照：被雨沖開：" .. seen())
+	w = T.intent(st, { action = "dig", target = "炭坑" }, 60)
+	T.check(w:find("蓋的土被雨沖開過", 1, true), "被雨沖開過：" .. w)
+	T.check(T.count(st, COAL) - coal_before <= 5, "只剩一點點炭：" .. (T.count(st, COAL) - coal_before))
+	-- 木炭當柴：指名木炭，一堆用 3 斤，燒得比一根枝柴久 1.8 倍；燒到熄只剩灰（撥過日子，天氣固定成不下雨）
+	island_weather.force = { rate = 0, temp = 20, wind = 2 }
+	coal_before = T.count(st, COAL)
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 40), "火生起來了", "用木炭生火")
+	T.eq(coal_before - T.count(st, COAL), 3, "一堆用掉 3 斤")
+	local fire = core.find_node_near(base, 2, { "island_nodes:campfire" })
+	T.check(fire, "旁邊有一堆火")
+	T.eq(island_nodes.fire_fuel(fire), COAL, "火上記著燒的是木炭")
+	T.check(math.abs(core.get_meta(fire):get_float("burn_s")
+		- core.registered_nodes["island_nodes:campfire"]._burn_s * 1.8) < 0.01, "炭火燒一根枝柴的 1.8 倍久")
+	-- 被澆熄在一半：還沒燒掉的一斤多變回木炭（3 斤 × 剩五成＝1 斤，捨去）
+	core.get_meta(fire):set_float("out_at", island_clock.now() + core.get_meta(fire):get_float("burn_s") * 0.5)
+	island_nodes.fire_out(fire, true)
+	T.sleep(1)
+	T.eq(on_ground(fire, COAL, 2), 1, "澆熄在一半：剩下的變回 1 斤木炭")
+	T.eq(on_ground(fire, island_nodes.FIRE.stub_item, 2), 0, "木炭不留殘柴")
+	T.intent(st, { action = "pick_up", target = "木炭" }, 20)
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 40), "火生起來了", "再生一堆炭火")
+	fire = core.find_node_near(base, 2, { "island_nodes:campfire" })
+	core.get_meta(fire):set_float("out_at", island_clock.now())
+	T.wait(function() return core.get_node(fire).name ~= "island_nodes:campfire" end, 10, "炭火燒到熄")
+	T.sleep(1)
+	T.eq(on_ground(fire, COAL, 2) + on_ground(fire, island_nodes.FIRE.stub_item, 2), 0, "炭火燒完什麼都不剩")
+	-- 不夠一堆：照實講
+	st.held = { { name = FLINT, count = 1 }, { name = COAL, count = 2 } }
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 20), "身上的木炭不夠生一堆火（一堆要 3 個）", "兩斤不夠")
+	-- 沒指名：枝柴先，木炭留著
+	island_actors.add_raw(st, "island_items:branches", 1)
+	island_actors.add_raw(st, COAL, 5)
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "沒指名")
+	T.eq(T.count(st, "island_items:branches"), 0, "用的是枝柴")
+	T.eq(T.count(st, COAL), 7, "木炭沒動")
+	-- 通則
+	local guide = island_guide.lookup("炭坑")
+	T.check(guide:find("dig", 1, true) and guide:find(C.burn_h .. " 個小時", 1, true), "通則查得到炭坑：" .. guide)
+	guide = island_guide.lookup("木炭")
+	T.check(guide:find("燒炭", 1, true) and guide:find("原木×18", 1, true) and guide:find("約得木炭 100 斤", 1, true),
+		"通則查得到木炭怎麼燒：" .. guide)
+	end)
+	island_weather.force = nil
+	island_clock.advance(t_saved - island_clock.now())
+	T.remove(st)
+	if not ok then
+		error(err, 0)
+	end
+end)
