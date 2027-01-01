@@ -12,7 +12,7 @@ local LIMIT_KG = 3000      -- 船的載重（公斤）
 local LIMIT_SILVER = 40    -- 白銀（兩）
 local FULL_PEOPLE = 10      -- 正式局每船人數（D3）
 -- 試跑可以少放幾個人（island_opening_people，例如 3）。人數不是十個時，
--- 男女與本行的名額不核對（名額是照十個人訂的），其餘規則完全相同
+-- 男女名額不核對（名額是照十個人訂的；D4 廢除後沒有本行），其餘規則完全相同
 local PEOPLE, QUOTAS
 function island_opening.set_people(n)
 	PEOPLE = math.max(1, math.min(FULL_PEOPLE, math.floor(tonumber(n) or FULL_PEOPLE)))

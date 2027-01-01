@@ -20,7 +20,7 @@ local CLIMATE = {
 }
 local TYPHOON = {
 	per_year = 1.65,        -- 年均個數（侵台 3.3 × 影響本島比例 0.5【假設】）
-	doy = { 182, 273 },     -- 7–9 月
+	doy = { 182, 273 },     -- 7–9 月（一年的第幾天；颱風每一天都落在這段裡，含頭尾）
 	days = { 2, 3 },        -- 每個持續天數
 	rain_mm = { 120, 350 }, -- 每個的總雨量 mm【假設】
 	wind_ms = { 25, 45 },   -- 風速 m/s【假設】
@@ -67,8 +67,10 @@ local function typhoons_of(year)
 	for i = 1, n do
 		local days = TYPHOON.days[1] + math.floor(rand(year * 16 + i, 9003) * (TYPHOON.days[2] - TYPHOON.days[1] + 1))
 		local total = TYPHOON.rain_mm[1] + rand(year * 16 + i, 9004) * (TYPHOON.rain_mm[2] - TYPHOON.rain_mm[1])
+		-- 起始日要讓最後一天也落在 7–9 月裡（SPEC §3.3），不然 9 月底起的颱風會拖進 10 月
+		local last_start = TYPHOON.doy[2] - days + 1
 		list[i] = {
-			start = TYPHOON.doy[1] + math.floor(rand(year * 16 + i, 9002) * (TYPHOON.doy[2] - TYPHOON.doy[1])),
+			start = TYPHOON.doy[1] + math.floor(rand(year * 16 + i, 9002) * (last_start - TYPHOON.doy[1] + 1)),
 			days = days,
 			rain = total / days,
 			wind = TYPHOON.wind_ms[1] + rand(year * 16 + i, 9005) * (TYPHOON.wind_ms[2] - TYPHOON.wind_ms[1]),

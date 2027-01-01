@@ -10,12 +10,16 @@ FAKE = r'''#!/usr/bin/env python3
 import json, os, sys
 d = os.environ['ISLAND_BRAIN_DIR']
 json.dump({'argv': sys.argv[1:], 'cwd': os.getcwd(), 'has_key': 'ANTHROPIC_API_KEY' in os.environ,
+           'has_token': 'ANTHROPIC_AUTH_TOKEN' in os.environ,
            'no_memory': os.environ.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'),
            'no_claude_mds': os.environ.get('CLAUDE_CODE_DISABLE_CLAUDE_MDS'),
            'no_advisor': os.environ.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL'),
            'no_attachments': os.environ.get('CLAUDE_CODE_DISABLE_ATTACHMENTS'),
            'stdin': sys.stdin.read()}, open(os.path.join(d, 'last_call.json'), 'w'), ensure_ascii=False)
 mode = open(os.path.join(d, 'fake_mode')).read().strip()
+if mode == 'slow':
+    import time
+    time.sleep(1.5)  # 好幾個人同時在想：回覆還沒回來時，別的呼叫已經進來了
 if mode == 'lost' and '--resume' in sys.argv:
     print('No conversation found with session ID: x')
 elif mode == 'error':
@@ -45,7 +49,8 @@ class BrainServerTest(unittest.TestCase):
             f.write(FAKE)
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
         os.environ.update(ISLAND_BRAIN_DIR=self.dir, ISLAND_CLAUDE_BIN=fake,
-                          ISLAND_EMPTY_DIR=os.path.join(self.dir, 'empty'), ANTHROPIC_API_KEY='should-be-removed')
+                          ISLAND_EMPTY_DIR=os.path.join(self.dir, 'empty'), ANTHROPIC_API_KEY='should-be-removed',
+                          ANTHROPIC_AUTH_TOKEN='should-be-removed-too')
         self.mode('ok')
         self.start()
 
@@ -89,6 +94,7 @@ class BrainServerTest(unittest.TestCase):
         seen = self.last()
         argv = seen['argv']
         self.assertFalse(seen['has_key'], '訂閱額度：ANTHROPIC_API_KEY 必須拿掉')
+        self.assertFalse(seen['has_token'], '訂閱額度：ANTHROPIC_AUTH_TOKEN 的優先序也在訂閱之前，一樣要拿掉')
         self.assertEqual(seen['no_memory'], '1')
         self.assertEqual(seen['no_claude_mds'], '1', '任何 CLAUDE.md 都不載入（含使用者全域那一份）')
         self.assertEqual(seen['no_advisor'], '1', '顧問工具要關掉：工具只能有 StructuredOutput')
@@ -246,6 +252,49 @@ class BrainServerTest(unittest.TestCase):
         self.assertTrue(self.call('/status')[1]['ok'])
         self.assertEqual(self.decide()[0], 200)
         self.assertEqual(json.load(open(os.path.join(self.dir, 'config.json')))['daily_call_cap'], 5)
+
+    def test_daily_call_cap_counts_calls_still_waiting(self):
+        # 上限 2、四個人同時問：檢查時前兩個都還沒回來，只看「已經回來的」的話四個全會放行
+        self.call('/config', {'daily_call_cap': 2})
+        self.mode('slow')
+        codes = []
+        threads = [threading.Thread(target=lambda: codes.append(self.decide()[0])) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(codes), [200, 200, 429, 429])
+        self.assertEqual(self.call('/status')[1]['calls_today'], 2, '一次都沒超出上限')
+
+    def test_call_that_fails_gives_its_slot_back(self):
+        self.call('/config', {'daily_call_cap': 1})
+        self.mode('error')
+        self.assertEqual(self.decide()[0], 503)
+        self.mode('ok')
+        self.assertEqual(self.decide()[0], 200, '叫不到模型的那次不佔名額')
+        self.assertEqual(self.decide()[0], 429)
+
+    def test_status_holds_after_model_unavailable(self):
+        # 被限流之後 /status 不能馬上說沒事：世界每 30 秒探一次，說沒事就接續、又撞、又停（SPEC §9）
+        self.assertTrue(self.call('/status')[1]['ok'])
+        self.mode('error')
+        self.assertEqual(self.decide()[0], 503)
+        status = self.call('/status')[1]
+        self.assertFalse(status['ok'], '剛被限流：還不行')
+        self.assertIn('rate limit', status['reason'])
+        # 等的時間過了就說可以（不真的等：把那次的時間往前撥）
+        self.srv_mod.unavailable['t'] -= self.srv_mod.UNAVAILABLE_HOLD_S + 1
+        self.assertTrue(self.call('/status')[1]['ok'])
+        # 又撞到一次、接著叫得到了：馬上說可以
+        self.assertEqual(self.decide()[0], 503)
+        self.mode('ok')
+        self.assertEqual(self.decide()[0], 200)
+        self.assertTrue(self.call('/status')[1]['ok'])
+
+    def test_default_caps_without_config_file(self):
+        self.assertFalse(os.path.exists(os.path.join(self.dir, 'config.json')))
+        cfg = self.call('/stats')[1]['config']
+        self.assertEqual((cfg['daily_call_cap'], cfg['daily_cost_cap_usd']), (20000, 20.0), 'SPEC §11 的預設值')
 
     def test_daily_cost_cap_blocks(self):
         self.call('/config', {'daily_cost_cap_usd': 0.0015})

@@ -1,6 +1,7 @@
 -- island_actors：角色的「身體與手腳」。這裡只有動作的執行與後果，
 -- 沒有任何行為決策——決策之後由大腦橋（模型）供給（第一原則）。
--- 本檔先做 L3b 範圍：實體、走路（尋路）、砍樹、撿放；含伺服端自測。
+-- 本檔：實體、存檔接續、走路與水邊物理；動作在 actions.lua、感知在 perceive.lua，
+-- 採集、遺體、認東西各有一檔（見檔尾的 dofile）。
 
 island_actors = {}
 local actors = {} -- id -> state
@@ -192,7 +193,8 @@ function island_actors.body(st)
 		local now = core.get_us_time() / 1e6
 		if now - (st.embody_fail_at or -EMBODY_FAIL_LOG_EVERY) >= EMBODY_FAIL_LOG_EVERY then
 			st.embody_fail_at = now
-			core.log("error", "[island_actors] " .. st.name .. " 的實體不見了，而且放不回去")
+			-- 帶船與編號（SPEC §7）：同名的人不只一個，光看名字對不到是誰
+			core.log("error", "[island_actors] " .. island_actors.tag(st) .. " 的實體不見了，而且放不回去")
 		end
 		return nil
 	end
@@ -206,7 +208,7 @@ function island_actors.body(st)
 		st.obj:set_properties({ nametag = island_actors.label(st) .. (st.act.kind == "sleep" and "（睡著）" or "（倒地）") })
 	end
 	core.log("warning", ("[island_actors] %s 的實體不見了，已在原地接回（正在做的事照舊：%s）")
-		:format(st.name, st.act.kind))
+		:format(island_actors.tag(st), st.act.kind))
 	return st.obj, pos
 end
 
@@ -259,6 +261,9 @@ local KIND_STATE = {
 	sleep = "sleep", idle = "stand", drinkarrive = "stand",
 }
 function island_actors.body_state(st)
+	if st.act.thinking then
+		return "stand" -- 等模型回覆：人站著（D28），不是在做事
+	end
 	return st.act.state or KIND_STATE[st.act.kind] or "stand"
 end
 
@@ -779,7 +784,7 @@ island_clock.on_tick(function(dt, real_dt, first)
 end)
 
 -- ------------------------------------------------------------------
--- L3b 伺服端自測：在東岸沙灘放一個測試角色，走向最近的樹、砍倒、撿拾。
+-- 開發用的示範（/actortest）：在東岸沙灘放一個測試角色，走向最近的樹、砍倒、撿拾。
 -- 用 /actortest 觸發（也可在 Ken 不在時由 core.after 自跑）。
 -- ------------------------------------------------------------------
 local function run_selftest(origin)

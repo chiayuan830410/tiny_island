@@ -237,6 +237,25 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	end
 	T.check(pork >= 20 and pork <= 70, "一頭山豬的肉（" .. pork .. " 塊，一塊約 0.45 公斤）")
 
+	-- 山羌：成年母的、身體狀況滿，肉＝去內臟重 6.8 公斤 × 0.6 ÷ 0.45 ≈ 9 塊（SPEC 附錄 C）
+	local mj = island_animals.spawn_at("muntjac", vector.offset(g, -6, 0.5, 6), 1)
+	T.check(mj, "山羌放得上去")
+	local mdef = island_animals.SPECIES.muntjac
+	mj._sex = "f"
+	mj._born = island_clock.now() / 86400 - mdef.life.maturity_days - 1
+	mj._cond = 1
+	local mp = mj.object:get_pos()
+	island_animals.die(mj, mdef, "被獵")
+	T.sleep(1)
+	local mmeat = 0
+	for _, o in ipairs(core.get_objects_inside_radius(mp, 4)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring:find("muntjac_meat_raw", 1, true) then
+			mmeat = mmeat + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
+		end
+	end
+	T.eq(mmeat, 9, "一頭成年母山羌的肉（塊）")
+
 	-- 通則：每一種有一生的動物、每一種肉都查得到
 	for id, sp in pairs(island_animals.SPECIES) do
 		T.check(island_guide.lookup(sp.zh), "通則有：" .. sp.zh)

@@ -70,6 +70,17 @@ case("固定種子亂數：第一個參數不論大小、正負、有沒有小�
 	end
 end)
 
+case("颱風只落在 7–9 月：9 月底起的颱風不會拖進 10 月（SPEC §3.3）", function()
+	local outside = {}
+	for d = 0, 365 * 200 - 1 do
+		local info = island_weather.day_info(d + 800000)
+		if info.typhoon and (info.month < 7 or info.month > 9) then
+			outside[#outside + 1] = ("第 %d 天（%d 月）"):format(d + 800000, info.month)
+		end
+	end
+	T.eq(#outside, 0, "200 年裡落在 7–9 月以外的颱風日：" .. table.concat(outside, "、", 1, math.min(5, #outside)))
+end)
+
 case("氣溫：一月比七月冷、清晨比午後冷", function()
 	-- 登島日是一年第 100 天；往後 270 天約 1 月、90 天約 7 月
 	local jan = island_weather.day_info(275)
@@ -884,4 +895,31 @@ case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦�
 	for _, key in ipairs({ "rest", "observe", "think", "speak", "eat", "wait" }) do
 		T.check(marks[key], "有動作用到 EFFORT." .. key)
 	end
+end)
+
+case("不認識的人看得出什麼：性別與大概年紀，孩子不講歲數；活人與遺體同一套（SPEC §4.2）", function()
+	local k, a = island_actors.looks_of("男", 31)
+	T.eq(k, "男人", "成年男的")
+	T.eq(a, "年約 30 歲", "年紀四捨五入到十歲")
+	k, a = island_actors.looks_of("女", 8)
+	T.eq(k, "女孩", "孩子")
+	T.eq(a, nil, "孩子不講歲數")
+	k, a = island_actors.looks_of(nil, 40)
+	T.eq(k, "大人", "臉看不出來：只分大人孩子")
+	T.eq(a, nil, "也看不出年紀")
+	local name, note = island_remains.describe({ sex = "女", age = 46 }, island_remains.STAGES[1], nil, false)
+	T.eq(name, "一具女人的遺體", "遺體用同一套叫法")
+	T.eq(note, "年約 50 歲", "遺體的年紀同一套算法")
+end)
+
+case("藤條的用法講的是真的做法：兩條做成一條繩子（原本寫「可以當繩子用」，配方卻不收藤條）", function()
+	local use = island_items.USE["island_items:rattan"]
+	T.check(use and not use:find("可以當繩子用", 1, true), "不說可以直接當繩子：" .. tostring(use))
+	local found
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.product == "island_items:rope" and r.ingredients["island_items:rattan"] then
+			found = r
+		end
+	end
+	T.check(found and found.ingredients["island_items:rattan"] == 2, "藤條兩條做一條繩子（SPEC §3.5.3）")
 end)

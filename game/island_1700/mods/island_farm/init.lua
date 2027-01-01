@@ -66,6 +66,7 @@ local WATER_REACH = 2       -- 離淡水幾格以內，土一直是濕的（滲�
 local TILL_MIN_PER_M2 = 2   -- 鋤頭整一格幾分鐘＝約 30 m²/小時（印尼人力整地 39 人日/公頃）
 local TILL_NO_HOE_FACTOR = 4 -- 沒有鋤頭、用手和樹枝翻土慢幾倍【假設】
 local SOW_MIN_PER_M2 = 0.5  -- 撒一格幾分鐘【假設】
+island_farm.WATER_REACH = WATER_REACH -- 通則照這個數講「離淡水、離海幾步內」（附錄 G：數字從資料印）
 island_farm.TILL_MIN_PER_M2 = TILL_MIN_PER_M2
 island_farm.TILL_NO_HOE_FACTOR = TILL_NO_HOE_FACTOR
 island_farm.SOW_MIN_PER_M2 = SOW_MIN_PER_M2
@@ -162,13 +163,16 @@ function island_farm.update(pos)
 		local info = island_weather.day_info(day)
 		bucket = irrigated and cap or math.min(cap, bucket + info.rain)
 		local need = info.et0 * crop.kc
+		-- 熟了以後是日曆天在算（SPEC §3.5.2「熟了不收，稻 30 天後全沒了」）：
+		-- 倒伏落粒跟土裡有沒有水無關，所以缺水的日子也照算
+		if growth >= crop.days then
+			ripe_days = ripe_days + 1
+		end
 		if bucket >= need then
 			bucket = bucket - need
 			dry_run = 0
 			if growth < crop.days then
 				growth = growth + 1
-			else
-				ripe_days = ripe_days + 1
 			end
 		else
 			bucket = 0

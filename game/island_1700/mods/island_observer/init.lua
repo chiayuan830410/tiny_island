@@ -221,7 +221,8 @@ local function groups()
 end
 
 local function clock_line()
-	local line = ("登島第 %d 天 %d 時｜%s 倍速"):format(island_clock.day() + 1, island_clock.hour(), island_speed.label())
+	-- 日數跟全專案同一套：登島當天＝第 0 天（SPEC §5），不加一
+	local line = ("登島第 %d 天 %d 時｜%s 倍速"):format(island_clock.day(), island_clock.hour(), island_speed.label())
 	if island_speed.paused then
 		line = line .. "｜暫停中（" .. island_speed.paused .. "）"
 	end
@@ -318,7 +319,7 @@ local function overview_formspec()
 		end
 		for _, d in ipairs(g.dead) do
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.1, esc(
-				("✝ %s #%d　第 %d 天　%s"):format(d.name, d.id, d.day + 1, d.cause)))
+				("✝ %s #%d　第 %d 天　%s"):format(d.name, d.id, d.day, d.cause)))
 			y = y + ROW_H / 2
 		end
 	end
