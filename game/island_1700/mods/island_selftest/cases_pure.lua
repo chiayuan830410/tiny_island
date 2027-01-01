@@ -292,11 +292,14 @@ case("鐵鍋也是裝水的容器：4 公升、一格 1 公升、開口、放得
 	T.eq(core.registered_items["island_items:iron_pot_boiled_3"].description, "鐵鍋（裝著 3 公升燒開過的水）", "名字講得出幾公升、燒開過")
 	T.check(island_items.USE["island_items:iron_pot"]:find("煮飯用（cook_rice）", 1, true)
 		and island_items.USE["island_items:iron_pot"]:find("裝得下 4 公升", 1, true), "空鍋的用法：煮飯＋裝水都講到")
-	T.check(island_items.USE[pot.full]:find("拿著走動水就灑光", 1, true)
-		and island_items.USE[pot.full]:find("倒進空的水囊、竹筒", 1, true), "滿鍋的用法講到會灑、倒得進水囊竹筒")
+	T.check(island_items.USE[pot.full]:find("兩手端著慢慢走，水不會灑", 1, true)
+		and island_items.USE[pot.full]:find("掄斧頭砍樹", 1, true) and island_items.USE[pot.full]:find("水會灑光", 1, true)
+		and island_items.USE[pot.full]:find("鍋的水倒進水囊", 1, true), "滿鍋的用法講到端著走不灑、什麼時候灑、倒得進別的容器：" .. island_items.USE[pot.full])
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		if not c.open_top then
 			T.check(not island_items.USE[c.full]:find("灑", 1, true), "閉口的容器不會灑：" .. c.zh)
+			T.check(island_items.USE[c.full]:find(c.zh .. "的水倒進鍋", 1, true), "閉口的容器講到倒得進鍋：" .. island_items.USE[c.full])
+			T.eq(c.pour_l, math.ceil(c.water_l), "倒水的帳面單位＝整公升：" .. c.zh)
 		end
 	end
 	-- 燒開水：每一格一條，火邊、時間跟水量成正比、生水變燒開過的同一格
@@ -728,4 +731,53 @@ case("止血：按住一陣子，一般的傷口血就止了；手腳的大血�
 	for name in pairs(island_items.DRESSING) do
 		T.check(island_items.KG[name] and island_items.SOFT[name], name .. " 是拿得起來的軟東西")
 	end
+end)
+
+case("端水：灑不灑的表蓋住每一個動作和每一種移動方式；端著走的速度、爬高落下的門檻是表上的數字", function()
+	local C = island_items.CARRY
+	-- 大腦能下的每一個動作（brain/action_schema.json 的 action 列舉）都要有一筆
+	for _, act in ipairs({ "walk", "chop_tree", "pick_up", "put_down", "drink", "fill_waterskin", "eat", "start_fire",
+		"cook_rice", "attack", "dig", "place", "open", "close", "till", "sow", "harvest", "fish", "craft", "speak",
+		"sleep", "rest", "observe", "gather", "give" }) do
+		local e = C.by[act]
+		T.check(e and type(e.spill) == "boolean" and e.zh and e.zh ~= "", "表上有這個動作：" .. act)
+	end
+	for _, id in ipairs({ "walk", "wade", "swim", "climb", "fall", "dismantle" }) do
+		T.check(C.by[id], "表上有這一筆：" .. id)
+	end
+	T.eq(C.by.walk.spill, false, "走路不灑")
+	T.eq(C.by.craft.spill, false, "加工（燒開水）不灑")
+	T.eq(C.by.cook_rice.spill, false, "煮飯不灑")
+	for _, id in ipairs({ "swim", "climb", "fall", "attack", "chop_tree", "sleep" }) do
+		T.eq(C.by[id].spill, true, "會灑：" .. id)
+	end
+	T.eq(C.walk_factor, 0.5, "端著走是平常的五成（Santhiranayagam 等 2015）")
+	T.eq(C.step_m, 1.5, "一步高低差超過 1.5 m 算爬高、落下")
+end)
+
+case("飯與粥：一斤米照鍋裡的水量煮成飯、稠粥、粥；總熱量都是 2,100 大卡，粥每碗多出來的水加起來＝多放的水", function()
+	local function r(l)
+		local x = island_items.cook_result(l)
+		return x and (x.zh .. x.n)
+	end
+	T.eq(r(0.5), nil, "不到 1 公升煮不了")
+	T.eq(r(1), "飯3", "1 公升：飯")
+	T.eq(r(2), "飯3", "2 公升（體積比 1：2.8，靠飯這一邊）：還是飯")
+	T.eq(r(3), "稠粥6", "3 公升：稠粥")
+	T.eq(r(4), "粥8", "4 公升：粥")
+	local food = {}
+	for _, f in ipairs(island_items.FOOD) do
+		food[f.name] = f
+	end
+	T.eq(island_items.FOOD[1].name, "island_items:cooked_rice", "沒指名還是先吃飯")
+	for _, x in ipairs(island_items.COOK_RICE) do
+		local f = food[x.product]
+		T.check(f and core.registered_items[x.product], "是能吃的物品：" .. x.product)
+		T.check(math.abs(f.kcal * x.n - 2100) < 1e-6, "總熱量不變：" .. x.zh)
+		T.check(math.abs((f.water_l or 0) * x.n - (x.min_l - island_items.COOK_WATER_L)) < 1e-6, "多放的水都在碗裡：" .. x.zh)
+		T.check(not f.water_l or f.water_boiled, "粥裡的水是煮開過的：" .. x.zh)
+		T.check(island_items.USE[x.product] or x.product == "island_items:cooked_rice", "有用法：" .. x.product)
+	end
+	T.check(math.abs(island_items.kg("island_items:congee_thick") - 0.6) < 1e-9, "稠粥一碗 0.6 公斤")
+	T.check(math.abs(island_items.kg("island_items:congee") - 0.575) < 1e-9, "粥一碗 0.575 公斤")
 end)

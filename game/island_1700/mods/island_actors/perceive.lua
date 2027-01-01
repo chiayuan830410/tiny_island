@@ -899,6 +899,10 @@ function island_actors.snapshot(st)
 	elseif st.in_water then
 		table.insert(body_feel, 1, st.on_bottom and "站在水裡，水淹到腰" or "整個人泡在水裡，腳踩不到底")
 	end
+	local carried = island_actors.open_water_held(st)
+	if carried then
+		body_feel[#body_feel + 1] = island_items.CARRY.feel_zh:format(carried.short or carried.zh)
+	end
 	if island_actors.is_heavy(st) then
 		body_feel[#body_feel + 1] = "身上背的東西很重"
 	end
@@ -1182,8 +1186,9 @@ land = function(st, intent)
 		st.instant_key, st.instant_n = key, 1
 	end
 	if st.instant_n >= 3 then
+		-- wait：只是多等一段時間才知道結果，不算在做那個動作（端著的水不會因此灑，SPEC §3.5.1）
 		st.act = { kind = "busy", left = math.min(RETRY_MAX_S, RETRY_STEP_S * (st.instant_n - 2)), state = "stand",
-			done_wake = st.wake }
+			wait = true, done_wake = st.wake }
 	end
 end
 
@@ -1204,6 +1209,7 @@ dispatch = function(st, intent)
 	island_actors.load_sight(pos)
 	local act = intent.action or ""
 	local target = intent.target or ""
+	st.doing = act -- 手上在做哪一個動作（端著的水灑不灑查 island_items.CARRY 用）
 
 	-- 退避統計：連續無事（observe/rest/idle）就拉長下次喚醒
 	if act == "observe" or act == "rest" then
@@ -1671,7 +1677,7 @@ dispatch = function(st, intent)
 		local hit = hi and parts[hi]
 		if hit then
 			local p = hit
-			st.act = { kind = "busy", left = island_actors.DISMANTLE_S, done = function(st2)
+			st.act = { kind = "busy", left = island_actors.DISMANTLE_S, carry = "dismantle", done = function(st2)
 				local n2 = core.get_node(p).name
 				local def2 = core.registered_nodes[n2]
 				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
@@ -1824,8 +1830,9 @@ dispatch = function(st, intent)
 			return
 		end
 		-- 看得到淡水（溪水、井水）、不在身邊：先走到水邊再裝（SPEC §4.3 喝水／裝水；以前只回「身邊沒有水」）。
-		-- 身上有裝著水的鍋時不走：那是「從鍋裡倒」（SPEC §3.5.1），端著鍋走水也會灑光
-		if island_actors.held_fillable(st, target)
+		-- 對象寫了兩樣容器＝容器之間倒水，不必去水邊；身上有裝著水的鍋時也不走：那是「從鍋裡倒」（SPEC §3.5.1）
+		if (#island_actors.containers_in(target) < 2 or not target:find("倒", 1, true))
+			and island_actors.held_fillable(st, target)
 			and not island_actors.held_water(st, target, function(c) return c.open_top end)
 			and not island_actors.at_hand(pos, island_actors.FRESH)
 			and not island_actors.at_hand(pos, island_actors.WELL) then
@@ -1969,6 +1976,7 @@ function island_actors.run_demo(origin)
 		{ action = "chop_tree" },
 		{ action = "pick_up" },
 		{ action = "start_fire" },
+		{ action = "fill_waterskin", target = "鐵鍋" }, -- 煮飯要鍋裡有水（SPEC §4.3 煮飯）
 		{ action = "cook_rice" },
 		{ action = "eat" },
 		{ action = "speak", say = "今晚有飯吃了。", remember = "我在溪邊生了火、煮了飯" },
