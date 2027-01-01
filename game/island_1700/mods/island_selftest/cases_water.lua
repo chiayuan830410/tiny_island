@@ -554,7 +554,10 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	T.check(txt:find("竹筒（空）：站在淡水邊可以裝滿（fill_waterskin），裝得下 1 公升", 1, true), "身上的竹筒有一句：" .. txt)
 
 	-- 沒水的地方裝不了；到溪邊一次裝滿一個
-	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身邊沒有水", "竹子這邊沒水")
+	-- 直接叫裝水那一步：下「裝水」的意圖、看得到流水時會先走到水邊再裝（SPEC §4.3 走到水邊），那條路另有案例
+	island_actors.do_fill_skin(st)
+	T.eq(st.wake, "身邊沒有水", "竹子這邊沒水")
+	st.wake = nil
 	st.obj:set_pos(spring)
 	T.sleep(1)
 	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
