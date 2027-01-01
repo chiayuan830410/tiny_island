@@ -2099,6 +2099,88 @@ case("火星：沙地上的營火永遠不延燒；乾草地上的會；剛下�
 		"四周清出一格寬：點不著")
 end)
 
+case("生火清地（SPEC §3.5.4「火源」）：營火四周一圈的草、灌叢清成光地，竹牆、茅草頂不清；清過之後火星點不著地上；開局的貨箱不是燃料", function()
+	-- 資料：清得掉的是草、灌叢；人搭的都不清；草地清完是不會燒的地；開局的貨箱暫時不燒，自己做的木箱照樣燒
+	T.check(FM.FUELS.grass.clear and FM.FUELS.shrub.clear, "草、灌叢清得掉")
+	for key, F in pairs(FM.FUELS) do
+		T.check(not (F.built and F.clear), key .. "（人搭的）不清")
+	end
+	for _, name in ipairs({ "grass", "grass_dark" }) do
+		local def = core.registered_nodes["island_nodes:" .. name]
+		local to = def._cleared and core.registered_nodes[def._cleared]
+		T.check(to and not to._fuel and not to._surface_fuel, name .. " 清完變成不會燒的地（" .. tostring(def._cleared) .. "）")
+	end
+	local crate = core.registered_nodes["island_items:crate"]
+	T.check(crate and crate.groups.crate and not crate._fuel, "開局的貨箱放得了東西、不是燃料（Ken 2027-01-01：暫時不燒）")
+	T.eq(core.registered_nodes["island_nodes:wooden_chest"]._fuel, "plank", "自己做的木箱照樣會燒")
+
+	-- 一張假地圖：y=0 一片草地；營火在 (0,1,0)，東北角一叢灌叢、西邊一面竹牆、北邊往上一格有茅草頂
+	local map = {}
+	local function key(x, y, z)
+		return x .. "," .. y .. "," .. z
+	end
+	for x = -3, 3 do
+		for z = -3, 3 do
+			map[key(x, 0, z)] = "island_nodes:grass"
+		end
+	end
+	map[key(1, 1, 1)] = "island_nodes:bush"
+	map[key(-1, 1, 0)] = "island_nodes:bamboo_wall"
+	map[key(0, 2, 1)] = "island_nodes:thatch_roof"
+	local stub = {
+		get_node = function(p) return { name = map[key(p.x, p.y, p.z)] or "air" } end,
+		remove_node = function(p) map[key(p.x, p.y, p.z)] = nil end,
+		swap_node = function(p, node) map[key(p.x, p.y, p.z)] = node.name end,
+	}
+	local saved = {}
+	for name, fn in pairs(stub) do
+		saved[name] = rawget(core, name)
+		core[name] = fn
+	end
+	local ok, err = pcall(function()
+		local camp = { x = 0, y = 1, z = 0 }
+		local up = core.registered_nodes["island_nodes:campfire"]._spark.up
+		local n0 = island_fire.clear_around(camp, up, true)
+		T.eq(map[key(1, 0, 0)], "island_nodes:grass", "只估不做：地圖沒動")
+		local n, kinds = island_fire.clear_around(camp, up)
+		T.eq(n, n0, "估的跟做的一樣多")
+		T.eq(n, 8, "六格草＋灌叢＋灌叢底下的草；竹牆那一格不算")
+		T.eq(table.concat(kinds, "、"), "草、灌叢", "清掉的是草和灌叢")
+		for x = -1, 1 do
+			for z = -1, 1 do
+				if x ~= 0 or z ~= 0 then
+					local want = (x == -1 and z == 0) and "island_nodes:grass" or "island_nodes:dirt"
+					T.eq(map[key(x, 0, z)], want, ("(%d,%d) 的地"):format(x, z))
+				end
+			end
+		end
+		T.eq(map[key(0, 0, 0)], "island_nodes:grass", "火堆底下不動")
+		T.eq(map[key(1, 1, 1)], nil, "灌叢拔掉了")
+		T.eq(map[key(-1, 1, 0)], "island_nodes:bamboo_wall", "竹牆不清")
+		T.eq(map[key(0, 2, 1)], "island_nodes:thatch_roof", "茅草頂不清")
+		T.eq(map[key(2, 0, 0)], "island_nodes:grass", "外面一圈不清")
+		T.eq((island_fire.clear_around(camp, up, true)), 0, "同一個地方再生一次火：沒得清、不多花時間")
+		-- 火星：照清過的地圖擲四百輪（將近三天）。只看地上長的（人搭的照規則仍可能被點著，不在這裡算）
+		local function ground_fuel(x, z)
+			local above = map[key(x, 1, z)]
+			if above then
+				local d = core.registered_nodes[above]
+				return d._fuel and not FM.FUELS[d._fuel].built and d._fuel or nil
+			end
+			return core.registered_nodes[map[key(x, 0, z)] or "island_nodes:sand"]._surface_fuel
+		end
+		local _, sim = fire_world(ground_fuel, { wind = 4, dry = 1 })
+		for round = 1, 400 do
+			sim:spread({ x = 0, y = 1, z = 0, n = round, strength = 0.01, offsets = FM.NEAR }, round * 600)
+		end
+		T.check(not sim.heap[1], "清過地的營火：四百輪都沒點著地上")
+	end)
+	for name in pairs(stub) do
+		core[name] = saved[name]
+	end
+	T.check(ok, err)
+end)
+
 case("延燒：順著風燒得遠、逆風燒得近；光禿的地帶擋得住；結果跟一步處理幾件無關", function()
 	-- 風從西邊來（往東吹）4 m/s，平地全是草，從原點點火，燒兩分鐘
 	local function run(per_step, opts)

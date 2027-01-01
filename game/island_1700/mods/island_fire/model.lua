@@ -18,17 +18,19 @@ local M = {}
 --   built     true＝人搭的構件：頭上有頂遮著就不算淋過雨
 --   beat      true＝拍得熄（貼地的矮火）
 --   after     燒完那一格變成什麼節點（nil＝什麼都不剩）
+--   clear     true＝生營火時順手清得掉（貼地的草、矮灌叢；SPEC §3.5.4「火源」）。草地清完變成什麼看節點資料 _cleared
 --   drop      燒完留下什麼物品 { 名稱, 個數 }
 -- ------------------------------------------------------------------
 M.FUELS = {
 	-- 草：Cruz 等 2022 的草地火經驗法則「火頭速度≈開闊地風速的兩成」是枯草含水量 5% 上下的極端乾燥條件；
 	-- 恆春冬天相對濕度七成多，枯草含水量約 13%，照 Cheney 1998 的含水量係數約剩四成三 → 0.2 × 0.43
 	grass = { zh = "草", surface = true, k_wind = 0.086, ros0 = 0.02, burn_s = 15, ignite = 1.0, dry_h = 24,
-		season = "cured", beat = true },
+		season = "cured", beat = true, clear = true },
 	-- 田裡黃熟、枯死的作物：跟枯草同一套，本來就是乾的所以不看季節
 	crop = { zh = "田裡的作物", k_wind = 0.086, ros0 = 0.02, burn_s = 15, ignite = 1.0, dry_h = 24, beat = true },
 	-- 灌叢、竹、樹葉是活的：森林與灌叢的經驗法則是風速的一成（Cruz & Alexander 2019），同樣打四成三
-	shrub = { zh = "灌叢", k_wind = 0.043, ros0 = 0.01, burn_s = 90, ignite = 0.5, dry_h = 24, season = "live" },
+	shrub = { zh = "灌叢", k_wind = 0.043, ros0 = 0.01, burn_s = 90, ignite = 0.5, dry_h = 24, season = "live",
+		clear = true },
 	bamboo = { zh = "竹子", k_wind = 0.043, ros0 = 0.01, burn_s = 180, ignite = 0.3, dry_h = 48, season = "live" },
 	leaves = { zh = "樹葉", k_wind = 0.043, ros0 = 0.01, burn_s = 40, ignite = 0.08, dry_h = 24, season = "live" },
 	-- 人搭的東西（死的乾料）
@@ -37,6 +39,7 @@ M.FUELS = {
 		built = true },
 	post = { zh = "木柱", k_wind = 0.005, ros0 = 0.002, burn_s = 2700, ignite = 0.2, dry_h = 168, built = true,
 		drop = { "island_items:charred_wood", 1 } },
+	-- 開局的貨箱：Ken 2027-01-01 定「先不燒」，方塊上暫時不寫 _fuel；等實局看過火的行為再開，數字留在這裡
 	crate = { zh = "貨箱", k_wind = 0.005, ros0 = 0.002, burn_s = 2700, ignite = 0.2, dry_h = 168, built = true },
 	-- 2027-01-01 整合時補：同一天新增的構件與家具照材質歸類。木板做的比照貨箱（本來就是木箱）、
 	-- 草蓆和布比照茅草頂【假設：都沒有各自的數字】

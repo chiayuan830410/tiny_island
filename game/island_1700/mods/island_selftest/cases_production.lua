@@ -579,14 +579,14 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 		ig = i.item == DRILL and i or ig
 	end
 	island_weather.force.rate = 10
-	T.eq(T.intent(st, { action = "start_fire" }, 90), ig.fail_rain, "淋著雨鑽不出火")
+	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 90)), ig.fail_rain, "淋著雨鑽不出火")
 	T.eq(T.count(st, DW), 4, "柴還在")
 	T.eq(T.count(st, "island_items:fiber"), 6, "火絨還在")
 	island_weather.force.rate = 0
 	-- 7 鑽木取火：天乾時不一定一次就成（固定種子的亂數），試到成為止
 	local tries, said = 1, nil
 	for _ = 1, 15 do
-		said = T.intent(st, { action = "start_fire" }, 90)
+		said = T.no_clear(T.intent(st, { action = "start_fire" }, 90))
 		tries = tries + 1
 		if said == "火生起來了" then
 			break
@@ -605,9 +605,10 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 
 	-- 引火：身邊有燒著的火，再生一堆不耗火鑽、不用火絨，只用掉柴；火沒了就又要火鑽
 	island_actors.apply_intent(st, { action = "start_fire" })
-	T.check(st.act.kind == "busy" and st.act.left == 5 * 60, "用身邊的火引火：5 分鐘（" .. tostring(st.wake) .. "）")
+	-- 引火 5 分鐘，生在地上另加清地的時間（SPEC §3.5.4「火源」；清幾處看那一格四周剩多少草）
+	T.check(st.act.kind == "busy" and st.act.left == 5 * 60 + st.act.clear_s, "用身邊的火引火：5 分鐘（" .. tostring(st.wake) .. "）")
 	T.wait(function() return st.act.kind == "idle" end, 60, "引火")
-	T.eq(st.wake, "火生起來了", "從燒著的火引出另一堆")
+	T.eq(T.no_clear(st.wake), "火生起來了", "從燒著的火引出另一堆")
 	T.eq(T.count(st, DW), 2, "只用掉一把枯枝")
 	T.eq(T.count(st, "island_items:fiber"), 5, "火絨沒動")
 	for _, it in ipairs(st.held) do
@@ -949,7 +950,7 @@ case("鹽：海邊生火架空鍋煎海水得粗鹽；沒火、火邊沒海水�
 		{ name = "island_items:venison_raw", count = 5 }, { name = SALT, count = 1 } }, { weight = 120 })
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "craft", target = "煎鹽" }, 40), "這裡做不了——附近要有燒著的火", "沒有火")
-	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "生火")
+	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "生火")
 	T.eq(T.intent(st, { action = "craft", target = "煎鹽" }, 40), "這裡做不了——身邊要有海水（火生在海邊，就地舀海水）",
 		"火邊沒有海水：不替人去找海")
 	-- 把身邊那一排換成海水（等於火生在海邊）
@@ -972,7 +973,7 @@ case("鹽：海邊生火架空鍋煎海水得粗鹽；沒火、火邊沒海水�
 	T.eq(T.count(st, "island_items:venison_salted"), 5, "一斤鹽醃五塊鹿肉（鹽比肉約 1:4）")
 	T.eq(T.count(st, CRUDE), 0, "粗鹽用掉了")
 	-- 煎了十幾個小時，原來那堆火早燒完了：再生一堆烤鹹魚
-	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆火")
+	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "再生一堆火")
 	T.eq(T.intent(st, { action = "craft", target = "烤鹹魚" }, 60), "做好了：烤鹹魚", "鹹魚烤得熟")
 	T.eq(T.count(st, "island_items:fish_cooked"), 1, "烤好的是一條烤魚")
 	island_weather.force = nil

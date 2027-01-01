@@ -332,26 +332,77 @@ end
 -- 營火、灶這類圍著的火把火星濺到旁邊（SPEC §3.5.4「火源」）：看節點資料上的 _spark
 --   p＝每一輪、旁邊每一格被引燃的機率再乘多少；up＝往上搆得到幾格
 -- round＝第幾輪（同一輪同一堆火的結果固定）。回傳 false＝那不是會濺火星的火
+-- 火星搆得到的格子：身邊一圈、往下一格、往上 up 格（生火清地也清這幾格，兩邊才不會對不上）
 local spark_offsets = {}
+local function spark_cells(up)
+	local offs = spark_offsets[up]
+	if not offs then
+		offs = {}
+		for _, o in ipairs(model.NEAR) do
+			if o[2] >= -1 and o[2] <= up then
+				offs[#offs + 1] = o
+			end
+		end
+		spark_offsets[up] = offs
+	end
+	return offs
+end
+
 function island_fire.spark_from(pos, round, t)
 	local node = node_at(pos)
 	local sp = node and core.registered_nodes[node.name] and core.registered_nodes[node.name]._spark
 	if not sp then
 		return false
 	end
-	local offs = spark_offsets[sp.up]
-	if not offs then
-		offs = {}
-		for _, o in ipairs(model.NEAR) do
-			if o[2] >= -1 and o[2] <= sp.up then
-				offs[#offs + 1] = o
-			end
-		end
-		spark_offsets[sp.up] = offs
-	end
-	sim:spread({ x = pos.x, y = pos.y, z = pos.z, n = round, strength = sp.p, offsets = offs },
+	sim:spread({ x = pos.x, y = pos.y, z = pos.z, n = round, strength = sp.p, offsets = spark_cells(sp.up) },
 		t or island_clock.now())
 	return true
+end
+
+-- 生營火之前把四周清成光地（SPEC §3.5.4「火源」，Ken 2027-01-01）：火星搆得到的格子裡，火堆正上下那一柱以外，
+-- 燃料表標著 clear 的（草、灌叢）清掉——整格是燃料的（灌叢）拔掉；空著的格子底下是草地，換成節點資料 _cleared
+-- 寫的那種地（沒有 _surface_fuel，跟挖掉草皮的地一樣不會燒）。人搭的構件、竹子、樹葉、作物不清。
+-- 直接看方塊定義上的欄位（不經 fuel_of），純計算的測試拿一張假地圖也算得出來。
+-- dry＝只算不做（先估要花多久）。回傳清了（會清）幾處、清掉的是哪幾種（燃料的 zh，照碰到的順序）
+function island_fire.clear_around(pos, up, dry)
+	local n, kinds, seen = 0, {}, {}
+	local function note(f)
+		n = n + 1
+		if not seen[f] then
+			seen[f] = true
+			kinds[#kinds + 1] = FUELS[f].zh
+		end
+	end
+	local function def_at(p)
+		local node = core.get_node(p)
+		return node and node.name, node and core.registered_nodes[node.name]
+	end
+	for _, o in ipairs(spark_cells(up)) do
+		if o[1] ~= 0 or o[3] ~= 0 then
+			local p = { x = pos.x + o[1], y = pos.y + o[2], z = pos.z + o[3] }
+			local name, def = def_at(p)
+			local air = name == "air"
+			if def and def._fuel and FUELS[def._fuel] and FUELS[def._fuel].clear then
+				note(def._fuel)
+				if not dry then
+					core.remove_node(p)
+				end
+				air = true
+			end
+			if air then
+				local below = { x = p.x, y = p.y - 1, z = p.z }
+				local _, bdef = def_at(below)
+				local f = bdef and bdef._surface_fuel
+				if f and bdef._cleared and FUELS[f] and FUELS[f].clear then
+					note(f)
+					if not dry then
+						core.swap_node(below, { name = bdef._cleared })
+					end
+				end
+			end
+		end
+	end
+	return n, kinds
 end
 
 -- 自動測試用：false＝營火、灶不自己濺火星（別組的案例在草地上生營火，不該有一搭沒一搭地把測試場地燒掉；

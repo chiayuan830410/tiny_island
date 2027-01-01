@@ -254,7 +254,7 @@ case("看過的動物走出視線後還記得在哪；竹竿能當柴生火", fu
 
 	T.eq(T.intent(st, { action = "start_fire" }, 60), "手邊沒有柴（枝柴、枯枝、竹竿、斷掉的木柄或木炭）", "沒柴生不了火")
 	st.held[#st.held + 1] = { name = "island_items:bamboo_pole", count = 2 }
-	T.eq(T.intent(st, { action = "start_fire" }, 60), "火生起來了", "竹竿當柴")
+	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 60)), "火生起來了", "竹竿當柴")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 1, "燒掉一根竹竿")
 	T.remove(st)
 end)
