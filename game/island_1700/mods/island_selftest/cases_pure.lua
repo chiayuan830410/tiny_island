@@ -452,3 +452,49 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
 end)
+
+case("失血（SPEC §4.1）：流多少記多少、超過四成就死、每天補回一點、感覺與外表照實講", function()
+	local b = island_body.new(58, 28)
+	T.eq(island_body.blood_frac(b), 0, "沒流過血")
+	T.check(not (island_body.looks(b) or ""):find("血", 1, true), "沒受傷的人外表沒有血跡")
+	T.eq(island_body.bleed(b, 0.3), false, "流 0.3 公升不會死")
+	T.check(math.abs(island_body.blood_frac(b) - 0.3 / (58 * 0.07)) < 1e-9, "58 公斤的人全身約 4.06 公升血")
+	T.check(island_body.looks(b):find("身上有傷、有血跡", 1, true), "別人看得出來：" .. island_body.looks(b))
+	local function feels(body)
+		return table.concat(island_body.feelings(body), "｜")
+	end
+	T.check(feels(b):find("身上有傷，流過血", 1, true), "一成半以下：" .. feels(b))
+	island_body.bleed(b, 0.6)
+	T.check(feels(b):find("流了不少血，心跳得很快", 1, true), "一成半到三成：" .. feels(b))
+	island_body.bleed(b, 0.5)
+	T.check(feels(b):find("血流了很多，頭暈、站不穩", 1, true), "三成以上：" .. feels(b))
+	T.eq(b.alive, true, "三成多還活著")
+	-- 補血：一天 0.013 公升
+	local before = b.blood_lost
+	island_body.tick(b, "rest", 24)
+	T.check(math.abs((before - b.blood_lost) - 0.013) < 1e-6, "一天補回 0.013 公升（" .. (before - b.blood_lost) .. "）")
+	b.alive = true -- 只看失血這一條（一天沒吃沒喝的其他後果不在這個案例）
+	T.eq(island_body.bleed(b, 0.4), true, "超過四成，死了")
+	T.eq(b.alive, false, "人死了")
+	T.check(island_body.looks(b, true):find("身上有傷口、有血跡", 1, true), "遺體看得出來：" .. island_body.looks(b, true))
+	-- 補到零為止，不會變成負的
+	local c = island_body.new(58, 28)
+	island_body.bleed(c, 0.01)
+	island_body.tick(c, "rest", 48)
+	T.eq(c.blood_lost, 0, "補滿就停")
+end)
+
+case("貨架上的新牲口（SPEC §8.2）：黃牛、馬、狗、貓買得到，有價錢與重量", function()
+	local by = {}
+	for _, g in ipairs(island_opening.GOODS) do
+		if g.animal then
+			by[g.animal] = g
+		end
+	end
+	for _, sp in ipairs({ "cattle", "horse", "dog", "cat" }) do
+		T.check(by[sp] and by[sp].price > 0 and by[sp].kg > 0, "貨架有 " .. sp)
+	end
+	T.eq(by.dog.unit, "隻", "狗論隻")
+	T.eq(by.horse.unit, "匹", "馬論匹")
+	T.check(by.horse.price > by.buffalo.price, "馬比牛貴（《裨海紀遊》：內地馬艱於渡海）")
+end)

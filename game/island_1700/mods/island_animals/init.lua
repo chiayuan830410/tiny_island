@@ -10,7 +10,7 @@ dofile(MP .. "/life.lua")
 
 -- 單位：速度 公尺／模擬秒、時間 模擬秒、警戒距離 m（SPEC §5：世界只有一個時鐘）。active：day／night／always。
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
--- look：長什麼樣子＝用哪個模型（tools/animal_models 產生的 island_<名字>.obj 與 .png）。
+-- look：長什麼樣子＝用哪個模型（tools/animal_models 產生的 island_<名字>.glb 與 .png）。
 --   all＝這種動物不分公母大小都同一個；f／m＝成年母／成年公（沒寫 m＝公母共用 f 的）；
 --   young＝幼體專用的模型，用到 young_days 天大（沒寫＝到成年）。沒成年的公的用 f 的模型。
 --   rest＝停著不動時換的姿勢（鳥收翅站著、狐蝠倒掛）；在動的時候用 all。
@@ -150,6 +150,11 @@ local SPECIES = {
 		wander = 3.5, flee_dist = 0, flee_speed = 0,
 		count = 6, band = { 150, 350 }, ground = { grass_dark = true, grass = true } },
 }
+-- 清單定案新增的物種（黑熊、石虎、穿山甲、狗、貓……）在另一個檔，併進同一張表
+for sp, def in pairs(dofile(MP .. "/species_added.lua")) do
+	assert(not SPECIES[sp], "物種重複：" .. sp)
+	SPECIES[sp] = def
+end
 
 local STEP_LOW = 1.1 -- 一般走獸跨得過的高度（公尺）；一格半的竹籬過不去（SPEC §3.6）
 -- 閒晃：每隔一陣子決定一次要不要走動，要走就走一小段。
@@ -222,7 +227,7 @@ end
 -- 一種動物用到的所有模型名稱（排序過）
 function island_animals.models_of(sp)
 	local seen, out = {}, {}
-	for _, key in ipairs({ "all", "rest", "f", "m", "young" }) do
+	for _, key in ipairs({ "all", "rest", "f", "m", "young", "pose" }) do
 		local model = SPECIES[sp].look[key]
 		if model and not seen[model] then
 			seen[model] = true
@@ -250,8 +255,14 @@ end
 -- 大小：長度比＝體重比的立方根【假設：等比例縮放；幼獸腿比較長這類差別沒做】
 function island_animals.apply_look(self, def, now_day)
 	local model, drawn_as = island_animals.look_of(def, self._sex, now_day - self._born)
+	model = self._pose or model -- 擺著特別的姿勢（蜷成一團）：換那個姿勢的模型，大小照樣跟著體重
 	local scale = (island_animals.weight_of(def.life, self, now_day) / def.life.adult_kg[drawn_as]) ^ (1 / 3)
 	if model ~= self._model or math.abs(scale - (self._shown or 0)) > RESIZE_STEP then
+		if self._anim and model ~= self._model then
+			-- 換成沒有這段動畫的模型（蜷成一團）之前要先停掉（引擎的規定）
+			self.object:stop_animation(self._anim)
+			self._anim = nil
+		end
 		self._model, self._shown = model, scale
 		self.object:set_properties(look_props(model, scale))
 	end
@@ -354,12 +365,15 @@ function island_animals.describe(le)
 	if not sp then
 		return nil
 	end
+	if sp.season_doy and not island_animals.in_season(sp) then
+		return nil -- 洄游的：不在季節裡就不在這裡
+	end
 	local text = "一" .. (sp.unit or "隻") .. sp.zh
 	if sp.school then
 		local frac = school_kg(le) / sp.school.k_kg
 		text = text .. (frac > 0.6 and "，密密麻麻" or frac < 0.25 and "，稀稀落落" or "")
 	end
-	return text
+	return text .. island_animals.state_text(le, sp)
 end
 
 -- 離 pos 最近、還有魚的魚群（r 公尺內）
@@ -410,6 +424,7 @@ local function record_of(le)
 		sp = le._sp, id = le._id, pos = vector.round(p), home = le._home,
 		kg = le._kg, kg_day = le._kg_day,
 		sex = le._sex, born = le._born, cond = le._cond, due = le._due, life_h = le._life_h,
+		owner = le._owner, rest = le._rest,
 	}
 end
 island_animals.record_of = record_of
@@ -468,9 +483,10 @@ function island_animals.restore(rec)
 	return obj and obj:get_luaentity()
 end
 
--- 在 pos 放一隻（船上帶來的家畜用）：k 奇數是母的、偶數是公的，年紀是成年的
-function island_animals.spawn_at(sp, pos, k)
-	return SPECIES[sp] and island_animals.restore({ sp = sp, pos = pos, k = k, home = pos })
+-- 在 pos 放一隻（船上帶來的家畜用）：k 奇數是母的、偶數是公的，年紀是成年的。
+-- owner＝哪一船帶來的（跟著人的動物認這個；生下來的小的跟母親同一船）
+function island_animals.spawn_at(sp, pos, k, owner)
+	return SPECIES[sp] and island_animals.restore({ sp = sp, pos = pos, k = k, home = pos, owner = owner })
 end
 
 -- 等那一帶地圖載好再放回去
@@ -535,6 +551,18 @@ function island_animals.die(le, def, cause)
 	le.object:remove()
 end
 
+-- 被別的動物吃掉：整隻沒了，不留肉
+function island_animals.taken(le, cause)
+	local p = le.object:get_pos()
+	island_core.release_loaded(le)
+	if le._id then
+		tracked[le._id] = nil
+		island_animals.deaths[cause] = (island_animals.deaths[cause] or 0) + 1
+		island_core.event("animal_death", { sp = le._sp, cause = cause, x = math.floor(p.x), z = math.floor(p.z) })
+	end
+	le.object:remove()
+end
+
 -- 把動物從世界拿掉但不算死亡（自動測試清場用）：連清點名冊一起除名，不然會被當成無故消失放回來
 function island_animals.remove(le)
 	island_core.release_loaded(le)
@@ -552,7 +580,7 @@ function island_animals.birth(mother, def)
 	local le = island_animals.restore({
 		sp = mother._sp, id = id, pos = vector.offset(p, 1, 0.5, 0), home = mother._home,
 		sex = island_clock.rand(id, 4712) < 0.5 and "f" or "m", born = now_day, cond = 0.8,
-		life_h = now_day * 24,
+		life_h = now_day * 24, owner = mother._owner,
 	})
 	if le then
 		island_core.event("animal_birth", { sp = mother._sp, x = math.floor(p.x), z = math.floor(p.z) })
@@ -569,6 +597,7 @@ function island_animals.hurt(objref, dmg)
 	end
 	le._hp = (le._hp or def.hp or 1.5) - dmg
 	le._flee = HURT_FLEE_S
+	le._provoked = def.attack and true or nil -- 會傷人的動物被打傷會還手（behavior.lua）
 	if le._hp <= 0 then
 		island_animals.die(le, def, "被獵殺")
 		return true, def.zh
@@ -601,6 +630,7 @@ local function nearest_threat(pos, range)
 	end
 	return best
 end
+island_animals.threat_near = nearest_threat
 
 -- 用 speed 公尺／模擬秒往 dir 的方向挪 dt 模擬秒（依介質）。回傳 false＝被擋住、一步都沒動
 local function move(self, def, pos, dir, speed, dt)
@@ -639,6 +669,9 @@ local function move(self, def, pos, dir, speed, dt)
 	return true
 end
 
+island_animals.move = move
+dofile(MP .. "/behavior.lua") -- 幾種動物特有的行為（會傷人、跟著人、抓別的動物、蜷起來、洄游）
+
 -- 介質通用行為。dt＝這一小步的模擬秒；first＝伺服器這一步的第一小步
 local function animal_step(self, dt, first)
 	local def = SPECIES[self._sp]
@@ -669,9 +702,12 @@ local function animal_step(self, dt, first)
 	self._bout = math.max(0, (self._bout or 0) - dt)
 	self._going = nil
 
-	-- 非活動時段：歸於靜止（空中的回到棲點附近才停）
 	local active = def.active == "always"
 		or (def.active == "day" and is_day()) or (def.active == "night" and not is_day())
+	if island_animals.behave(self, def, pos, dt, active) then
+		return -- 這一小步牠在撲人、跟人、抓東西、蜷著，或根本不在（洄游）
+	end
+	-- 非活動時段：歸於靜止（空中的回到棲點附近才停）
 	if not active then
 		if def.medium == "air" and vector.distance(pos, self._home) > 2 then
 			move(self, def, pos, vector.direction(pos, self._home), def.wander, dt)
@@ -791,6 +827,8 @@ for name, def in pairs(SPECIES) do
 				self._cond = rec.cond or 0.8
 				self._due = rec.due
 				self._life_h = rec.life_h
+				self._owner = rec.owner
+				self._rest = rec.rest
 				island_animals.apply_look(self, def, now_day)
 			end
 			if def.life or def.school then
@@ -823,14 +861,22 @@ local CANOPY = {
 	["island_nodes:bush"] = true,
 }
 
-local function try_column(name, def, cx, cz, relaxed)
+-- extra：開局那一隻另外指定的欄位（固定點的公母）
+local function first_record(name, extra)
+	local rec = { k = (placed[name] or 0) + 1 }
+	for key, v in pairs(extra or {}) do
+		rec[key] = v
+	end
+	return core.write_json(rec)
+end
+
+local function try_column(name, def, cx, cz, relaxed, extra)
 	for y = 120, -2, -1 do -- 海面在 y=0，要掃到海平面以下
 		local n = core.get_node({ x = cx, y = y, z = cz }).name
 		if def.medium == "water" then
 			if n == (def.water or "island_nodes:water_source") then
 				local p = { x = cx, y = y, z = cz }
-				if core.add_entity(p, "island_animals:" .. name,
-					core.write_json({ k = (placed[name] or 0) + 1 })) then
+				if core.add_entity(p, "island_animals:" .. name, first_record(name, extra)) then
 					placed[name] = (placed[name] or 0) + 1
 				end
 				return true
@@ -847,8 +893,7 @@ local function try_column(name, def, cx, cz, relaxed)
 			end
 			if ok then
 				local p = { x = cx, y = y + 1 + (def.medium == "air" and 4 or 0), z = cz }
-				if core.add_entity(p, "island_animals:" .. name,
-					core.write_json({ k = (placed[name] or 0) + 1 })) then
+				if core.add_entity(p, "island_animals:" .. name, first_record(name, extra)) then
 					placed[name] = (placed[name] or 0) + 1
 				end
 				return true
@@ -859,7 +904,7 @@ local function try_column(name, def, cx, cz, relaxed)
 	return false
 end
 
-local function spawn_one(name, def, x, z)
+local function spawn_one(name, def, x, z, extra)
 	local origin = { x = math.floor(x), y = 60, z = math.floor(z) }
 	core.emerge_area(vector.offset(origin, -10, -60, -10), vector.offset(origin, 10, 60, 10),
 		function(bpos, action, remaining)
@@ -870,12 +915,12 @@ local function spawn_one(name, def, x, z)
 			local offs = { { 0, 0 }, { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 },
 				{ 6, 6 }, { -6, 6 }, { 6, -6 }, { -6, -6 } }
 			for _, off in ipairs(offs) do
-				if try_column(name, def, origin.x + off[1], origin.z + off[2]) then
+				if try_column(name, def, origin.x + off[1], origin.z + off[2], false, extra) then
 					return
 				end
 			end
 			for _, off in ipairs(offs) do
-				if try_column(name, def, origin.x + off[1], origin.z + off[2], true) then
+				if try_column(name, def, origin.x + off[1], origin.z + off[2], true, extra) then
 					return
 				end
 			end
@@ -894,9 +939,13 @@ core.after(15, function()
 	for name, def in pairs(SPECIES) do
 		local stateful = def.life or def.school
 		for k = 1, (saved and stateful) and 0 or def.count do
-			if def.diag then
+			if def.spots then
+				-- 指定的固定點（黑熊：SPEC §3.6）
+				local s = def.spots[k]
+				spawn_one(name, def, s.x, s.z, { sex = s.sex })
+			elseif def.diag then
 				-- 對角線溪流上的點：四條溪輪流、距離交錯
-				local d = 110 + (k * 37) % 120
+				local d = 110 + (k * 37 + (def.diag_shift or 0)) % 120
 				local sx = (k % 4 < 2) and 1 or -1
 				local sz = (k % 2 == 0) and 1 or -1
 				spawn_one(name, def, sx * d, sz * d)

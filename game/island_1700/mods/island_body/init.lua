@@ -27,6 +27,12 @@ local CFG = {
 	chill_c_per_h_per_c = 0.15,  -- 超過發抖能補的部分，每 1°C 每小時讓核心體溫掉幾度【假設】
 	rewarm_c_per_h = 1.0,        -- 不冷之後核心體溫回升（°C/小時）【假設】
 	chill_death_c = 11,          -- 核心體溫掉 11°C（37→26）致死（瑞士分級 III：24–28°C）
+	-- 失血（SPEC §4.1；目前只有被動物抓咬會流血。傷口、持續出血的完整模型在另一個分支，合併時以那邊為準）
+	blood_l_per_kg = 0.07,       -- 成人血量約每公斤體重 70 mL（ATLS）
+	blood_death_frac = 0.40,     -- 失血超過四成（ATLS 出血性休克第四級）致死
+	blood_regen_l_day = 0.013,   -- 每天補回多少（公升）：捐 0.47 公升的紅血球約 4–6 週補回（美國紅十字會）
+	blood_fast_frac = 0.15,      -- 失血幾成以上心跳加快（ATLS 第二級 15–30%）
+	blood_faint_frac = 0.30,     -- 幾成以上神智不清、站不穩（ATLS 第三級 30–40%）
 }
 island_body.CFG = CFG
 
@@ -43,6 +49,7 @@ function island_body.new(weight_kg, age_years)
 		wet = 0,                  -- 0..1，身上有多濕
 		chill = 0,                -- 核心體溫比 37°C 低幾度
 		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
+		blood_lost = 0,           -- 流掉還沒補回來的血（公升）
 		alive = true,
 	}
 end
@@ -126,6 +133,7 @@ function island_body.tick(b, activity, sim_hours, env)
 		df = df * (1 - SLEEP_LIGHT_SLOW * env.light) -- 越亮睡得越淺（SPEC §4.1）
 	end
 	b.fatigue = math.min(1, math.max(0, b.fatigue + df * h))
+	b.blood_lost = math.max(0, (b.blood_lost or 0) - CFG.blood_regen_l_day * h / 24)
 
 	if b.water_deficit > b.weight * CFG.dehydration_death_frac then
 		b.alive = false
@@ -144,6 +152,21 @@ function island_body.tick(b, activity, sim_hours, env)
 		return "失溫"
 	end
 	return nil
+end
+
+-- 流掉的血占全身血量幾成
+function island_body.blood_frac(b)
+	return (b.blood_lost or 0) / (b.weight * CFG.blood_l_per_kg)
+end
+
+-- 流血 litres 公升。回傳 true＝失血過多，人死了
+function island_body.bleed(b, litres)
+	b.blood_lost = (b.blood_lost or 0) + litres
+	if b.alive and island_body.blood_frac(b) > CFG.blood_death_frac then
+		b.alive = false
+		return true
+	end
+	return false
 end
 
 -- 喝水：litres 公升；sea=true 是海水（腎臟排鹽反而更缺水，SPEC 附錄 B）；boiled=true 是燒開過的淡水
@@ -197,6 +220,14 @@ function island_body.feelings(b)
 	if b.wet > 0.5 then
 		out[#out + 1] = "全身濕透"
 	end
+	local bl = island_body.blood_frac(b)
+	if bl > CFG.blood_faint_frac then
+		add("身上有傷，血流了很多，頭暈、站不穩", 9)
+	elseif bl > CFG.blood_fast_frac then
+		add("身上有傷，流了不少血，心跳得很快", 6)
+	elseif bl > 0 then
+		add("身上有傷，流過血", 3)
+	end
 	if b.chill > 5 then
 		add("冷到神智恍惚、手腳不聽使喚", 9)
 	elseif b.chill > 2 then
@@ -219,6 +250,7 @@ local LOOKS = {
 	{ function(b) return b.pathogen > 1.0 end, "生病了", nil },
 	{ function(b) return b.wet > 0.5 end, "全身濕透", "全身濕透" },
 	{ function(b) return b.chill > 2 or b.cold > 8 end, "冷得發抖", nil },
+	{ function(b) return (b.blood_lost or 0) > 0 end, "身上有傷、有血跡", "身上有傷口、有血跡" },
 }
 -- dead＝true：問的是這個人死後遺體上看得出來的樣子
 function island_body.looks(b, dead)

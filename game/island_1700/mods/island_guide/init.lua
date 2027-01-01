@@ -195,7 +195,37 @@ local function build()
 			if lf.eggs_per_year then
 				more[#more + 1] = "母的一年下約 " .. lf.eggs_per_year .. " 顆蛋"
 			end
-			more[#more + 1] = "草不夠吃會瘦、會餓死；母的夠肥、附近有公的才懷得上"
+			if lf.rest_days then
+				more[#more + 1] = ("生過之後約 %d 天不會再懷"):format(lf.rest_days)
+			end
+			more[#more + 1] = lf.feed == "none" and "母的附近有公的才懷得上"
+				or "草不夠吃會瘦、會餓死；母的夠肥、附近有公的才懷得上"
+		end
+		-- 特有的行為：數字都從物種資料印（island_animals/species_added.lua）
+		local at = sp.attack
+		if at then
+			more[#more + 1] = ("平常見人就走開；人突然出現在 %d 步內、帶著小的母的被人走到 %d 步內、或被人打傷，會撲上來抓咬，咬一陣就走開")
+				:format(at.surprise_m, at.cub_guard_m)
+			more[#more + 1] = "被抓咬會流血；血流得太多人會死，流掉的血要很多天才補得回來"
+		end
+		if sp.curl then
+			more[#more + 1] = ("人走到 %d 步內就蜷成一團不動，人走開一陣子才鬆開"):format(sp.curl.dist_m)
+		end
+		if sp.bond then
+			more[#more + 1] = ("%d 步內有帶牠來的那一船的人就跟著走；別船的人或會傷人的野獸走到 %d 步內會吠叫，%d 步內的人聽得到")
+				:format(sp.bond.see_m, sp.bond.stranger_m, sp.bond.hear_m)
+		end
+		if sp.hunt then
+			local prey = {}
+			for pid in pairs(sp.hunt.prey) do
+				prey[#prey + 1] = island_animals.SPECIES[pid].zh
+			end
+			table.sort(prey)
+			more[#more + 1] = "肚子餓了會抓" .. table.concat(prey, "、") .. "吃，整隻吃掉"
+		end
+		if sp.season_doy then
+			more[#more + 1] = ("一年裡只有 %d 月到 %d 月在，其餘時候不在這一帶"):format(
+				month_of(sp.season_doy[1]), month_of(sp.season_doy[2]))
 		end
 		if sp.school then
 			more[#more + 1] = "用漁網捕得最多，削尖的竹竿其次，徒手最少"

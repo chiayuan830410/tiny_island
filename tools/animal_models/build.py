@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shapes  # noqa: E402
+import shapes_added  # noqa: E402
 
 UNITS_PER_M = 10      # Luanti：模型 10 單位＝1 公尺
 UV_INSET_TEXEL = 0.05     # 貼圖座標往內縮多少格（避免取到隔壁那一格的顏色）
@@ -496,8 +497,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mod", required=True, help="island_animals 這個 mod 的資料夾")
     ap.add_argument("--sheet", help="總覽圖要存到哪裡（不給就不畫）")
+    ap.add_argument("--sheet-added", action="store_true", help="總覽圖只畫 shapes_added.py 的那一批")
     args = ap.parse_args()
-    models = shapes.all_models()
+    added = shapes_added.all_models()
+    models = shapes.all_models() + added
     built, sizes, motions = {}, {}, {}
     for d in ("models", "textures"):
         os.makedirs(os.path.join(args.mod, d), exist_ok=True)
@@ -514,6 +517,8 @@ def main():
             len(model["parts"]), tex.size[0]))
     write_sizes_lua(os.path.join(args.mod, "model_sizes.lua"), sizes, motions)
     if args.sheet:
+        if args.sheet_added:
+            built = {m["name"]: built[m["name"]] for m in added}
         make_sheet(built, args.sheet)
         print("總覽圖：" + args.sheet)
 

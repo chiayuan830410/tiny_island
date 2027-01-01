@@ -46,6 +46,10 @@ local GOODS = {
 	{ zh = "豬", unit = "頭", animal = "pig", price = 1.5, kg = 95 },
 	{ zh = "山羊", unit = "頭", animal = "goat", price = 0.8, kg = 28 },
 	{ zh = "水牛", unit = "頭", animal = "buffalo", price = 8, kg = 512 },
+	{ zh = "黃牛", unit = "頭", animal = "cattle", price = 6, kg = 280 },
+	{ zh = "馬", unit = "匹", animal = "horse", price = 15, kg = 250 },
+	{ zh = "狗", unit = "隻", animal = "dog", price = 0.2, kg = 14 },
+	{ zh = "貓", unit = "隻", animal = "cat", price = 0.1, kg = 4 },
 }
 local GOODS_BY_ZH = {}
 for _, g in ipairs(GOODS) do
@@ -258,7 +262,7 @@ function island_opening.land(ship, plan, model)
 			for k = 1, c.count do
 				local ang = (i * 7 + k) * 2.399963
 				island_animals.spawn_at(c.good.animal,
-					vector.offset(crate_pos, math.cos(ang) * 3, 0.5, math.sin(ang) * 3), k)
+					vector.offset(crate_pos, math.cos(ang) * 3, 0.5, math.sin(ang) * 3), k, ship.id)
 			end
 			stock[#stock + 1] = c.good.zh .. "×" .. c.count
 		else

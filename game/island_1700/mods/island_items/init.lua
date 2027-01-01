@@ -254,9 +254,12 @@ local MEAT_COOK_GAIN = 600 / 550 -- 烤過好消化一些：跟鹿肉同一個�
 island_items.MEATS = {
 	{ id = "pork", zh = "豬肉", kcal100 = 200, from = "豬、山豬" },      -- 食藥署資料庫 123–212，取 200
 	{ id = "goat_meat", zh = "羊肉", kcal100 = 140, from = "山羊" },    -- 109–170
-	{ id = "beef", zh = "牛肉", kcal100 = 99, from = "水牛" },          -- 水牛肉 99（USDA）
+	{ id = "beef", zh = "牛肉", kcal100 = 99, from = "水牛、黃牛" },    -- 水牛肉 99（USDA）；黃牛肉沒有另外分
 	{ id = "chicken_meat", zh = "雞肉", kcal100 = 196, from = "雞" },   -- 土雞 196
 	{ id = "muntjac_meat", zh = "山羌肉", kcal100 = 120, from = "山羌" }, -- 查無，用鹿肉 120 代【假設】
+	{ id = "bear_meat", zh = "熊肉", kcal100 = 161, from = "黑熊" },      -- 熊肉（生）161（USDA）
+	{ id = "hare_meat", zh = "兔肉", kcal100 = 114, from = "野兔" },      -- 野兔肉（生）114（USDA）
+	{ id = "horse_meat", zh = "馬肉", kcal100 = 133, from = "馬" },       -- 馬肉（生）133（USDA）
 }
 for _, m in ipairs(island_items.MEATS) do
 	local raw, cooked = "island_items:" .. m.id .. "_raw", "island_items:" .. m.id .. "_cooked"

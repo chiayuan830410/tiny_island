@@ -89,6 +89,26 @@ local function die(st, cause)
 end
 island_actors.die = die -- init.lua 的水物理（溺水）也要用
 
+-- 被動物抓咬了一下（island_animals/behavior.lua 的攻擊打到人）。attack＝那種動物的攻擊資料；
+-- first＝這一陣的第一下：打斷手上的事，讓大腦立刻反應（之後幾下不再打斷，人可能正在還手或逃）。
+-- 這是動物傷人目前唯一的接點；傷口與持續失血的模型在另一個分支，合併時這裡改叫那邊的函式
+function island_actors.struck_by_animal(st, zh, attack, first)
+	if st.dead or not st.body then
+		return
+	end
+	local fatal = island_body.bleed(st.body, attack.blood_l)
+	island_actors.log_event(st, "被" .. zh .. "抓咬，流了血")
+	if fatal then
+		die(st, "失血")
+		return
+	end
+	st.wake = "被" .. zh .. "撲上來抓咬，身上受了傷、在流血"
+	if first then
+		st.queue = nil
+		st.act = { kind = "idle" }
+	end
+end
+
 -- 把角色從世界拿掉但不算死亡（自動測試收場用；東西不掉落）
 function island_actors.despawn(st)
 	island_actors.release_loaded(st)
