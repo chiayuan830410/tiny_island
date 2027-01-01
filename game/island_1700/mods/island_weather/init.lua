@@ -27,6 +27,7 @@ local TYPHOON = {
 }
 local RAIN_MM_PER_HOUR = 8 -- 下雨時的平均強度；一天的雨集中成一個時段【假設】
 local HEAVY_MM_PER_HOUR = 12 -- 這以上叫「大雨」
+island_weather.STRONG_WIND_MS = 8 -- 這以上叫「風很大」（m/s）；遠處的煙也是這以上就被吹散看不到（§4.2）
 local SHELTER_SCAN = 12 -- 頭上幾格內有實心方塊算有遮蔽
 island_weather.CLIMATE = CLIMATE
 
@@ -216,7 +217,7 @@ function island_weather.describe(pos)
 	local w = island_weather.wind()
 	if w >= 17 then
 		out[#out + 1] = "狂風大作，人都站不穩"
-	elseif w >= 8 then
+	elseif w >= island_weather.STRONG_WIND_MS then
 		out[#out + 1] = "風很大"
 	end
 	return out
@@ -225,29 +226,13 @@ end
 -- ------------------------------------------------------------------
 -- 火：露天的營火被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
 -- ------------------------------------------------------------------
-local fires = {}
-core.override_item("island_nodes:campfire", {
-	on_construct = function(pos)
-		fires[core.hash_node_position(pos)] = vector.new(pos)
-	end,
-	on_destruct = function(pos)
-		fires[core.hash_node_position(pos)] = nil
-	end,
-})
-core.register_lbm({
-	name = "island_weather:track_fires",
-	nodenames = { "island_nodes:campfire" },
-	run_at_every_load = true,
-	action = function(pos)
-		fires[core.hash_node_position(pos)] = vector.new(pos)
-	end,
-})
-
+-- 哪裡有火查登記表（island_core.fires）。沒人在附近的火所在的區塊不一定載著，
+-- 先把那一柱讀進來再看有沒有遮蔽：遠處的人看得到那堆火（§4.2），它不能因為沒人在旁邊就淋不熄
 local function douse_fires()
-	for h, pos in pairs(fires) do
-		if core.get_node(pos).name ~= "island_nodes:campfire" then
-			fires[h] = nil
-		elseif not island_weather.sheltered(pos) then
+	for _, rec in ipairs(island_core.fires.list()) do
+		local pos = vector.new(rec.x, rec.y, rec.z)
+		core.load_area(pos, vector.offset(pos, 0, SHELTER_SCAN, 0))
+		if core.get_node(pos).name == "island_nodes:campfire" and not island_weather.sheltered(pos) then
 			core.remove_node(pos)
 			core.add_item(pos, "island_items:branches 1") -- 沒燒完的濕柴
 			island_core.event("fire_doused", { x = pos.x, y = pos.y, z = pos.z })
