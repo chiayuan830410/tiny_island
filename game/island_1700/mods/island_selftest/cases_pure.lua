@@ -213,7 +213,7 @@ case("裝水的容器是資料：每一種都有空的、滿的、用法，滿�
 		T.check(c.water_l > 0, "裝得了水：" .. c.zh)
 		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
 	end
-	T.eq(island_items.water_container_names("、"), "水囊、竹筒、鐵鍋", "名字照表的順序")
+	T.eq(island_items.water_container_names("、"), "水囊、竹筒、鐵鍋、陶鍋、陶罐、玻璃瓶", "名字照表的順序")
 	local tube
 	for _, r in ipairs(island_items.RECIPES) do
 		if r.product == "island_items:bamboo_tube_empty" then
@@ -273,7 +273,7 @@ case("鐵鍋也是裝水的容器：4 公升、一格 1 公升、開口、放得
 			T.eq(r.mins, 6 * w.l, "每公升 6 模擬分鐘")
 		end
 	end
-	T.eq(n_boil, 4, "鍋裡 1–4 公升各一條")
+	T.eq(n_boil, 8, "鐵鍋、陶鍋裡 1–4 公升各一條")
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		if not c.on_fire then
 			for _, r in ipairs(island_items.RECIPES) do
@@ -451,4 +451,90 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+-- 黏土、陶與燒製（SPEC §4.5）：資料表彼此對得上
+case("陶與燒製的資料：每種坯有濕、乾、燒成三樣與做法；重量照濕土算；擺東西的地方和方塊對得上；陶鍋是煮得了飯的鍋", function()
+	local S, F = island_items.SITES, island_items.FIRE_OF
+	local recipe_of = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		recipe_of[r.product] = recipe_of[r.product] or r
+	end
+	for _, w in ipairs(island_items.WARES) do
+		for _, name in ipairs({ w.raw, w.dry, w.fired }) do
+			T.check(core.registered_items[name], "是物品：" .. name)
+		end
+		T.check(island_items.USE[w.raw] and island_items.USE[w.dry], "坯有用法（怎麼晾、怎麼燒）：" .. w.zh)
+		local wet = w.clay / w.count
+		T.check(math.abs(island_items.kg(w.raw) - wet) < 1e-9, "濕坯＝用掉的黏土：" .. w.zh)
+		T.check(math.abs(island_items.kg(w.dry) - wet * 0.8) < 1e-9, "乾坯少兩成：" .. w.zh)
+		T.check(math.abs(island_items.kg(w.fired) - wet * 0.7) < 1e-9, "燒成後剩七成（裝水的容器表上的重量也要一樣）：" .. w.zh)
+		local r = recipe_of[w.raw]
+		T.check(r and r.ingredients["island_items:clay"] == w.clay and r.count == w.count, "有成形的做法：" .. w.zh)
+		T.check(not recipe_of[w.dry] and not recipe_of[w.fired], "乾坯、成品不是加工做出來的（要晾、要燒）：" .. w.zh)
+		T.check(F[w.raw].to == w.fired and F[w.dry].to == w.fired, "坯燒成的是它自己那一種：" .. w.zh)
+		T.check(island_items.WARE_ITEM[w.dry].dry and not island_items.WARE_ITEM[w.raw].dry, "分得出乾濕：" .. w.zh)
+	end
+	for name, f in pairs(F) do
+		T.check(core.registered_items[f.to], "燒成的東西是物品：" .. name)
+		T.check(not f.shard or core.registered_items[f.shard], "燒破剩的東西是物品：" .. name)
+		for id in pairs(f.sites) do
+			T.check(S[id] and S[id].fire_h, "燒得成的地方在表裡、寫了要燒多久：" .. id)
+		end
+	end
+	T.eq(F["island_items:sand"].to, "island_items:glass", "沙燒成玻璃")
+	T.check(F["island_items:sand"].sites.stove and F["island_items:sand"].sites.kiln and not F["island_items:sand"].sites.pile,
+		"沙在灶或窯裡燒")
+	-- 方塊寫的 _site 都在表裡；每一種地方至少有一個方塊
+	local used = {}
+	for name, def in pairs(core.registered_nodes) do
+		if def._site then
+			T.check(S[def._site], name .. " 的 _site 在表裡")
+			T.check((def.groups.ware_site or 0) > 0, name .. " 是擺得了東西的地方（群組）")
+			used[def._site] = true
+			if (def.groups.fire or 0) > 0 then
+				T.check(def._unlit, "燒著的地方寫了火熄了變成什麼：" .. name)
+			end
+		end
+	end
+	for id, site in pairs(S) do
+		T.check(used[id], "表裡的每一種地方都有方塊：" .. id)
+		T.check(site.cap_kg > 0, "寫了放得下多少：" .. id)
+	end
+	T.check(S.kiln.roofed and core.registered_nodes["island_nodes:kiln_lit"]._rain_proof, "窯有頂、火雨澆不熄")
+	T.check(not core.registered_nodes["island_nodes:firing_pile_lit"]._rain_proof, "露天的柴堆會被雨澆熄")
+	T.check(S.kiln.loss < S.pile.loss, "窯破得比露天少")
+	-- 煮得了飯的鍋認群組
+	for _, name in ipairs({ "island_items:iron_pot", "island_items:clay_pot" }) do
+		T.check((core.registered_items[name].groups.cookpot or 0) > 0, "是鍋：" .. name)
+	end
+	T.check(((core.registered_items["island_items:clay_jar"].groups or {}).cookpot or 0) == 0, "陶罐不是鍋")
+	-- 對象裡提到擺東西的地方
+	local plain, site = island_firing.split_site("陶鍋坯 2 放進窯裡")
+	T.eq(site, "kiln", "認得出窯")
+	T.eq((plain:gsub("%s", "")), "陶鍋坯2", "去掉窯那幾個字")
+	T.eq(select(2, island_firing.split_site("沙 灶")), "stove", "認得出灶")
+	T.eq(select(2, island_firing.split_site("陶碗坯 柴堆")), "pile", "認得出柴堆")
+	T.eq(select(2, island_firing.split_site("陶碗坯")), nil, "沒提到就是沒有")
+end)
+
+case("黏土地的位置：四個方向一模一樣；只在溪岸那一帶；溪床上沒有", function()
+	local C = island_mapgen.clay_at
+	local n = 0
+	for x = -460, 460, 3 do
+		for z = -460, 460, 3 do
+			local c = C(x, z)
+			T.check(c == C(-z, x) and c == C(-x, -z) and c == C(z, -x), ("轉 90 度一樣（%d,%d）：%s %s %s %s"):format(x, z,
+				tostring(c), tostring(C(-z, x)), tostring(C(-x, -z)), tostring(C(z, -x))))
+			if c then
+				n = n + 1
+				local t = math.sqrt(x * x + z * z) / island_mapgen.R
+				T.check(t >= 0.6 and t <= 0.88, ("在低地那一帶（%d,%d）"):format(x, z))
+			end
+		end
+	end
+	T.check(n > 100, "找得到黏土地（取樣到 " .. n .. " 格）")
+	for d = 220, 300, 5 do
+		T.check(not C(d, d) and not C(-d, d), "溪道中線上不是黏土：" .. d)
+	end
 end)

@@ -19,7 +19,11 @@ item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
-item("iron_pot", "鐵鍋", "pot")
+item("iron_pot", "鐵鍋", "pot", 1, { cookpot = 1 }) -- cookpot＝煮得了飯的鍋（cook_rice 認這個群組，不比名字）
+-- 島上自己燒的陶器、玻璃瓶（SPEC §4.5「黏土、陶與燒製」；怎麼來的在 firing.lua）。裝水的屬性在下面的容器表
+item("clay_pot", "陶鍋", "pot", 1, { cookpot = 1 })
+item("clay_jar", "陶罐", "pot")
+item("glass_bottle", "玻璃瓶", "skin_empty", 10)
 item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
@@ -135,6 +139,17 @@ island_items.WATER_CONTAINERS = {
 		water_l = 1.0, empty_kg = 0.9 }, -- 30 cm 一截，竹竿 1 m 3 kg 的三成【假設】
 	{ zh = "鐵鍋", short = "鍋", empty = "island_items:iron_pot", tex = "pot", -- short：回報裡的講法（「鍋裡還有 3 公升」）
 		water_l = 4, step_l = 1, empty_kg = 5.0, open_top = true, on_fire = true },
+	-- 陶鍋：《番俗六考》「木扣，陶土為之，圓底縮口」。容量比照鐵鍋取 4 L【假設】；
+	-- 重量＝3 公斤濕土燒成後的重量（firing.lua 的 WARES，算法見 SPEC 附錄 E）
+	{ zh = "陶鍋", short = "鍋", empty = "island_items:clay_pot", tex = "pot",
+		water_l = 4, step_l = 1, empty_kg = 2.1, open_top = true, on_fire = true },
+	-- 陶罐：縮口，背著走不會灑；10 L【假設】、6 公斤濕土。一次喝 2 L（格數少一點，物品才不會多到幾十樣）
+	{ zh = "陶罐", empty = "island_items:clay_jar", tex = "pot",
+		water_l = 10, step_l = 2, empty_kg = 4.2 },
+	-- 玻璃瓶：0.8 L、0.7 公斤【假設：十七、十八世紀的酒瓶約這個大小，憑印象、未查證】
+	{ zh = "玻璃瓶", empty = "island_items:glass_bottle", full = "island_items:glass_bottle_full",
+		boiled_one = "island_items:glass_bottle_boiled", tex = "skin_full", stack = 10,
+		water_l = 0.8, empty_kg = 0.7 },
 }
 -- 每一樣裝著水的物品 → { c＝哪一種容器, n＝幾格, l＝幾公升, boiled＝燒開過沒有 }
 island_items.WATER_ITEM = {}
@@ -283,6 +298,7 @@ island_items.USE = {
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
+	["island_items:clay_pot"] = "煮飯用（cook_rice），要在火邊、要有米，跟鐵鍋一樣用",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
@@ -347,7 +363,10 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 				s = s .. "一次喝 " .. fmt_l(c.step_l) .. " 公升"
 			end
 			if c.open_top then
-				s = s .. "；可以倒進空的" .. island_items.water_container_names("、", closed) .. "（fill_waterskin，對象寫要裝的那一樣）"
+				s = s .. "；可以倒進空的" .. island_items.water_container_names("、", function(d)
+					-- 倒＝一次倒滿一個；整鍋都倒不滿的（陶罐比鍋大）不列，通則才對得上規則
+					return closed(d) and d.water_l <= c.water_l
+				end) .. "（fill_waterskin，對象寫要裝的那一樣）"
 					.. "；" .. (c.short or c.zh) .. "口是開的，拿著走動水就灑光"
 			end
 			if c.on_fire and not boiled then
@@ -450,5 +469,6 @@ if ent then -- 純計算測試的環境沒有引擎內建的實體
 end
 
 dofile(core.get_modpath("island_items") .. "/wear.lua")
+dofile(core.get_modpath("island_items") .. "/firing.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")

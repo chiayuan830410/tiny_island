@@ -107,8 +107,35 @@ local function height(x, z)
 	return floor(h), channel, t
 end
 
+-- 黏土地（SPEC §4.5「黏土、陶與燒製」）：溪岸的低地上一小片一小片。
+-- 只看摺疊後的座標，所以四個方向一模一樣；不碰高度、不碰植被的生成。數字集中在這張表：
+local CLAY = {
+	t_min = 0.60, t_max = 0.88, -- 離島心多遠的一帶（佔半徑的比例）：山腳以下、海灘以上的低地
+	bank_min = 3, bank_max = 10, -- 離溪道中線幾公尺之間（溪床本身是碎石）
+	patch_m = 6,                 -- 一小片多大（公尺）
+	patch_pct = 45,              -- 溪岸這一帶有幾成是黏土（百分比）【假設】
+}
+local function clay_at(x, z)
+	local t = sqrt(x * x + z * z) / R
+	if t < CLAY.t_min or t > CLAY.t_max then
+		return false
+	end
+	local fx, fz = fold(x, z)
+	local perp = abs(fx - fz) / 1.4142
+	if perp < CLAY.bank_min or perp > CLAY.bank_max then
+		return false
+	end
+	-- 一小片一小片：同一片裡的格子雜湊相同。只用 2^53 以內的整數乘法與取餘數——
+	-- bit 函式庫遇到超過 2^51 的數，結果在 LuaJIT 的直譯與編譯兩種執行方式下會不一樣
+	-- （自動測試抓到：同一格算兩次，一次是黏土、一次不是）
+	local h = (floor(fx / CLAY.patch_m) * 73856093 + floor(fz / CLAY.patch_m) * 19349663) % 2147483647
+	h = (h * 48271) % 2147483647
+	h = (h * 48271) % 2147483647
+	return h % 100 < CLAY.patch_pct
+end
+
 -- 給別的 mod 查天然地形用（遠處的火光有沒有被山擋住，SPEC §4.2）：不必把那一帶的區塊載進來
-island_mapgen = { height = height, R = R }
+island_mapgen = { height = height, R = R, clay_at = clay_at }
 
 core.register_on_generated(function(minp, maxp, blockseed)
 	if minp.y > PEAK + 20 or maxp.y < -60 then
@@ -124,6 +151,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	local c_grassd = core.get_content_id("island_nodes:grass_dark")
 	local c_sand = core.get_content_id("island_nodes:sand")
 	local c_gravel = core.get_content_id("island_nodes:gravel")
+	local c_clay = core.get_content_id("island_nodes:clay_ground")
 	local c_water = core.get_content_id("island_nodes:water_source")
 	local c_sea = core.get_content_id("island_nodes:sea_water_source")
 	local c_tree = core.get_content_id("island_nodes:tree")
@@ -155,6 +183,8 @@ core.register_on_generated(function(minp, maxp, blockseed)
 						id = c_sand -- 海灘帶
 					elseif t < RIM_T then
 						id = c_gravel -- 火口內
+					elseif clay_at(x, z) then
+						id = c_clay -- 溪岸的黏土地
 					elseif h > 90 then
 						id = c_stone -- 高處岩坡
 					elseif t < 0.55 then

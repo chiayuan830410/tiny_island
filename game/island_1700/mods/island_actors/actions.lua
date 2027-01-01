@@ -532,7 +532,7 @@ local function pour(st, src, src_name, target)
 		return short .. "裡的水不夠倒滿一個" .. dest.zh
 	end
 	swap(st, src_name, island_items.water_item(src, w.n - need, w.boiled))
-	swap(st, dest.empty, island_items.water_item(dest, 1, w.boiled))
+	swap(st, dest.empty, island_items.water_item(dest, dest.steps, w.boiled)) -- 倒滿＝最後一格（陶罐有好幾格）
 	local left = w.n - need
 	return ("把%s裡的%s倒進%s，%s裝滿了%s；%s"):format(short, w.boiled and "燒開過的水" or "水", dest.zh, dest.zh,
 		need * src.step_l > dest.water_l + 1e-9 and "，倒的時候灑了一點" or "",
@@ -743,6 +743,10 @@ function island_actors.do_start_fire(st, target)
 		st.act = { kind = "idle" }
 		return
 	end
+	-- 身邊有堆好的柴堆、窯：火生在那裡，燒的是它自己的柴（SPEC §4.5「黏土、陶與燒製」）
+	if island_firing.start_fire(st, target) then
+		return
+	end
 	-- 指名了哪一種柴就燒那一種（指名的身上沒有就照實說，不拿別的頂替）；沒指名照柴表的順序（完好的先）
 	local have, fuel_of, kinds = {}, {}, {}
 	for _, f in ipairs(island_items.FUEL) do
@@ -819,9 +823,15 @@ end
 function island_actors.do_cook(st, target)
 	local pos = st.obj:get_pos()
 	-- 沒鍋沒米先講：不白走一趟火邊
-	if not island_actors.holds(st, "island_items:iron_pot") then
+	-- 煮得了飯的鍋＝cookpot 群組（鐵鍋、陶鍋），不比名字
+	local function is_pot(name)
+		local def = core.registered_craftitems[name]
+		return def and def.groups and (def.groups.cookpot or 0) > 0
+	end
+	local pot0 = island_actors.entry_by_group(st, "cookpot")
+	if not pot0 then
 		-- 鍋還在、只是裝著水：照實講（煮飯的規則沒改，要的仍是空鍋，SPEC §3.5.1）
-		local c = island_actors.held_water(st, nil, function(c) return c.empty == "island_items:iron_pot" end)
+		local c = island_actors.held_water(st, nil, function(c) return is_pot(c.empty) end)
 		st.wake = c and (c.zh .. "裡裝著水") or island_actors.report(st, "cook_rice", target, "沒有鍋")
 		st.act = { kind = "idle" }
 		return
@@ -838,8 +848,8 @@ function island_actors.do_cook(st, target)
 		end
 		return
 	end
-	st.act = { kind = "busy", left = COOK_S, hand = "island_items:iron_pot", done = function(st2)
-		local pot = island_actors.entry_by_name(st2, "island_items:iron_pot")
+	st.act = { kind = "busy", left = COOK_S, hand = pot0.name, done = function(st2)
+		local pot = island_actors.entry_by_group(st2, "cookpot")
 		if not pot or not island_actors.take_from_held(st2, "island_items:rice", 1) then
 			st2.wake = pot and "米不在手上了，沒煮成" or "鍋不在手上了，沒煮成"
 			return
@@ -906,6 +916,9 @@ local function use_material(st, itemname, count, with_ground)
 		end
 	end
 end
+
+island_actors.has_material, island_actors.use_material = has_material, use_material
+island_actors.FIRE_START_S = FIRE_START_S
 
 local place_cell -- 定義在下面「建造」一節；就地砌的配方也用同一套落點規則
 
@@ -1376,12 +1389,16 @@ function island_actors.do_door(st, want_open)
 end
 
 -- 可挖的地表 → 挖起來變什麼（土方守恆）
+-- { 物品, 幾個, 回報 }。一格挖起來都是 20 公斤上下【假設：一擔，不照一立方公尺的真實重量】；
+-- 黏土地、沙地挖起來是黏土、沙（SPEC §4.5「黏土、陶與燒製」），拿不動的落在腳邊
+local DIRT = { "island_items:dirt_pile", 1, "挖起了一堆土" }
 local DIGGABLE = {
-	["island_nodes:dirt"] = "island_items:dirt_pile",
-	["island_nodes:grass"] = "island_items:dirt_pile",
-	["island_nodes:grass_dark"] = "island_items:dirt_pile",
-	["island_nodes:sand"] = "island_items:dirt_pile",
-	["island_nodes:gravel"] = "island_items:dirt_pile",
+	["island_nodes:dirt"] = DIRT,
+	["island_nodes:grass"] = DIRT,
+	["island_nodes:grass_dark"] = DIRT,
+	["island_nodes:gravel"] = DIRT,
+	["island_nodes:sand"] = { "island_items:sand", 10, "挖起了一堆沙" },
+	["island_nodes:clay_ground"] = { "island_items:clay", 20, "挖起了一堆黏土" },
 }
 
 function island_actors.do_dig(st, target_text, reason_text)
@@ -1402,8 +1419,8 @@ function island_actors.do_dig(st, target_text, reason_text)
 				local got = DIGGABLE[core.get_node(tp).name]
 				if got then
 					core.remove_node(tp)
-					island_actors.add_to_held(st2, got, 1)
-					st2.wake = "挖起了一堆土"
+					island_actors.add_to_held(st2, got[1], got[2])
+					st2.wake = got[3]
 					island_actors.log_event(st2, "挖了一格土")
 				end
 			end }

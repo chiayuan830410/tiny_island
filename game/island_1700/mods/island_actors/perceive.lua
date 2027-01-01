@@ -680,6 +680,15 @@ function island_actors.snapshot(st)
 		end
 	end
 
+	-- 擺在地上晾的坯、露天堆燒的柴堆和灰堆（窯和灶是構件，列在下面）：SPEC §4.5「黏土、陶與燒製」
+	for _, s in ipairs(island_firing.look(pos, math.max(6, math.floor(ITEM_RANGE * vf)))) do
+		for _, k in ipairs(s.keys) do
+			gkeys[#gkeys + 1] = k
+		end
+		seen[#seen + 1] = { s.d, s.zh .. "（" .. dir_word(s.pos.x - pos.x, s.pos.z - pos.z) .. "，" .. dist_word(s.d)
+			.. (s.state and ("；" .. s.state) or "") .. "）" }
+	end
+
 	-- 人造構件（看得見誰蓋了什麼）：由近到遠；太多就只講最近的幾個＋總數
 	--（原本照搜尋順序取前 6 個，東西兩面牆永遠排不進去）
 	local parts = core.find_nodes_in_area(
@@ -699,6 +708,7 @@ function island_actors.snapshot(st)
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d)
 			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "")
 			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "")
+			.. ((ndef._state_fn and ndef._state_fn(p)) and ("，" .. ndef._state_fn(p)) or "")
 			.. ((ndef._rain_days and island_weather and island_weather.wall_hits(p) > 0)
 				and "，被雨沖得坑坑洞洞" or "") .. "）" }
 	end
@@ -1633,6 +1643,10 @@ dispatch = function(st, intent)
 			return
 		end
 		target = want
+		-- 地上、貨箱裡沒有：擺在地上晾的、柴堆灰堆裡的、窯和灶裡的（SPEC §4.5「黏土、陶與燒製」）
+		if island_firing.pick_up(st, want, n) then
+			return
+		end
 		-- 地上沒有：指名的是裝好的構件就拆下來，得回材料（SPEC §4.5 構件可加拆換、拆除得回）
 		local parts = core.find_nodes_in_area(
 			vector.offset(pos, -4, -2, -4), vector.offset(pos, 4, 4, 4),
@@ -1690,10 +1704,16 @@ dispatch = function(st, intent)
 
 	if act == "put_down" then
 		local plain, into_crate = split_crate(target)
+		local site
+		plain, site = island_firing.split_site(plain)
 		local want, n = parse_item_ref(plain)
 		local best, named = island_actors.pick_held(st, want)
 		if want == "" then
 			best = st.held[1] and st.held[1].name
+		end
+		-- 放進窯、柴堆、灶裡；沒燒過的坯放下＝擺在地上晾（SPEC §4.5「黏土、陶與燒製」）
+		if best and not into_crate and island_firing.put_down(st, best, n, site) then
+			return
 		end
 		if best and into_crate then
 			local cpos = island_crate.near(pos, CRATE_REACH_M)

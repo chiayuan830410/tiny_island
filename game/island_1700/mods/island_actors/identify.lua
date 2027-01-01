@@ -242,7 +242,7 @@ island_actors.ACTS_ON = {
 		fits = function(t) return item_of(t) and is_fuel(t.item) and t.item end },
 	cook_rice = { on = "米", none = "沒煮",
 		fits = function(t)
-			return (t.kind == "fire" and "ctx") or (item_of(t) and one_of({ "island_items:rice", "island_items:iron_pot" }, t.item))
+			return (t.kind == "fire" and "ctx") or (item_of(t) and one_of({ "island_items:rice", "island_items:iron_pot", "island_items:clay_pot" }, t.item))
 		end },
 	sow = { on = "能種進田裡的種子", none = "沒種",
 		fits = function(t) return (t.kind == "field" and "ctx") or (item_of(t) and is_seed(t.item) and t.item) end },

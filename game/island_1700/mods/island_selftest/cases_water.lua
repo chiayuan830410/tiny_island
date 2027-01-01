@@ -561,7 +561,7 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	st.obj:set_pos(spring)
 	T.sleep(1)
 	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
-	T.check(txt:find("流水：", 1, true) and txt:find("水囊、竹筒、鐵鍋裝滿", 1, true), "流水那一句講得到竹筒：" .. txt)
+	T.check(txt:find("流水：", 1, true) and txt:find(island_items.water_container_names("、") .. "裝滿", 1, true), "流水那一句講得到竹筒：" .. txt)
 	T.eq(T.intent(st, { action = "fill_waterskin", target = "竹筒" }, 20), "竹筒裝滿了", "裝滿了")
 	T.eq(T.count(st, "island_items:bamboo_tube_full"), 1, "一個滿的")
 	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 2, "兩個空的")
@@ -612,7 +612,7 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	T.eq(T.intent(b, { action = "craft", target = "竹筒" }, 20), "沒有趁手的工具，做不了", "沒有刀斧做不了")
 	b.obj:set_pos(spring)
 	T.sleep(1)
-	T.eq(T.intent(b, { action = "fill_waterskin" }, 20), "身上沒有空的水囊、竹筒、鐵鍋", "沒有空容器")
+	T.eq(T.intent(b, { action = "fill_waterskin" }, 20), "身上沒有空的" .. island_items.water_container_names("、"), "沒有空容器")
 
 	-- 通則查得到做法；竹竿那一條寫得出能做竹筒
 	local full = island_guide.lookup("竹筒") or ""
@@ -701,7 +701,7 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 	T.eq(T.intent(st, { action = "drink", target = "鐵鍋" }, 20), "喝了鍋裡 1 公升水，還是渴；鍋空了", "喝鍋裡的生水")
 	T.check(st.body.pathogen > 0.015, "生水帶病原（" .. st.body.pathogen .. "）")
 	st.held = { { name = "island_items:iron_pot_water_2", count = 1 } }
-	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身上沒有空的水囊、竹筒", "沒有空容器可以倒")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container), "沒有空容器可以倒")
 	st.held = { { name = "island_items:iron_pot", count = 1 } }
 	teleport(spring)
 	T.eq(T.intent(st, { action = "craft", target = "燒開水" }, 20), "材料不夠，缺裝著水的鐵鍋", "空鍋燒不了開水")

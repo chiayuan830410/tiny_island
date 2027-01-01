@@ -361,6 +361,95 @@ core.register_node("island_nodes:stove_lit", {
 	on_timer = fire_timer,
 })
 
+-- ------------------------------------------------------------------
+-- 黏土、陶與燒製（SPEC §4.5「黏土、陶與燒製」）。
+-- 哪一種「擺東西的地方」（_site）的數字（放得下多少、燒多久、柴、破損）在 island_items.SITES；
+-- 裡面擺著什麼、什麼時候放的，記在 island_actors/firing.lua 的登記表（跟著存檔）。
+--   ware_site 群組＝裡面擺得了東西的地方；kiln_hearth 群組＝自己帶柴、點了就燒一整輪的（窯、柴堆）
+--   _state_fn(pos)  快照裡「現在的樣子」後面再接的一句（裡面有什麼、還燙不燙）
+--   _rain_proof     火包在裡面，雨澆不熄（island_weather）
+-- ------------------------------------------------------------------
+local function site_state(pos)
+	return island_firing and island_firing.state_zh(pos) or nil
+end
+-- 黏土地：溪岸低地（island_mapgen 的 CLAY 表）。挖起來是黏土（island_actors 的 DIGGABLE）
+solid("clay_ground", "黏土地", "dirt", { crumbly = 2 })
+core.override_item("island_nodes:clay_ground", { tiles = { "island_dirt.png^[colorize:#8a8f96:130" } })
+-- 擺在地上晾的坯：矮矮一攤，人跨得過去、不擋風
+core.register_node("island_nodes:ware_spot", {
+	description = "擺在地上的坯",
+	tiles = { "island_dirt.png^[colorize:#8a8f96:170" },
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = { -0.4, -0.5, -0.4, 0.4, -0.2, 0.4 } },
+	paramtype = "light",
+	walkable = false,
+	groups = { crumbly = 3, ware_site = 1 },
+	_site = "ground",
+})
+-- 露天堆燒的柴堆：柴本身就是燃料，點了燒一輪就剩一堆灰（裡面是燒好的東西），拿空了灰堆就沒了
+local PILE_BOX = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 0.1, 0.5 } }
+core.register_node("island_nodes:firing_pile", {
+	description = "柴堆",
+	tiles = { "island_tree.png" },
+	drawtype = "nodebox", node_box = PILE_BOX, paramtype = "light",
+	walkable = false,
+	groups = { choppy = 3, ware_site = 1, kiln_hearth = 1 },
+	_site = "pile", _lit = "island_nodes:firing_pile_lit",
+})
+core.register_node("island_nodes:firing_pile_lit", {
+	description = "柴堆",
+	tiles = { "island_tree.png^[colorize:#ff6a00:170" },
+	drawtype = "nodebox", node_box = PILE_BOX, paramtype = "light",
+	light_source = 13,
+	walkable = false,
+	groups = { choppy = 3, ware_site = 1, fire = 1, not_in_creative_inventory = 1 },
+	_site = "pile", _state_zh = "燒著火", _unlit = "island_nodes:firing_pile_ash",
+	on_timer = fire_timer,
+})
+core.register_node("island_nodes:firing_pile_ash", {
+	description = "燒過的灰堆",
+	tiles = { "island_gravel.png^[colorize:#3a3a3a:170" },
+	drawtype = "nodebox", node_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, -0.3, 0.5 } },
+	paramtype = "light",
+	walkable = false,
+	groups = { crumbly = 3, ware_site = 1, not_in_creative_inventory = 1 },
+	_site = "pile",
+})
+-- 窯：黏土和石塊就地砌的小窯，有火膛、有頂。火包在裡面，雨澆不熄；熄了窯還在
+local KILN_TILE = "island_dirt.png^[colorize:#a0522d:140"
+core.register_node("island_nodes:kiln", {
+	description = "窯",
+	tiles = { KILN_TILE },
+	groups = { cracky = 3, buildpart = 1, ware_site = 1, kiln_hearth = 1 },
+	_measure = "座", _site = "kiln", _lit = "island_nodes:kiln_lit", _state_fn = site_state,
+})
+core.register_node("island_nodes:kiln_lit", {
+	description = "窯",
+	tiles = { KILN_TILE, KILN_TILE, KILN_TILE .. "^[colorize:#ff6a00:90" },
+	light_source = 8,
+	groups = { cracky = 3, buildpart = 1, ware_site = 1, fire = 1, not_in_creative_inventory = 1 },
+	_measure = "座", _state_zh = "燒著火", _site = "kiln", _unlit = "island_nodes:kiln",
+	_same_part = "island_nodes:kiln", _rain_proof = true, _state_fn = site_state,
+	on_timer = fire_timer,
+})
+-- 灶也擺得了東西燒（沙→玻璃）：火照原本生在灶裡的那一套，這裡只補上「裡面有什麼」
+for _, name in ipairs({ "island_nodes:stove", "island_nodes:stove_lit" }) do
+	local groups = table.copy(core.registered_nodes[name].groups)
+	groups.ware_site = 1
+	core.override_item(name, { groups = groups, _site = "stove", _state_fn = site_state })
+end
+-- 磚牆、瓦頂：燒過的磚瓦不怕雨
+core.register_node("island_nodes:brick_wall", {
+	description = "磚牆",
+	tiles = { "island_stone.png^[colorize:#a0432d:150" },
+	groups = { cracky = 2, buildpart = 1 },
+})
+core.register_node("island_nodes:tile_roof", {
+	description = "瓦頂",
+	tiles = { "island_stone.png^[colorize:#7a3a2a:170" },
+	groups = { cracky = 3, buildpart = 1 },
+})
+
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")
 core.register_alias("mapgen_water_source", "island_nodes:sea_water_source")

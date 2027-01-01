@@ -5,7 +5,7 @@
 
 local MODS_DIR = "/game/mods/"
 -- 案例用得到的 mod，照相依順序
-local LOAD = { "island_core", "island_nodes", "island_items", "island_body", "island_weather",
+local LOAD = { "island_core", "island_nodes", "island_mapgen", "island_items", "island_body", "island_weather",
 	"island_actors", "island_brain", "island_opening" }
 
 local function json(v)
@@ -45,6 +45,13 @@ local real = {
 	log = function(level, msg) if (msg or level):find("%[selftest%] 　") then print(msg or level) end end,
 	register_node = function(name, def) rawget(core, "registered_nodes")[name] = def end,
 	register_craftitem = function(name, def) rawget(core, "registered_items")[name] = def end,
+	-- 改寫已登記的定義（跟引擎一樣是把欄位蓋上去）：資料寫在 override 裡的屬性，純計算測試也要看得到
+	override_item = function(name, fields)
+		local def = rawget(core, "registered_nodes")[name] or rawget(core, "registered_items")[name]
+		for k, v in pairs(def and fields or {}) do
+			def[k] = v
+		end
+	end,
 }
 -- 其餘的 core.xxx 一律是「什麼都不做、回傳 nil」的函式
 core = setmetatable(real, { __index = function() return function() end end })

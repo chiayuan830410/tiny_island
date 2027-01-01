@@ -47,6 +47,13 @@ island_items.WEAR = {
 -- 皮水囊用幾年查無【假設：一天裝兩次、用三年】。fill=true＝裝一次水算用一次（鍋不算：鍋是煮一鍋算一次）
 island_items.WEAR["island_items:waterskin_empty"] = { per = "use", life = 2000, fill = true,
 	broken = "水囊的皮裂了，裝不住水了" }
+-- 陶器（SPEC §4.5「黏土、陶與燒製」）：低溫燒的陶鍋放在火上反覆燒會裂。用幾年沒查到可引用的數字
+-- 【假設：天天煮兩鍋、用一年半——民族誌裡炊煮陶鍋的壽命多在一兩年上下，憑印象、未讀原文】；
+-- 陶罐只裝水不上火【假設：一天裝兩次、五年】
+island_items.WEAR["island_items:clay_pot"] = { per = "use", life = 1000,
+	broken = "陶鍋的鍋底燒裂了，不能用了" }
+island_items.WEAR["island_items:clay_jar"] = { per = "use", life = 3600, fill = true,
+	broken = "陶罐裂了一道縫，裝不住水了" }
 -- 裝水的容器不管空的、滿的、裝著幾公升、燒開過沒有，都是同一件東西的幾個樣子：
 -- 同一列，磨損跟著那一件走（容器表 island_items.WATER_ITEM）
 for name, w in pairs(island_items.WATER_ITEM or {}) do
