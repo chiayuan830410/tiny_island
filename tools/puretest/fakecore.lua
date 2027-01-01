@@ -35,10 +35,16 @@ function M.load(mods_dir, mods, extra)
 			("%s 在 %s 裡登記：名字要以「%s:」開頭，或前面加「:」"):format(name, tostring(current_mod), tostring(current_mod)))
 		return name
 	end
+	-- 開機時所有 mod 都載完才跑的那一批（register_on_mods_loaded）：假引擎也要跑，
+	-- 不然只在那裡補上的資料（例如有陶碗才加的油燈配方）純計算測試看不到（2027-01-02：油燈第二條配方漏寫拆除工時，
+	-- 純計算測試沒抓到、真引擎才抓到）
+	local on_loaded = {}
 	local real = {
+		register_on_mods_loaded = function(fn) on_loaded[#on_loaded + 1] = fn end,
 		settings = {
 			get = function() return nil end,
 			get_bool = function(_, _, default) return default end,
+			set = function() end,
 		},
 		registered_nodes = {}, registered_items = {}, registered_entities = {}, registered_craftitems = {},
 		luaentities = {}, CONTENT_AIR = 126,
@@ -86,6 +92,10 @@ function M.load(mods_dir, mods, extra)
 	for _, name in ipairs(mods) do
 		current_mod = name
 		dofile(mods_dir .. name .. "/init.lua")
+	end
+	current_mod = nil
+	for _, fn in ipairs(on_loaded) do
+		fn()
 	end
 end
 
