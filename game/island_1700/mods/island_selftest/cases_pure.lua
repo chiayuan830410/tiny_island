@@ -2222,6 +2222,18 @@ case("火星：沙地上的營火永遠不延燒；乾草地上的會；剛下�
 		"四周清出一格寬：點不著")
 end)
 
+case("開局的貨箱暫時不燒（Ken 2027-01-01）：放得了東西、不是燃料；自己做的箱籃架櫃照樣會燒；挖掉草皮露出來的土不會燒", function()
+	local crate = core.registered_nodes["island_items:crate"]
+	T.check(crate and crate.groups.crate and not crate._fuel and not crate._surface_fuel, "開局的貨箱不是燃料")
+	T.check(FM.FUELS.crate, "燃料表留著貨箱那一列（開的時候用）")
+	for _, name in ipairs({ "wooden_chest", "basket", "cloth_sack", "bamboo_shelf", "cabinet" }) do
+		local def = core.registered_nodes["island_nodes:" .. name]
+		T.check(def and def.groups.crate and FM.FUELS[def._fuel or ""], name .. " 放得了東西，也會燒")
+	end
+	local dirt = core.registered_nodes["island_nodes:dirt"]
+	T.check(not dirt._fuel and not dirt._surface_fuel, "挖掉草皮露出來的是土：不會燒")
+end)
+
 case("延燒：順著風燒得遠、逆風燒得近；光禿的地帶擋得住；結果跟一步處理幾件無關", function()
 	-- 風從西邊來（往東吹）4 m/s，平地全是草，從原點點火，燒兩分鐘
 	local function run(per_step, opts)

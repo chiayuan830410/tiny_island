@@ -142,7 +142,7 @@ case("風向：順風那一邊燒得遠；雨季的青草、剛下過雨的草�
 	cleanup()
 end)
 
-case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的結果——灌叢和竹沒了、樹幹還在、木柱剩殘柴、貨箱裡燒不掉的留下", function()
+case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的結果——灌叢和竹沒了、樹幹還在、木柱剩殘柴、木箱裡燒不掉的留下", function()
 	local g = arena(390, 60, 10)
 	-- 場地旁邊沒有人：地上的東西（燒剩的殘柴、貨箱裡掉出來的斧頭）只在區塊啟用時才在（SPEC §3.5.4 已知限制），
 	-- 數之前區塊可能已經閒置、收起來了，數到的是 nil。把這一塊鎖住、跟有人站在旁邊一樣
@@ -162,9 +162,11 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 	core.set_node(bush, { name = "island_nodes:bush" })
 	core.set_node(bamboo, { name = "island_nodes:bamboo" })
 	core.set_node(trunk, { name = "island_nodes:trunk_camphor" })
-	-- 貨箱：一把斧頭（燒不掉）、枝柴（會燒）
+	-- 自己做的木箱：一把斧頭（燒不掉）、枝柴（會燒）。開局的貨箱暫時不燒（Ken 2027-01-01），見「生火清地」那一個案例
 	local crate = vector.offset(g, 0, 0, 3)
-	island_crate.place(crate, { { name = "island_items:axe", count = 1 }, { name = "island_items:branches", count = 5 } })
+	core.set_node(crate, { name = "island_nodes:wooden_chest" })
+	island_crate.put(crate, "island_items:axe", 1)
+	island_crate.put(crate, "island_items:branches", 5)
 	-- 地上一捆茅草
 	local loose = core.add_item(vector.offset(g, 1, 0, -1), "island_items:thatch 1")
 	island_fire.ignite(g)
@@ -177,7 +179,7 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 	T.eq(name_at(bamboo), "air", "竹燒掉了")
 	T.eq(name_at(trunk), "island_nodes:trunk_camphor", "樹幹還在")
 	T.eq(name_at(post), "air", "木柱燒掉了")
-	T.eq(name_at(crate), "air", "貨箱燒掉了")
+	T.eq(name_at(crate), "air", "木箱燒掉了")
 	T.check(not loose:get_pos(), "地上的茅草燒掉了")
 	local left = {}
 	for _, o in ipairs(core.get_objects_inside_radius(g, 8)) do
@@ -188,8 +190,8 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 			o:remove()
 		end
 	end
-	T.eq(left["island_items:axe"], 1, "貨箱裡的斧頭留在原地")
-	T.eq(left["island_items:branches"], nil, "貨箱裡的枝柴燒掉了")
+	T.eq(left["island_items:axe"], 1, "木箱裡的斧頭留在原地")
+	T.eq(left["island_items:branches"], nil, "木箱裡的枝柴燒掉了")
 	T.eq(left["island_items:charred_wood"], 1, "木柱剩一截殘柴")
 	-- 草量：這一帶的草被燒掉了；過了雨季才長回來
 	if island_grass then
@@ -309,5 +311,108 @@ case("沒有人在旁邊的火照樣燒；重開機接著燒；每一步處理�
 	T.check(s.max_events <= island_fire.model.CFG.events_per_step, "單步件數沒超過上限（" .. s.max_events .. "）")
 	core.log("action", ("[selftest] 　延燒量測（真的地圖）：累計燒起 %d 格；單步最久 %.1f ms、最多 %d 件、最多落後 %.0f 模擬秒")
 		:format(s.ignited, s.max_ms, s.max_events, s.max_lag_s))
+	cleanup()
+end)
+
+case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，火星點不著地上；沒挖就生在乾草地上會延燒（生火不替角色清地）", function()
+	local g = arena(290, 60, 10)
+	dry_weather(3)
+	local function flint() -- 每個人一份（身上的東西是同一張表，共用會被前一個人用掉）
+		return { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } }
+	end
+	-- 火要生在 S；它四周八格的草皮一格一格挖掉（dig，對象寫方位）。挖的人站在那一格再往外一格，朝 S 那一邊挖，
+	-- 自己腳下不是要挖的那一圈
+	local S = vector.offset(g, -3, 0, 0)
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			if dx ~= 0 or dz ~= 0 then
+				local stand, dir
+				if dx ~= 0 then
+					stand, dir = vector.offset(S, dx * 2, 0, dz), dx > 0 and "西邊" or "東邊"
+				else
+					stand, dir = vector.offset(S, 0, 0, dz * 2), dz > 0 and "北邊" or "南邊"
+				end
+				local digger = T.actor(stand, {})
+				T.eq(T.intent(digger, { action = "dig", target = dir }, 40), "挖起了一堆土", ("挖掉 (%d,%d) 的草皮"):format(dx, dz))
+				T.remove(digger)
+				T.eq(name_at(vector.offset(S, dx, -1, dz)), "air", ("(%d,%d) 的草皮挖走了"):format(dx, dz))
+			end
+		end
+	end
+	-- 生火的人站在 S 西邊挖好的坑裡：身邊第一個能生火的地方就是 S（坑邊還沒挖的那一格）
+	local st = T.actor(vector.offset(S, -1, -1, 0), flint())
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "start_fire" }, 60), "火生起來了", "生火就只是生火")
+	T.remove(st)
+	T.eq(name_at(S), "island_nodes:campfire", "火生在 S")
+	T.eq(name_at(vector.offset(S, 0, -1, 0)), GRASS, "火堆底下那一格沒動")
+	for round = 1, 300 do
+		T.check(island_fire.spark_from(S, round), "營火會濺火星")
+	end
+	T.check(burnt_out(), "四周草皮挖掉的營火：三百輪（兩天）都沒點著旁邊")
+	core.remove_node(S)
+
+	-- 沒挖：同一塊乾草地的另一頭，生火之後地還是草地（世界不替人清地），火星遲早點著旁邊的草
+	local st2 = T.actor(vector.offset(g, 3, 0, 0), flint())
+	T.sleep(1)
+	T.eq(T.intent(st2, { action = "start_fire" }, 60), "火生起來了", "生火")
+	T.remove(st2)
+	local camp = core.find_node_near(vector.offset(g, 3, 0, 0), 2, { "island_nodes:campfire" })
+	T.check(camp, "旁邊有一堆營火")
+	local grass_left = 0
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			grass_left = grass_left + (name_at(vector.offset(camp, dx, -1, dz)) == GRASS and 1 or 0)
+		end
+	end
+	T.eq(grass_left, 9, "生火沒動四周的草地（連火堆底下共九格都還是草）")
+	local round = 0
+	while not island_fire.sim.heap[1] and round < 300 do
+		round = round + 1
+		island_fire.spark_from(camp, round)
+	end
+	T.check(round < 300, "沒挖的乾草地：火星點著了旁邊的草（第 " .. round .. " 輪）")
+	T.wait(burnt_out, 120, "燒到沒得燒")
+	core.remove_node(camp)
+	cleanup()
+end)
+
+case("開局的貨箱貼著草火不燒，裡面的東西都在（Ken 2027-01-01：暫時不燒）", function()
+	local g = arena(290, 90, 8)
+	dry_weather(3)
+	local crate = vector.offset(g, -2, 0, -2)
+	island_crate.place(crate, { { name = "island_items:axe", count = 1 }, { name = "island_items:branches", count = 5 } })
+	island_fire.ignite(vector.offset(crate, 1, 0, 0))
+	T.wait(function() return island_fire.count() > 0 end, 20, "貨箱旁邊的草燒起來")
+	T.wait(burnt_out, 240, "燒到沒得燒")
+	T.eq(name_at(vector.offset(crate, 1, -1, 0)), SCORCHED, "貨箱旁邊的草燒掉了")
+	T.eq(name_at(crate), "island_items:crate", "貨箱還在")
+	T.eq(island_crate.count(crate, "island_items:branches"), 5, "貨箱裡的枝柴沒燒掉")
+	T.eq(island_crate.count(crate, "island_items:axe"), 1, "貨箱裡的斧頭還在")
+	core.remove_node(crate)
+	cleanup()
+end)
+
+case("剛燒起來就澆熄的木箱還是木箱，裡面的東西都在（不會變成開局的貨箱）", function()
+	local g = arena(260, 60, 6)
+	dry_weather(0)
+	-- 木箱擺在一塊沙地中間：只燒點著的那一格
+	local chest = vector.offset(g, 0, 0, 0)
+	for dx = -2, 2 do
+		for dz = -2, 2 do
+			core.set_node(vector.offset(chest, dx, -1, dz), { name = SAND })
+		end
+	end
+	core.set_node(chest, { name = "island_nodes:wooden_chest", param2 = 2 })
+	island_crate.put(chest, "island_items:branches", 5)
+	island_crate.put(chest, "island_items:axe", 1)
+	island_fire.ignite(chest)
+	T.wait(function() return name_at(chest) == FLAME end, 20, "木箱燒起來")
+	T.check(island_fire.put_out(chest), "澆熄")
+	T.eq(name_at(chest), "island_nodes:wooden_chest", "還是木箱")
+	T.eq(core.get_node(chest).param2, 2, "朝向也一樣")
+	T.eq(island_crate.count(chest, "island_items:branches"), 5, "裡面的枝柴還在")
+	T.eq(island_crate.count(chest, "island_items:axe"), 1, "裡面的斧頭還在")
+	core.remove_node(chest)
 	cleanup()
 end)
