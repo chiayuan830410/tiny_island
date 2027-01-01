@@ -207,11 +207,13 @@ core.register_node("island_nodes:sea_water_flowing", {
 	groups = { water = 3, sea = 1, liquid = 3, not_in_creative_inventory = 1 },
 })
 
--- 建造構件（SPEC §4.5，D31）：由加工產出、放置消耗（或就地砌）、可拆回。
+-- 建造構件（SPEC §4.5，D31）：由加工產出、放置消耗（或就地砌）、可拆（得回材料，有損耗）。
 -- buildpart 群組＝支撐檢查認的「構件」。每個構件自己的屬性寫在定義裡：
 --   _measure   快照裡的量詞（沒寫＝「面」）
 --   _state_zh  現在的樣子（「開著」「燒著火」），快照會附在後面
---   _salvage   拆下來得回什麼 { 物品, 幾個 }（沒寫＝整個構件拿回手上）
+--   _same_part 開著的門、燒著的灶這類「同一個構件換個樣子」：拆除得回照哪一個構件的配方算
+--   _salvage   拆下來得回什麼 { { 物品, 幾個 }, ... }：不在這裡寫，island_items 照配方的 salvage 比例算好填進來
+--              （SPEC §4.5「拆除得回」）
 --   _rain_days 露天捱得住幾個大雨日（rain_soft 群組的牆才有；island_weather 結算）
 core.register_node("island_nodes:wooden_post", {
 	description = "木柱",
@@ -255,8 +257,7 @@ core.register_node("island_nodes:door_open", {
 	paramtype = "light",
 	walkable = false, -- 開著：人和牲口都走得過、風也吹得過
 	groups = { choppy = 3, buildpart = 1, door = 2, tall = 1, not_in_creative_inventory = 1 },
-	_measure = "扇", _state_zh = "開著", _toggle = "island_nodes:door",
-	_salvage = { "island_nodes:door", 1 },
+	_measure = "扇", _state_zh = "開著", _toggle = "island_nodes:door", _same_part = "island_nodes:door",
 })
 core.register_node("island_nodes:bamboo_wall", {
 	description = "竹牆",
@@ -274,7 +275,6 @@ core.register_node("island_nodes:earth_wall", {
 	description = "土牆",
 	tiles = { "island_dirt.png^[colorize:#9a7a50:90" },
 	groups = { crumbly = 2, buildpart = 1, rain_soft = 1 },
-	_salvage = { "island_items:dirt_pile", 2 }, -- 拆掉得回土；和在泥裡的茅草收不回來
 	_rain_days = 3,
 })
 -- 夯土牆（版築）：土一層層夯實，比塗泥的牆耐雨得多【假設：10 倍】
@@ -282,7 +282,6 @@ core.register_node("island_nodes:rammed_earth_wall", {
 	description = "夯土牆",
 	tiles = { "island_dirt.png^[colorize:#6e5638:120" },
 	groups = { crumbly = 1, buildpart = 1, rain_soft = 1 },
-	_salvage = { "island_items:dirt_pile", 3 },
 	_rain_days = 30,
 })
 -- 石砌牆：石塊乾砌（不用灰漿），不怕雨
@@ -290,7 +289,6 @@ core.register_node("island_nodes:stone_wall", {
 	description = "石砌牆",
 	tiles = { "island_gravel.png^[colorize:#6a6a6a:90" },
 	groups = { cracky = 2, buildpart = 1 },
-	_salvage = { "island_items:stone", 8 },
 })
 core.register_node("island_nodes:bamboo_roof", {
 	description = "竹頂",
@@ -349,7 +347,6 @@ core.register_node("island_nodes:stove", {
 	paramtype = "light",
 	groups = { cracky = 3, buildpart = 1, porous = 1, hearth = 1 },
 	_measure = "口", _lit = "island_nodes:stove_lit",
-	_salvage = { "island_items:stone", 3 }, -- 糊縫的泥收不回來
 })
 core.register_node("island_nodes:stove_lit", {
 	description = "灶",
@@ -360,8 +357,7 @@ core.register_node("island_nodes:stove_lit", {
 	light_source = 10,
 	groups = { cracky = 3, buildpart = 1, porous = 1, fire = 1, not_in_creative_inventory = 1 },
 	_measure = "口", _state_zh = "燒著火", _unlit = "island_nodes:stove",
-	_burn_s = 12 * 3600,
-	_salvage = { "island_items:stone", 3 },
+	_burn_s = 12 * 3600, _same_part = "island_nodes:stove",
 	on_timer = fire_timer,
 })
 

@@ -185,3 +185,22 @@ case("磨損怎麼算：照工時的耗工時、照次數的一次耗一、揮�
 	T.eq(table.concat(list, "｜"), "斧頭×2｜米（一斤裝）×7｜斧頭（用舊了）×2｜斧頭（快壞了）｜刀", "同一種同一個樣子的併一筆")
 	T.eq(island_items.list_zh({ { name = axe, count = 1 } }, true)[1], "斧頭×1", "貨箱的寫法一個也寫數量")
 end)
+
+case("拆除得回的取整：用量 × 比例無條件捨去；每一種構件的配方都寫了得回比例", function()
+	local got, lost = island_items.salvage_of({ ingredients = { ["island_items:thatch"] = 3, ["island_items:stone"] = 5 },
+		salvage = { ["island_items:thatch"] = 0.5, ["island_items:stone"] = 0.99 } })
+	T.eq(#got, 2, "兩種都收回一些")
+	T.eq(got[1][1] .. "×" .. got[1][2], "island_items:stone×4", "5 × 0.99 捨去成 4")
+	T.eq(got[2][1] .. "×" .. got[2][2], "island_items:thatch×1", "3 × 0.5 捨去成 1")
+	T.eq(#lost, 2, "兩種都有損耗")
+	T.eq(lost[2][3], 1, "茅草剩 1 個能用")
+	-- 比例剛好整除時不因浮點誤差少一個（3 × 1 ＝ 3）
+	got = island_items.salvage_of({ ingredients = { ["island_items:dirt_pile"] = 3 }, salvage = { ["island_items:dirt_pile"] = 1 } })
+	T.eq(got[1][2], 3, "三擔土全回")
+	-- 做成構件（方塊）的配方都寫了 salvage
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.product:find("^island_nodes:") then
+			T.check(r.salvage, r.zh .. " 的配方沒寫拆下來得回幾成")
+		end
+	end
+end)
