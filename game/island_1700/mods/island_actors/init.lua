@@ -644,7 +644,8 @@ function island_actors.step(st, dt, real_dt, first)
 	end
 
 	if a.kind == "busy" then
-		-- 等模型（thinking）、等大腦服務重試（real）等的是真實網路，照真實秒；其餘都是模擬秒
+		-- 等模型（thinking）、擋模型亂試的等待（real）照真實秒：防的是真實的呼叫次數、等的是真實網路；
+		-- 其餘都是模擬秒。暫停時世界不推進，兩種都不倒數（SPEC §5）
 		a.left = a.left - ((a.thinking or a.real) and real_dt or dt)
 		if a.left <= 0 then
 			st.act = { kind = "idle" }
