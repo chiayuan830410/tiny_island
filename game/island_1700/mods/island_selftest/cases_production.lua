@@ -411,3 +411,47 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.eq(island_actors.report(st, "give", "布", "身上沒有那樣東西"), "身上沒有那樣東西", "指名的東西不在場：照原本的回報")
 	T.remove(st)
 end)
+
+case("苧麻（SPEC §3.5.2）：種宿根、旱季不枯、割了從頭再長、分株得宿根；織布條要在織布機旁邊", function()
+	-- 5 月下旬下種（雨季開始），近水的一格一定長得到
+	T.set_day(45)
+	local p = T.flat(300, 200)
+	local st = T.actor(p, { { name = "island_items:hoe", count = 1 }, { name = "island_items:ramie_root", count = 3 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "till" }, 120), "把身邊這一塊地翻鬆、整成田了", "整地")
+	T.eq(T.intent(st, { action = "sow", target = "苧麻宿根" }, 60), "把一把苧麻宿根種進田裡了", "種宿根")
+	T.eq(T.count(st, "island_items:ramie_root"), 2, "用掉一把")
+	local crops = core.find_nodes_in_area(vector.offset(p, -5, -3, -5), vector.offset(p, 5, 3, 5), { "group:crop" })
+	T.eq(#crops, island_farm.CROPS.ramie.m2_per_seed, "一把種 2 格")
+	-- 旁邊放淡水：天天都長
+	core.set_node(vector.offset(crops[1], 1, -1, 0), { name = "island_nodes:water_source" })
+	island_clock.advance(70 * DAY)
+	local ripe = island_farm.inspect(crops[1])
+	T.eq(ripe.node, "island_farm:ramie_4", "近水 70 天：長到能割（生長 " .. ripe.growth .. " 天）")
+	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(snap:find("基部轉成黃褐色", 1, true), "快照看得到長成的樣子：" .. snap)
+	T.eq(T.intent(st, { action = "harvest", target = "苧麻" }, 60), "把身邊熟了的苧麻收下來了", "割苧麻")
+	T.eq(core.get_node(crops[1]).name, "island_farm:ramie_1", "割過的那格根還在，從新芽再長")
+	-- 一格 0.2 捆、0.1 把宿根：零頭累積成整份才入手
+	T.check((st.harvest_frac["island_items:ramie_stem"] or 0) > 0, "割到苧麻莖的零頭")
+	T.check((st.harvest_frac["island_items:ramie_root"] or 0) > 0, "分株得到宿根的零頭")
+	-- 旱季：沒水的那一格不長、也不枯
+	core.remove_node(vector.offset(crops[1], 1, -1, 0))
+	T.set_day(235)
+	island_clock.advance(90 * DAY)
+	local dry = island_farm.inspect(crops[2])
+	T.check(dry.node ~= "island_farm:crop_dead", "旱季 90 天沒水：苧麻沒有枯死（" .. dry.node .. "）")
+
+	T.remove(st)
+
+	-- 織布條：沒有織布機做不了；擺了織布機就織得成
+	st = T.actor(T.flat(330, 220), { { name = "island_items:thread", count = 2 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "織布條" }, 30), "這裡做不了——附近要有織布機", "沒有織布機")
+	st.held = { { name = "island_nodes:loom", count = 1 }, { name = "island_items:thread", count = 2 } }
+	T.eq(T.intent(st, { action = "place", target = "織布機 北邊" }, 30), "把織布機安好了", "擺織布機")
+	T.eq(T.intent(st, { action = "craft", target = "織布" }, 200), "做好了：織布條", "在織布機旁邊織一幅布條")
+	T.eq(T.count(st, "island_items:cloth_strip"), 1, "布條在身上")
+	T.eq(T.count(st, "island_items:thread"), 0, "用掉兩團線")
+	T.remove(st)
+end)

@@ -367,7 +367,11 @@ case("對象指名：加工的成品照最先出現的配方名稱認，材料�
 	T.eq(id("用纖維搓繩"), "twine_fiber", "材料段之後的是成品")
 	T.eq(id("竹牆片，放北邊"), "bamboo_wall", "竹牆片")
 	T.eq(id("用竹竿和繩子做竹籬"), "bamboo_fence", "「做」後面寫的是成品")
-	T.eq(id("漁網"), false, "沒有做法的東西＝試做")
+	T.eq(id("神像"), false, "沒有做法的東西＝試做")
+	T.eq(id("漁網"), "fishing_net", "漁網島上做得出來了（SPEC §3.5.3）")
+	T.eq(id("織布"), "weave_strip", "織布＝在織布機上織布條")
+	T.eq(id("布衣"), "sew_clothes", "布衣不是布")
+	T.eq(id("用苧麻纖維績麻"), "spin_thread", "績麻")
 	T.eq(id("繩子和布做水囊"), false, "「做」後面的水囊沒有做法")
 	T.eq(id("把石頭磨成鏡子"), nil, "一樣也認不出來")
 end)
@@ -451,4 +455,73 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+case("同一個成品有好幾種做法（SPEC §4.3.1）：寫「繩子」，挑身上材料湊得齊的那一條", function()
+	local st = fake({ { name = "island_items:rattan", count = 2 } })
+	island_actors.do_craft(st, "繩子")
+	T.eq(st.act.kind, "busy", "只有藤條也搓得成繩子（原本回「材料不夠，缺纖維」）")
+	T.eq(st.act.hand, "island_items:rattan", "用的是藤條")
+	st = fake({ { name = "island_items:ramie_fiber", count = 10 } })
+	island_actors.do_craft(st, "繩子")
+	T.eq(st.act.hand, "island_items:ramie_fiber", "只有苧麻纖維：用苧麻纖維搓")
+	st = fake({ { name = "island_items:ramie_fiber", count = 3 } })
+	island_actors.do_craft(st, "繩子")
+	T.eq(st.act.kind, "idle", "哪一條都湊不齊：不做")
+	T.check(st.wake and st.wake:find("材料不夠", 1, true), "回報缺材料：" .. tostring(st.wake))
+end)
+
+case("苧麻、線、布（SPEC §3.5.3）：一條條配方接得起來，份量前後對得上", function()
+	local R = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		R[r.id] = r
+	end
+	for _, id in ipairs({ "ret_ramie", "spin_thread", "weave_strip", "bolt_cloth", "cut_cloth", "sew_clothes",
+		"knot_net", "fishing_net", "twine_ramie", "loom" }) do
+		T.check(R[id], "有這條配方：" .. id)
+		T.check(R[id].known, "人人會：" .. id)
+		T.check(R[id].mins <= 360, "一份做得完（不到 6 小時）：" .. id)
+		T.check(island_items.KG[R[id].product], "成品有重量：" .. id)
+		T.check(island_items.USE[R[id].product] or core.registered_nodes[R[id].product], "成品有用法：" .. id)
+	end
+	local kg = island_items.kg
+	-- 一捆鮮莖 5 kg、纖維約 4% → 4 把
+	T.check(math.abs(R.ret_ramie.count * kg("island_items:ramie_fiber") - 0.04 * kg("island_items:ramie_stem")) < 1e-9,
+		"刮麻：纖維＝鮮莖的 4%")
+	-- 績麻脫膠少 25%
+	T.check(math.abs(kg("island_items:thread") - 0.75 * kg("island_items:ramie_fiber")) < 1e-9, "績麻：少 25%")
+	-- 22 幅＝一匹，跟船上的布一樣重（±0.01 kg）
+	T.eq(R.bolt_cloth.ingredients["island_items:cloth_strip"], 22, "22 幅疊成一匹")
+	T.eq(R.cut_cloth.count, 22, "一匹裁回 22 幅")
+	T.check(math.abs(22 * kg("island_items:cloth_strip") - kg("island_items:cloth")) < 0.01, "22 幅的重量＝一匹")
+	-- 一幅用 2 團線，耗損約一成
+	local lost = 1 - kg("island_items:cloth_strip") / (2 * kg("island_items:thread"))
+	T.check(lost > 0.05 and lost < 0.15, "織布條耗損約一成（" .. lost .. "）")
+	T.eq(R.weave_strip.near_node, "group:loom", "織布條要在織布機旁邊")
+	T.check(core.registered_nodes["island_nodes:loom"].groups.loom == 1, "織布機方塊帶 loom 群組（認資料，不比名字）")
+	-- 一匹布的總工時（SPEC §3.5.3 寫的 323 小時）：割 55 格、刮 11 捆、績 44 團、織 22 幅、疊一次
+	local mins = 55 * 2 + 11 * R.ret_ramie.mins + 44 * R.spin_thread.mins + 22 * R.weave_strip.mins + R.bolt_cloth.mins
+	T.eq(math.floor(mins / 60 + 0.5), 323, "一匹布約 323 小時")
+	-- 島上結的漁網跟船上的差不多重
+	local net = 8 * kg("island_items:net_panel") + 3 * kg("island_items:stone")
+	T.check(math.abs(net - kg("island_items:fishing_net")) < 1, "漁網約 8 kg（" .. net .. "）")
+end)
+
+case("衣服的保暖（SPEC §4.1）：開局那身 0.67 clo＝乾的 24°C；布衣再低 1.5°C；濕透歸零；只算一件", function()
+	local C = island_body.CFG
+	T.check(math.abs(island_body.lct_still(0, 0) - 24) < 0.05, "開局的衣服、乾：約 24°C（" .. island_body.lct_still(0, 0) .. "）")
+	T.eq(island_body.lct_still(1, 0), C.lct_naked_c, "濕透：等同裸身 28°C")
+	T.eq(island_body.lct_still(1, 0.25), C.lct_naked_c, "穿了布衣、濕透：一樣歸零")
+	T.check(math.abs(island_body.lct_still(0, 0) - island_body.lct_still(0, 0.25) - 1.5) < 1e-9, "布衣：低 1.5°C")
+	local two = { { name = "island_items:clothes", count = 1 }, { name = "island_items:clothes", count = 1 },
+		{ name = "island_items:cloth", count = 3 } }
+	T.eq(island_items.extra_clo(two), 0.25, "兩件布衣只算一件；一匹布不是衣服")
+	T.eq(island_items.extra_clo({}), 0, "沒帶衣服＝0")
+	-- 同樣 21°C 乾、沒風、坐著 8 小時：穿布衣的少燒熱量
+	local b1, b2 = island_body.new(60, 30), island_body.new(60, 30)
+	for _ = 1, 32 do
+		island_body.tick(b1, "rest", 0.25, { temp = 21, rain = 0, wind = 0 })
+		island_body.tick(b2, "rest", 0.25, { temp = 21, rain = 0, wind = 0, clo_extra = 0.25 })
+	end
+	T.check(b2.cold < b1.cold and b2.reserve > b1.reserve, "穿布衣比較不冷、少燒熱量")
 end)

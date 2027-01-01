@@ -161,14 +161,26 @@ local function build()
 
 	-- 作物：全部從作物表算
 	for id, c in pairs(island_farm.CROPS) do
+		local more = {
+			(c.wilt_days and ("連續 %d 天沒水會枯死"):format(c.wilt_days) or "沒水的時候不長，但不會枯死")
+				.. (c.overripe_days and ("；熟了 %d 天不收也會枯"):format(c.overripe_days) or "；長成了不收也不會枯"),
+			("一格（一步見方）收約 %s %s%s，缺過水的收得少"):format(tostring(c.yield_per_m2), c.unit or "斤",
+				item_zh(c.product):gsub("（.*）", "")),
+			"長到哪了：" .. table.concat(c.stage_zh, " → "),
+			"田要先整好（till）；靠雨水或離淡水兩步內才夠濕；離海兩步內會被鹽害死",
+		}
+		if c.perennial then
+			more[#more + 1] = "收成（harvest）只割地上的部分，根留在土裡，割過的那一格從頭再長，不必再種"
+		end
+		if c.extra then
+			more[#more + 1] = ("收成時每格另外得到約 %s %s%s"):format(tostring(c.extra.per_m2),
+				c.extra.item == c.seed and (c.seed_unit or "斤") or "個",
+				item_zh(c.extra.item):gsub("（.*）", ""))
+		end
 		add("crop:" .. id, "作物", c.zh,
-			("種子是%s，一斤種 %d 格（sow）；約 %d 天熟"):format(item_zh(c.seed):gsub("（.*）", ""), c.m2_per_seed, c.days),
-			{
-				("連續 %d 天沒水會枯死；熟了 %d 天不收也會枯"):format(c.wilt_days, c.overripe_days),
-				("一格（一步見方）收約 %s 斤%s，缺過水的收得少"):format(tostring(c.yield_per_m2), item_zh(c.product):gsub("（.*）", "")),
-				"長到哪了：" .. table.concat(c.stage_zh, " → "),
-				"田要先整好（till）；靠雨水或離淡水兩步內才夠濕；離海兩步內會被鹽害死",
-			}, {})
+			("種子是%s，一%s種 %d 格（sow）；約 %d 天%s"):format(item_zh(c.seed):gsub("（.*）", ""), c.seed_unit or "斤",
+				c.m2_per_seed, c.days, c.perennial and "長到能收" or "熟"),
+			more, {})
 	end
 
 	-- 動物：全部從物種表算

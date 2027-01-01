@@ -40,6 +40,7 @@ local GOODS = {
 	{ zh = "水囊", unit = "個", item = "island_items:waterskin_full", price = 0.03 },
 	{ zh = "繩子", unit = "捆", item = "island_items:rope", price = 0.1 },
 	{ zh = "布", unit = "匹", item = "island_items:cloth", price = 0.2 },
+	{ zh = "苧麻宿根", unit = "把", item = "island_items:ramie_root", price = 0.005 }, -- 種苧麻用（SPEC §3.5.2）；價錢查無【假設】
 	{ zh = "神像", unit = "尊", item = "island_items:god_statue", price = 1.0 },
 	-- 活的牲口（animal＝物種；上岸後放在貨箱旁，不進貨箱）。價錢、上船時的重量查無【假設】
 	{ zh = "雞", unit = "隻", animal = "chicken", price = 0.05, kg = 2 },
