@@ -117,17 +117,15 @@ local function speed_keys()
 end
 core.register_chatcommand("speed", {
 	params = speed_keys(),
-	description = "調模擬倍速（1＝一天 20 分鐘；1/20、1/10、1/5 是慢速；世界上限 "
-		.. island_speed.sim_cap .. " 倍，更快的檔位只加速日夜）",
+	description = "調模擬倍速（1＝一天 20 分鐘；1/20、1/10、1/5 是慢速；最快 "
+		.. island_speed.TIERS[#island_speed.TIERS].key .. " 倍）",
 	func = function(_, param)
 		local tier = island_speed.tier((param or ""):gsub("%s", ""))
 		if not tier then
 			return false, "用法：/speed " .. speed_keys() .. "（目前 " .. island_speed.label() .. " 倍）"
 		end
 		island_speed.set(tier.mult)
-		local note = tier.mult > island_speed.sim_cap
-			and "（世界上限 " .. island_speed.sim_cap .. " 倍，這一檔只加速日夜）" or ""
-		core.chat_send_all("※ 模擬倍速切到 " .. tier.key .. " 倍" .. note)
+		core.chat_send_all("※ 模擬倍速切到 " .. tier.key .. " 倍")
 		return true
 	end,
 })
