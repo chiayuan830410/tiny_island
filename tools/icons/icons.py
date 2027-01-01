@@ -125,6 +125,15 @@ def sheet_from_items(items_json, game, out):
         path = os.path.join(game, "mods", mod, "textures", it["image"])
         cells.append({"im": Image.open(path).convert("RGBA"), "label": it["desc"],
                       "note": it["name"].split(":")[1]})
+    # 預先畫好、物品還沒註冊的排在後面，紅字標出來
+    from pixels import ICONS, PENDING
+    registered = {it["image"] for it in items}
+    for icon in ICONS:
+        f = "island_item_" + icon["id"] + ".png"
+        if f not in registered:
+            cells.append({"im": render(dict(icon, file=f)), "label": PENDING.get(icon["id"], icon["id"]),
+                          "note": icon["id"], "warn": "預先畫好，物品還沒註冊" if icon["id"] in PENDING
+                          else "資料表有、遊戲裡沒有這樣東西"})
     sheet(cells, out, "物品縮圖總覽（放大 8 倍）")
 
 
