@@ -4,6 +4,8 @@
 
 local BODY_TICK_S = 10      -- 身體每隔多久結算一次（模擬秒）；固定間隔，任何倍速算出來都一樣
 local EAT_S = 360           -- 吃一份東西（模擬秒；6 分鐘）【假設】
+-- 喝水的速度（公升／模擬秒）：正常成人放開喝每秒至少 10 mL（計時喝水測試的異常切點，SPEC 附錄 B）【假設：取下限、不分人】
+island_actors.DRINK_L_PER_S = 0.01
 local SPEAK_S_PER_CHAR = 0.4 -- 說話每個字多久（模擬秒；SPEC §5 對話：0.3–0.5）【假設】
 local SPEAK_MIN_S = 1.5     -- 再短的話也要這麼久（模擬秒）
 local FIRE_START_S = 864    -- 生火（模擬秒；14.4 分鐘）【假設】
@@ -467,28 +469,53 @@ end
 -- 把一個容器裡的東西換成另一樣（空的、第幾格、生的或燒開過的）：還是同一件，磨損跟著走（SPEC §4.6）
 local swap = swap_held
 
--- 喝掉一格：回報講明喝的是哪一樣、燒開過沒有、喝完還渴不渴、還剩多少（一筒竹筒不夠很渴的人喝）
+-- 喝 litres 公升：照喝的量花時間（SPEC §4.3 喝水），水一口一口進身體——中途被打斷，喝下去的算數。
+-- 喝完的那一刻 wake_of(st) 給回報（渴不渴要照喝完時的身體講）。hand＝手上拿著的容器（捧溪水＝nil）
+local function drink_timed(st, litres, sea, boiled, hand, wake_of)
+	local got = 0
+	local function sip(st2, l)
+		l = math.min(litres - got, l)
+		if l > 0 then
+			got = got + l
+			island_body.drink(st2.body, l, sea, boiled)
+		end
+	end
+	st.act = { kind = "busy", left = litres / island_actors.DRINK_L_PER_S, hand = hand,
+		tick = function(st2, secs) sip(st2, secs * island_actors.DRINK_L_PER_S) end,
+		done = function(st2)
+			sip(st2, litres) -- 浮點零頭：喝完就是整份
+			st2.wake = wake_of(st2)
+		end }
+end
+
+local function quenched_word(st)
+	return island_body.thirst_level(st.body) <= island_body.NOT_THIRSTY and "口不渴了" or "還是渴"
+end
+
+-- 喝掉一格：回報講明喝的是哪一樣、燒開過沒有、喝完還渴不渴、還剩多少（一筒竹筒不夠很渴的人喝）。
+-- 那一格一開始就從容器倒出來（容器一格一格記，記不了半囊；被打斷沒喝完的算灑了，SPEC §4.3）
 local function drink_container(st, c, name)
 	local w = island_items.WATER_ITEM[name]
 	local left = w.n - 1
 	swap(st, name, island_items.water_item(c, left, w.boiled))
 	local l = c.step_l or c.water_l
-	island_body.drink(st.body, l, false, w.boiled)
-	local quenched = island_body.thirst_level(st.body) <= island_body.NOT_THIRSTY
 	local kind = w.boiled and "燒開過的水" or "水"
-	local feel = quenched and "口不渴了" or "還是渴"
-	if c.steps == 1 then
-		return ("喝光了%s裡%s，%s；%s空了"):format(c.zh, w.boiled and "燒開過的水" or "的水", feel, c.zh)
-	end
 	local short = (c.short or c.zh) -- 「鐵鍋」講成「鍋」
-	return ("喝了%s裡 %s 公升%s，%s；%s"):format(short, island_items.fmt_l(l), kind, feel,
-		left > 0 and (short .. "裡還有 " .. island_items.fmt_l(left * c.step_l) .. " 公升") or (short .. "空了"))
+	drink_timed(st, l, false, w.boiled, name, function(st2)
+		local feel = quenched_word(st2)
+		if c.steps == 1 then
+			return ("喝光了%s裡%s，%s；%s空了"):format(c.zh, w.boiled and "燒開過的水" or "的水", feel, c.zh)
+		end
+		return ("喝了%s裡 %s 公升%s，%s；%s"):format(short, island_items.fmt_l(l), kind, feel,
+			left > 0 and (short .. "裡還有 " .. island_items.fmt_l(left * c.step_l) .. " 公升") or (short .. "空了"))
+	end)
 end
 
 -- 喝水。回饋必須講明來源（溪水／水囊、竹筒、鍋／海水），不然角色會把帳記錯
 -- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
 function island_actors.do_drink(st, target)
 	local pos = st.obj:get_pos()
+	st.act = { kind = "idle" } -- 喝得到的分支會換成「正在喝」（SPEC §4.3 喝水照量算時間）
 	-- 對象指名了哪一種容器（要寫出完整的名字）：就喝那個容器裡的，不因為旁邊有溪水就改喝溪水（SPEC §4.3「對象怎麼認」）
 	local only = island_actors.container_named(target)
 	local fw = not only and at_hand(pos, FRESH)
@@ -496,17 +523,14 @@ function island_actors.do_drink(st, target)
 	local sw = not only and at_hand(pos, SEAW)
 	local c, name = island_actors.held_water(st, target, only and function(x) return x == only end)
 	if fw then
-		island_body.drink(st.body, 1.2, false)
-		st.wake = "捧起溪水喝了，口不渴了"
+		drink_timed(st, 1.2, false, false, nil, function() return "捧起溪水喝了，口不渴了" end)
 	elseif well then
-		island_body.drink(st.body, 1.2, false)
-		st.wake = "打起井水喝了，口不渴了"
+		drink_timed(st, 1.2, false, false, nil, function() return "打起井水喝了，口不渴了" end)
 	elseif c then
 		-- 附近沒淡水：喝身上容器裡的水
-		st.wake = drink_container(st, c, name)
+		drink_container(st, c, name)
 	elseif sw then
-		island_body.drink(st.body, 1.0, true)
-		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
+		drink_timed(st, 1.0, true, false, nil, function() return "捧起海水喝了幾口，又鹹又苦，更渴了" end)
 		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
 	elseif only then
 		st.wake = island_actors.held_fillable(st, nil, function(x) return x == only end)
@@ -514,7 +538,6 @@ function island_actors.do_drink(st, target)
 	else
 		st.wake = "身邊沒有水，身上也沒有水"
 	end
-	st.act = { kind = "idle" }
 end
 
 -- 從開口的容器（鍋）倒滿一個別的空容器。寬口倒窄口：要用掉的格數無條件進位，多的灑掉
@@ -654,11 +677,11 @@ function island_actors.do_eat(st, target)
 		end }
 		return
 	end
-	if pick then -- 裝著水的容器
-		st.wake = drink_container(st, island_items.WATER_ITEM[pick].c, pick)
-	else
-		st.wake = island_actors.report(st, "eat", target, "身上沒有能直接吃的東西")
+	if pick then -- 裝著水的容器：跟喝水一樣照量算時間
+		drink_container(st, island_items.WATER_ITEM[pick].c, pick)
+		return
 	end
+	st.wake = island_actors.report(st, "eat", target, "身上沒有能直接吃的東西")
 	st.act = { kind = "idle" }
 end
 
