@@ -11,9 +11,11 @@
 --   R.fresh()                → 整數。發一個不綁 key 的新號（暫時號、工具的號）。
 --   R.retire(key)            → 這個 key 的號作廢（東西沒了）；同一個 key 下次是新號。
 --   R.cell_no(pos)           → 整數。那一格的號：格子裡的東西換了一類（樹→牆）就是新號。
---   R.retire_cell(pos)       → 那一格的號作廢。拆掉構件、砍倒樹、挖掉一格之後叫（重搭是新的號）。
+--   R.cell_known(pos, guess) → 整數。記得的、遠遠看到的那一格：已經有號就用，不因為讀不到那一格而換號。
+--   R.retire_cell(pos)       → 那一格的號作廢。平常不用自己叫：方塊被拿掉（set_node／remove_node）時自動作廢。
 --   R.zone_no(kind, pos)     → 整數。「一帶」的號（流水、田、延燒的火…；ZONE_M 見下）。
 --   R.tool_no(entry)         → 整數。用過的工具那一件的號：寫在 entry.no 上，跟著那一件走。
+--   R.heap_no(le, key, taken)→ 整數。地上那一堆（物品實體）的號；那一堆沒了自動作廢。
 --   R.key.person(id)／remains(id)／animal(id)／carcass(id)／drop(pos, name)／held(owner_no, name, worn)／
 --     stored(store_no, name)／landmark(id, pos)／ground(zh, pos)／place(pos)   → key 字串
 --   R.xyz(pos)               → "(x, y, z)"（整數；第三個數越大越南）
@@ -58,7 +60,7 @@
 -- 【回報句】R.say.*（純字串函式；q 的方法會自己叫，別的檔不要自己拼）——清單見 R.say 的註解
 -- 【做法編號】R.method_no(id)／R.method_tag(id)／R.method_of(n)／R.recipe_tag(recipe)
 -- 【給人看】R.describe(st, text)：把「[214]」翻成「[214] 貨箱」（觀察者面板、儀表板、紀錄用）
--- 【舊路徑】R.LEGACY_NAMES、R.legacy(st, intent)：見檔尾
+-- 【舊路徑】R.LEGACY_NAMES、R.legacy(st, intent)：見檔尾。改好的動作登記在 island_actors.ACT（init.lua），就不再經過舊路徑
 
 island_refs = {}
 local R = island_refs
@@ -104,7 +106,7 @@ R.KIND = {
 --   ask.target／to／with／at／text／method＝「沒寫〔…〕」的那幾個字
 R.ACTIONS = {
 	walk = { ask = { target = "要走去哪裡" }, undone = "沒有動" },
-	speak = { ask = { to = "要對誰說" }, undone = "話沒說出口", reach_m = HEAR_M },
+	speak = { ask = { to = "要對誰說" }, undone = "話沒說出口", reach_m = HEAR_M, kind_zh = "聽得到話的人" },
 	chop_tree = { ask = { target = "要砍哪一棵" }, undone = "沒砍", reach_m = R.NEAR_M, kind_zh = "樹或竹子" },
 	lie_with = { ask = { to = "要跟誰" }, undone = "沒有表示", reach_m = R.NEAR_M },
 	pick_up = { ask = { target = "要拿哪一樣" }, undone = "沒拿", reach_m = R.NEAR_M, verb = "拿",
@@ -240,8 +242,16 @@ local CELL_CLASS = {
 	{ group = "charcoal_pit", cls = "pit" },
 	{ group = "crop", cls = "field" }, { group = "field", cls = "field" },
 }
+local class_of
 function R.class_at(pos)
-	local name = core.get_node(pos).name
+	return class_of(core.get_node(pos).name)
+end
+
+local function cell_key(pos)
+	return ("n:%d,%d,%d"):format(cell(pos))
+end
+
+function class_of(name)
 	local def = core.registered_nodes[name]
 	if not def or name == "air" or name == "ignore" then
 		return nil
@@ -260,10 +270,6 @@ function R.class_at(pos)
 	return "node"
 end
 
-local function cell_key(pos)
-	return ("n:%d,%d,%d"):format(cell(pos))
-end
-
 -- cls 不給＝照那一格現在的方塊判；給了＝呼叫的人已經知道是哪一類（省一次讀方塊）
 function R.cell_no(pos, cls)
 	local key = cell_key(pos)
@@ -275,9 +281,39 @@ function R.cell_no(pos, cls)
 	return c.no
 end
 
+-- 記得的、遠遠看到的那一格（不一定讀得到那裡現在是什麼）：已經有號就是那個號；沒有才發（guess＝他以為那裡是什麼）
+function R.cell_known(pos, guess)
+	local key = cell_key(pos)
+	return (load(key) or issue(key, R.class_at(pos) or guess)).no
+end
+
 function R.retire_cell(pos)
 	R.retire(cell_key(pos))
 end
+
+-- 一格的東西沒了（拆掉、砍倒、燒光、挖掉）：那一格的號作廢——之後同一格再搭、再長、再生一堆火，是新的號。
+-- 掛在每一種方塊的 after_destruct 上（set_node／remove_node 都會叫；swap_node 不叫——門開關、灶生火是同一樣東西）。
+-- 換成同一類的另一個樣子（火變大、作物長大）不算沒了。沒發過號的格子只查一次存檔，不寫
+core.register_on_mods_loaded(function()
+	for name, def in pairs(core.registered_nodes) do
+		if name:find(":", 1, true) then
+			local before = def.after_destruct
+			core.override_item(name, { after_destruct = function(pos, oldnode)
+				if before then
+					before(pos, oldnode)
+				end
+				local key = cell_key(pos)
+				local c = cache[key]
+				if c == nil and storage:get_string("ref:" .. key) == "" then
+					return
+				end
+				if class_of(core.get_node(pos).name) ~= class_of(oldnode.name) then
+					R.retire(key)
+				end
+			end })
+		end
+	end
+end)
 
 -- 會搬動的一格東西（牛車）：號記在方塊的 meta 上，搬的時候 meta 跟著走（island_items/cart.lua）
 function R.meta_no(pos)
@@ -314,6 +350,42 @@ R.key = {
 	place = function(pos) return ("pl:%d,%d"):format(math.floor(pos.x + 0.5), math.floor(pos.z + 0.5)) end,
 }
 
+-- 地上的一堆（沒用過的東西；用過的工具照下面一件一號）：號記在那一堆的實體上（le._ref_no），
+-- 存檔裡照「那一格＋那一種」記（實體收起來再放出來、重開機，照位置認回同一個號）。
+-- 引擎會把 1 m 內同一種的兩堆併成一堆、挪到其中一堆的位置（builtin item_entity 的 try_merge_with）：
+-- 留下來的那一堆號不變（存檔的位置跟著改），被併掉的那一堆號作廢（見檔尾 on_deactivate）。
+-- taken＝這一份快照裡已經給出去的號（同一格同一種有兩堆疊不起來時，第二堆用 key~2）
+function R.heap_no(le, key, taken)
+	if le._ref_no and le._ref_key ~= key then
+		-- 這一堆被挪到別格了：舊位置的紀錄拿掉，新位置記它的號
+		if R.peek(le._ref_key) == le._ref_no then
+			R.retire(le._ref_key)
+		end
+		le._ref_key = nil
+	end
+	if not le._ref_key then
+		local k, i = key, 1
+		if le._ref_no then
+			-- 新位置上原本那一堆（被它併掉的）已經作廢；還有別堆佔著就往下找空位
+			while R.peek(k) and R.peek(k) ~= le._ref_no do
+				i = i + 1
+				k = key .. "~" .. i
+			end
+			cache[k] = { no = le._ref_no }
+			storage:set_string("ref:" .. k, tostring(le._ref_no))
+		else
+			while taken[R.no(k)] do
+				i = i + 1
+				k = key .. "~" .. i
+			end
+			le._ref_no = R.no(k)
+		end
+		le._ref_key = k
+	end
+	taken[le._ref_no] = true
+	return le._ref_no
+end
+
 -- 用過的工具：一件一個號，寫在那一筆上（entry.no），放地上、進貨箱、給人都帶著（island_items 的 make_stack／parse_stack）
 function R.tool_no(entry)
 	if not entry.no then
@@ -321,6 +393,23 @@ function R.tool_no(entry)
 	end
 	return entry.no
 end
+
+-- 地上那一堆沒了（撿光、被併掉、燒掉、放太久消失）：它的號作廢。收起來（區塊卸載）不算沒了
+core.register_on_mods_loaded(function()
+	local item = core.registered_entities["__builtin:item"]
+	if not item then
+		return -- 不開遊戲的純計算測試（tools/puretest）沒有物品實體
+	end
+	local before = item.on_deactivate
+	item.on_deactivate = function(self, removal)
+		if removal and self._ref_key and R.peek(self._ref_key) == self._ref_no then
+			R.retire(self._ref_key)
+		end
+		if before then
+			before(self, removal)
+		end
+	end
+end)
 
 -- ------------------------------------------------------------------
 -- 這一份快照有哪些號
@@ -414,7 +503,8 @@ function R.have(st, thing)
 			local le = o:get_luaentity()
 			if le and le.name == "__builtin:item" and le.itemstring ~= "" then
 				local name, cnt, _, _, no = island_items.parse_stack(le.itemstring)
-				if name == thing.name and (not thing.tool or no == thing.no) then
+				-- 就是那一堆（那一件）：旁邊另一堆同一種的不算
+				if name == thing.name and (thing.tool and no == thing.no or not thing.tool and le._ref_no == thing.no) then
 					n = n + cnt
 				end
 			end
@@ -999,8 +1089,12 @@ end
 --   · count 接在對象後面（舊分派從對象欄讀數字）、at 換成方位詞、text 放回對象欄（write）、
 --     做#n 換成做法的名字、tether／release／yoke／unyoke 換成 lead 加上舊的關鍵字。
 -- 翻成名字之後，同名的東西舊分派還是會挑最近的——精確照編號做，要等那個動作改成 query。
--- 每個動作改完，就在 R.LEGACY_ACTIONS 把它拿掉；全部拿掉之後刪這一段與 R.legacy 的呼叫（perceive.lua dispatch）。
+-- 每個動作改成 query 之後，在**它自己的檔案**登記 `island_actors.ACT.動作名 = function(st, intent) … end`
+-- （不用來改這個檔，也不用改 perceive.lua）：登記了的動作，分派把模型寫的原樣（編號）直接交給它，
+-- 不經過這裡、也不經過舊的照名字認對象的分支。全部登記完之後刪這一段與 R.legacy 的呼叫（perceive.lua dispatch 開頭）。
 R.LEGACY_NAMES = true
+-- 走路已經自己認編號與座標（R.walk_goal），不翻
+local NOT_BRIDGED = { walk = true }
 
 -- 新動作名 → 舊的 lead 對象怎麼寫（husbandry.lua、cart.lua 認這幾個字）
 local LEGACY_LEAD = {
@@ -1023,7 +1117,8 @@ end
 
 -- 回傳 舊分派用的意圖（新的一份 table，原本那份不動）；做不成＝nil, 回報句
 function R.legacy(st, intent)
-	if intent.bridged or not R.LEGACY_NAMES then
+	local name = intent.action or ""
+	if intent.bridged or not R.LEGACY_NAMES or NOT_BRIDGED[name] or island_actors.ACT[name] then
 		return intent
 	end
 	local out = {}
@@ -1033,8 +1128,7 @@ function R.legacy(st, intent)
 	out.bridged = true
 	local act = intent.action or ""
 	local q = R.query(st, intent, act)
-	-- 走路自己認編號與座標（perceive.lua 的 walk 用 R.walk_goal），不翻
-	if act ~= "walk" then
+	do
 		for _, field in ipairs({ "target", "to", "with" }) do
 			local text = trim(intent[field])
 			local nos, rest = R.parse_nos(text)

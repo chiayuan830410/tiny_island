@@ -832,9 +832,7 @@ function island_actors.step(st, dt, real_dt, first)
 							taken = taken + take
 							got[#got + 1] = iname .. " " .. take
 							if take >= cnt then
-								-- 這一堆拿光了：它的號作廢（同一格再放同一種東西是新的一堆、新的號；SPEC §4.2「編號」）
-								island_refs.retire(island_refs.key.drop(o:get_pos(), iname))
-								o:remove()
+								o:remove() -- 這一堆拿光了：它的號跟著作廢（island_refs 掛在物品實體的 on_deactivate）
 							else
 								le:set_item(island_items.make_stack(iname, cnt - take, used, hw, tool_no))
 							end
@@ -967,6 +965,10 @@ core.after(20, function()
 		end)
 end)
 
+-- 動作的落地函式（D70）：動作名 → function(st, intent)。每個動作在**自己的檔案**登記；
+-- intent 是模型寫的原樣（欄位裡是編號），用 island_refs.query 解。登記了的動作不再經過舊的照名字認對象的分派
+-- （perceive.lua dispatch、island_refs.legacy）。全部動作登記完之後，dispatch 只剩查這張表
+island_actors.ACT = {}
 dofile(core.get_modpath("island_actors") .. "/refs.lua") -- 編號（SPEC §4.2、§4.3；D70）：快照與每個動作都用，要最先載入
 dofile(core.get_modpath("island_actors") .. "/names.lua")
 dofile(core.get_modpath("island_actors") .. "/lineage.lua")

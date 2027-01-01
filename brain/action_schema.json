@@ -18,6 +18,10 @@
         "stop_bleeding",
         "butcher",
         "lead",
+        "tether",
+        "release",
+        "yoke",
+        "unyoke",
         "dig",
         "place",
         "open",
@@ -61,6 +65,15 @@
       "type": "string"
     },
     "with": {
+      "type": "string"
+    },
+    "count": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string"
+    },
+    "text": {
       "type": "string"
     },
     "times": {

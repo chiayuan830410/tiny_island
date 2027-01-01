@@ -921,8 +921,8 @@ function island_actors.snapshot(st)
 		far_now[sub] = far_nos[sub]
 		return thing("far", far_nos[sub], zh, p, { legacy = legacy })
 	end
-	-- 同一格、同一種的地上東西有兩堆（疊不起來）：第二堆另外一個號
-	local drop_keys = {}
+	-- 這一份快照裡已經有主的「地上那一堆」的號（同一格、同一種有兩堆疊不起來時，第二堆另外一個號）
+	local heap_taken = {}
 	-- ref＝這一行講的那樣東西（thing）；subs＝這一行裡面另外有號的東西（容器裡的每一樣）
 	local function saw(d, text, p, names, zh, pri, ref, subs)
 		seen[#seen + 1] = { d, text, pri, place_of(p, names, zh), ref, subs }
@@ -964,7 +964,8 @@ function island_actors.snapshot(st)
 		if rec.id then
 			return Rf.no(Rf.key.carcass(rec.id))
 		end
-		return p and Rf.cell_no(p, "carcass") or Rf.tool_no(rec)
+		-- 屍體是擺在那一格上的東西，不是那一格的方塊：另外一個號
+		return p and Rf.no("cc:" .. Rf.xyz(p)) or Rf.tool_no(rec)
 	end
 	local function where_of(p, d)
 		return dir_word(p.x - pos.x, p.z - pos.z) .. "，" .. sight_dist(d)
@@ -1244,18 +1245,12 @@ function island_actors.snapshot(st)
 						tool_no = Rf.fresh()
 						le:set_item(island_items.make_stack(iname, cnt, used, hw, tool_no))
 					end
-					if not tool then
-						drop_keys[dkey] = (drop_keys[dkey] or 0) + 1
-						if drop_keys[dkey] > 1 then
-							dkey = dkey .. "~" .. drop_keys[dkey]
-						end
-					end
 					local label = island_items.label(iname, used, hw)
 					saw(d, "地上有" .. label
 						.. (cnt > 1 and ("×" .. cnt) or "")
 						.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. sight_dist(d) .. "）", op,
 						{ label, island_actors.item_zh(iname) }, sight[iname], nil,
-						thing("drop", tool and tool_no or Rf.no(dkey), label, op,
+						thing("drop", tool and tool_no or Rf.heap_no(le, dkey, heap_taken), label, op,
 							{ name = iname, count = cnt, tool = tool, legacy = island_actors.item_zh(iname) }))
 				elseif lvl >= Sg.DETECT then
 					far_thing(op, d, false, dkey)
@@ -1534,7 +1529,7 @@ function island_actors.snapshot(st)
 			-- 遠處的火光、煙：號＝那一堆火那一格（走近了看得出是一堆火時是同一個號）；延燒的＝那一帶
 			local wildf = f.kind == "wild_glow" or f.kind == "wild_smoke"
 			saw(f.d, line, f.pos, { zh[1] }, "有" .. zh[1] .. "的地方", nil,
-				thing("fire", wildf and Rf.zone_no("wildfire", f.pos) or Rf.cell_no(f.pos, "fire"), zh[1], f.pos,
+				thing("fire", wildf and Rf.zone_no("wildfire", f.pos) or Rf.cell_known(f.pos, "fire"), zh[1], f.pos,
 					{ far_fire = true, recalled = true }))
 		end
 	end
@@ -1545,7 +1540,7 @@ function island_actors.snapshot(st)
 			zh = fire_now.kind and FAR_FIRE_ZH[fire_now.kind][1] or "火" }
 		-- 記得的那一堆火的號（方位欄印它）
 		st.fire_seen.no = (fire_now == wild or fire_now.kind == "wild_glow" or fire_now.kind == "wild_smoke")
-			and Rf.zone_no("wildfire", fire_now.pos) or Rf.cell_no(fire_now.pos, "fire")
+			and Rf.zone_no("wildfire", fire_now.pos) or Rf.cell_known(fire_now.pos, "fire")
 	end
 	-- 方位欄：認得的地方各在哪一邊
 	-- 跟「看到」欄一樣，每一句講的地方和叫法都登記：走路的對象寫那個叫法就走得回去（SPEC §4.2「走路都認得」）
@@ -1566,7 +1561,7 @@ function island_actors.snapshot(st)
 		knew(d < NEAR_M and "我們的貨箱就在旁邊"
 			or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z) .. "，" .. far_word(d)),
 			st.crate, { "我們的貨箱", "貨箱" }, nil,
-			thing("crate", Rf.cell_no(st.crate, "crate"), "我們的貨箱", st.crate, { legacy = "貨箱" }))
+			thing("crate", Rf.cell_known(st.crate, "crate"), "我們的貨箱", st.crate, { legacy = "貨箱" }))
 	elseif st.origin then
 		knew("上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
 			.. far_word(vector.distance(pos, st.origin)), st.origin, { "上岸的地方" }, nil,
@@ -1580,7 +1575,7 @@ function island_actors.snapshot(st)
 			knew(k[2] .. "在" .. dir_word(m.x - pos.x, m.z - pos.z) .. "，" .. far_word(vector.distance(pos, m)),
 				m, { k[2] }, nil,
 				k[1] == "stream" and thing("water", Rf.zone_no("fresh", m), k[2], m, { water = "fresh" })
-					or thing("well", Rf.cell_no(m, "well"), k[2], m))
+					or thing("well", Rf.cell_known(m, "well"), k[2], m))
 		end
 	end
 	-- 最後看到的人：認得、現在不在視線裡的，講他親眼看到的最後位置
@@ -2407,6 +2402,13 @@ dispatch = function(st, intent)
 		if n == 0 then
 			st.note = "剛才那句話附近沒有人聽到"
 		end
+	end
+
+	-- 【新路徑，D70】已經照 SPEC §4.3「每個動作的欄位」改好的動作登記在 island_actors.ACT：
+	-- 模型寫的原樣（編號）直接交給它，不走下面照名字認對象、自動走過去的分支
+	local handler = island_actors.ACT[act]
+	if handler then
+		return handler(st, intent)
 	end
 
 	if act == "walk" then
