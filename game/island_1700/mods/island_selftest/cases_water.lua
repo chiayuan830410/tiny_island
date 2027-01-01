@@ -663,9 +663,13 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
 	end
 	T.check(math.abs(island_items.kg("island_items:waterskin_full") - 2.1) < 1e-9, "水囊滿的還是 2.1 公斤")
-	-- 沒東西吃時，吃＝喝身上的水（跟喝同一套）
+	-- 沒東西吃時，吃不會改成喝身上的水（2027-01-01 Ken 裁示）：水囊還是滿的
 	st.body.water_deficit = 0
-	T.eq(T.intent(st, { action = "eat" }, 20), "喝光了水囊裡的水，口不渴了；水囊空了", "沒得吃就喝水囊")
+	T.eq(T.intent(st, { action = "eat" }, 20), "身上沒有能直接吃的東西", "沒得吃照實講，不替他喝水囊")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊沒動（吃）")
+	T.eq(T.intent(st, { action = "eat", target = "水囊" }, 20), "水囊（滿）在身上，可是它不是能直接吃的東西，沒吃",
+		"寫了水囊也不替他喝")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊沒動（吃 水囊）")
 
 	-- 缺材料、缺工具、沒有空容器
 	local a = T.actor(vector.offset(g, 0, 0, 4), { { name = "island_items:knife", count = 1 } })
