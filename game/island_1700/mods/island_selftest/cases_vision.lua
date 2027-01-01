@@ -105,6 +105,38 @@ case("夜裡：沒有月亮時十五公尺外的人認不出是誰，他站在�
 	T.remove(b)
 end)
 
+case("火的樣子：三十公尺外白天看得出燒得正旺、火小了的火是一堆火，只剩餘燼的只看得到煙，走到十公尺內才看得出來", function()
+	noon()
+	local g = T.flat(-40, 300, 24)
+	clear_animals(g)
+	local st = T.actor(vector.offset(g, -15, 0, 0), {})
+	local fire = vector.offset(g, 15, 0, 0)
+	local per = core.registered_nodes["island_nodes:campfire"]._burn_s
+	local F = island_nodes.FIRE
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	island_nodes.light_fire(fire, per, 1)
+	T.sleep(1)
+	local s = seen(st)
+	T.check(s:find("有一堆火在東幾十步外，" .. F.size_zh.lively, 1, true), "燒得正旺的火三十公尺外看得出來：" .. s)
+	-- 火上的柴剩不到半根：火小了，火焰小一半，三十公尺還看得出來（白天到 33 公尺）
+	core.get_meta(fire):set_float("out_at", island_clock.now() + per * (F.stub_frac + F.lively_fuel) / 2)
+	s = seen(st)
+	T.check(s:find("有一堆火在東幾十步外，" .. F.size_zh.low, 1, true), "火小了三十公尺外還看得出來：" .. s)
+	-- 剩不到一截殘柴：餘燼，三十公尺外看不出是一堆火，只看得到煙
+	core.get_meta(fire):set_float("out_at", island_clock.now() + per * F.stub_frac / 2)
+	s = seen(st)
+	T.check(not s:find("一堆火", 1, true), "餘燼三十公尺外看不出是一堆火：" .. s)
+	T.check(s:find("東幾十步外有一道煙", 1, true), "看到的是煙：" .. s)
+	-- 走到十公尺內
+	st.obj:set_pos(vector.offset(g, 5, 0, 0))
+	T.sleep(1)
+	s = seen(st)
+	T.check(s:find("有一堆火在東不遠處，" .. F.size_zh.embers, 1, true), "走到十公尺看得出是一堆快熄的火：" .. s)
+	core.remove_node(fire)
+	island_weather.force = nil
+	T.remove(st)
+end)
+
 case("地上的東西：草叢裡的小東西要走近才認得出來，遠一點只知道地上有東西；沙地上、成堆的看得遠", function()
 	noon()
 	local g = T.flat(-120, 380, 30)

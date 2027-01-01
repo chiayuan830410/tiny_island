@@ -1310,6 +1310,21 @@ case("看不看得到：日夜與月光、被火光照亮的人、自己發光�
 	T.check(Sg.range(flame, 2, NIGHT_DARK) > 200, "夜裡兩百公尺外看得出是一堆火")
 	T.check(Sg.range(flame, 2, DAY) < 80, "白天要近得多：" .. Sg.range(flame, 2, DAY))
 	T.eq(Sg.range(flame, 2, NIGHT_DARK), Sg.range(flame, 2, NIGHT_MOON), "有沒有月亮，火看起來一樣")
+	-- 火焰多大照火的樣子（island_nodes.FIRE.flame_m）：每一種樣子都有大小，火越小看得出是一堆火的距離越近
+	local F = island_nodes.FIRE
+	local function fire_range(size, cond)
+		return math.floor(Sg.range({ size = F.flame_m[size], glow = true,
+			day_contrast = island_actors.FIRE_SIGHT.flame_day_contrast }, Sg.RECOGNIZE, cond))
+	end
+	for size in pairs(F.size_zh) do
+		T.check(F.flame_m[size], "火的樣子「" .. size .. "」沒寫火焰多大")
+	end
+	say("看得出是一堆火（白天／夜裡，公尺）：燒得正旺 %d／%d、火小了 %d／%d、只剩餘燼 %d／%d",
+		fire_range("lively", DAY), fire_range("lively", NIGHT_DARK), fire_range("low", DAY), fire_range("low", NIGHT_DARK),
+		fire_range("embers", DAY), fire_range("embers", NIGHT_DARK))
+	T.check(fire_range("lively", DAY) > fire_range("low", DAY) and fire_range("low", DAY) > fire_range("embers", DAY),
+		"白天：火越小越要走近")
+	T.check(fire_range("embers", NIGHT_DARK) < 50 and fire_range("embers", DAY) < 15, "餘燼夜裡四十幾公尺、白天十幾公尺內才看得出來")
 end)
 
 case("看不看得到：雨、草叢裡的小東西、在動的東西", function()
