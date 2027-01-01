@@ -70,7 +70,7 @@ end
 
 -- 走到 p 旁邊、花一點時間，然後 fn(st)
 local function go_and(st, pos, p, fn)
-	local act = { kind = "busy", left = GATHER_S, done = fn }
+	local act = { kind = "busy", effort = island_actors.EFFORT.gather, left = GATHER_S, done = fn }
 	local d = vector.distance(pos, p)
 	if d > 2 then
 		local dir = vector.direction(p, { x = pos.x, y = p.y, z = pos.z })

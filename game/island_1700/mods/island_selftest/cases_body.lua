@@ -248,3 +248,35 @@ case("重現根因：人站的區塊在鎖定生效前被引擎卸掉，他手�
 		:format(island_actors.lost > lost0 and "實體被收走後當場接回" or "區塊當場讀回，實體沒被收走"))
 	T.remove(hit)
 end)
+
+-- 勞動強度（SPEC §4.1「勞動強度」表）：2027-01-01 實局，歇著、張望的動作狀態是 busy，
+-- 身體結算把 busy 一律當勞動算——歇了一會反而更累、更餓
+case("歇一會：疲勞下降、燒的熱量照坐著算，不是勞動；張望照站著算", function()
+	core.set_timeofday(0.5)
+	island_weather.force = { rate = 0, temp = 27, wind = 0 } -- 不冷：不讓發抖混進熱量
+	local g = T.flat(330, -360, 20)
+	local st = T.actor(g)
+	local b = st.body
+	local E = island_body.EFFORT
+	local bmr_h = island_body.CFG.bmr_kcal_per_kg * b.weight / 24
+	-- 做了一陣活：疲勞 0.6，其中睡眠壓力 0.3
+	b.fatigue, b.sleep_pressure = 0.6, 0.3
+	local f0, r0, t0 = b.fatigue, b.reserve, island_clock.now()
+	T.eq(T.intent(st, { action = "rest" }, 120), "歇了一會", "歇完了")
+	local hours = (island_clock.now() - t0) / 3600
+	local kcal_h = (r0 - b.reserve) / hours
+	core.log("action", ("[selftest] 　歇了 %.2f 小時：疲勞 %.3f → %.3f，每小時燒 %.0f kcal")
+		:format(hours, f0, b.fatigue, kcal_h))
+	T.check(hours > 0.5, "歇了一段時間（" .. hours .. " 小時）")
+	T.check(b.fatigue < f0, "歇完比歇之前不累（" .. f0 .. " → " .. b.fatigue .. "）")
+	T.check(kcal_h < bmr_h * (E.rest.par + E.still.par) / 2 + 1,
+		"燒的熱量照坐著歇算（每小時 " .. kcal_h .. "，勞動是 " .. bmr_h * E.moderate.par .. "）")
+	-- 張望：站著，疲勞只漲睡眠壓力那一點
+	b.fatigue, b.sleep_pressure = 0.6, 0.3
+	f0, r0, t0 = b.fatigue, b.reserve, island_clock.now()
+	T.intent(st, { action = "observe" }, 30)
+	hours = (island_clock.now() - t0) / 3600
+	T.check(b.fatigue - f0 <= E.still.fatigue_h * hours + 1e-6, "張望不比站著累（" .. f0 .. " → " .. b.fatigue .. "）")
+	island_weather.force = nil
+	T.remove(st)
+end)

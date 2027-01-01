@@ -1115,7 +1115,7 @@ local function approach(st, pos, other, intent, reach)
 		again.say = nil -- 話在出發時已經說了
 	end
 	island_actors.walk_to(st, { x = pos.x + ox / d * can, y = pos.y, z = pos.z + oz / d * can },
-		wet and { kind = "busy", left = AT_ONCE, done_wake = "走到水邊停下了，再往前水很深" }
+		wet and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "走到水邊停下了，再往前水很深" }
 		or { now = true, done = function(st2)
 			island_actors.apply_intent(st2, again)
 		end })
@@ -1161,7 +1161,7 @@ land = function(st, intent)
 		st.instant_key, st.instant_n = key, 1
 	end
 	if st.instant_n >= 3 then
-		st.act = { kind = "busy", left = math.min(RETRY_MAX_S, RETRY_STEP_S * (st.instant_n - 2)), state = "stand",
+		st.act = { kind = "busy", effort = island_actors.EFFORT.wait, left = math.min(RETRY_MAX_S, RETRY_STEP_S * (st.instant_n - 2)), state = "stand",
 			done_wake = st.wake }
 	end
 end
@@ -1325,7 +1325,7 @@ dispatch = function(st, intent)
 				local d = math.sqrt(pos.x * pos.x + pos.z * pos.z)
 				local step = math.min(SWIM_STEP, d)
 				island_actors.walk_to(st, { x = pos.x - pos.x / d * step, y = pos.y, z = pos.z - pos.z / d * step },
-					{ kind = "busy", left = AT_ONCE, done_wake = "往島的方向游了一段，還沒踩到底" })
+					{ kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "往島的方向游了一段，還沒踩到底" })
 				return
 			end
 			st.wake = "四周都是水，天太黑，看不出岸在哪個方向"
@@ -1352,7 +1352,7 @@ dispatch = function(st, intent)
 			end
 			local wake = hit_water and "走到水邊停下了，再往前水很深" or short_wake
 			island_actors.walk_to(st, { x = pos.x + ux * reach, y = pos.y, z = pos.z + uz * reach },
-				wake and { kind = "busy", left = AT_ONCE, done_wake = wake } or nil)
+				wake and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = wake } or nil)
 		end
 		-- 人認得自己從哪裡上岸（SPEC §4.2「方位」欄）。在陸地上說海邊、岸邊而附近看不到海，
 		-- 也是朝那裡走：那是他知道的海邊
@@ -1447,7 +1447,7 @@ dispatch = function(st, intent)
 					walk_known(spot, zh)
 					return
 				end
-				island_actors.walk_to(st, spot, { kind = "busy", left = 0, done = function(st2)
+				island_actors.walk_to(st, spot, { kind = "busy", effort = island_actors.EFFORT.wait, left = 0, done = function(st2)
 					island_actors.apply_intent(st2, { action = "walk", target = target, after_speaking = true })
 				end })
 			end
@@ -1521,7 +1521,7 @@ dispatch = function(st, intent)
 					return
 				end
 				if not island_actors.sight_ready(st2) then
-					st2.act = { kind = "busy", real = true, state = "stand", left = SIGHT_WAIT_STEP_S, done = look }
+					st2.act = { kind = "busy", effort = island_actors.EFFORT.wait, real = true, state = "stand", left = SIGHT_WAIT_STEP_S, done = look }
 					return
 				end
 				island_actors.snapshot(st2)
@@ -1545,7 +1545,7 @@ dispatch = function(st, intent)
 
 			end
 			island_actors.walk_to(st, { x = pos.x + ux * can, y = pos.y, z = pos.z + uz * can },
-				wet and { kind = "busy", left = AT_ONCE, done_wake = "走到水邊停下了，再往前水很深" }
+				wet and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "走到水邊停下了，再往前水很深" }
 				or { now = true, done = look })
 			return
 		end
@@ -1649,7 +1649,7 @@ dispatch = function(st, intent)
 		local hit = hi and parts[hi]
 		if hit then
 			local p = hit
-			st.act = { kind = "busy", left = island_actors.DISMANTLE_S, done = function(st2)
+			st.act = { kind = "busy", effort = island_actors.EFFORT.dismantle, left = island_actors.DISMANTLE_S, done = function(st2)
 				local n2 = core.get_node(p).name
 				local def2 = core.registered_nodes[n2]
 				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
@@ -1667,7 +1667,7 @@ dispatch = function(st, intent)
 		local crate_d = st.crate and vector.distance(pos, st.crate)
 		if target ~= "" and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
 			-- 先走回貨箱邊，到了再拿一次（at_crate：只走這一趟，到了還是沒有就照實回報）
-			island_actors.walk_to(st, crate_side(pos, st.crate), { kind = "busy", left = AT_ONCE, done = function(st2)
+			island_actors.walk_to(st, crate_side(pos, st.crate), { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = function(st2)
 				-- 數量要一起帶過去（target 這時只剩名字，不帶數量會整堆拿走）
 				island_actors.apply_intent(st2, { action = "pick_up", target = target .. (n and (" " .. n) or ""),
 					at_crate = true, after_speaking = true })
@@ -1702,7 +1702,7 @@ dispatch = function(st, intent)
 				st.act = { kind = "idle" }
 				return
 			end
-			local put = { kind = "busy", left = island_actors.HANDOVER_S, done = function(st2)
+			local put = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, done = function(st2)
 				island_actors.do_put_in_crate(st2, cpos, best, n)
 			end }
 			local side = crate_side(pos, cpos)
@@ -1751,7 +1751,7 @@ dispatch = function(st, intent)
 			st.wake = "不知道" .. label .. "現在在哪裡，東西沒給出去"
 		end
 		if how == "here" then
-			st.act = { kind = "busy", left = island_actors.HANDOVER_S, hand = best, done = function(st2)
+			st.act = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, hand = best, done = function(st2)
 				island_actors.do_give(st2, person, best, n or 1)
 			end }
 		elseif how ~= "going" then
@@ -1800,7 +1800,7 @@ dispatch = function(st, intent)
 			for _, k in ipairs({ { island_actors.FRESH, "水" }, { island_actors.WELL, "井" } }) do
 				local far = island_actors.water_near(pos, island_actors.WATER_FIND_M, k[1])
 				if far then
-					go_beside(st, pos, far, k[1], k[2], { kind = "busy", left = AT_ONCE, done = function(st2)
+					go_beside(st, pos, far, k[1], k[2], { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = function(st2)
 						island_actors.do_fill_skin(st2, target)
 					end })
 					return
@@ -1860,7 +1860,7 @@ dispatch = function(st, intent)
 			end
 			if edge and edge > 2 then
 				island_actors.walk_to(st, { x = pos.x + dx / d * edge, y = pos.y, z = pos.z + dz / d * edge },
-					{ kind = "busy", left = AT_ONCE, done = island_actors.do_fish })
+					{ kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = island_actors.do_fish })
 				return
 			end
 		end
@@ -1928,13 +1928,13 @@ dispatch = function(st, intent)
 	if act == "observe" then
 		-- 停下來看一圈用不了多久；連續一直看才越看越久（擋呼叫風暴）
 		local extra = math.max(0, (st.idle_streak or 0) - OBSERVE_FREE) * OBSERVE_S
-		st.act = { kind = "busy", left = math.min(OBSERVE_MAX_S, OBSERVE_S + extra),
+		st.act = { kind = "busy", effort = island_actors.EFFORT.observe, left = math.min(OBSERVE_MAX_S, OBSERVE_S + extra),
 			done_wake = "四周看了一圈", pose = act, state = "stand" }
 		return
 	end
 	if act == "rest" then
 		-- pose 讓別人看到的是「坐著休息」，不是籠統的「在忙」
-		st.act = { kind = "busy", left = REST_S * (1 + (st.idle_streak or 0)),
+		st.act = { kind = "busy", effort = island_actors.EFFORT.rest, left = REST_S * (1 + (st.idle_streak or 0)),
 			done_wake = "歇了一會", pose = act, state = "stand" }
 		return
 	end
