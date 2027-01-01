@@ -868,18 +868,58 @@ local function pour(st, src, dst, target)
 end
 
 -- 對象裡寫到的容器，照出現的先後（「水囊的水倒進鍋」→ 水囊、鐵鍋）。回傳 { { c＝容器, at＝位置, stop＝名字結束的位置 } }
-local function containers_in(text)
-	local out = {}
+local function containers_in(text, st)
+	local out, full = {}, {}
+	-- 完整的名字先認
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		local at, stop = text:find(c.zh, 1, true)
-		if not at and c.short then
-			at, stop = text:find(c.short, 1, true)
-		end
 		if at then
 			out[#out + 1] = { c = c, at = at, stop = stop }
+			full[c] = true
 		end
 	end
-	table.sort(out, function(a, b) return a.at < b.at end)
+	-- 簡稱（「鍋」）：鐵鍋、陶鍋共用一個簡稱，而且簡稱就是完整名字的一部分——
+	-- 「鐵鍋」裡的「鍋」不是另外講了一口陶鍋（以前「倒進鐵鍋，用竹筒的水」被讀成鐵鍋倒進陶鍋）。
+	-- 只認沒被完整名字包住的那個字；一個簡稱只算一樣：身上有的那一種先，不然照容器表的順序
+	local function inside_full(at, stop)
+		for _, e in ipairs(out) do
+			if full[e.c] and at >= e.at and stop <= e.stop then
+				return true
+			end
+		end
+	end
+	local function holds(c)
+		for _, it in ipairs(st and st.held or {}) do
+			local w = island_items.WATER_ITEM[it.name]
+			if it.name == c.empty or (w and w.c == c) then
+				return true
+			end
+		end
+	end
+	local done = {}
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if c.short and not done[c.short] then
+			done[c.short] = true
+			local at, stop = text:find(c.short, 1, true)
+			while at and inside_full(at, stop) do
+				at, stop = text:find(c.short, stop + 1, true)
+			end
+			local pick
+			for _, c2 in ipairs(at and island_items.WATER_CONTAINERS or {}) do
+				if c2.short == c.short and not full[c2] then
+					pick = pick or c2
+					if holds(c2) then
+						pick = c2
+						break
+					end
+				end
+			end
+			if pick then
+				out[#out + 1] = { c = pick, at = at, stop = stop }
+			end
+		end
+	end
+	table.sort(out, function(x, y) return x.at < y.at end)
 	return out
 end
 -- 寫了兩樣容器：哪一樣倒進哪一樣。名字前面緊接著「進、入、到、給、滿」的是倒進去的那一樣，
@@ -905,7 +945,7 @@ end
 function island_actors.do_fill_skin(st, target)
 	local pos = st.obj:get_pos()
 	local fresh = at_hand(pos, FRESH) or at_hand(pos, WELL) -- 井水也裝得（SPEC §4.5 井）
-	local named = containers_in(target or "")
+	local named = containers_in(target or "", st)
 	-- 站在淡水邊寫了兩樣容器：有寫「倒」才是倒水，沒寫照原本的在水邊裝（「水囊和竹筒」不是要互倒）
 	if #named >= 2 and (not fresh or target:find("倒", 1, true)) then
 		st.wake = pour(st, pour_direction(target, named[1], named[2]))

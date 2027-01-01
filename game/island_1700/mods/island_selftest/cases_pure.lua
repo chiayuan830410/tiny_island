@@ -535,6 +535,93 @@ case("生水的病原不是陡門檻（SPEC §4.1）：連喝幾十次生溪水�
 		("連喝 %d 公升溪水，染上的只有 %.3f（算出來是 %.3f），不是人人都病"):format(LITRES, hit / N, want))
 end)
 
+case("生水每公升只擲一次骰，跟分幾口喝無關（SPEC §4.1、§4.3）：一口喝完、一秒一口、零碎的步長擲的次數都一樣；零頭記著接下去算；發病頻率不因為分口而變", function()
+	-- 喝 litres 公升，每一口 step 公升（最後一口喝剩下的），回傳擲了幾次
+	local function draws_of(litres, step, source)
+		local b = island_body.new(60, 30, 1)
+		local got = 0
+		while got < litres do
+			local l = math.min(step, litres - got)
+			island_body.drink(b, l, source or "stream")
+			got = got + l
+		end
+		return b.draws, b
+	end
+	for _, step in ipairs({ 1, 0.5, 0.01, 0.0096, 0.0037, 1 / 3 }) do
+		T.eq((draws_of(1, step)), 1, ("一公升、每口 %.4f 公升：擲一次"):format(step))
+		T.eq((draws_of(4, step)), 4, ("四公升、每口 %.4f 公升：擲四次"):format(step))
+	end
+	-- 零頭記著：捧一次溪水 1.2 公升擲一次，捧五次共 6 公升擲六次
+	local b = island_body.new(60, 30, 2)
+	island_body.drink(b, 1.2, "stream")
+	T.eq(b.draws, 1, "1.2 公升擲一次")
+	T.check(math.abs(b.raw_l - 0.2) < 1e-6, "零頭 0.2 公升記著（" .. b.raw_l .. "）")
+	for _ = 1, 4 do
+		island_body.drink(b, 1.2, "stream")
+	end
+	T.eq(b.draws, 6, "再捧四次，一共 6 公升擲六次")
+	-- 燒開過的水、椰子水不算進那一公升
+	island_body.drink(b, 3, "boiled")
+	island_body.drink(b, 3, "nut")
+	T.eq(b.draws, 6, "燒開過的水不擲、也不湊進生水的那一公升")
+	-- 不到一公升不擲
+	T.eq((draws_of(0.9, 0.01)), 0, "只喝了 0.9 公升：還沒擲")
+	-- 舊存檔的身體沒有這兩個欄位，照樣算
+	local old = island_body.new(60, 30, 3)
+	old.raw_l, old.raw_p = nil, nil
+	island_body.drink(old, 1, "stream")
+	T.eq(old.draws, 1, "舊存檔的身體喝一公升也擲一次")
+	-- 那一公升的機率照水源加權：半公升溪水加半公升井水＝兩個機率的平均；分口不改變機率
+	local W = island_body.WATER
+	local seen
+	local real = island_body.expose
+	island_body.expose = function(body, p)
+		seen = p
+		return real(body, p)
+	end
+	local ok, err = pcall(function()
+		local m = island_body.new(60, 30, 4)
+		island_body.drink(m, 0.5, "stream")
+		island_body.drink(m, 0.5, "well")
+		T.check(math.abs(seen - (W.stream.ill_per_l + W.well.ill_per_l) / 2) < 1e-9, "混著喝的那一公升：機率是加權平均（" .. tostring(seen) .. "）")
+		seen = nil
+		draws_of(1, 0.0096)
+		T.check(math.abs(seen - W.stream.ill_per_l) < 1e-9, "一口一口喝的一公升溪水：機率還是 " .. W.stream.ill_per_l .. "（" .. tostring(seen) .. "）")
+	end)
+	island_body.expose = real
+	assert(ok, err)
+	-- 頻率：兩萬人各喝一公升，一秒一口，染上的比例還是對得上表上的數
+	local N, hit = 20000, 0
+	for i = 1, N do
+		local body = island_body.new(60, 30, i)
+		for _ = 1, 100 do
+			island_body.drink(body, 0.01, "stream")
+		end
+		if body.incubate_h > 0 then
+			hit = hit + 1
+		end
+	end
+	T.check(math.abs(hit / N - W.stream.ill_per_l) < 0.0012, ("一口一口喝的發病頻率 %.4f ≈ %.4f"):format(hit / N, W.stream.ill_per_l))
+end)
+
+case("倒水認容器（SPEC §3.5.1）：完整的名字先認；「鐵鍋」裡的「鍋」不另外算一口陶鍋；只寫「鍋」＝身上有的那一種", function()
+	local function zh(text, held)
+		local out = {}
+		for _, e in ipairs(island_actors.containers_in(text, { held = held or {} })) do
+			out[#out + 1] = e.c.zh
+		end
+		return table.concat(out, "、")
+	end
+	local IRON, CLAY = { { name = "island_items:iron_pot", count = 1 } }, { { name = "island_items:clay_pot", count = 1 } }
+	T.eq(zh("倒進鐵鍋，用竹筒的水", IRON), "鐵鍋、竹筒", "鐵鍋只算一樣")
+	T.eq(zh("鐵鍋的水倒進陶鍋"), "鐵鍋、陶鍋", "兩口鍋都寫了全名")
+	T.eq(zh("水囊的水倒進鍋", IRON), "水囊、鐵鍋", "只寫鍋：身上是鐵鍋")
+	T.eq(zh("水囊的水倒進鍋", CLAY), "水囊、陶鍋", "只寫鍋：身上是陶鍋")
+	T.eq(zh("水囊的水倒進鍋"), "水囊、鐵鍋", "只寫鍋、身上沒有鍋：照容器表的順序")
+	T.eq(zh("鐵鍋的水倒進鍋", CLAY), "鐵鍋、陶鍋", "全名之外另外寫的鍋是另一口")
+	T.eq(zh("水囊和竹筒"), "水囊、竹筒", "沒有簡稱的照舊")
+end)
+
 case("病程（SPEC §4.1）：喝下生水要兩天以上才發病；吃得飽的人幾天就好，餓到虛弱的人拖著好不了、會病死", function()
 	-- 潛伏期：染上的當下不算發病，最短 2 天（附錄 B）
 	local b = island_body.new(60, 30, 1)

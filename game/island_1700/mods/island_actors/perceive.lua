@@ -1266,7 +1266,9 @@ function island_actors.snapshot(st)
 	-- 流水、出水的井：看得到的記下來，離開視線後還認得路（SPEC §4.2「記得的水」、§4.3 移動）；
 	-- 記得、走到那裡卻沒看到＝不再記得。跟喝水、裝水自己走過去用的是同一個判斷（known_spot）
 	local fw = known_spot(st, pos, "fresh")
-	fw = fw and fw.seen and fw.pos
+	-- 只記得、現在看不到的要變成 nil（不是 false）：下面拿「fw ~= nil」當「流水還看得到」，
+	-- false 會被當成看得到，方位欄那句「看過流水的地方在…」就永遠不出來
+	fw = fw and fw.seen and fw.pos or nil
 	if fw then
 		local d = vector.distance(pos, fw)
 		gkeys[#gkeys + 1] = "stream"
@@ -1912,8 +1914,18 @@ end
 -- 回傳 { pos, zh, seen＝在「看到」欄 }；對不上＝nil
 local function named_place(st, pos, target)
 	island_actors.snapshot(st)
+	local lists = { st.sight_at or {}, st.far_at or {}, st.recall_at or {} }
+	-- 對象整行照抄快照的那一行：就是那一行講的那一個。同一種東西看得到兩個時（南邊、西邊各一叢月桃）
+	-- 只比叫法會一律落到最近的那一個，抄了「西，不遠處」那一行卻往南走
+	for pass, list in ipairs(lists) do
+		for _, e in ipairs(list) do
+			if e.place and e.line and e.line ~= "" and target:find(e.line, 1, true) then
+				return { pos = e.place.pos, zh = e.place.zh, seen = pass == 1 }
+			end
+		end
+	end
 	-- 「看到」欄、「遠處」欄、「方位」欄；只有第一種是走得到旁邊的（其餘朝那裡走一段再看）
-	for pass, list in ipairs({ st.sight_at or {}, st.far_at or {}, st.recall_at or {} }) do
+	for pass, list in ipairs(lists) do
 		local best, bl, bd
 		for _, e in ipairs(list) do
 			local pl = e.place
@@ -2182,7 +2194,9 @@ dispatch = function(st, intent)
 		end
 		-- 走到看得到的一樣東西旁邊（停在離它 standoff 的地方；遠的一段一段走過去）
 		local function walk_beside(at, zh, standoff, seen_it)
-			local side = side_of(pos, at, standoff)
+			-- 看得到、而且已經「就在旁邊」（NEAR_M，跟快照同一把尺，SPEC §4.2）＝不用走：
+			-- 不然站在 2.6 m 的人會被當成還要再走 1.2 m，又因為那一小段太短被講成「已經在貨箱了」
+			local side = not (seen_it and vector.distance(pos, at) < NEAR_M) and side_of(pos, at, standoff)
 			if side then
 				walk_known(side, zh)
 			else
@@ -2810,7 +2824,7 @@ dispatch = function(st, intent)
 		end
 		-- 看得到、記得淡水（溪水、井水）、不在身邊：先走過去再裝（SPEC §4.3 喝水／裝水、「自動走過去」；以前只回「身邊沒有水」）。
 		-- 對象寫了兩樣容器＝容器之間倒水，不必去水邊；身上有裝著水的鍋時也不走：那是「從鍋裡倒」（SPEC §3.5.1）
-		if (#island_actors.containers_in(target) < 2 or not target:find("倒", 1, true))
+		if (#island_actors.containers_in(target, st) < 2 or not target:find("倒", 1, true))
 			and island_actors.held_fillable(st, target)
 			and not island_actors.held_water(st, target, function(c) return c.open_top end)
 			and not island_actors.at_hand(pos, island_actors.FRESH)
