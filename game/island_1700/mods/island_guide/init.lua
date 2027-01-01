@@ -78,6 +78,9 @@ local function recipe_line(r)
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
 	end
+	if r.note then
+		s = s .. "；" .. r.note
+	end
 	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
 	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份
 	local mins = r.mins
@@ -124,7 +127,7 @@ local function build()
 		end
 		local made = {}
 		for _, r in ipairs(island_items.RECIPES) do
-			if r.ingredients[name] then
+			if r.ingredients[name] and made[#made] ~= r.zh then -- 同名的配方（換柄兩條）只列一次
 				made[#made + 1] = r.zh
 			end
 		end

@@ -216,7 +216,7 @@ case("工具壞了留下什麼：柄先斷剩下鐵頭和斷柄；鐵頭用到�
 	T.eq(left[1].used, H + 10, "鐵頭記著用掉多少")
 	T.eq(left[2].name, island_items.BROKEN_HANDLE, "斷掉的木柄")
 	T.eq(island_items.broken_zh(axe, part, left), "斧頭的木柄斷了，剩下斧頭的鐵頭、斷掉的木柄", "回報")
-	-- 換了新柄（鐵頭的 used 接著算）：下一支柄在下一個倍數斷，用得了差不多一整支柄
+	-- 舊存檔沒記柄的幾成（hw＝nil）：照前一版從 used 推——下一支柄在下一個倍數斷
 	used, part = island_items.wear_step(axe, H + 10, H - 20)
 	T.eq(part, nil, "新柄還沒到")
 	used, part = island_items.wear_step(axe, used, 20)
@@ -261,6 +261,40 @@ case("工具壞了留下什麼：柄先斷剩下鐵頭和斷柄；鐵頭用到�
 		"斧頭的鐵頭＋斷柄＝一把斧頭的重量")
 	T.check(math.abs(island_items.kg("island_items:hoe_head") + island_items.kg(island_items.BROKEN_HANDLE) - island_items.kg(hoe)) < 1e-9,
 		"鋤頭的鐵頭＋斷柄＝一把鋤頭的重量")
+	-- 記著柄的幾成（hw）：柄照自己的幾成加，跟鐵頭用了多少無關
+	local hw
+	used, part, left, hw = island_items.wear_step(axe, H * 0.5, H * 0.2, 0.7)
+	T.eq(part, nil, "柄 0.7＋0.2 還沒斷")
+	T.check(math.abs(hw - 0.9) < 1e-9, "柄加了這次工時 ÷ 一支柄（" .. hw .. "）")
+	used, part, left, hw = island_items.wear_step(axe, used, H * 0.1, hw)
+	T.eq(part, "handle", "柄到 1 就斷，不看鐵頭用到哪個倍數")
+	T.eq(left[1].used, H * 0.8, "鐵頭照樣記著")
+	-- 舊存檔推出來的幾成跟前一版一樣
+	T.check(math.abs(island_items.handle_wear(axe, H * 2.3, nil) - 0.3) < 1e-9, "沒記 hw：照 used 的餘數推")
+	T.eq(island_items.handle_wear(axe, H * 2.3, 0.05), 0.05, "有記就照記的")
+	T.eq(island_items.handle_wear("island_items:stone_axe", 100, nil), nil, "沒有柄這一層的沒有這回事")
+	-- 鐵頭磨壞時拔下來的木柄帶著它的幾成
+	used, part, left = island_items.wear_step(axe, W[axe].life - 1, 5, 0.2)
+	T.eq(left[2].name, "island_items:handle", "剩木柄")
+	T.check(left[2].hw and left[2].hw > 0.2, "木柄帶著它用掉的幾成")
+	-- 拆下來的舊木柄看得出新舊；新的不加註；新柄裝在舊鐵頭上講鐵頭
+	T.eq(island_items.label("island_items:handle", nil, 0.45), "木柄（用舊了 4/10）", "舊木柄")
+	T.eq(island_items.label("island_items:handle", nil, nil), "木柄", "新木柄")
+	T.check(island_items.fresh(nil, nil) and island_items.fresh(0, 0) and not island_items.fresh(nil, 0.1) and not island_items.fresh(5, 0),
+		"沒用過＝用量和柄都是 0")
+	T.eq(island_items.label(axe, W[axe].life * 0.55, 0), "斧頭（用舊了 5/10）", "換了新柄：講鐵頭")
+	T.eq(island_items.label(axe, W[axe].life * 0.1, 0.75), "斧頭（柄很舊了 7/10）", "柄舊：講柄")
+	-- 換柄兩條同名：裝鐵頭的在前、換還裝著的柄在後，後者講明舊柄留著
+	local rs = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.zh == "斧頭換柄" then
+			rs[#rs + 1] = r
+		end
+	end
+	T.eq(#rs, 2, "斧頭換柄兩條")
+	T.eq(rs[1].keep_wear, "island_items:axe_head", "先裝鐵頭")
+	T.eq(rs[2].keep_wear, axe, "再來換還裝著的柄")
+	T.check(rs[2].ingredients[axe] == 1 and rs[2].ingredients["island_items:handle"] == 1 and rs[2].note, "材料：斧頭＋木柄；講明舊柄留著")
 	-- 斷柄能當柴
 	local fuel
 	for _, f in ipairs(island_items.FUEL) do
@@ -271,7 +305,7 @@ case("工具壞了留下什麼：柄先斷剩下鐵頭和斷柄；鐵頭用到�
 	-- 通則講得出柄會斷、怎麼換柄、鐵頭壞了剩什麼
 	local line = island_items.wear_line(axe)
 	T.check(line:find("木柄累計大約用得了 250 個小時就會壞，剩下斧頭的鐵頭、斷掉的木柄", 1, true) and line:find("斧頭換柄", 1, true)
-		and line:find("剩下廢鐵×24、木柄", 1, true) and line:find("0/10", 1, true), "通則：" .. line)
+		and line:find("剩下廢鐵×24、木柄", 1, true) and line:find("柄還沒斷也能先換", 1, true) and line:find("0/10", 1, true), "通則：" .. line)
 end)
 
 case("磨損怎麼算：照工時的耗工時、照次數的一次耗一、揮中一下另有定數；持有物併成一列", function()

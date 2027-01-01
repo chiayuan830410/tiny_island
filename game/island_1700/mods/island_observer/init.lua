@@ -35,7 +35,7 @@ function island_observer_show(player, st)
 	-- 工具的新舊跟角色快照同一個寫法（十分制，SPEC §4.6）
 	local held = {}
 	for _, it in ipairs(st.held or {}) do
-		held[#held + 1] = island_items.label(it.name, it.used) .. ((it.count or 1) > 1 and ("×" .. it.count) or "")
+		held[#held + 1] = island_items.label(it.name, it.used, it.hw) .. ((it.count or 1) > 1 and ("×" .. it.count) or "")
 	end
 	local feel = st.body and island_body.feelings(st.body) or {}
 	if st.head_under then

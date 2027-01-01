@@ -407,3 +407,65 @@ case("十分制：身上、地上都是「詞 n/10」；跟身體感覺同一個
 		end
 	end
 end)
+
+case("柄還沒斷也能先換：裝最新的木柄、鐵頭的新舊照舊；拆下的舊柄帶著幾成，放下撿起、進出貨箱、存檔讀檔都跟著", function()
+	local p = T.flat(260, 240)
+	local axe, handle = "island_items:axe", island_items.HANDLE
+	local H = W[axe].handle.life
+	local head_used = W[axe].life * 0.55
+	-- 一把鐵頭用了五成多、柄用了六成的斧頭；身上一支新木柄、一支四成舊的木柄、一把刀
+	local st = T.actor(p, {
+		{ name = axe, count = 1, used = head_used, hw = 0.6 }, { name = "island_items:knife", count = 1 },
+		{ name = handle, count = 1 }, { name = handle, count = 1, hw = 0.4 },
+	})
+	T.sleep(1)
+	T.check(held_txt(st):find("斧頭（柄很舊了 6/10）", 1, true) and held_txt(st):find("木柄（用舊了 4/10）", 1, true),
+		"身上看得出柄和舊木柄的新舊：" .. held_txt(st))
+	T.eq(T.intent(st, { action = "craft", target = "斧頭換柄" }, 90), "做好了：斧頭換柄，拆下來的舊木柄留在身上", "柄沒斷也換")
+	local a = island_actors.entry_by_name(st, axe)
+	T.eq(a.used, head_used, "鐵頭的新舊不變")
+	T.eq(a.hw, 0, "裝上的是新的那一支")
+	T.check(held_txt(st):find("斧頭（用舊了 5/10）", 1, true), "換了新柄看的是鐵頭：" .. held_txt(st))
+	local hws = {}
+	for _, it in ipairs(st.held) do
+		if it.name == handle then
+			hws[#hws + 1] = it.hw or 0
+		end
+	end
+	table.sort(hws)
+	T.check(#hws == 2 and math.abs(hws[1] - 0.4) < 1e-9 and math.abs(hws[2] - 0.6) < 1e-9, "剩兩支舊柄：原本的四成、拆下來的六成")
+	T.eq(T.count(st, "island_items:knife"), 1, "刀還在（削柄的是刀，不是要換柄的斧頭）")
+	near(useds(st, "island_items:knife")[1], 30, 1e-6, "刀磨了換柄的工時")
+
+	-- 舊柄放下、撿起：幾成跟著
+	T.eq(T.intent(st, { action = "put_down", target = "木柄" }), "放下了木柄", "放下一支")
+	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(seen:find("地上有木柄（很舊了 6/10）", 1, true), "放下的是最舊的那支，看得出新舊：" .. seen)
+	T.eq(T.intent(st, { action = "pick_up", target = "木柄" }), "撿起了地上的東西", "撿回來")
+	-- 進出貨箱
+	local cpos = vector.offset(vector.round(p), 3, 0, 0)
+	island_crate.place(cpos, {})
+	T.eq(T.intent(st, { action = "put_down", target = "斧頭 貨箱" }), "把斧頭放進了貨箱", "斧頭放進貨箱")
+	T.eq(T.intent(st, { action = "pick_up", target = "斧頭 1" }), "從貨箱拿了斧頭 1 個", "拿回來")
+	a = island_actors.entry_by_name(st, axe)
+	T.check(a.used == head_used and a.hw == 0, "進出貨箱，鐵頭和柄的新舊都跟著")
+	core.remove_node(cpos)
+	-- 存檔讀檔
+	local rec = core.deserialize(core.serialize(island_actors.record(st)))
+	island_actors.despawn(st)
+	local back = island_actors.restore(rec)
+	T.check(back, "放回去")
+	hws = {}
+	for _, it in ipairs(back.held) do
+		if it.name == handle then
+			hws[#hws + 1] = it.hw or 0
+		end
+	end
+	table.sort(hws)
+	T.check(#hws == 2 and math.abs(hws[2] - 0.6) < 1e-9, "讀檔後舊柄的幾成還在")
+	-- 接著用：柄照 hw 加，不看鐵頭的倍數
+	local ab = island_actors.entry_by_name(back, axe)
+	island_actors.wear_tool(back, ab, H * 0.1)
+	T.check(math.abs(ab.hw - 0.1) < 1e-9, "新柄用了一成")
+	T.remove(back)
+end)

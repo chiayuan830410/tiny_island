@@ -477,10 +477,10 @@ if ent then -- 純計算測試的環境沒有引擎內建的實體
 		if not (clicker and clicker:is_player()) then
 			return
 		end
-		local name, count, used = island_items.parse_stack(self.itemstring)
+		local name, count, used, hw = island_items.parse_stack(self.itemstring)
 		-- 新舊跟角色看到的是同一個寫法（十分制，SPEC §4.6）
 		core.chat_send_player(clicker:get_player_name(), ("地上的東西：%s ×%d（共約 %.1f 公斤）"):format(
-			island_items.label(name, used), count, island_items.kg(name) * count))
+			island_items.label(name, used, hw), count, island_items.kg(name) * count))
 	end
 	ent.on_punch = function() end
 end

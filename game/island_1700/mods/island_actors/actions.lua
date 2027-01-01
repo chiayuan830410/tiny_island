@@ -77,7 +77,7 @@ local function die(st, cause)
 	end
 	local pos = st.obj:get_pos()
 	for _, it in ipairs(st.held) do
-		island_items.drop(pos, it.name, it.count or 1, it.used)
+		island_items.drop(pos, it.name, it.count or 1, it.used, it.hw)
 	end
 	island_remains.place(pos, st, cause)
 	island_actors.release_loaded(st)
@@ -195,7 +195,7 @@ function island_actors.light_at(pos)
 	return (core.get_node_light(vector.round(vector.offset(pos, 0, 0.5, 0))) or 0) / 15
 end
 
--- 一筆持有物＝{ name, count, used }（island_items/wear.lua）：沒用過的同種疊成一筆，
+-- 一筆持有物＝{ name, count, used, hw }（island_items/wear.lua）：沒用過的同種疊成一筆，
 -- 用過的工具一件一筆。下面這幾個函式是唯一會動 st.held 的地方。
 
 local function held_count(st, itemname)
@@ -215,7 +215,7 @@ function island_actors.held_entry(st, match)
 	local best, bfrac
 	for _, it in ipairs(st.held) do
 		if match(it.name) then
-			local frac = island_items.wear_frac(it.name, it.used)
+			local frac = island_items.wear_frac(it.name, it.used, it.hw)
 			if not best or frac > bfrac then
 				best, bfrac = it, frac
 			end
@@ -246,7 +246,7 @@ local function drop_entry(st, entry)
 	end
 end
 
--- 從身上拿走 count 個。不夠＝一個都不拿，回傳 nil；拿到＝每一批 { {count=, used=}, ... }
+-- 從身上拿走 count 個。不夠＝一個都不拿，回傳 nil；拿到＝每一批 { {count=, used=, hw=}, ... }
 function island_actors.take_units(st, itemname, count)
 	if held_count(st, itemname) < count then
 		return nil
@@ -255,7 +255,7 @@ function island_actors.take_units(st, itemname, count)
 	while count > 0 do
 		local it = island_actors.entry_by_name(st, itemname)
 		local n = math.min(count, it.count or 1)
-		out[#out + 1] = { count = n, used = it.used }
+		out[#out + 1] = { count = n, used = it.used, hw = it.hw }
 		it.count = (it.count or 1) - n
 		if it.count <= 0 then
 			drop_entry(st, it)
@@ -263,6 +263,28 @@ function island_actors.take_units(st, itemname, count)
 		count = count - n
 	end
 	return out
+end
+
+-- 身上某一種東西裡最新的那一件（換柄要裝最新的木柄，不然拆下來的舊柄又被裝回去）
+function island_actors.freshest(st, itemname)
+	local best, bfrac
+	for _, it in ipairs(st.held) do
+		if it.name == itemname then
+			local frac = island_items.wear_frac(it.name, it.used, it.hw)
+			if not best or frac < bfrac then
+				best, bfrac = it, frac
+			end
+		end
+	end
+	return best
+end
+
+-- 從指定的那一筆拿走一個
+function island_actors.take_entry(st, entry)
+	entry.count = (entry.count or 1) - 1
+	if entry.count <= 0 then
+		drop_entry(st, entry)
+	end
 end
 
 function island_actors.take_from_held(st, itemname, count)
@@ -298,18 +320,18 @@ function island_actors.fits(st, itemname)
 	return math.max(0, math.floor(island_actors.free_kg(st) / island_items.kg(itemname) + 1e-6))
 end
 
--- used＝那一件用掉多少（用過的工具一件一筆，不跟別的疊）
-local function add_raw(st, itemname, count, used)
-	if (used or 0) <= 0 then
+-- used＝那一件用掉多少、hw＝柄用掉幾成（用過的工具一件一筆，不跟別的疊）
+local function add_raw(st, itemname, count, used, hw)
+	if island_items.fresh(used, hw) then
 		for _, it in ipairs(st.held) do
-			if it.name == itemname and (it.used or 0) <= 0 then
+			if it.name == itemname and island_items.fresh(it.used, it.hw) then
 				it.count = (it.count or 1) + count
 				return
 			end
 		end
-		used = nil
+		used, hw = nil, nil
 	end
-	st.held[#st.held + 1] = { name = itemname, count = count, used = used }
+	st.held[#st.held + 1] = { name = itemname, count = count, used = used, hw = hw }
 end
 island_actors.add_raw = add_raw
 
@@ -319,15 +341,15 @@ function island_actors.add_note(st, text)
 end
 
 -- 東西入手。拿不動的部分落在腳邊（東西不會憑空消失，也不會憑空背得動）
-function island_actors.add_to_held(st, itemname, count, used)
+function island_actors.add_to_held(st, itemname, count, used, hw)
 	local fit = math.min(count, island_actors.fits(st, itemname))
 	if fit > 0 then
-		add_raw(st, itemname, fit, used)
+		add_raw(st, itemname, fit, used, hw)
 	end
 	if fit < count then
 		local pos = st.obj and st.obj:get_pos()
 		if pos then
-			island_items.drop(pos, itemname, count - fit, used)
+			island_items.drop(pos, itemname, count - fit, used, hw)
 		end
 		island_actors.add_note(st, "身上拿不動了，多的" .. island_actors.item_zh(itemname):gsub("（.*）", "") .. "落在腳邊")
 	end
@@ -337,7 +359,7 @@ end
 local function swap_held(st, from, to)
 	local got = island_actors.take_units(st, from, 1)
 	if got then
-		island_actors.add_to_held(st, to, 1, got[1].used)
+		island_actors.add_to_held(st, to, 1, got[1].used, got[1].hw)
 	end
 end
 
@@ -357,14 +379,14 @@ function island_actors.wear_tool(st, entry, minutes)
 		entry = { name = entry.name, count = 1 }
 		st.held[#st.held + 1] = entry
 	end
-	local used, part, left = island_items.wear_step(entry.name, entry.used, island_items.wear_cost(entry.name, minutes))
-	entry.used = used
+	local used, part, left, hw = island_items.wear_step(entry.name, entry.used, island_items.wear_cost(entry.name, minutes), entry.hw)
+	entry.used, entry.hw = used, hw
 	if not part then
 		return false
 	end
 	drop_entry(st, entry)
 	for _, l in ipairs(left) do
-		island_actors.add_to_held(st, l.name, l.count, l.used)
+		island_actors.add_to_held(st, l.name, l.count, l.used, l.hw)
 	end
 	island_actors.add_note(st, island_items.broken_zh(entry.name, part, left))
 	island_actors.log_event(st, island_actors.item_zh(entry.name) .. (part == "handle" and "的柄斷了" or "用壞了"))
@@ -606,7 +628,7 @@ function island_actors.spill_if_moved(st, pos)
 		local c = island_items.WATER_ITEM[name].c
 		-- 水灑了，容器還是那一件：磨損跟著走（SPEC §4.6）
 		for _, u in ipairs(island_actors.take_units(st, name, held_count(st, name)) or {}) do
-			island_actors.add_raw(st, c.empty, u.count, u.used)
+			island_actors.add_raw(st, c.empty, u.count, u.used, u.hw)
 		end
 		island_actors.add_note(st, "走動時" .. (c.short or c.zh) .. "裡的水灑光了")
 		island_actors.log_event(st, c.zh .. "裡的水走動時灑光了")
@@ -731,7 +753,7 @@ function island_actors.do_give(st, other, itemname, count)
 	end
 	-- 用過的工具換手，磨損跟著那一件走（SPEC §4.6）
 	for _, u in ipairs(island_actors.take_units(st, itemname, n) or {}) do
-		island_actors.add_raw(other, itemname, u.count, u.used)
+		island_actors.add_raw(other, itemname, u.count, u.used, u.hw)
 	end
 	st.wake = ("把%s %d 個給了%s"):format(zh, n, label)
 	-- 收到的人知道誰給了什麼
@@ -1081,7 +1103,11 @@ function island_actors.do_craft(st, target, reason)
 		if recipe.tool then
 			return island_actors.entry_by_name(who, recipe.tool)
 		end
-		return island_actors.entry_by_group(who, recipe.tool_group)
+		-- 換柄：要換柄的那一件不能同時拿來削柄（keep_wear）
+		return island_actors.held_entry(who, function(name)
+			local def = core.registered_craftitems[name]
+			return name ~= recipe.keep_wear and def and def.groups and (def.groups[recipe.tool_group] or 0) > 0
+		end)
 	end
 	local needs_tool = recipe.tool or recipe.tool_group
 	if needs_tool and not tool_entry(st) then
@@ -1138,15 +1164,22 @@ function island_actors.do_craft(st, target, reason)
 			local wi = island_items.WATER_ITEM[iname]
 			same = same or (wp and wi and wi.c == wp.c and iname)
 		end
-		-- 換柄這類「成品就是材料裡那一件」的配方（keep_wear）：成品接著記那一件用掉多少，鐵頭的新舊不歸零
-		local kept
+		-- 換柄（keep_wear＝鐵頭或還裝著柄的那件工具）：成品接著記那一件用掉多少，鐵頭的新舊不歸零；
+		-- 柄的新舊＝裝上去的那支木柄（身上最新的那一支）；拆下來的舊柄帶著它的幾成留在身上（SPEC §4.6 換柄）
+		local kept, new_hw, old_handle
 		if not same and recipe.keep_wear then
-			local got = island_actors.take_units(st2, recipe.keep_wear, 1)
-			kept = got and got[1].used
+			local got = island_actors.take_units(st2, recipe.keep_wear, 1)[1]
+			kept = got.used
+			if island_items.WEAR[recipe.keep_wear] then
+				old_handle = island_items.handle_wear(recipe.keep_wear, got.used, got.hw)
+			end
+			local h = island_actors.freshest(st2, island_items.HANDLE)
+			new_hw = h.hw or 0
+			island_actors.take_entry(st2, h)
 		end
 		if not same then
 			for iname, cnt in pairs(recipe.ingredients) do
-				if iname ~= recipe.keep_wear then
+				if iname ~= recipe.keep_wear and not (recipe.keep_wear and iname == island_items.HANDLE) then
 					use_material(st2, iname, cnt, recipe.in_place)
 				end
 			end
@@ -1160,8 +1193,11 @@ function island_actors.do_craft(st, target, reason)
 			core.set_node(cell, { name = recipe.product })
 			st2.wake = "做好了：" .. recipe.zh .. "，就立在那裡"
 		else
-			island_actors.add_to_held(st2, recipe.product, recipe.count, kept)
-			st2.wake = "做好了：" .. recipe.zh
+			island_actors.add_to_held(st2, recipe.product, recipe.count, kept, new_hw)
+			if old_handle then
+				island_actors.add_to_held(st2, island_items.HANDLE, 1, nil, old_handle)
+			end
+			st2.wake = "做好了：" .. recipe.zh .. (old_handle and "，拆下來的舊木柄留在身上" or "")
 		end
 		island_actors.remember(st2, "我做了" .. recipe.zh)
 		island_actors.log_event(st2, "做了" .. recipe.zh)
@@ -1439,7 +1475,7 @@ function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
 		return
 	end
 	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do
-		island_crate.put(crate_pos, itemname, c.count, c.used)
+		island_crate.put(crate_pos, itemname, c.count, c.used, c.hw)
 	end
 	st.wake = "把" .. island_actors.item_zh(itemname) .. "放進了貨箱"
 end
@@ -1452,7 +1488,7 @@ function island_actors.do_put_down(st, itemname, count)
 		return
 	end
 	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do
-		island_items.drop(st.obj:get_pos(), itemname, c.count, c.used)
+		island_items.drop(st.obj:get_pos(), itemname, c.count, c.used, c.hw)
 	end
 	st.wake = "放下了" .. island_actors.item_zh(itemname)
 end

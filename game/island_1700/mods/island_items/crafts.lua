@@ -207,9 +207,11 @@ for _, r in ipairs({
 	island_items.RECIPES[#island_items.RECIPES + 1] = r
 end
 
--- 換柄（SPEC §4.6）：柄斷了剩下的鐵頭＋一支木柄，削合柄頭、敲進鐵頭的孔、打楔子。
--- 一種有柄的工具一條，照磨損表的 handle 產生（表裡多一種有柄的工具，這裡自動多一條）。
--- keep_wear＝成品接著記這一件材料用掉多少（鐵頭的磨損不歸零；新柄從這一刻算起，見 wear.lua）。
+-- 換柄（SPEC §4.6）：鐵頭＋一支木柄，削合柄頭、敲進鐵頭的孔、打楔子。
+-- 一種有柄的工具兩條、同名（do_craft 挑身上湊得齊的那一條，排前面的先）：
+-- ①柄斷了剩下的鐵頭＋木柄；②還裝著柄的那件工具＋木柄（柄還沒斷也能先換，拆下的舊柄留在身上）。
+-- 照磨損表的 handle 產生（表裡多一種有柄的工具，這裡自動多兩條）。
+-- keep_wear＝成品接著記這一件材料用掉多少（鐵頭的磨損不歸零）；柄的新舊＝裝上去的那支木柄（見 island_actors.do_craft）。
 -- 工時【假設：半小時；查無】；要有刃的工具把柄頭削到合孔
 local REHAFT_MIN = 30 -- 模擬分鐘
 do
@@ -223,17 +225,21 @@ do
 	for _, name in ipairs(tools) do
 		local head = island_items.WEAR[name].handle.head
 		local zh = core.registered_items[name].description
-		island_items.RECIPES[#island_items.RECIPES + 1] = {
-			id = "rehaft_" .. name:gsub("^island_items:", ""),
-			zh = zh .. "換柄",
-			also = { "換" .. zh .. "柄", "裝" .. zh .. "柄", zh .. "裝柄", zh .. "裝上木柄" },
-			product = name, count = 1,
-			ingredients = { [head] = 1, ["island_items:handle"] = 1 },
-			tool_group = "blade",
-			mins = REHAFT_MIN,
-			keep_wear = head,
-			known = true,
-		}
+		local id = name:gsub("^island_items:", "")
+		for _, from in ipairs({ head, name }) do
+			island_items.RECIPES[#island_items.RECIPES + 1] = {
+				id = "rehaft_" .. id .. (from == name and "_swap" or ""),
+				zh = zh .. "換柄",
+				also = { "換" .. zh .. "柄", "裝" .. zh .. "柄", zh .. "裝柄", zh .. "裝上木柄" },
+				product = name, count = 1,
+				ingredients = { [from] = 1, [island_items.HANDLE] = 1 },
+				tool_group = "blade",
+				mins = REHAFT_MIN,
+				keep_wear = from,
+				note = from == name and "拆下來的舊木柄留在身上" or nil,
+				known = true,
+			}
+		end
 	end
 end
 

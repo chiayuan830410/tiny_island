@@ -1,6 +1,8 @@
 -- 工具磨損（SPEC §4.6）：每一件工具各自記著用掉了多少（used），用到 life 就壞、留下表上寫的東西；
--- 有木柄的鐵器柄先斷，剩下鐵頭（used 跟著鐵頭走），裝上新柄再用。
--- 一筆持有物＝{ name, count, used }：used 沒寫＝還沒用過，沒用過的同種可以疊成一筆；
+-- 有木柄的鐵器柄先斷，剩下鐵頭（used 跟著鐵頭走），裝上新柄再用；柄還沒斷也能先換，拆下的舊柄帶著它的 hw。
+-- 一筆持有物＝{ name, count, used, hw }：used＝用掉多少（單位照 WEAR 那一列的 per）；
+-- hw＝柄用掉幾成（0～1；只有裝著柄的斧頭、鋤頭、刀和拆下來的舊木柄有）。
+-- used、hw 都沒寫＝還沒用過，沒用過的同種可以疊成一筆；
 -- 用過的一件一筆（count 一定是 1）。身上、貨箱裡、地上的掉落物都是同一個規則。
 -- 這個檔只有資料和算數，不碰世界（純計算測試也載得進來）。
 
@@ -11,18 +13,19 @@
 --   broken 整件壞掉那一刻照實回報的話
 --   left   整件壞掉後留下的東西 { {物品, 個數}, ... }；沒寫＝什麼都不剩（爛掉、裂開的竹木皮革沒有規則用得到【假設】）
 --   handle 木柄會比鐵頭先壞的工具才有：
---     life   一支柄用得了多少（單位＝per）。柄斷在 used 每跨過一個 life 的倍數的那一刻——
---            柄和鐵頭用的是同一段工時，所以只要記一個數（used＝鐵頭累計用掉多少），換柄時不必另記柄的新舊
+--     life   一支柄用得了多少（單位＝per）。柄另外記著用掉幾成（hw，0～1），到 1 就斷。
+--            舊存檔沒有 hw：照前一版的算法從 used 推（used 每跨過一個 life 的倍數柄就斷 → 餘數 ÷ life）
 --     head   柄斷了剩下的鐵頭（另一樣物品，used 照舊跟著它；裝上木柄又是原本那把工具，見 crafts.lua 換柄）
 --     broken 柄斷那一刻的回報
 --     left   除了鐵頭，柄斷了還留下什麼（斷柄能當柴；刀柄小，裂開就碎了，什麼都不剩）
 -- 「人可以攻擊人」的分支：拿工具打也走 hit_min（wear_cost），柄與鐵頭一起算；要讓揮擊特別傷柄，
--- 再加一個欄位（例如 handle.hit_mult），不用改資料結構。「廢鐵重打」的接點：left 裡的廢鐵（scrap_iron）。
+-- 再加一個欄位（例如 handle.hit_mult），揮擊時 hw 多加一點就好。「廢鐵重打」的接點：left 裡的廢鐵（scrap_iron）。
 local H = 60 -- 一小時幾分鐘
 local STONE_EDGE_HITS = 1000 -- 石刃揮擊幾下報廢（次）
 local STONE_AXE_LIFE = 10 * H
 local SCRAP = "island_items:scrap_iron" -- 廢鐵（一兩＝37.5 克）
 local HANDLE = "island_items:handle"
+island_items.HANDLE = HANDLE
 island_items.BROKEN_HANDLE = "island_items:broken_handle"
 island_items.WEAR = {
 	-- 鐵器：FAO 非洲十村的更換年限（斧 2–15 年多數 2–5、鋤 1–4 年多數 1–2、柴刀 0.5–15 年）
@@ -90,40 +93,57 @@ island_items.WEAR_GRADES = {
 	{ from = 0, zh = "還新" },
 }
 
--- 用掉幾成，分兩部分：鐵頭（整件）、柄（沒有柄這一層＝nil）。0＝全新；不會磨損的東西永遠是 0
-function island_items.wear_parts(name, used)
+-- 柄現在用掉幾成：有記就照記的；舊存檔沒記＝照前一版的算法從鐵頭的用量推
+function island_items.handle_wear(name, used, hw)
+	local h = island_items.WEAR[name] and island_items.WEAR[name].handle
+	if not h then
+		return nil
+	end
+	return hw or ((used or 0) % h.life) / h.life
+end
+
+-- 用掉幾成，分兩部分：鐵頭（整件）、柄（沒有柄這一層＝nil）。0＝全新；不會磨損的東西永遠是 0。
+-- 拆下來的舊木柄只有柄這一部分（記在 hw）
+function island_items.wear_parts(name, used, hw)
 	used = used or 0
 	local w = island_items.WEAR[name]
 	if not w then
+		if name == HANDLE then
+			return hw or 0, nil
+		end
 		local tool = island_items.HEAD_OF[name]
 		return tool and math.min(1, used / island_items.WEAR[tool].life) or 0, nil
 	end
-	local h = w.handle
-	return math.min(1, used / w.life), h and (used % h.life) / h.life
+	return math.min(1, used / w.life), island_items.handle_wear(name, used, hw)
 end
 
 -- 用掉幾成：看壞得比較多的那一部分
-function island_items.wear_frac(name, used)
-	local head, handle = island_items.wear_parts(name, used)
+function island_items.wear_frac(name, used, hw)
+	local head, handle = island_items.wear_parts(name, used, hw)
 	return math.max(head, handle or 0)
 end
 
--- 會不會磨損（工具本身，或柄斷了剩下的鐵頭）
+-- 會不會磨損（工具本身、柄斷了剩下的鐵頭、拆下來的木柄）
 function island_items.wears(name)
-	return island_items.WEAR[name] ~= nil or island_items.HEAD_OF[name] ~= nil
+	return island_items.WEAR[name] ~= nil or island_items.HEAD_OF[name] ~= nil or name == HANDLE
+end
+
+-- 還沒用過（可以跟同種沒用過的疊成一筆）
+function island_items.fresh(used, hw)
+	return (used or 0) <= 0 and (hw or 0) <= 0
 end
 
 -- 十分制：0–9（還沒壞就不到 10）
-function island_items.wear_tenths(name, used)
-	return math.min(9, math.floor(island_items.wear_frac(name, used) * 10 + 1e-9))
+function island_items.wear_tenths(name, used, hw)
+	return math.min(9, math.floor(island_items.wear_frac(name, used, hw) * 10 + 1e-9))
 end
 
 -- 看得出來的詞；沒用過（或不會磨損）＝nil，不加註
-function island_items.wear_grade(name, used)
-	if not island_items.wears(name) or (used or 0) <= 0 then
+function island_items.wear_grade(name, used, hw)
+	if not island_items.wears(name) or island_items.fresh(used, hw) then
 		return nil
 	end
-	local n = island_items.wear_tenths(name, used)
+	local n = island_items.wear_tenths(name, used, hw)
 	for _, g in ipairs(island_items.WEAR_GRADES) do
 		if n >= g.from then
 			return g.zh
@@ -152,27 +172,29 @@ local function short_zh(name)
 end
 
 -- 用了一次之後怎樣（純計算；island_actors.wear_tool 照這個改身上的東西）：
--- 回傳 新的 used、壞了哪裡（nil＝沒壞、"handle"＝柄斷了、"whole"＝整件壞了）、留下的東西 { {name=, count=, used=}, ... }
-function island_items.wear_step(name, used, cost)
+-- 回傳 新的 used、壞了哪裡（nil＝沒壞、"handle"＝柄斷了、"whole"＝整件壞了）、
+-- 留下的東西 { {name=, count=, used=, hw=}, ... }、新的 hw（沒有柄這一層＝nil）
+function island_items.wear_step(name, used, cost, hw)
 	local w = island_items.WEAR[name]
-	local before = used or 0
-	local after = before + cost
+	local h = w.handle
+	local after = (used or 0) + cost
+	local hw_after = h and (island_items.handle_wear(name, used, hw) + cost / h.life)
 	if after >= w.life then
 		local left = {}
 		for _, l in ipairs(w.left or {}) do
-			left[#left + 1] = { name = l[1], count = l[2] }
+			-- 鐵頭磨壞了，柄拔下來還是那一支木柄，帶著它用掉的幾成
+			left[#left + 1] = { name = l[1], count = l[2], hw = (h and l[1] == HANDLE) and hw_after or nil }
 		end
-		return after, "whole", left
+		return after, "whole", left, hw_after
 	end
-	local h = w.handle
-	if h and math.floor(after / h.life) > math.floor(before / h.life) then
+	if h and hw_after >= 1 - 1e-9 then
 		local left = { { name = h.head, count = 1, used = after } }
 		for _, l in ipairs(h.left) do
 			left[#left + 1] = { name = l[1], count = l[2] }
 		end
-		return after, "handle", left
+		return after, "handle", left, nil
 	end
-	return after, nil, {}
+	return after, nil, {}, hw_after
 end
 
 -- 留下的東西講成一串：「斧頭的鐵頭、斷掉的木柄」「廢鐵×24、木柄」
@@ -194,14 +216,14 @@ end
 
 -- 名字＋看得出來的樣子＋十分制：「斧頭（用舊了 4/10）」；柄比鐵頭舊時講柄：「斧頭（柄很舊了 7/10）」。
 -- 十分制跟身體感覺同一個寫法（island_core.of_ten）
-function island_items.label(name, used)
-	local g = island_items.wear_grade(name, used)
+function island_items.label(name, used, hw)
+	local g = island_items.wear_grade(name, used, hw)
 	if not g then
 		return zh_of(name)
 	end
-	local head, handle = island_items.wear_parts(name, used)
+	local head, handle = island_items.wear_parts(name, used, hw)
 	local part = handle and handle > head and "柄" or ""
-	return zh_of(name) .. "（" .. part .. g .. " " .. island_core.of_ten(island_items.wear_tenths(name, used)) .. "）"
+	return zh_of(name) .. "（" .. part .. g .. " " .. island_core.of_ten(island_items.wear_tenths(name, used, hw)) .. "）"
 end
 
 -- 一串持有物講成一列：同一種、同一個樣子的併成一筆（「斧頭×3」「斧頭（用舊了 4/10）」）。
@@ -209,7 +231,7 @@ end
 function island_items.list_zh(entries, always_count)
 	local order, n = {}, {}
 	for _, it in ipairs(entries) do
-		local label = island_items.label(it.name, it.used)
+		local label = island_items.label(it.name, it.used, it.hw)
 		if not n[label] then
 			order[#order + 1] = label
 			n[label] = 0
@@ -254,7 +276,7 @@ function island_items.wear_line(name)
 			hl[#hl + 1] = l
 		end
 		s = "木柄" .. span_zh(w.per, w.handle.life) .. "就會壞，剩下" .. island_items.left_zh(hl)
-			.. (r and ("，鐵頭裝上新的木柄（craft，對象寫「" .. r.zh .. "」）還能接著用") or "")
+			.. (r and ("，鐵頭裝上新的木柄（craft，對象寫「" .. r.zh .. "」）還能接著用；柄還沒斷也能先換，拆下來的舊柄留著") or "")
 			.. "；鐵頭" .. whole
 	else
 		s = whole
@@ -271,23 +293,29 @@ end
 -- 掉在地上的東西（引擎的 item entity）：磨損記在 ItemStack 的 meta 裡，跟著那一件走
 -- ------------------------------------------------------------------
 local META_USED = "used"
+local META_HW = "hw" -- 柄用掉幾成；舊的掉落物沒有這一欄＝照 used 推（handle_wear）
 
--- itemstring → 物品 id、個數、用掉多少（沒用過＝nil）
+-- itemstring → 物品 id、個數、用掉多少（沒用過＝nil）、柄用掉幾成（沒記＝nil）
 function island_items.parse_stack(itemstring)
 	local stack = ItemStack(itemstring)
-	local used = stack:get_meta():get_float(META_USED)
-	return stack:get_name(), stack:get_count(), used > 0 and used or nil
+	local meta = stack:get_meta()
+	local used = meta:get_float(META_USED)
+	local hw = meta:get_string(META_HW) ~= "" and meta:get_float(META_HW) or nil
+	return stack:get_name(), stack:get_count(), used > 0 and used or nil, hw
 end
 
-function island_items.make_stack(name, count, used)
+function island_items.make_stack(name, count, used, hw)
 	local stack = ItemStack(name .. " " .. (count or 1))
 	if (used or 0) > 0 then
 		stack:get_meta():set_float(META_USED, used)
+	end
+	if hw and not island_items.fresh(used, hw) then
+		stack:get_meta():set_float(META_HW, hw)
 	end
 	return stack
 end
 
 -- 放到地上
-function island_items.drop(pos, name, count, used)
-	return core.add_item(pos, island_items.make_stack(name, count, used))
+function island_items.drop(pos, name, count, used, hw)
+	return core.add_item(pos, island_items.make_stack(name, count, used, hw))
 end

@@ -634,9 +634,9 @@ function island_actors.snapshot(st)
 	-- 地上的東西
 	for _, o in ipairs(core.get_objects_inside_radius(pos, PILE_RANGE)) do
 		local le = o:get_luaentity()
-		local iname, cnt, used
+		local iname, cnt, used, hw
 		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
-			iname, cnt, used = island_items.parse_stack(le.itemstring)
+			iname, cnt, used, hw = island_items.parse_stack(le.itemstring)
 		end
 		-- 成堆的大東西遠遠就看得到；零散的要走近
 		local range = iname and ((island_items.kg(iname) or 0) * cnt >= PILE_KG and PILE_RANGE or ITEM_RANGE)
@@ -645,7 +645,7 @@ function island_actors.snapshot(st)
 			local d = vector.distance(pos, op)
 			gkeys[#gkeys + 1] = iname
 			sight[iname] = "地上的" .. island_actors.item_zh(iname)
-			seen[#seen + 1] = { d, "地上有" .. island_items.label(iname, used)
+			seen[#seen + 1] = { d, "地上有" .. island_items.label(iname, used, hw)
 				.. (cnt > 1 and ("×" .. cnt) or "")
 				.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. dist_word(d) .. "）" }
 		end
