@@ -219,10 +219,11 @@ case("打鐵：要燒著的鍛爐、石砧、鎚、夾、風箱，少一樣做�
 	core.set_node(east, { name = FORGE })
 	T.eq(T.intent(st, { action = "craft", target = "鐵料" }, 20), "沒有趁手的工具，做不了", "沒有風箱")
 	island_actors.add_to_held(st, I .. "bellows", 1)
-	T.eq(T.intent(st, { action = "craft", target = "鐵料" }, 20), "這裡做不了——身邊要有石砧", "沒有石砧")
-	core.set_node(west, { name = ANVIL })
-	T.eq(T.intent(st, { action = "craft", target = "鐵料" }, 20), "這裡做不了——身邊要有燒著的鍛爐", "鍛爐沒生火")
+	-- 兩個場所先看第一個（SPEC §4.3.1）：鍛爐沒生火、石砧也沒有，講的是鍛爐；火生起來才輪到石砧
+	T.eq(T.intent(st, { action = "craft", target = "鐵料" }, 20), "這裡做不了——身邊要有燒著的鍛爐", "鍛爐沒生火、也沒有石砧")
 	T.intent(st, { action = "start_fire", target = "鍛爐" }, 40)
+	T.eq(T.intent(st, { action = "craft", target = "鐵料" }, 20), "這裡做不了——身邊要有石砧", "鍛爐燒著、沒有石砧")
+	core.set_node(west, { name = ANVIL })
 	for _ = 1, 3 do
 		T.eq(T.intent(st, { action = "craft", target = "鐵料" }, 200), "做好了：鐵料", "兩塊粗鐵鍛實成五小塊鐵料")
 		core.get_meta(east):set_float("out_at", island_clock.now() + 8 * 3600) -- 案例不管鍛爐的火燒多久

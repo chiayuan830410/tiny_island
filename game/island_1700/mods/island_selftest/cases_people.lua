@@ -421,6 +421,9 @@ case("火光與煙：對象寫火光，朝看得到的火光走；近了走到�
 	local g = T.flat(300, 60, 30)
 	local by = vector.offset(g, -14, 0, 0)
 	core.set_node(by, { name = FIRE })
+	-- 直接擺出來的火堆上面沒有柴，是「只剩餘燼」，白天十幾公尺內才認得出來（SPEC §4.2 火光與煙）；
+	-- 這裡要的是一堆燒得正旺的火，照點火的程序添一根柴
+	island_nodes.light_fire(by, core.registered_nodes[FIRE]._burn_s, 1)
 	a = T.actor(vector.offset(g, 14, 0, 0), {}, { name = "近火" })
 	T.sleep(1)
 	-- 原本白天 20 公尺外就只看得到煙；照火焰的大小算，白天六十幾公尺內看得出是一堆火
