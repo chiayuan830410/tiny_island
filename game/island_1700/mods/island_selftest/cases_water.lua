@@ -670,10 +670,11 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 
 	-- 喝：離開水邊（搬過去），一次喝 1 公升燒開過的水，不帶病原
 	teleport(dry)
-	st.body.water_deficit, st.body.pathogen = 3, 0
+	st.body.water_deficit, st.body.pathogen, st.body.draws = 3, 0, 0
 	T.eq(T.intent(st, { action = "drink", target = "鍋" }, 20), "喝了鍋裡 1 公升燒開過的水，還是渴；鍋裡還有 3 公升", "從鍋裡喝")
 	T.check(math.abs(st.body.water_deficit - 2) < 0.05, "補了 1 公升（剩 " .. st.body.water_deficit .. "）")
 	T.eq(st.body.pathogen, 0, "燒開過的水不帶病原")
+	T.eq(st.body.draws, 0, "燒開過的水連骰都不必擲（機率 0，SPEC §4.1）")
 	T.eq(T.count(st, "island_items:iron_pot_boiled_3"), 1, "鍋裡剩 3 公升")
 
 	-- 倒：身邊沒淡水，裝水＝從鍋裡倒；倒滿水囊用 2 公升（灑一點）、竹筒 1 公升；倒出來還是燒開過的
@@ -692,14 +693,15 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 	st.body.water_deficit = 3
 	T.eq(T.intent(st, { action = "drink", target = "水囊" }, 20), "喝光了水囊裡燒開過的水，還是渴；水囊空了", "喝燒開過的水囊")
 	T.eq(st.body.pathogen, 0, "倒出來的燒開過的水也不帶病原")
+	T.eq(st.body.draws, 0, "倒出來的燒開過的水也不必擲骰")
 	T.check(not st.note or not st.note:find("灑", 1, true), "閉口的水囊、竹筒不會灑")
 
-	-- 生水：鍋裡的生水喝了帶病原；鍋裡不夠倒滿一個水囊；沒有空的能倒
+	-- 生水：鍋裡的生水喝了要擲一次骰（發病機率照水源，SPEC §4.1）；鍋裡不夠倒滿一個水囊；沒有空的能倒
 	st.held = { { name = "island_items:iron_pot_water_1", count = 1 }, { name = "island_items:waterskin_empty", count = 1 } }
 	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "鍋裡的水不夠倒滿一個水囊", "鍋裡只剩 1 公升")
-	st.body.pathogen = 0
+	st.body.pathogen, st.body.draws = 0, 0
 	T.eq(T.intent(st, { action = "drink", target = "鐵鍋" }, 20), "喝了鍋裡 1 公升水，還是渴；鍋空了", "喝鍋裡的生水")
-	T.check(st.body.pathogen > 0.015, "生水帶病原（" .. st.body.pathogen .. "）")
+	T.eq(st.body.draws, 1, "一公升生水擲一次骰（大多數時候沒事，偶爾染上）")
 	st.held = { { name = "island_items:iron_pot_water_2", count = 1 } }
 	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身上沒有空的水囊、竹筒", "沒有空容器可以倒")
 	st.held = { { name = "island_items:iron_pot", count = 1 } }

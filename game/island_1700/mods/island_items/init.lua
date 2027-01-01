@@ -70,17 +70,18 @@ item("rammer", "夯具（杵和模板）", "handle", 1, { rammer = 1 }) -- 版�
 -- 物品屬性資料（集中一處；單位寫在欄位名上）
 -- ------------------------------------------------------------------
 -- 能吃的東西。順序＝沒指名要吃什麼時先拿哪一樣（熟的先）。
--- kcal：一份的熱量；pathogen：吃下去的病原量（生食高）。
+-- kcal：一份的熱量；ill_p：吃一份讓人發病（腸胃病）的機率，生食高
+-- 【假設：沿用舊表的數字，改讀成每份的機率；食物的發病率沒有逐項查文獻】。
 -- 熱量出處見 SPEC 附錄 E：糙米 354、甘藷 86、魚可食部 100 kcal/100g、魚可食率 55%
 island_items.FOOD = {
-	{ name = "island_items:cooked_rice", kcal = 700, pathogen = 0.005, done = "吃了一餐飯" },
-	{ name = "island_items:venison_cooked", kcal = 600, pathogen = 0.005, done = "吃了一塊烤鹿肉" },
-	{ name = "island_items:fish_cooked", kcal = 330, pathogen = 0.005, done = "吃了一條烤魚" },
-	{ name = "island_items:sweet_potato_cooked", kcal = 516, pathogen = 0.005, done = "吃了一份烤地瓜" },
-	{ name = "island_items:fruit", kcal = 150, pathogen = 0.02, done = "吃了一顆野果" },
-	{ name = "island_items:sweet_potato", kcal = 516, pathogen = 0.02, done = "啃了一份生地瓜，又硬又澀" },
-	{ name = "island_items:fish_raw", kcal = 330, pathogen = 0.2, done = "生吃了一條魚，腥味很重" },
-	{ name = "island_items:venison_raw", kcal = 550, pathogen = 0.25, done = "生吞了一塊生鹿肉，腥味很重" },
+	{ name = "island_items:cooked_rice", kcal = 700, ill_p = 0.005, done = "吃了一餐飯" },
+	{ name = "island_items:venison_cooked", kcal = 600, ill_p = 0.005, done = "吃了一塊烤鹿肉" },
+	{ name = "island_items:fish_cooked", kcal = 330, ill_p = 0.005, done = "吃了一條烤魚" },
+	{ name = "island_items:sweet_potato_cooked", kcal = 516, ill_p = 0.005, done = "吃了一份烤地瓜" },
+	{ name = "island_items:fruit", kcal = 150, ill_p = 0.02, done = "吃了一顆野果" },
+	{ name = "island_items:sweet_potato", kcal = 516, ill_p = 0.02, done = "啃了一份生地瓜，又硬又澀" },
+	{ name = "island_items:fish_raw", kcal = 330, ill_p = 0.2, done = "生吃了一條魚，腥味很重" },
+	{ name = "island_items:venison_raw", kcal = 550, ill_p = 0.25, done = "生吞了一塊生鹿肉，腥味很重" },
 }
 
 -- 一個單位的重量（公斤）。出處：SPEC 附錄 E 船貨表；沒有史料的是合理估計【假設】
@@ -201,12 +202,12 @@ island_items.KG["island_nodes:stone_wall"] = 16
 island_items.KG["island_items:rammer"] = 10 -- 【假設】
 -- 熱量：芋 123、花生仁 544（一斤帶殼約七成是仁）、椰肉 354（一顆約 300 克肉）、欖仁種仁 549（一把約 30 克仁）kcal/100 g；
 -- 林投果可食部分少【假設：一顆 300 大卡】。water_l＝吃下去同時補多少水（椰子水）
-table.insert(island_items.FOOD, 2, { name = "island_items:taro_cooked", kcal = 738, pathogen = 0.005, done = "吃了一份烤芋頭" })
+table.insert(island_items.FOOD, 2, { name = "island_items:taro_cooked", kcal = 738, ill_p = 0.005, done = "吃了一份烤芋頭" })
 for _, f in ipairs({
-	{ name = "island_items:coconut", kcal = 1060, pathogen = 0.005, water_l = 0.3, done = "剖開椰子，喝了椰子水、吃了椰肉" },
-	{ name = "island_items:peanut", kcal = 2285, pathogen = 0.01, done = "剝了一斤花生吃" },
-	{ name = "island_items:terminalia_nut", kcal = 165, pathogen = 0.01, done = "敲開欖仁果吃了裡面的仁" },
-	{ name = "island_items:pandanus_fruit", kcal = 300, pathogen = 0.02, done = "啃了一顆林投果，纖維很粗" },
+	{ name = "island_items:coconut", kcal = 1060, ill_p = 0.005, water_l = 0.3, done = "剖開椰子，喝了椰子水、吃了椰肉" },
+	{ name = "island_items:peanut", kcal = 2285, ill_p = 0.01, done = "剝了一斤花生吃" },
+	{ name = "island_items:terminalia_nut", kcal = 165, ill_p = 0.01, done = "敲開欖仁果吃了裡面的仁" },
+	{ name = "island_items:pandanus_fruit", kcal = 300, ill_p = 0.02, done = "啃了一顆林投果，纖維很粗" },
 }) do
 	island_items.FOOD[#island_items.FOOD + 1] = f
 end
@@ -265,14 +266,14 @@ for _, m in ipairs(island_items.MEATS) do
 	island_items.KG[raw], island_items.KG[cooked] = MEAT_RAW_KG, MEAT_COOKED_KG
 	local kcal = math.floor(m.kcal100 * MEAT_RAW_KG * 10 + 0.5)
 	table.insert(island_items.FOOD, 2, { name = cooked, kcal = math.floor(kcal * MEAT_COOK_GAIN + 0.5),
-		pathogen = 0.005, done = "吃了一塊烤" .. m.zh })
-	island_items.FOOD[#island_items.FOOD + 1] = { name = raw, kcal = kcal, pathogen = 0.25,
+		ill_p = 0.005, done = "吃了一塊烤" .. m.zh })
+	island_items.FOOD[#island_items.FOOD + 1] = { name = raw, kcal = kcal, ill_p = 0.25,
 		done = "生吞了一塊生" .. m.zh .. "，腥味很重" }
 end
 -- 雞蛋：母雞下的。一顆 40 克、約 46 大卡（土雞蛋 129 kcal/100 g，扣殼）
 item("egg", "雞蛋", "fruit", 60)
 island_items.KG["island_items:egg"] = 0.04
-table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, pathogen = 0.02, done = "吃了一顆雞蛋" })
+table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, ill_p = 0.02, done = "吃了一顆雞蛋" })
 
 -- 每樣東西的用法（SPEC §0 常識、附錄 G 通則）：只講它是什麼、拿它做某個動作會怎樣。
 -- 做法（配方）、重量、能不能吃、構件拆下來得回什麼由 island_guide 從資料自動補，這裡不重寫。

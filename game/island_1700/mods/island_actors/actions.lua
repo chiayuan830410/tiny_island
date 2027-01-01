@@ -18,7 +18,8 @@ local short_zh = island_actors.short_zh
 local FIT_IN = island_actors.FIT_IN
 
 function island_actors.attach_body(st, weight, age)
-	st.body = island_body.new(weight or 58, age or 28)
+	-- 編號當亂數身分：同一個人每次擲骰各自獨立，不同人不共用一條亂數（SPEC §7）
+	st.body = island_body.new(weight or 58, age or 28, st.id)
 	st.memory = st.memory or {}
 	st.heard = st.heard or {}
 	st.known = st.known or {}
@@ -473,7 +474,8 @@ local function drink_container(st, c, name)
 	local left = w.n - 1
 	swap(st, name, island_items.water_item(c, left, w.boiled))
 	local l = c.step_l or c.water_l
-	island_body.drink(st.body, l, false, w.boiled)
+	-- 容器裡的生水一律算地表水等級（井水裝進容器也一樣，SPEC §4.1 簡化）
+	island_body.drink(st.body, l, w.boiled and "boiled" or "stream")
 	local quenched = island_body.thirst_level(st.body) <= island_body.NOT_THIRSTY
 	local kind = w.boiled and "燒開過的水" or "水"
 	local feel = quenched and "口不渴了" or "還是渴"
@@ -496,16 +498,16 @@ function island_actors.do_drink(st, target)
 	local sw = not only and at_hand(pos, SEAW)
 	local c, name = island_actors.held_water(st, target, only and function(x) return x == only end)
 	if fw then
-		island_body.drink(st.body, 1.2, false)
+		island_body.drink(st.body, 1.2, "stream")
 		st.wake = "捧起溪水喝了，口不渴了"
 	elseif well then
-		island_body.drink(st.body, 1.2, false)
+		island_body.drink(st.body, 1.2, "well")
 		st.wake = "打起井水喝了，口不渴了"
 	elseif c then
 		-- 附近沒淡水：喝身上容器裡的水
 		st.wake = drink_container(st, c, name)
 	elseif sw then
-		island_body.drink(st.body, 1.0, true)
+		island_body.drink(st.body, 1.0, "sea")
 		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
 		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
 	elseif only then
@@ -645,9 +647,9 @@ function island_actors.do_eat(st, target)
 	if f then
 		st.act = { kind = "busy", left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
-				island_body.eat(st2.body, f.kcal, f.pathogen)
+				island_body.eat(st2.body, f.kcal, f.ill_p)
 				if f.water_l then
-					island_body.drink(st2.body, f.water_l, false)
+					island_body.drink(st2.body, f.water_l, "nut") -- 椰子水封在果殼裡
 				end
 				st2.wake = f.done
 			end

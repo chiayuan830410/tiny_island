@@ -283,34 +283,125 @@ case("鐵鍋也是裝水的容器：4 公升、一格 1 公升、開口、放得
 	end
 end)
 
-case("生水與燒開過的水（SPEC §4.1）：燒開過的不帶病原；吃得飽的人光喝生水不會病；餓到虛弱的人光喝生水會病倒，喝燒開過的不會", function()
-	local b = island_body.new(60, 30)
-	island_body.drink(b, 1, false)
-	T.check(math.abs(b.pathogen - 0.02) < 1e-12, "生水一公升帶 0.02")
-	island_body.drink(b, 1, false, true)
-	T.check(math.abs(b.pathogen - 0.02) < 1e-12, "燒開過的不帶")
-	-- 60 天，每 8 小時喝 1 公升；吃的與睏意固定在某個程度（免疫＝吃飽程度 × 休息程度）
-	local function run(reserve_frac, boiled)
-		local body = island_body.new(60, 30)
-		local top = 0
-		for h = 0, 60 * 24 - 1 do
-			body.reserve, body.fatigue, body.water_deficit = body.cap * reserve_frac, 0, 0
-			if h % 8 == 0 then
-				island_body.drink(body, 1, false, boiled)
+case("生水的病原照水源分級（SPEC §4.1）：溪水每公升約 0.003 的發病機率、井水約十分之一、燒開過的與椰子水 0、海水只失水不染病", function()
+	local W = island_body.WATER
+	T.check(W.well.ill_per_l < W.stream.ill_per_l, "井水比溪水乾淨")
+	-- 一人喝一公升，數多少人染上：頻率要對得上資料表裡的機率
+	local function rate(source, n, litres)
+		local hit = 0
+		for i = 1, n do
+			local b = island_body.new(60, 30, i)
+			island_body.drink(b, litres or 1, source)
+			if b.incubate_h > 0 then
+				hit = hit + 1
 			end
-			if island_body.tick(body, "rest", 1) then
-				return body.pathogen, true
-			end
-			top = math.max(top, body.pathogen)
 		end
-		return top, false
+		return hit / n
 	end
-	local fed = run(0.8, false)
-	T.check(fed < 0.1, "吃得飽：光喝生水，病原一直很低（最高 " .. fed .. "）")
-	local weak, died = run(0.1, false)
-	T.check(weak > 1 and died, "餓到虛弱（免疫 0.2）：光喝生水會病倒、病死（" .. weak .. "）")
-	local weak_boiled = run(0.1, true)
-	T.eq(weak_boiled, 0, "同樣虛弱、喝燒開過的水：不會病")
+	local N = 20000
+	local stream = rate("stream", N)
+	local well = rate("well", N)
+	T.check(math.abs(stream - W.stream.ill_per_l) < 0.0012,
+		("溪水一公升的發病頻率 %.4f ≈ %.4f"):format(stream, W.stream.ill_per_l))
+	T.check(well < stream / 3, ("井水的發病頻率 %.4f 遠低於溪水 %.4f"):format(well, stream))
+	T.eq(rate("boiled", 500, 4), 0, "燒開過的水：喝再多都不染病")
+	T.eq(rate("nut", 500), 0, "椰子水：不染病")
+	-- 海水：不染病，反而淨失水（SPEC 附錄 B）
+	local sea = island_body.new(60, 30, 1)
+	island_body.drink(sea, 1, "sea")
+	T.eq(sea.incubate_h, 0, "海水不染病")
+	T.eq(sea.water_deficit, 1.0, "一公升海水淨失水一公升")
+end)
+
+case("生水的病原不是陡門檻（SPEC §4.1）：連喝幾十次生溪水也不是一定病，頻率照每公升各自獨立算", function()
+	local N, LITRES = 4000, 50
+	local hit = 0
+	for i = 1, N do
+		local b = island_body.new(60, 30, i)
+		for _ = 1, LITRES do
+			island_body.drink(b, 1, "stream")
+		end
+		if b.incubate_h > 0 or island_body.sick(b) then
+			hit = hit + 1
+		end
+	end
+	local p = island_body.WATER.stream.ill_per_l
+	local want = 1 - (1 - p) ^ LITRES
+	T.check(math.abs(hit / N - want) < 0.03,
+		("連喝 %d 公升溪水，染上的只有 %.3f（算出來是 %.3f），不是人人都病"):format(LITRES, hit / N, want))
+end)
+
+case("病程（SPEC §4.1）：喝下生水要兩天以上才發病；吃得飽的人幾天就好，餓到虛弱的人拖著好不了、會病死", function()
+	-- 潛伏期：染上的當下不算發病，最短 2 天（附錄 B）
+	local b = island_body.new(60, 30, 1)
+	T.check(island_body.expose(b, 1.0), "必定染上")
+	T.check(not island_body.sick(b), "剛喝下去不算生病")
+	T.check(b.incubate_h >= island_body.CFG.incubate_h[1], "潛伏期至少兩天")
+	-- 從發病那一刻起算，幾小時後退燒（載量掉回發病線以下）；回傳 天數 或 "死"
+	local function course(reserve_frac)
+		local body = island_body.new(60, 30, 1)
+		island_body.expose(body, 1.0)
+		local sick_h = 0
+		for _ = 1, 60 * 24 do
+			body.reserve, body.fatigue, body.water_deficit = body.cap * reserve_frac, 0, 0
+			if island_body.tick(body, "rest", 1) == "感染" then
+				return "死"
+			end
+			if island_body.sick(body) then
+				sick_h = sick_h + 1
+			elseif sick_h > 0 then
+				return sick_h / 24
+			end
+		end
+		return "拖過六十天"
+	end
+	-- 2027-01-01 之前的存檔讀回來的身體沒有腸胃病那幾個欄位：照樣推得動、喝得了水
+	local old = island_body.new(60, 30, 3)
+	old.incubate_h, old.sick_h, old.rid, old.draws = nil, nil, nil, nil
+	island_body.drink(old, 1, "stream")
+	T.eq(island_body.tick(old, "rest", 1), nil, "舊存檔的身體照樣活著")
+	local fed = course(0.8)
+	T.check(type(fed) == "number" and fed >= 1 and fed <= 7, "吃得飽：病 " .. tostring(fed) .. " 天就好")
+	T.eq(course(0.1), "死", "餓到虛弱（免疫 0.2）：同一場病會要了他的命")
+end)
+
+case("只喝生水的人一個月病幾次（SPEC §4.1）：溪水一年約兩到五次、井水少一個數量級；病一場幾天、多失幾公升水", function()
+	-- 吃得飽、有休息，一天 3 公升全是生水，跑一年；算發病幾次、病幾天、病中多失多少水
+	local DAYS, PEOPLE = 360, 12
+	local function year(source)
+		local bouts, sick_h = 0, 0
+		for i = 1, PEOPLE do
+			local b = island_body.new(60, 30, i)
+			local was = false
+			for h = 0, DAYS * 24 - 1 do
+				b.reserve, b.fatigue, b.water_deficit = b.cap * 0.8, 0, 0
+				if h % 8 == 0 then
+					island_body.drink(b, 1, source)
+				end
+				island_body.tick(b, "rest", 1)
+				local now = island_body.sick(b)
+				if now then
+					sick_h = sick_h + 1
+				end
+				if now and not was then
+					bouts = bouts + 1
+				end
+				was = now
+			end
+		end
+		return bouts / PEOPLE, bouts > 0 and sick_h / bouts / 24 or 0
+	end
+	local stream, days = year("stream")
+	local CFG = island_body.CFG
+	-- 一場病的代價：病中每天多失的水 × 天數；發燒多燒的熱量＝基礎代謝 ×（發燒倍率 − 1）
+	local lost = days * CFG.sick_water_l_day
+	local extra_kcal = days * CFG.bmr_kcal_per_kg * 60 * 1.3 * (CFG.fever_burn - 1)
+	local well = year("well")
+	core.log("action", ("[selftest] 　一天 3 公升生水、吃得飽：溪水一年病 %.1f 次（每月 %.2f 次）、一場 %.1f 天、多失 %.1f 公升水、多燒 %.0f 大卡；井水一年 %.2f 次")
+		:format(stream, stream / 12, days, lost, extra_kcal, well))
+	T.check(stream >= 2 and stream <= 5, ("溪水一年發病 %.1f 次"):format(stream))
+	T.check(well < stream / 3, ("井水一年發病 %.2f 次，遠少於溪水"):format(well))
+	T.check(days >= 2 and days <= 7, ("一場病 %.1f 天（文獻 2–7 天）"):format(days))
 end)
 
 -- 對象指名（SPEC §4.3「對象怎麼認」）：2027-01-01 實局抓到的三個錯認

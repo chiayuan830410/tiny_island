@@ -17,7 +17,8 @@ local BRIEF_MAX = 14     -- 一份快照最多附幾句（多的要自己查）
 local WORLD = {
 	{ "sea", "大海", "鹹水，喝了更渴；近岸的淺水裡有魚；離海兩步內的作物會被鹽害死", { "海", "海水", "海邊" } },
 	{ "stream", "流水", "淡水，可以喝（drink）、可以把空的" .. island_items.water_container_names("、")
-		.. "裝滿（fill_waterskin）；沒燒開就喝，會喝進一點讓人鬧肚子的髒東西，人餓得虛弱時容易因此病倒，燒開過的就沒有；"
+		.. "裝滿（fill_waterskin）；沒燒開就喝，偶爾會鬧肚子、發熱，過幾天才發作，"
+		.. "吃得飽、睡得夠的人幾天會好，餓得虛弱的人好不了；燒開過的水不會；"
 		.. "溪裡有魚；旁邊兩步內的田土一直是濕的",
 		{ "溪", "溪水", "淡水", "湖", "河" } },
 	{ "deep", "深水", "腳踩不到底；頭泡在水裡太久會溺死", {} },
@@ -134,7 +135,7 @@ local function build()
 		local f = food[name]
 		if f then
 			more[#more + 1] = "能直接吃（eat），一份約頂 " .. string.format("%.1f", f.kcal / MEAL_KCAL):gsub("%.0$", "")
-				.. " 餐飯" .. (f.pathogen >= 0.1 and "；生吃容易鬧肚子，鬧得厲害會死" or "")
+				.. " 餐飯" .. (f.ill_p >= 0.1 and "；生吃容易鬧肚子，鬧得厲害會死" or "")
 		end
 		-- 會用壞的工具：用得了多久從磨損表印（SPEC §4.6）
 		local wear = island_items.wear_line(name)
@@ -228,9 +229,13 @@ local function build()
 	end
 	-- 井：數字從「挖到一半的井」的定義印
 	local well = core.registered_nodes["island_nodes:well_pit"]._well
+	-- 井水比溪水乾淨多少：從身體模型的水源表印（SPEC §4.1）
+	local W = island_body.WATER
+	local cleaner = math.floor(W.stream.ill_per_l / W.well.ill_per_l + 0.5)
 	add("well", "地方與東西", "井",
 		"井水是淡水，可以喝（drink）、可以裝水囊（fill_waterskin）；井是在土地上往下挖出來的（dig，對象寫「井」加方位，例如「井 北邊」，挖在身旁那一格）",
 		{
+			("井水也是生水，沒燒開就喝一樣會鬧肚子，不過機會比溪水小得多（約 1/%d）；燒開過的水不會"):format(cleaner),
 			("要往下挖約 %d 公尺才見水；每往下一公尺約要一個人 %d 個小時的工，幾個人挖同一口，工是加在一起算的"):format(
 				well.depth_m, well.hours_per_m),
 			("一次挖約 %d 個小時就停下來；沒挖完的留著，站在旁邊再下一次 dig（對象寫「井」）就接著挖"):format(well.round_min / 60),

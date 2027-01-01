@@ -1,5 +1,6 @@
--- island_body：沒有血條。水分差、熱量儲備、病原 vs 免疫、疲勞各自記帳，
--- 誰先超出生理極限誰死（SPEC §4.1）。公式移植自封存的 Rust 版（tag archive-rust-engine）。
+-- island_body：沒有血條。水分差、熱量儲備、腸胃病（染上的機率照水源與食物分級）、疲勞各自記帳，
+-- 誰先超出生理極限誰死（SPEC §4.1）。公式移植自封存的 Rust 版（tag archive-rust-engine）；
+-- 腸胃病那一段 2027-01-01 照文獻重寫（機率＋病程，見附錄 B），不再是 Rust 版的累積門檻。
 
 island_body = {}
 
@@ -8,11 +9,16 @@ local CFG = {
 	bmr_kcal_per_kg = 22,       -- 基礎代謝
 	reserve_max_per_kg = 1500,  -- 熱量儲備上限（kcal/kg 體重）
 	dehydration_death_frac = 0.13,
-	pathogen_grow_day = 0.5,
-	pathogen_clear_day = 1.6,
-	pathogen_death_load = 3.0,
-	water_pathogen_per_l = 0.02, -- 生溪水【假設，沿用 Rust 版】
-	boiled_water_pathogen_per_l = 0, -- 燒開過的水：滾沸殺滅細菌、病毒、原蟲（WHO 2015，SPEC 附錄 B）
+	-- 腸胃病（SPEC §4.1；數字出處見附錄 B「生水的病原」）
+	sick_load = 1.0,             -- 載量到這條線就是「發病」（感覺、外觀、病中失水、發熱都以它為界）
+	onset_load = 1.2,            -- 發病那一刻的載量：剛過發病線
+	pathogen_death_load = 3.0,   -- 載量到這裡死（死因「感染」）
+	incubate_h = { 48, 168 },    -- 潛伏期（小時）：彎曲桿菌 2–5 天、賈第鞭毛蟲與隱孢子蟲平均 7 天
+	course_h = { 48, 168 },      -- 免疫撐得住時一場病拖幾個小時（2–7 天：自限性腸胃炎、背包客自述平均 2 天）
+	immunity_hold = 0.4,         -- 免疫低於這個值，病就收不住：載量往上爬【假設：只知道營養不良會讓腹瀉拖久、致死】
+	worsen_load_day = 0.5,       -- 免疫完全不夠時載量每天漲多少（1.2→3.0 約 3.6 天）【假設】
+	sick_water_l_day = 1.0,      -- 病中每天多失的水（公升）【假設：文獻只給「稀便 >200 g/日」與「>1 L/日＝大量腹瀉」】
+	fever_burn = 1.13,           -- 發燒 1°C 多燒 13% 熱量（Du Bois；StatPearls 10–12.5%）
 	-- 淋濕與寒冷（SPEC §4.1；出處見附錄 D）
 	soak_hours = 1 / 6,          -- 淋雨或泡水多久全身濕透（小時）【假設】
 	dry_hours = 2.0,             -- 離開雨水後自然晾乾（小時）【假設】
@@ -30,7 +36,26 @@ local CFG = {
 }
 island_body.CFG = CFG
 
-function island_body.new(weight_kg, age_years)
+-- 水源（屬性用資料定義，不比名字）：喝一公升這種水，染上腸胃病的機率。
+-- 數字出處見 SPEC 附錄 B「生水的病原」：
+--   stream 0.003／公升＝野外未處理地表水（有野生動物的集水區）的背包客流行病學回推；
+--   well＝溪水的十分之一（同一地區溪水與手掘井的糞便指標菌差約一個數量級）；
+--   boiled 0＝滾沸殺滅細菌、病毒、原蟲（WHO 2015）；nut＝椰子水封在果殼裡；
+--   sea 不走病原這條路，只走淨失水（net_loss_per_l，附錄 B 腎臟排鹽）。
+-- 湖水、池水跟溪水同一個節點，也同一個數字【假設：靜水對流水的比值查無】。
+island_body.WATER = {
+	stream = { zh = "溪水", ill_per_l = 0.003 },
+	well = { zh = "井水", ill_per_l = 0.0003 },
+	boiled = { zh = "燒開過的水", ill_per_l = 0 },
+	nut = { zh = "椰子水", ill_per_l = 0 },
+	sea = { zh = "海水", ill_per_l = 0, net_loss_per_l = 1.0 },
+}
+-- 固定種子亂數（SPEC §7）：第幾次擲骰放在第二個參數，身體編號放第一個。
+-- 兩個數不可以先乘起來再塞進同一個參數——island_clock.rand 內部會再乘一個大質數，
+-- 參數一大就超出 double 能精確表示的範圍，擲出來的數不再均勻（實測平均變成 0.34）
+local RAND_DRAW = 2      -- 一次曝露用掉兩個連號：擲中沒有、潛伏多久
+
+function island_body.new(weight_kg, age_years, rid)
 	local cap = weight_kg * CFG.reserve_max_per_kg
 	return {
 		weight = weight_kg,
@@ -39,12 +64,23 @@ function island_body.new(weight_kg, age_years)
 		reserve = cap * 0.8,      -- kcal
 		cap = cap,
 		pathogen = 0,
+		incubate_h = 0,           -- 已經染上、還沒發病：還剩幾個小時（0＝沒在潛伏）
+		sick_h = 0,               -- 這場病還要拖幾個小時（免疫撐得住才倒數）
+		rid = rid or 0,           -- 這個人的亂數編號（同一個人每次擲骰都不一樣，SPEC §7）
+		draws = 0,                -- 擲過幾次骰
 		fatigue = 0.3,            -- 0..1
 		wet = 0,                  -- 0..1，身上有多濕
 		chill = 0,                -- 核心體溫比 37°C 低幾度
 		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
 		alive = true,
 	}
+end
+
+-- 身體是整份存檔、整份讀回來的（island_actors.record），所以讀檔讀到的可能是
+-- 2027-01-01 改成機率模型之前的身體，沒有腸胃病那幾個欄位：用到之前先補上預設值
+local function fill(b)
+	b.incubate_h, b.sick_h = b.incubate_h or 0, b.sick_h or 0
+	b.rid, b.draws = b.rid or 0, b.draws or 0
 end
 
 local function immunity(b)
@@ -96,6 +132,7 @@ function island_body.tick(b, activity, sim_hours, env)
 	if not b.alive then
 		return nil
 	end
+	fill(b)
 	local h = sim_hours
 	local size = b.weight / 60
 	local shiver = env and cold_step(b, activity, h, env) or 0
@@ -104,21 +141,41 @@ function island_body.tick(b, activity, sim_hours, env)
 	if activity == "work" or activity == "heavy" then
 		need_l = need_l + 1.0 * size
 	end
-	if b.pathogen > 1.0 then
-		need_l = need_l + 2.0 * size -- 病中失水
+	if island_body.sick(b) then
+		need_l = need_l + CFG.sick_water_l_day * size -- 病中失水（腹瀉）
 	end
 	b.water_deficit = b.water_deficit + need_l * h / 24
 
 	local burn = CFG.bmr_kcal_per_kg * b.weight * ((ACT_KCAL[activity] or 1.3) + shiver)
-	if b.pathogen > 1.0 then
-		burn = burn * 1.15 -- 發熱
+	if island_body.sick(b) then
+		burn = burn * CFG.fever_burn -- 發燒
 	end
 	b.reserve = b.reserve - burn * h / 24
 
-	if b.pathogen > 0 then
-		local grow = CFG.pathogen_grow_day * b.pathogen
-		local clear = CFG.pathogen_clear_day * immunity(b) * b.pathogen / (0.3 + b.pathogen)
-		b.pathogen = math.max(0, b.pathogen + (grow - clear) * h / 24)
+	-- 潛伏期滿＝發病：載量跨過發病線，病程的長短在發病那一刻抽出來
+	if b.incubate_h > 0 then
+		b.incubate_h = b.incubate_h - h
+		if b.incubate_h <= 0 then
+			b.incubate_h = 0
+			b.pathogen = CFG.onset_load
+			b.draws = b.draws + 1
+			local lo, hi = CFG.course_h[1], CFG.course_h[2]
+			b.sick_h = lo + (hi - lo) * island_clock.rand(b.rid, b.draws * RAND_DRAW)
+		end
+	elseif b.pathogen > 0 then
+		-- 免疫撐得住（吃得飽、睡得夠）：病程倒數完就好了（SPEC §4.1 狀態互相影響）
+		local short = CFG.immunity_hold - immunity(b)
+		if short <= 0 then
+			b.sick_h = (b.sick_h or 0) - h
+			if b.sick_h <= 0 then
+				b.pathogen, b.sick_h = 0, 0
+			else -- 病中免疫回來了：先把惡化掉的載量壓回發病線
+				b.pathogen = math.max(CFG.onset_load, b.pathogen - CFG.worsen_load_day * h / 24)
+			end
+		else
+			-- 餓到虛弱、累垮的人收不住：載量一路往致死線爬，病程不倒數
+			b.pathogen = b.pathogen + CFG.worsen_load_day * (short / CFG.immunity_hold) * h / 24
+		end
 	end
 
 	local df = ACT_FATIGUE[activity] or 0
@@ -146,20 +203,50 @@ function island_body.tick(b, activity, sim_hours, env)
 	return nil
 end
 
--- 喝水：litres 公升；sea=true 是海水（腎臟排鹽反而更缺水，SPEC 附錄 B）；boiled=true 是燒開過的淡水
-function island_body.drink(b, litres, sea, boiled)
-	if sea then
-		b.water_deficit = b.water_deficit + litres * 1.0 -- 淨失水
-		b.pathogen = b.pathogen + litres * 0.1           -- 鎂/硫酸鹽致瀉
-	else
-		b.water_deficit = math.max(0, b.water_deficit - litres)
-		b.pathogen = b.pathogen + litres * (boiled and CFG.boiled_water_pathogen_per_l or CFG.water_pathogen_per_l)
-	end
+-- 正在發病（SPEC §4.1；感覺、外觀、病中失水、發熱共用這一條線）
+function island_body.sick(b)
+	return b.pathogen >= CFG.sick_load
 end
 
-function island_body.eat(b, kcal, pathogen)
+-- 擲一次骰：p＝這一口水（或這一份生食）讓人染上腸胃病的機率。
+-- 已經在發病或在潛伏期的不重複染（一次病就是一次病）。固定種子亂數，與呼叫順序無關（SPEC §7）。
+-- 回傳這一次有沒有染上
+function island_body.expose(b, p)
+	fill(b)
+	if (p or 0) <= 0 or b.incubate_h > 0 or island_body.sick(b) then
+		return false
+	end
+	b.draws = b.draws + 1
+	local n = b.draws * RAND_DRAW
+	if island_clock.rand(b.rid, n) >= p then
+		return false
+	end
+	local lo, hi = CFG.incubate_h[1], CFG.incubate_h[2]
+	b.incubate_h = lo + (hi - lo) * island_clock.rand(b.rid, n + 1)
+	return true
+end
+
+-- 喝水：litres 公升，source＝水源（island_body.WATER 的一列；不給＝生的地表水）。
+-- 海水喝了反而淨失水（腎臟排鹽，SPEC 附錄 B；鎂／硫酸鹽致瀉的那一份算在這個淨失水裡【假設】）
+function island_body.drink(b, litres, source)
+	local w = island_body.WATER[source or "stream"]
+	if w.net_loss_per_l then
+		b.water_deficit = b.water_deficit + litres * w.net_loss_per_l
+		return
+	end
+	b.water_deficit = math.max(0, b.water_deficit - litres)
+	-- 一公升一次骰（每公升各自獨立），所以沒有「喝第幾次一定病」這種門檻
+	local whole = math.floor(litres)
+	for _ = 1, whole do
+		island_body.expose(b, w.ill_per_l)
+	end
+	island_body.expose(b, w.ill_per_l * (litres - whole))
+end
+
+-- 吃：kcal 熱量；ill_p＝這一份讓人發病的機率（生食高，見 island_items.FOOD）
+function island_body.eat(b, kcal, ill_p)
 	b.reserve = math.min(b.cap, b.reserve + kcal)
-	b.pathogen = b.pathogen + (pathogen or 0)
+	island_body.expose(b, ill_p)
 end
 
 -- 十分制的強度：數字跟著詞的分級走（SPEC §4.2）。pts＝{ {量, 分數}, ... }，中間線性內插
@@ -191,8 +278,8 @@ function island_body.feelings(b)
 	add(hu > 0.7 and "餓得發慌" or hu > 0.45 and "肚子餓了" or "不太餓", score(hu, HUNGER_PTS))
 	add(b.fatigue > 0.9 and "睏得快睜不開眼" or b.fatigue > 0.75 and "非常疲倦"
 		or b.fatigue > 0.5 and "有些累" or "不累", score(b.fatigue, FATIGUE_PTS))
-	if b.pathogen > 1.0 then
-		add("身體發熱、肚子絞痛", score(b.pathogen, { { 1.0, 5 }, { CFG.pathogen_death_load, 10 } }))
+	if island_body.sick(b) then
+		add("身體發熱、肚子絞痛", score(b.pathogen, { { CFG.sick_load, 5 }, { CFG.pathogen_death_load, 10 } }))
 	end
 	if b.wet > 0.5 then
 		out[#out + 1] = "全身濕透"
@@ -216,7 +303,7 @@ local LOOKS = {
 	{ function(b) return b.water_deficit / (b.weight * 0.02) > 1.2 end, "很渴", "嘴唇乾裂、眼窩凹陷" },
 	{ function(b) return 1 - b.reserve / b.cap > 0.7 end, "餓得沒力", "瘦得皮包骨" },
 	{ function(b) return b.fatigue > 0.75 end, "很疲倦", nil },
-	{ function(b) return b.pathogen > 1.0 end, "生病了", nil },
+	{ function(b) return island_body.sick(b) end, "生病了", nil },
 	{ function(b) return b.wet > 0.5 end, "全身濕透", "全身濕透" },
 	{ function(b) return b.chill > 2 or b.cold > 8 end, "冷得發抖", nil },
 }

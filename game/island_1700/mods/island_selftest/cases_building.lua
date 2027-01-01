@@ -529,6 +529,11 @@ case("井：一輪一輪往下挖，別人接著挖算同一口；挖到深度�
 	T.remove(far)
 	local guide = island_guide.lookup("井")
 	T.check(guide:find("dig", 1, true) and guide:find(cfg.depth_m .. " 公尺", 1, true), "通則查得到井怎麼挖：" .. guide)
+	-- 井水比溪水乾淨（SPEC §4.1）：數字在身體模型的水源表，通則照它印
+	local W = island_body.WATER
+	T.check(W.well.ill_per_l > 0 and W.well.ill_per_l * 3 < W.stream.ill_per_l, "井水的發病機率遠低於溪水，但不是零")
+	T.check(guide:find(("約 1/%d"):format(math.floor(W.stream.ill_per_l / W.well.ill_per_l + 0.5)), 1, true),
+		"通則講得出井水比溪水乾淨多少：" .. guide)
 	T.remove(st)
 end)
 
