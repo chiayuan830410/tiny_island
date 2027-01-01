@@ -411,45 +411,79 @@ island_actors.FRESH = FRESH
 island_actors.SEAW = SEAW
 island_actors.WELL = WELL
 
--- 身上的裝水容器（SPEC §3.5.1，認容器表、不比名字）。state＝"full" 或 "empty"；
--- 對象裡寫了哪一種就用那一種，沒寫照容器表的順序
-function island_actors.held_container(st, state, target)
-	local first
+-- 身上的裝水容器（SPEC §3.5.1，認容器表、不比名字）。
+-- held_water：身上裝著水的（生水、燒開過的都算）；held_fillable：還裝得下的（空的，或鍋裡沒滿）。
+-- 對象裡寫了哪一種就用那一種，沒寫照容器表的順序。keep(c)＝只看哪些容器。
+-- 回傳 容器, 那一樣物品的名字
+local function held_pick(st, target, match, keep)
+	local first_c, first_name
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		if island_actors.holds(st, c[state]) then
-			if target and target ~= "" and target:find(c.zh, 1, true) then
-				return c
+		if not keep or keep(c) then
+			for _, it in ipairs(st.held) do
+				if match(c, it.name) then
+					if target and target ~= "" and (target:find(c.zh, 1, true)
+						or (c.short and target:find(c.short, 1, true))) then
+						return c, it.name
+					end
+					first_c, first_name = first_c or c, first_name or it.name
+				end
 			end
-			first = first or c
 		end
 	end
-	return first
+	return first_c, first_name
 end
 
--- 把一個裝滿的容器喝光：回報講明喝的是哪一樣、喝完還渴不渴（一筒竹筒不夠很渴的人喝）
-local function drink_container(st, c)
-	swap_held(st, c.full, c.empty) -- 滿的空的是同一件：磨損跟著走（SPEC §4.6）
-	island_body.drink(st.body, c.water_l, false)
+function island_actors.held_water(st, target, keep)
+	return held_pick(st, target, function(c, name)
+		local w = island_items.WATER_ITEM[name]
+		return w and w.c == c
+	end, keep)
+end
+
+function island_actors.held_fillable(st, target, keep)
+	return held_pick(st, target, function(c, name)
+		local w = island_items.WATER_ITEM[name]
+		return name == c.empty or (w and w.c == c and w.n < c.steps)
+	end, keep)
+end
+
+-- 把一個容器裡的東西換成另一樣（空的、第幾格、生的或燒開過的）：還是同一件，磨損跟著走（SPEC §4.6）
+local swap = swap_held
+
+-- 喝掉一格：回報講明喝的是哪一樣、燒開過沒有、喝完還渴不渴、還剩多少（一筒竹筒不夠很渴的人喝）
+local function drink_container(st, c, name)
+	local w = island_items.WATER_ITEM[name]
+	local left = w.n - 1
+	swap(st, name, island_items.water_item(c, left, w.boiled))
+	local l = c.step_l or c.water_l
+	island_body.drink(st.body, l, false, w.boiled)
 	local quenched = island_body.thirst_level(st.body) <= island_body.NOT_THIRSTY
-	return ("喝光了%s裡的水，%s；%s空了"):format(c.zh, quenched and "口不渴了" or "還是渴", c.zh)
+	local kind = w.boiled and "燒開過的水" or "水"
+	local feel = quenched and "口不渴了" or "還是渴"
+	if c.steps == 1 then
+		return ("喝光了%s裡%s，%s；%s空了"):format(c.zh, w.boiled and "燒開過的水" or "的水", feel, c.zh)
+	end
+	local short = (c.short or c.zh) -- 「鐵鍋」講成「鍋」
+	return ("喝了%s裡 %s 公升%s，%s；%s"):format(short, island_items.fmt_l(l), kind, feel,
+		left > 0 and (short .. "裡還有 " .. island_items.fmt_l(left * c.step_l) .. " 公升") or (short .. "空了"))
 end
 
--- 喝水。回饋必須講明來源（溪水／水囊、竹筒／海水），不然角色會把帳記錯
+-- 喝水。回饋必須講明來源（溪水／水囊、竹筒、鍋／海水），不然角色會把帳記錯
 -- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
 function island_actors.do_drink(st, target)
 	local pos = st.obj:get_pos()
 	local fw = water_near(pos, 2.5, FRESH)
 	local sw = water_near(pos, 2.5, SEAW)
-	local full = island_actors.held_container(st, "full", target)
+	local c, name = island_actors.held_water(st, target)
 	if fw then
 		island_body.drink(st.body, 1.2, false)
 		st.wake = "捧起溪水喝了，口不渴了"
 	elseif water_near(pos, 2.5, WELL) then
 		island_body.drink(st.body, 1.2, false)
 		st.wake = "打起井水喝了，口不渴了"
-	elseif full then
+	elseif c then
 		-- 附近沒淡水：喝身上容器裡的水
-		st.wake = drink_container(st, full)
+		st.wake = drink_container(st, c, name)
 	elseif sw then
 		island_body.drink(st.body, 1.0, true)
 		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
@@ -460,17 +494,56 @@ function island_actors.do_drink(st, target)
 	st.act = { kind = "idle" }
 end
 
--- 裝水（動作名沿用 fill_waterskin）：一次把一個空的容器裝滿
+-- 從開口的容器（鍋）倒滿一個別的空容器。寬口倒窄口：要用掉的格數無條件進位，多的灑掉
+local function pour(st, src, src_name, target)
+	local w = island_items.WATER_ITEM[src_name]
+	local dest = island_actors.held_fillable(st, target, function(c)
+		return c ~= src and not c.open_top
+	end)
+	local short = sr(c.short or c.zh)
+	if not dest then
+		return "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container)
+	end
+	local need = math.ceil(dest.water_l / src.step_l - 1e-9)
+	if w.n < need then
+		return short .. "裡的水不夠倒滿一個" .. dest.zh
+	end
+	swap(st, src_name, island_items.water_item(src, w.n - need, w.boiled))
+	swap(st, dest.empty, island_items.water_item(dest, 1, w.boiled))
+	local left = w.n - need
+	return ("把%s裡的%s倒進%s，%s裝滿了%s；%s"):format(short, w.boiled and "燒開過的水" or "水", dest.zh, dest.zh,
+		need * src.step_l > dest.water_l + 1e-9 and "，倒的時候灑了一點" or "",
+		left > 0 and (short .. "裡還有 " .. island_items.fmt_l(left * src.step_l) .. " 公升") or (short .. "空了"))
+end
+
+-- 裝水（動作名沿用 fill_waterskin）：一次把一個容器裝滿；身邊沒淡水、或講明了要從鍋裡倒，就從鍋裡倒
 function island_actors.do_fill_skin(st, target)
 	local pos = st.obj:get_pos()
-	local empty = island_actors.held_container(st, "empty", target)
-	if not empty then
-		st.wake = "身上沒有空的" .. island_items.water_container_names("或")
-	elseif water_near(pos, 2.5, FRESH) or water_near(pos, 2.5, WELL) then
-		-- 裝一次水算用一次（會磨損的容器才算，SPEC §4.6）；裝到裂了就是沒裝成
-		if not island_actors.wear_tool(st, island_actors.entry_by_name(st, empty.empty)) then
-			swap_held(st, empty.empty, empty.full)
-			st.wake = empty.zh .. "裝滿了"
+	local fresh = water_near(pos, 2.5, FRESH) or water_near(pos, 2.5, WELL) -- 井水也裝得（SPEC §4.5 井）
+	local src, src_name = island_actors.held_water(st, target, function(c) return c.open_top end)
+	if src then
+		local names_src = target and target ~= "" and target:find(sr(c.short or c.zh), 1, true)
+		local names_other = false
+		for _, c in ipairs(island_items.WATER_CONTAINERS) do
+			if c ~= src and target and target:find(c.zh, 1, true) then
+				names_other = true
+			end
+		end
+		if not fresh or (names_src and names_other) then
+			st.wake = pour(st, src, src_name, target)
+			st.act = { kind = "idle" }
+			return
+		end
+	end
+	local c, name = island_actors.held_fillable(st, target)
+	if not c then
+		st.wake = "身上沒有空的" .. island_items.water_container_names("、")
+	elseif fresh then
+		-- 裝一次水算用一次（磨損表上寫了 fill 的容器才算，SPEC §4.6）；裝到裂了就是沒裝成
+		local w = island_items.WEAR[name]
+		if not (w and w.fill and island_actors.wear_tool(st, island_actors.entry_by_name(st, name))) then
+			swap(st, name, c.full)
+			st.wake = c.zh .. "裝滿了"
 		end
 	elseif water_near(pos, 2.5, SEAW) then
 		st.wake = "這水又鹹又苦，沒裝"
@@ -478,6 +551,40 @@ function island_actors.do_fill_skin(st, target)
 		st.wake = "身邊沒有水"
 	end
 	st.act = { kind = "idle" }
+end
+
+-- 開口的容器（鍋）拿在身上走動，水會灑光（SPEC §3.5.1）。每一步呼叫：
+-- 記住開始拿著水的地方，水平離開超過 SPILL_M 就灑
+local SPILL_M = 1.0
+function island_actors.spill_if_moved(st, pos)
+	local spilled, any = {}, false
+	for _, it in ipairs(st.held) do
+		local w = island_items.WATER_ITEM[it.name]
+		if w and w.c.open_top then
+			any = true
+			if st.spill_from and vector.distance({ x = pos.x, y = 0, z = pos.z },
+					{ x = st.spill_from.x, y = 0, z = st.spill_from.z }) > SPILL_M then
+				spilled[#spilled + 1] = it.name
+			end
+		end
+	end
+	if not any then
+		st.spill_from = nil
+		return
+	end
+	st.spill_from = st.spill_from or vector.new(pos)
+	for _, name in ipairs(spilled) do
+		local c = island_items.WATER_ITEM[name].c
+		-- 水灑了，容器還是那一件：磨損跟著走（SPEC §4.6）
+		for _, u in ipairs(island_actors.take_units(st, name, held_count(st, name)) or {}) do
+			island_actors.add_raw(st, c.empty, u.count, u.used)
+		end
+		island_actors.add_note(st, "走動時" .. (c.short or c.zh) .. "裡的水灑光了")
+		island_actors.log_event(st, c.zh .. "裡的水走動時灑光了")
+	end
+	if #spilled > 0 then
+		st.spill_from = nil
+	end
 end
 
 function island_actors.do_eat(st, target)
@@ -507,9 +614,9 @@ function island_actors.do_eat(st, target)
 		end }
 		return
 	end
-	local full = island_actors.held_container(st, "full", target)
-	if full then
-		st.wake = drink_container(st, full)
+	local c, name = island_actors.held_water(st, target)
+	if c then
+		st.wake = drink_container(st, c, name)
 	else
 		st.wake = "身上沒有能直接吃的東西"
 	end
@@ -662,7 +769,9 @@ function island_actors.do_cook(st)
 		return
 	end
 	if not island_actors.holds(st, "island_items:iron_pot") then
-		st.wake = "沒有鍋"
+		-- 鍋還在、只是裝著水：照實講（煮飯的規則沒改，要的仍是空鍋，SPEC §3.5.1）
+		local c = island_actors.held_water(st, nil, function(c) return c.empty == "island_items:iron_pot" end)
+		st.wake = c and (c.zh .. "裡裝著水") or "沒有鍋"
 		st.act = { kind = "idle" }
 		return
 	end
@@ -779,9 +888,33 @@ function island_actors.do_craft(st, text, target_text, reason_text)
 		st.act = { kind = "busy", left = CRAFT_FAIL_S, done_wake = "弄了半天，不成個樣子" }
 		return
 	end
+	-- 同名的配方（燒開水：鍋裡有幾公升各一條）：挑身上材料湊得齊的那一條
+	local function has_all(r)
+		for iname, cnt in pairs(r.ingredients) do
+			if not has_material(st, iname, cnt, r.in_place) then
+				return false
+			end
+		end
+		return true
+	end
+	if not has_all(recipe) then
+		for _, r in ipairs(island_items.RECIPES) do
+			if r.zh == recipe.zh and has_all(r) then
+				recipe = r
+				break
+			end
+		end
+	end
 	for iname, cnt in pairs(recipe.ingredients) do
 		if not has_material(st, iname, cnt, recipe.in_place) then
-			st.wake = "材料不夠，缺" .. island_actors.item_zh(iname):gsub("（.*）", "")
+			-- 材料是「裝著水的容器」時講清楚缺的是水，不然身上明明有空鍋卻說缺鐵鍋
+			local w = island_items.WATER_ITEM[iname]
+			st.wake = "材料不夠，缺" .. (w and ("裝著水的" .. w.c.zh) or island_actors.item_zh(iname):gsub("（.*）", ""))
+			for _, bn in ipairs(w and w.boiled == false and w.c.boiled or {}) do
+				if island_actors.holds(st, bn) then
+					st.wake = w.c.zh .. "裡的水已經燒開過了"
+				end
+			end
 			st.act = { kind = "idle" }
 			return
 		end
@@ -836,12 +969,23 @@ function island_actors.do_craft(st, text, target_text, reason_text)
 			st2.wake = "工具不在手上了，沒做成"
 			return
 		end
-		for iname, cnt in pairs(recipe.ingredients) do
-			use_material(st2, iname, cnt, recipe.in_place)
+		-- 燒開水這類「同一個容器換個樣子」的配方：還是那一件，磨損跟著走（SPEC §4.6），不當成用掉一件、新做一件
+		local wp, same = island_items.WATER_ITEM[recipe.product], nil
+		for iname in pairs(recipe.ingredients) do
+			local wi = island_items.WATER_ITEM[iname]
+			same = same or (wp and wi and wi.c == wp.c and iname)
+		end
+		if not same then
+			for iname, cnt in pairs(recipe.ingredients) do
+				use_material(st2, iname, cnt, recipe.in_place)
+			end
 		end
 		-- 工具照這件東西的工時磨損；做到最後才壞的，東西還是做出來了
 		island_actors.wear_tool(st2, tool, recipe.mins)
-		if cell then
+		if same then
+			swap_held(st2, same, recipe.product)
+			st2.wake = "做好了：" .. recipe.zh
+		elseif cell then
 			core.set_node(cell, { name = recipe.product })
 			st2.wake = "做好了：" .. recipe.zh .. "，就立在那裡"
 		else

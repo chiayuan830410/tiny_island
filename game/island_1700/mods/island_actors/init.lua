@@ -547,6 +547,7 @@ function island_actors.step(st, dt, real_dt, first)
 	end
 	st.last_pos = pos -- 實體萬一被引擎收走，從這裡接回來（island_actors.body）
 	st.last_yaw = obj:get_yaw()
+	island_actors.spill_if_moved(st, pos) -- 端著裝水的鍋走動會灑（SPEC §3.5.1）
 
 	-- 人在水裡（SPEC §4.1）：泡到哪、踩不踩得到底、憋氣與溺水
 	local function is_liquid(dy)

@@ -44,11 +44,14 @@ island_items.WEAR = {
 	["island_items:rammer"] = { per = "min", life = 500 * H,
 		broken = "夯具的模板裂了、杵頭也劈開了，不能用了" },
 }
--- 水囊滿的、空的是同一件東西的兩個樣子：同一列，磨損跟著那一件走。
--- 皮水囊用幾年查無【假設：一天裝兩次、用三年】
-island_items.WEAR["island_items:waterskin_empty"] = { per = "use", life = 2000,
+-- 皮水囊用幾年查無【假設：一天裝兩次、用三年】。fill=true＝裝一次水算用一次（鍋不算：鍋是煮一鍋算一次）
+island_items.WEAR["island_items:waterskin_empty"] = { per = "use", life = 2000, fill = true,
 	broken = "水囊的皮裂了，裝不住水了" }
-island_items.WEAR["island_items:waterskin_full"] = island_items.WEAR["island_items:waterskin_empty"]
+-- 裝水的容器不管空的、滿的、裝著幾公升、燒開過沒有，都是同一件東西的幾個樣子：
+-- 同一列，磨損跟著那一件走（容器表 island_items.WATER_ITEM）
+for name, w in pairs(island_items.WATER_ITEM or {}) do
+	island_items.WEAR[name] = island_items.WEAR[w.c.empty]
+end
 
 -- 看得出來的樣子（角色看到的是這幾個詞，不是數字；SPEC §4.6）。from＝用掉幾成以上，由重到輕
 island_items.WEAR_GRADES = {

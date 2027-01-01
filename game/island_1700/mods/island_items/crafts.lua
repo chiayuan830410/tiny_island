@@ -302,3 +302,25 @@ function island_items.salvage_zh(node_name)
 	end
 	return s
 end
+
+-- 燒開水（SPEC §3.5.1、附錄 E）：放得上火的容器，裡面有幾格生水就各一條（同名，do_craft 挑身上湊得齊的那一條）。
+-- 三石灶燒開 5 L 約 27–38 分鐘 → 每公升約 6 模擬分鐘（配方的 mins 跟其他配方一樣是模擬分鐘）
+local BOIL_MIN_PER_L = 6
+for _, c in ipairs(island_items.WATER_CONTAINERS) do
+	if c.on_fire then
+		for n = 1, c.steps do
+			local l = island_items.WATER_ITEM[c.raw[n]].l
+			island_items.RECIPES[#island_items.RECIPES + 1] = {
+				id = c.empty:gsub("^island_items:", "") .. "_boil_" .. n,
+				zh = "燒開水",
+				also = { "燒開", "燒水", "煮開水", "煮水", "煮沸" },
+				product = c.boiled[n], count = 1,
+				ingredients = { [c.raw[n]] = 1 },
+				mins = BOIL_MIN_PER_L * l,
+				known = true,
+				near_node = "group:fire", -- 營火、灶裡的火都行（跟其他火邊配方一樣）
+				near_zh = "附近要有燒著的火",
+			}
+		end
+	end
+end

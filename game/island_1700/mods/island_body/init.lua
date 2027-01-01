@@ -11,7 +11,8 @@ local CFG = {
 	pathogen_grow_day = 0.5,
 	pathogen_clear_day = 1.6,
 	pathogen_death_load = 3.0,
-	water_pathogen_per_l = 0.02, -- 生溪水
+	water_pathogen_per_l = 0.02, -- 生溪水【假設，沿用 Rust 版】
+	boiled_water_pathogen_per_l = 0, -- 燒開過的水：滾沸殺滅細菌、病毒、原蟲（WHO 2015，SPEC 附錄 B）
 	-- 淋濕與寒冷（SPEC §4.1；出處見附錄 D）
 	soak_hours = 1 / 6,          -- 淋雨或泡水多久全身濕透（小時）【假設】
 	dry_hours = 2.0,             -- 離開雨水後自然晾乾（小時）【假設】
@@ -145,14 +146,14 @@ function island_body.tick(b, activity, sim_hours, env)
 	return nil
 end
 
--- 喝水：litres 公升；sea=true 是海水（腎臟排鹽反而更缺水，SPEC 附錄 B）
-function island_body.drink(b, litres, sea)
+-- 喝水：litres 公升；sea=true 是海水（腎臟排鹽反而更缺水，SPEC 附錄 B）；boiled=true 是燒開過的淡水
+function island_body.drink(b, litres, sea, boiled)
 	if sea then
 		b.water_deficit = b.water_deficit + litres * 1.0 -- 淨失水
 		b.pathogen = b.pathogen + litres * 0.1           -- 鎂/硫酸鹽致瀉
 	else
 		b.water_deficit = math.max(0, b.water_deficit - litres)
-		b.pathogen = b.pathogen + litres * CFG.water_pathogen_per_l
+		b.pathogen = b.pathogen + litres * (boiled and CFG.boiled_water_pathogen_per_l or CFG.water_pathogen_per_l)
 	end
 end
 
