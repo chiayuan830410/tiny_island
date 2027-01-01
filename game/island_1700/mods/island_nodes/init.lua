@@ -682,8 +682,9 @@ core.register_node("island_nodes:stove_lit", {
 --   _state_fn(pos)  快照裡「現在的樣子」後面再接的一句（裡面有什麼、還燙不燙）
 --   _rain_proof     火包在裡面，雨澆不熄（island_weather）
 -- ------------------------------------------------------------------
-local function site_state(pos)
-	return island_firing and island_firing.state_zh(pos) or nil
+-- fmt（可省）＝裡面的東西怎麼列（快照要替每一樣印編號，SPEC §4.2）
+local function site_state(pos, fmt)
+	return island_firing and island_firing.state_zh(pos, fmt) or nil
 end
 -- 黏土地：溪岸低地（island_mapgen 的 CLAY 表）。挖起來是黏土（island_actors 的 DIGGABLE）
 solid("clay_ground", "黏土地", "dirt", { crumbly = 2 })

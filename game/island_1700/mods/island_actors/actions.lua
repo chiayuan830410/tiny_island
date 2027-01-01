@@ -86,7 +86,7 @@ local function die(st, cause)
 	end
 	local pos = st.obj:get_pos()
 	for _, it in ipairs(st.held) do
-		island_items.drop(pos, it.name, it.count or 1, it.used, it.hw)
+		island_items.drop(pos, it.name, it.count or 1, it.used, it.hw, it.no)
 	end
 	if st.carcass then -- 扛著的屍體落在原地（SPEC §3.6）
 		island_carcass.place(pos, st.carcass)
@@ -459,7 +459,7 @@ function island_actors.take_units(st, itemname, count)
 			return name == itemname
 		end, true)
 		local n = math.min(count, it.count or 1)
-		out[#out + 1] = { count = n, used = it.used, hw = it.hw }
+		out[#out + 1] = { count = n, used = it.used, hw = it.hw, no = it.no }
 		it.count = (it.count or 1) - n
 		if it.count <= 0 then
 			drop_entry(st, it)
@@ -526,7 +526,8 @@ function island_actors.fits(st, itemname)
 end
 
 -- used＝那一件用掉多少、hw＝柄用掉幾成（用過的工具一件一筆，不跟別的疊）
-local function add_raw(st, itemname, count, used, hw)
+-- no＝用過的工具那一件的編號（SPEC §4.2「編號」，D70）：換手、撿起來都帶著
+local function add_raw(st, itemname, count, used, hw, no)
 	if island_items.fresh(used, hw) then
 		for _, it in ipairs(st.held) do
 			if it.name == itemname and island_items.fresh(it.used, it.hw) and not it.worn then
@@ -534,9 +535,9 @@ local function add_raw(st, itemname, count, used, hw)
 				return
 			end
 		end
-		used, hw = nil, nil
+		used, hw, no = nil, nil, nil
 	end
-	st.held[#st.held + 1] = { name = itemname, count = count, used = used, hw = hw }
+	st.held[#st.held + 1] = { name = itemname, count = count, used = used, hw = hw, no = no }
 end
 island_actors.add_raw = add_raw
 
@@ -546,15 +547,15 @@ function island_actors.add_note(st, text)
 end
 
 -- 東西入手。拿不動的部分落在腳邊（東西不會憑空消失，也不會憑空背得動）
-function island_actors.add_to_held(st, itemname, count, used, hw)
+function island_actors.add_to_held(st, itemname, count, used, hw, no)
 	local fit = math.min(count, island_actors.fits(st, itemname))
 	if fit > 0 then
-		add_raw(st, itemname, fit, used, hw)
+		add_raw(st, itemname, fit, used, hw, no)
 	end
 	if fit < count then
 		local pos = st.obj and st.obj:get_pos()
 		if pos then
-			island_items.drop(pos, itemname, count - fit, used, hw)
+			island_items.drop(pos, itemname, count - fit, used, hw, no)
 		end
 		island_actors.add_note(st, "身上拿不動了，多的" .. island_actors.item_zh(itemname):gsub("（.*）", "") .. "落在腳邊")
 	end
@@ -564,7 +565,7 @@ end
 local function swap_held(st, from, to)
 	local got = island_actors.take_units(st, from, 1)
 	if got then
-		island_actors.add_to_held(st, to, 1, got[1].used, got[1].hw)
+		island_actors.add_to_held(st, to, 1, got[1].used, got[1].hw, got[1].no)
 	end
 end
 
@@ -1058,7 +1059,7 @@ function island_actors.carry_check(st, mode)
 		local c = island_items.WATER_ITEM[name].c
 		-- 水灑了，容器還是那一件：磨損跟著走（SPEC §4.6）
 		for _, u in ipairs(island_actors.take_units(st, name, held_count(st, name)) or {}) do
-			island_actors.add_raw(st, c.empty, u.count, u.used, u.hw)
+			island_actors.add_raw(st, c.empty, u.count, u.used, u.hw, u.no)
 		end
 		island_actors.add_note(st, e.zh .. "，" .. (c.short or c.zh) .. "裡的水灑光了")
 		island_actors.log_event(st, c.zh .. "裡的水灑光了（" .. e.zh .. "）")
@@ -1189,7 +1190,7 @@ function island_actors.do_give(st, other, itemname, count)
 	end
 	-- 用過的工具換手，磨損跟著那一件走（SPEC §4.6）
 	for _, u in ipairs(island_actors.take_units(st, itemname, n) or {}) do
-		island_actors.add_raw(other, itemname, u.count, u.used, u.hw)
+		island_actors.add_raw(other, itemname, u.count, u.used, u.hw, u.no)
 	end
 	st.wake = ("把%s %d 個給了%s"):format(zh, n, label)
 	-- 收到的人知道誰給了什麼
@@ -2494,7 +2495,7 @@ function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
 		return
 	end
 	for _, c in ipairs(island_actors.take_units(st, itemname, n)) do
-		island_crate.put(crate_pos, itemname, c.count, c.used, c.hw)
+		island_crate.put(crate_pos, itemname, c.count, c.used, c.hw, c.no)
 	end
 	st.wake = "把" .. island_actors.item_zh(itemname)
 		.. (island_crate.inside_zh(crate_pos) == "上" and ("放到了" .. zh .. "上") or ("放進了" .. zh))
@@ -2509,7 +2510,7 @@ function island_actors.do_put_down(st, itemname, count)
 		return
 	end
 	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do
-		island_items.drop(st.obj:get_pos(), itemname, c.count, c.used, c.hw)
+		island_items.drop(st.obj:get_pos(), itemname, c.count, c.used, c.hw, c.no)
 	end
 	st.wake = "放下了" .. island_actors.item_zh(itemname)
 end

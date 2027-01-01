@@ -811,7 +811,7 @@ function island_actors.step(st, dt, real_dt, first)
 				local take = math.min(wanted, island_actors.fits(st, a.want))
 				left_behind = take < wanted
 				for _, c in ipairs(island_crate.take(a.crate, a.want, take)) do
-					island_actors.add_raw(st, a.want, c.count, c.used, c.hw)
+					island_actors.add_raw(st, a.want, c.count, c.used, c.hw, c.no)
 					taken = taken + c.count
 				end
 				if taken > 0 then
@@ -821,20 +821,22 @@ function island_actors.step(st, dt, real_dt, first)
 			for _, o in ipairs(a.crate and {} or island_actors.objects_at_hand(pos)) do
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
-					local iname, cnt, used, hw = island_items.parse_stack(le.itemstring)
+					local iname, cnt, used, hw, tool_no = island_items.parse_stack(le.itemstring)
 					if (not a.want or iname == a.want) and (not a.n or taken < a.n) then
 						local take = math.min(cnt, island_actors.fits(st, iname), a.n and (a.n - taken) or cnt)
 						if take < cnt and not (a.n and taken + take >= a.n) then
 							left_behind = true
 						end
 						if take > 0 then
-							island_actors.add_raw(st, iname, take, used, hw)
+							island_actors.add_raw(st, iname, take, used, hw, tool_no)
 							taken = taken + take
 							got[#got + 1] = iname .. " " .. take
 							if take >= cnt then
+								-- 這一堆拿光了：它的號作廢（同一格再放同一種東西是新的一堆、新的號；SPEC §4.2「編號」）
+								island_refs.retire(island_refs.key.drop(o:get_pos(), iname))
 								o:remove()
 							else
-								le:set_item(island_items.make_stack(iname, cnt - take, used, hw))
+								le:set_item(island_items.make_stack(iname, cnt - take, used, hw, tool_no))
 							end
 						end
 					end
@@ -965,6 +967,7 @@ core.after(20, function()
 		end)
 end)
 
+dofile(core.get_modpath("island_actors") .. "/refs.lua") -- 編號（SPEC §4.2、§4.3；D70）：快照與每個動作都用，要最先載入
 dofile(core.get_modpath("island_actors") .. "/names.lua")
 dofile(core.get_modpath("island_actors") .. "/lineage.lua")
 dofile(core.get_modpath("island_actors") .. "/family.lua")
@@ -997,6 +1000,7 @@ local TRANSIENT = {
 	size_obj = true, size_shown = true,
 	sight = true, guide_pending = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
 	sight_at = true, far_at = true, recall_at = true, fetch_legs = true,
+	refs = true, refs_seen = true, -- 最近一份快照的編號登記（island_refs；每份快照重做）
 	lead = true, -- 套著的牛車（SPEC §3.5.4）：不存；重開機後車停在原地，要再套一次
 }
 

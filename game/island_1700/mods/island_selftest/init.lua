@@ -265,6 +265,91 @@ function T.intent(st, intent, timeout)
 	return st.wake
 end
 
+-- ------------------------------------------------------------------
+-- 編號（SPEC §4.2「編號與座標」、§4.3「對象怎麼寫」，D70）：動作的對象一律寫編號。
+-- 案例不自己記號碼：用名字向快照查。
+-- ------------------------------------------------------------------
+-- 拍一份快照，在 col 那一欄找名字相符的那一行，回傳它的編號（"[236]"）。
+--   name＝那樣東西的叫法（「貨箱」「水囊（滿）」「流水」「陳石」）：先找叫法一模一樣的；沒有才找那一行的字裡有 name 的
+--   col＝"看到"、"身上"、"貨箱裡"、"方位"、"遠處"、"地勢"、"自己"；箱籃架櫃、牛車、窯裡面的是「竹籃裡」「竹架上」「牛車上」。
+--        不給＝每一欄都找
+-- 找不到、或找到兩行以上＝案例失敗（測試裡也不許模糊）
+function T.no(st, name, col)
+	T.body(st, "查「" .. tostring(name) .. "」的編號之前")
+	island_actors.snapshot(st)
+	local exact, loose, all = {}, {}, {}
+	for no, thing in pairs(st.refs_seen or {}) do
+		local rows = { { col = thing.col, line = thing.line } }
+		for _, r in ipairs(thing.lines or {}) do
+			rows[#rows + 1] = r
+		end
+		for _, r in ipairs(rows) do
+			if not col or r.col == col then
+				all[#all + 1] = ("[%d] %s"):format(no, tostring(r.line))
+				if thing.zh == name or thing.label == name or r.line == name then
+					exact[no] = true
+				elseif r.line and r.line:find(name, 1, true) then
+					loose[no] = true
+				end
+			end
+		end
+	end
+	local hits = {}
+	for no in pairs(next(exact) and exact or loose) do
+		hits[#hits + 1] = no
+	end
+	table.sort(hits)
+	table.sort(all)
+	if #hits ~= 1 then
+		error(("%s的快照%s裡叫「%s」的有 %d 行（要剛好一行）：%s"):format(st.name, col and ("「" .. col .. "」欄") or "",
+			tostring(name), #hits, table.concat(all, "｜")), 2)
+	end
+	return island_refs.tag(hits[1])
+end
+
+-- 欄位的值換成編號：已經是編號（"[12]"）、做法編號（"做#3"）、座標的照舊；
+-- 字串＝名字（每一欄都找）；{ "名字", col = "欄" }＝指定哪一欄；{ 值, 值, … }＝好幾樣（with 用）
+local function to_no(st, v)
+	if type(v) == "string" then
+		if v == "" or v:find("[", 1, true) or v:find("做#", 1, true) or island_refs.parse_at(v, true) then
+			return v
+		end
+		return T.no(st, v)
+	end
+	if v.col then
+		return T.no(st, v[1], v.col)
+	end
+	local out = {}
+	for i, one in ipairs(v) do
+		out[i] = to_no(st, one)
+	end
+	return table.concat(out, " ")
+end
+
+-- 下一個動作並等它做完（同 T.intent），target／to／with 寫名字就好，這裡用 T.no 換成編號。
+--   T.act(st, { action = "drink", target = "流水" })
+--   T.act(st, { action = "give", target = { "枝柴", col = "身上" }, to = "陳石", count = "1" })
+--   T.act(st, { action = "start_fire", with = { "火石", "枝柴", "茅草" }, at = "(3, 6, 9)" })
+-- walk 的 target 寫方位詞（「北邊」）時不要用這個（會被當成名字去查），用 T.intent
+function T.act(st, intent, timeout)
+	local out = {}
+	for k, v in pairs(intent) do
+		out[k] = v
+	end
+	for _, field in ipairs({ "target", "to", "with" }) do
+		if out[field] ~= nil then
+			out[field] = to_no(st, out[field])
+		end
+	end
+	island_actors.snapshot(st) -- 他照的是這一份
+	return T.intent(st, out, timeout)
+end
+
+-- 走到那樣東西旁邊（walk 到它的編號）並等走到；回傳走完的「剛剛」。name、col 同 T.no
+function T.go(st, name, col, timeout)
+	return T.intent(st, { action = "walk", target = T.no(st, name, col) }, timeout or 120)
+end
+
 -- 身上某一種東西共幾個（用過的工具一件一筆，要加總）
 function T.count(st, itemname)
 	return island_actors.held_count(st, itemname)
@@ -283,7 +368,7 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "furnishing", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "fight", "guide", "vision", "fire", "plants", "mining", "pottery", "family", "metal", "cart" }) do
+for _, f in ipairs({ "pure", "building", "furnishing", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "fight", "guide", "vision", "fire", "plants", "mining", "pottery", "family", "metal", "cart", "refs" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end

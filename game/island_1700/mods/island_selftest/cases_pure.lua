@@ -4397,3 +4397,230 @@ case("查通則的一條：名字對上一條就給全文；沒有這個名字�
 		T.check(not report:find(word, 1, true), "不暗示行為")
 	end
 end)
+
+-- ------------------------------------------------------------------
+-- 編號（SPEC §4.3「對象怎麼寫」「回報句型」，D70）：欄位怎麼解、寫得不對的每一種回報（R1–R13）。
+-- 這裡只驗字串規則（island_refs.query 對一份手寫的登記表）；號怎麼發、東西還在不在是引擎案例（cases_refs.lua）
+-- ------------------------------------------------------------------
+local function refs_st()
+	local R = island_refs
+	local st = { id = 7, name = "甲某", last_pos = { x = 0, y = 5, z = 0 }, act = { kind = "idle" },
+		held = { { name = "island_items:rice", count = 3 }, { name = "island_items:flint", count = 1 },
+			{ name = "island_items:branches", count = 2 } } }
+	local reg = R.begin()
+	R.add(reg, { no = 1, kind = "self", zh = "自己", id = 7, pos = { x = 0, y = 5, z = 0 } })
+	R.add(reg, { no = 10, kind = "water", zh = "流水", pos = { x = 0, y = 5, z = -14 } })
+	R.add(reg, { no = 11, kind = "bush", zh = "月桃", pos = { x = -12, y = 5, z = 0 } })
+	R.add(reg, { no = 12, kind = "water", zh = "流水", pos = { x = 1, y = 5, z = 1 } })
+	R.add(reg, { no = 13, kind = "part", zh = "竹牆", pos = { x = 1, y = 9, z = 0 } })
+	R.add(reg, { no = 20, kind = "held", zh = "米（一斤裝）", name = "island_items:rice", owner = 7 })
+	R.add(reg, { no = 21, kind = "held", zh = "火石", name = "island_items:flint", owner = 7 })
+	R.add(reg, { no = 22, kind = "held", zh = "枝柴", name = "island_items:branches", owner = 7 })
+	st.refs = reg
+	return st, R
+end
+
+case("編號：欄位的字怎麼解——編號（全形括號也認）、座標、數量、做法編號", function()
+	local R = island_refs
+	local nos, rest = R.parse_nos("[12]、［7］ 兩個")
+	T.eq(#nos, 2, "兩個編號")
+	T.eq(nos[1] * 100 + nos[2], 1207, "照寫的順序")
+	T.eq(rest, "兩個", "編號以外的字留著")
+	T.eq(#R.parse_nos("溪水"), 0, "沒有編號")
+	local p = R.parse_at("(-4, 6, 446)")
+	T.check(p and p.x == -4 and p.y == 6 and p.z == 446, "三個整數的座標")
+	p = R.parse_at("（3，6，9）")
+	T.check(p and p.x == 3 and p.z == 9, "全形的括號與逗號")
+	T.eq(R.parse_at("北邊"), nil, "方位詞不是座標")
+	T.eq(R.parse_at("(3, 9)"), nil, "兩個數不是落點")
+	p = R.parse_at("(3, 9)", true)
+	T.check(p and p.x == 3 and p.z == 9 and p.y == nil, "走路可以只寫兩個數（東西, 南北）")
+	T.eq(R.parse_count("3"), 3, "數字")
+	T.eq(R.parse_count("3 個"), 3, "數字後面有量詞")
+	T.eq(R.parse_count("全部"), "all", "全部")
+	T.eq(select(2, R.parse_count("")), "empty", "沒寫")
+	T.eq(select(2, R.parse_count("很多")), "bad", "不是數字")
+	T.eq(select(2, R.parse_count("0")), "bad", "零個不是數量")
+	T.eq(R.parse_method("做#23"), 23, "做法編號")
+	T.eq(R.parse_method("做＃23"), 23, "全形井號")
+	T.eq(R.parse_method("繩子"), nil, "名字不是做法編號")
+	T.eq(R.xyz({ x = -3.4, y = 6.5, z = 442.6 }), "(-3, 7, 443)", "座標印整數（四捨五入到那一格）")
+end)
+
+case("編號：做法編號——每一條做法一個號、不重複、查得回來；沒有的號照實回報（R13）", function()
+	local R = island_refs
+	local seen, n = {}, 0
+	for _, r in ipairs(island_items.RECIPES) do
+		local tag = R.recipe_tag(r)
+		T.check(tag and tag:match("^做#%d+$"), "配方有做法編號：" .. tostring(r.id))
+		T.check(not seen[tag], "做法編號不重複：" .. tostring(tag))
+		seen[tag] = true
+		local m = R.method_of(R.parse_method(tag))
+		T.check(m and m.recipe == r and m.kind == "recipe", "編號查得回那一條配方：" .. tostring(r.id))
+		n = n + 1
+	end
+	T.check(n > 100, "配方都核對過（" .. n .. " 條）")
+	local m = R.method_of(R.method_no("dig:well"))
+	T.check(m and m.kind == "dig" and m.what == "well", "配方以外的做法（挖井）也有號")
+	local st = refs_st()
+	local q = R.query(st, { action = "craft", target = "做#99999" }, "craft")
+	T.eq(q:method(), nil, "沒有這個號")
+	T.eq(q.err, "通則裡沒有「做#99999」這個做法，什麼也沒做", "R13")
+	q = R.query(st, { action = "craft", target = "繩子" }, "craft")
+	T.eq(q:method(), nil, "寫名字")
+	T.eq(q.err, "對象寫的是「繩子」，沒有做法編號，什麼也沒做", "R2（做法）")
+	q = R.query(st, { action = "craft", target = "" }, "craft")
+	T.eq(q:method(), nil, "沒寫")
+	T.eq(q.err, "沒寫要做哪一條做法，什麼也沒做", "R1（做法）")
+end)
+
+case("編號：寫得不對的每一種回報（R1–R13）——只講他寫了什麼、缺什麼、那樣東西在哪，什麼都不做", function()
+	local st, R = refs_st()
+	local function q_of(action, intent)
+		return R.query(st, intent, action)
+	end
+	-- R1 對象欄空的
+	local q = q_of("drink", { target = "" })
+	T.eq(q:target(), nil, "R1")
+	T.eq(q.err, "沒寫要喝哪一樣，沒喝", "R1")
+	T.eq(q:target({ optional = true }), nil, "可省的欄位沒寫")
+	T.eq(q.err, nil, "可省的欄位沒寫不算錯")
+	-- R2 寫了字、沒有編號
+	q = q_of("drink", { target = "溪水" })
+	T.eq(q:target(), nil, "R2")
+	T.eq(q.err, "對象寫的是「溪水」，沒有編號，沒喝", "R2")
+	-- R3 編號不在這一次輸入裡
+	q = q_of("pick_up", { target = "[88]" })
+	T.eq(q:target(), nil, "R3")
+	T.eq(q.err, "這一次的輸入裡沒有 [88]，沒拿", "R3")
+	-- R4 東西已經不在（身上那一行用完了）
+	st.held[3] = nil
+	q = q_of("add_fuel", { with = "[22]" })
+	T.eq(q:with_all(), nil, "R4")
+	T.eq(q.err, "[22] 枝柴已經不在那裡了，沒添柴", "R4（身上的東西沒有座標）")
+	st.held[3] = { name = "island_items:branches", count = 2 }
+	-- R5 不在手邊：方位、整數公尺、座標
+	q = q_of("drink", { target = "[10]" })
+	local water = q:target()
+	T.check(water and water.no == 10, "解得出來")
+	T.eq(q:reach(water), false, "14 公尺外搆不到")
+	T.eq(q.err, "[10] 流水在北 14 公尺外 (0, 5, -14)，伸手搆不到，沒喝", "R5")
+	q = q_of("drink", { target = "[12]" })
+	T.eq(q:reach(q:target()), true, "1.4 公尺：搆得到")
+	T.eq(q.err, nil, "搆得到沒有回報")
+	-- 說話：聽得到的距離不一樣
+	q = q_of("speak", { to = "[11]" })
+	T.eq(q:reach(q:to(), nil, "不在聽得到的地方"), true, "12 公尺在聽得到的 15 公尺內")
+	-- R5' 高低差
+	q = q_of("pick_up", { target = "[13]" })
+	T.eq(q:reach(q:target()), false, "頭頂 4 公尺")
+	T.eq(q.err, "[13] 竹牆在上面，太高了，搆不到，沒拿", "R5'")
+	-- R6 不是這個動作作用的東西
+	q = q_of("drink", { target = "[11]" })
+	q:wrong(q:target())
+	T.eq(st.wake, "[11] 月桃在西 12 公尺外 (-12, 5, 0)，可是它不是水或裝著水的容器，沒喝", "R6")
+	T.eq(st.act.kind, "idle", "什麼都不做")
+	q = q_of("eat", { target = "[21]" })
+	q:wrong(q:target())
+	T.eq(st.wake, "[21] 火石在身上，可是它不是能直接吃的東西，沒吃", "R6（身上的）")
+	-- R7 要在身上的
+	q = q_of("give", { target = "[10]" })
+	T.eq(q:on_me(q:target()), false, "流水不在身上")
+	T.eq(q.err, "[10] 流水在北 14 公尺外 (0, 5, -14)，不在身上，東西沒給出去", "R7")
+	T.eq(q:on_me(R.query(st, { target = "[20]" }, "give"):target()), true, "米在身上")
+	-- R8 缺第二個對象
+	q = q_of("give", { target = "[20]", to = "" })
+	T.eq(q:to(), nil, "R8")
+	T.eq(q.err, "沒寫要給誰，東西沒給出去", "R8")
+	-- R9 with 少了一種要用的東西：列出身上那一類的（事實，不替他挑）
+	local roles = {
+		{ id = "lighter", zh = "取火的東西", is = function(t) return t.name == "island_items:flint" end },
+		{ id = "fuel", zh = "柴", is = function(t) return t.name == "island_items:branches" end },
+	}
+	q = q_of("start_fire", { with = "[21]" })
+	T.eq(q:with(roles), nil, "R9")
+	T.eq(q.err, "with 沒寫柴；身上的柴有 [22] 枝柴，沒生火", "R9")
+	q = q_of("start_fire", { with = "[21] [22]" })
+	local got = q:with(roles)
+	T.check(got and got.lighter.no == 21 and got.fuel.no == 22, "每個編號分到它的角色")
+	q = q_of("start_fire", { with = "[21] [22] [20]" })
+	T.eq(q:with(roles), nil, "多寫了用不上的")
+	T.eq(q.err, "with 寫的 [20] 米（一斤裝）不是這個動作用得上的東西，沒生火", "用不上的東西照實講")
+	q = q_of("start_fire", { with = "" })
+	T.eq(q:with(roles), nil, "with 空的")
+	T.eq(q.err, "with 沒寫取火的東西；身上的取火的東西有 [21] 火石，沒生火", "R9（整欄沒寫：講第一種缺的）")
+	-- R10 數量
+	local rice = R.query(st, { target = "[20]" }, "give"):target()
+	q = q_of("give", { target = "[20]" })
+	T.eq(q:count(rice), nil, "沒寫幾個")
+	T.eq(q.err, "[20] 米（一斤裝）有 3 個，沒寫幾個，東西沒給出去", "R10")
+	q = q_of("give", { target = "[20]", count = "很多" })
+	T.eq(q:count(rice), nil, "不是數字")
+	T.eq(q.err, "count 寫的是「很多」，不是數字，東西沒給出去", "R10（不是數字）")
+	q = q_of("give", { target = "[20]", count = "5" })
+	T.eq(q:count(rice), nil, "比有的多")
+	T.eq(q.err, "[20] 米（一斤裝）只有 3 個，count 寫的是 5，東西沒給出去", "R10（不夠）")
+	T.eq(q_of("give", { count = "2" }):count(rice), 2, "寫了數字")
+	T.eq(q_of("give", { count = "全部" }):count(rice), 3, "全部＝那一行有幾個")
+	-- R11 at 寫的不是座標
+	q = q_of("place", { at = "北邊" })
+	T.eq(q:at(), nil, "R11")
+	T.eq(q.err, "at 寫的是「北邊」，不是位置，沒擺", "R11")
+	q = q_of("place", { at = "" })
+	T.eq(q:at(), nil, "at 沒寫")
+	T.eq(q.err, "沒寫擺在哪一格，沒擺", "R1（at）")
+	-- R12 落點不在手邊、落點不是空的
+	q = q_of("place", { at = "(7, 5, 0)" })
+	local p = q:at()
+	T.check(p and p.x == 7, "座標解得出來")
+	T.eq(q:reach_at(p), false, "7 公尺外")
+	T.eq(q.err, "(7, 5, 0) 離這裡 7 公尺，伸手搆不到，沒擺", "R12")
+	q = q_of("start_fire", { at = "(1, 5, 0)" })
+	T.eq(q:reach_at(q:at()), true, "1 公尺：搆得到")
+	q:blocked({ x = 1, y = 5, z = 0 }, "一叢月桃")
+	T.eq(st.wake, "(1, 5, 0) 那一格有一叢月桃，沒生火", "R12（那一格有東西）")
+	-- 一個欄位只能有一樣
+	q = q_of("drink", { target = "[10] [12]" })
+	T.eq(q:target(), nil, "寫了兩個")
+	T.eq(q.err, "對象寫了 2 個編號（[10]、[12]），沒寫清楚是哪一個，沒喝", "一欄兩個編號")
+	-- 換掉句尾的「沒做成」
+	q = q_of("add_fuel", { target = "[88]" }):undone("柴沒添進去")
+	q:target()
+	T.eq(q.err, "這一次的輸入裡沒有 [88]，柴沒添進去", "undone 換句尾")
+	-- 回報句不暗示行為：上面每一句都只有事實（這裡擋住以後有人往句型裡加建議）
+	for _, text in ipairs({ R.say.empty("要喝哪一樣", "沒喝"), R.say.no_ref("target", "溪水", "沒喝"), R.say.absent(3, "沒喝"),
+		R.say.gone(water, "沒喝"), R.say.far(water, st.last_pos, water.pos, "沒喝"), R.say.high(water, true, "沒喝"),
+		R.say.wrong(water, "在身上", "柴", "沒喝"), R.say.not_on_me(water, "在貨箱裡", "沒喝"),
+		R.say.role_missing("柴", { water }, "沒喝"), R.say.no_count(water, 3, "沒喝"), R.say.bad_count("多", "沒喝"),
+		R.say.short(water, 1, 2, "沒喝"), R.say.bad_at("北", "沒喝"), R.say.at_far(water.pos, st.last_pos, "沒喝"),
+		R.say.at_taken(water.pos, "一棵樹", "沒喝"), R.say.no_method("做#1", "沒喝"), R.say.no_method_ref("target", "繩", "沒喝"),
+		R.say.many("target", { 1, 2 }, "沒喝"), R.say.role_unused(water, "沒喝") }) do
+		for _, word in ipairs({ "應該", "最好", "建議", "可以", "要先", "試試", "請" }) do
+			T.check(not text:find(word, 1, true), "回報句不暗示行為：" .. text)
+		end
+		T.check(text:find("，沒喝$"), "每一句最後講沒做成：" .. text)
+	end
+	-- 給人看的翻譯：編號後面補上叫法（不進模型）
+	T.eq(R.describe(st, "[20] 給 [1]"), "[20] 米（一斤裝） 給 [1] 自己", "面板上把編號翻成名字")
+end)
+
+case("編號：舊分派的橋（待子任務 1–3 移除）——編號翻成舊叫法、count 接在對象後、新的牽繩動作翻成 lead；號不在輸入裡就不翻、不做", function()
+	local st, R = refs_st()
+	local out = R.legacy(st, { action = "give", target = "[20]", to = "[1]", count = "2" })
+	T.check(out and out.bridged, "翻好了")
+	T.eq(out.action, "give", "動作照舊")
+	T.check(out.target:find("2", 1, true), "數量接在對象後面：" .. out.target)
+	T.eq(out.to, "自己", "to 翻成叫法")
+	T.eq(R.legacy(st, out), out, "翻過的不再翻")
+	local none, why = R.legacy(st, { action = "give", target = "[99]", to = "[1]" })
+	T.eq(none, nil, "號不在輸入裡：不翻")
+	T.eq(why, "這一次的輸入裡沒有 [99]，東西沒給出去", "當場回報")
+	out = R.legacy(st, { action = "unyoke", target = "" })
+	T.eq(out.action .. "/" .. out.target, "lead/卸下牛車", "unyoke 翻成舊的 lead 寫法")
+	out = R.legacy(st, { action = "drink", target = "溪水" })
+	T.eq(out.target, "溪水", "舊的名字寫法原樣交給舊分派（暫時還能動）")
+	none, why = R.legacy(st, { action = "craft", target = "做#99999" })
+	T.eq(why, "通則裡沒有「做#99999」這個做法，什麼也沒做", "做法編號不存在")
+	out = R.legacy(st, { action = "walk", target = "[10]" })
+	T.eq(out.target, "[10]", "走路自己認編號，不翻")
+end)
