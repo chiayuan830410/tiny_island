@@ -331,9 +331,9 @@ end
 
 -- 等那一帶地圖載好再放回去
 local function restore_when_loaded(rec)
-	core.emerge_area(vector.offset(rec.pos, -8, -8, -8), vector.offset(rec.pos, 8, 8, 8),
-		function(_, _, remaining)
-			if remaining == 0 and SPECIES[rec.sp] then
+	island_core.emerge(vector.offset(rec.pos, -8, -8, -8), vector.offset(rec.pos, 8, 8, 8),
+		function()
+			if SPECIES[rec.sp] then
 				island_animals.restore(rec)
 			end
 		end)
@@ -713,11 +713,8 @@ end
 
 local function spawn_one(name, def, x, z)
 	local origin = { x = math.floor(x), y = 60, z = math.floor(z) }
-	core.emerge_area(vector.offset(origin, -10, -60, -10), vector.offset(origin, 10, 60, 10),
-		function(bpos, action, remaining)
-			if remaining > 0 then
-				return
-			end
+	island_core.emerge(vector.offset(origin, -10, -60, -10), vector.offset(origin, 10, 60, 10),
+		function()
 			-- 原點不合就在附近多試幾柱；全不合再放寬棲地重試一輪
 			local offs = { { 0, 0 }, { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 },
 				{ 6, 6 }, { -6, 6 }, { 6, -6 }, { -6, -6 } }

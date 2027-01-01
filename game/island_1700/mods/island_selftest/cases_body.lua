@@ -128,13 +128,7 @@ local function sky_spot(k)
 end
 
 local function emerge(p)
-	local done = false
-	core.emerge_area(p, p, function(_, _, remaining)
-		if remaining == 0 then
-			done = true
-		end
-	end)
-	T.wait(function() return done end, 120, "天上的區塊生成")
+	T.emerge(p, p)
 end
 
 local function in_memory(p)
@@ -247,4 +241,102 @@ case("重現根因：人站的區塊在鎖定生效前被引擎卸掉，他手�
 	core.log("action", ("[selftest] 　重現到根因：人腳下的區塊在鎖定生效前被卸掉；%s")
 		:format(island_actors.lost > lost0 and "實體被收走後當場接回" or "區塊當場讀回，實體沒被收走"))
 	T.remove(hit)
+end)
+
+-- ------------------------------------------------------------------
+-- emerge 回報「全部完成」不等於那塊地讀得到（SPEC §7「等地形生成完再讀」）
+-- ------------------------------------------------------------------
+-- 2027-01-01 整合時「找不到地面 380,40」偶發的根因：要地面的那一柱早就在記憶體裡，
+-- emerge 先回報它「已在記憶體」（不會重新起算閒置時間），其餘區塊還沒回報完它就閒置期滿被卸掉。
+-- 這裡把它排成必然（引擎設定不動）：那一柱先放到快要閒置期滿，再排在一大片要現場生成的海的前面。
+local SEA_X, SEA_Z = 3208, 8  -- 遠離島的海上（沒有動物會鎖到）、生成單位的正中央（隔壁生成時不會順手把這一柱讀回來）
+local SEA_STEP = 4000         -- 每試一次換一片沒生成過的海（公尺）
+local SEA_FLOOR_Y = 100       -- 海上沒有地面：自己放一塊石頭當地面
+local SEA_AGE_S = 24          -- 那一柱先閒置多久（秒）：期限 29 秒、每 2.95 秒檢查一次，再過一到兩次檢查就被卸
+local SEA_SLOW_W = { 960, 1440 } -- 那一大片海的邊長（公尺）；生成得太快（那一柱還沒被卸就全部回報完）就加大再試
+local COLUMN_Y = { -20, 170 } -- T.ground 要的高度範圍
+
+case("重現根因：emerge 先回報「已在記憶體」的區塊，其餘還沒生成完就閒置期滿被卸掉；找地面照樣找得到", function()
+	local real_emerge_area = core.emerge_area
+	for i, w in ipairs(SEA_SLOW_W) do
+		local x, z = SEA_X + (i - 1) * SEA_STEP, SEA_Z
+		local col_min, col_max = { x = x, y = COLUMN_Y[1], z = z }, { x = x, y = COLUMN_Y[2], z = z }
+		local function column_in_memory()
+			for y = COLUMN_Y[1], COLUMN_Y[2], 16 do
+				if not in_memory({ x = x, y = y, z = z }) then
+					return false
+				end
+			end
+			return true
+		end
+		T.emerge(col_min, col_max, function()
+			core.set_node({ x = x, y = SEA_FLOOR_Y, z = z }, { name = "island_nodes:stone" })
+		end)
+		T.sleep(SEA_AGE_S)
+		T.check(column_in_memory(), "那一柱閒置期滿之前還在記憶體裡")
+
+		-- 以下到 T.ground 為止在同一步裡排進佇列：先一小塊墊檔（生成線程各拿一塊就卡在等這一步結束，
+		-- 後面排的不會被提早拿走）、再來那一柱、再來一大片要生成的海；T.ground 要的那一柱接在已經排著的那一份上，
+		-- 它其餘的區塊排在那片海的後面
+		local far = x + 800
+		real_emerge_area({ x = far, y = 0, z = -600 }, { x = far + 63, y = 63, z = -600 + 63 })
+		real_emerge_area(col_min, col_max)
+		real_emerge_area({ x = far, y = COLUMN_Y[1], z = 0 }, { x = far + w, y = COLUMN_Y[2], z = w })
+		-- 偷看 T.ground 要的那一次（只看緊接著的這一次呼叫）：回報「剩 0 塊」的當下，那一柱還在不在記憶體
+		local gone_at_done
+		core.emerge_area = function(minp, maxp, cb, param)
+			core.emerge_area = real_emerge_area
+			return real_emerge_area(minp, maxp, function(bp, action, remaining, p)
+				if remaining == 0 then
+					gone_at_done = not column_in_memory()
+				end
+				return cb(bp, action, remaining, p)
+			end, param)
+		end
+		local t0 = core.get_us_time()
+		local ok, g = pcall(T.ground, x, z, 16)
+		core.emerge_area = real_emerge_area
+		if not ok then
+			error(g, 0)
+		end
+		if gone_at_done then
+			T.eq(g.y, SEA_FLOOR_Y + 1, "那一柱被卸掉之後，地面還是找得到")
+			core.log("action", ("[selftest] 　重現到根因：emerge 回報全部完成時（%.1f 秒後）那一柱已經被卸掉")
+				:format((core.get_us_time() - t0) / 1e6))
+			return
+		end
+		core.log("action", ("[selftest] 　邊長 %d 的海 %.1f 秒就生成完，那一柱還沒被卸；加大再試")
+			:format(w, (core.get_us_time() - t0) / 1e6))
+	end
+	error("沒有排到「回報完成時那一柱已被卸掉」，沒有重現到根因", 0)
+end)
+
+-- 第二個洞：兩個要求落在同一個生成單位，慢一步的那個被引擎回報「取消」、照樣算完成，
+-- 當下那一塊還是空的。island_core.emerge 要等到真的生成完才叫 fn
+local CANCEL_TRIES = 40 -- 試幾個生成單位（引擎原本的回報實測 40 次裡 9～20 次讀到空的）
+case("重現根因：別的要求正在生成同一個生成單位時，引擎回報「取消」當完成；等地形的做法照樣等到真的生成完", function()
+	local raw_empty, empty = 0, 0
+	for i = 1, CANCEL_TRIES do
+		local a = sky_spot(40 + i)
+		local b, c = vector.offset(a, 16, 0, 16), vector.offset(a, -16, 0, -16)
+		local done_b, done_c = false, false
+		core.emerge_area(a, a) -- 別的要求：先開始生成這個生成單位
+		-- 對照：引擎原本的回報（只看「剩 0 塊」）
+		core.emerge_area(c, c, function()
+			if core.get_node(c).name == "ignore" then
+				raw_empty = raw_empty + 1
+			end
+			done_c = true
+		end)
+		island_core.emerge(b, b, function()
+			if core.get_node(b).name == "ignore" then
+				empty = empty + 1
+			end
+			done_b = true
+		end)
+		T.wait(function() return done_b and done_c end, 60, "兩邊都回報")
+	end
+	core.log("action", ("[selftest] 　%d 個生成單位：引擎原本的回報有 %d 次當下讀到空的；等地形的做法 %d 次")
+		:format(CANCEL_TRIES, raw_empty, empty))
+	T.eq(empty, 0, "叫 fn 的當下讀到空的次數")
 end)

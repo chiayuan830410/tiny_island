@@ -84,30 +84,40 @@ function T.sleep(secs)
 	end, secs + 5, "sleep")
 end
 
+-- 等一塊地生成完、讀進記憶體，在同一步裡叫 fn（要讀地圖就在 fn 裡讀），回傳 fn 的結果。
+-- 不直接用 core.emerge_area：它回報「全部完成」時，先回報的區塊可能已經被卸掉、
+-- 被別的要求搶先生成的區塊可能還是空的（island_core.emerge 開頭的說明，SPEC §7）
+function T.emerge(minp, maxp, fn)
+	local done, res = false, nil
+	island_core.emerge(minp, maxp, function()
+		res = fn and fn()
+		done = true
+	end)
+	T.wait(function() return done end, 120, "地形生成")
+	return res
+end
+
 -- 載入一塊地（半徑 r，預設 24）並回傳 (x,z) 的地表上方座標
+local GROUND_SCAN_Y = { 168, -10 } -- 從多高往下找到多低（公尺）
 function T.ground(x, z, r)
 	r = r or 24
-	local done = false
-	core.emerge_area({ x = x - r, y = -20, z = z - r }, { x = x + r, y = 170, z = z + r },
-		function(_, _, remaining)
-			if remaining == 0 then
-				done = true
+	local top, bottom = GROUND_SCAN_Y[1], GROUND_SCAN_Y[2]
+	local seen = {}
+	local ground = T.emerge({ x = x - r, y = bottom - 10, z = z - r }, { x = x + r, y = top + 2, z = z + r },
+		function()
+			for y = top, bottom, -1 do
+				local n = core.get_node({ x = x, y = y, z = z }).name
+				local def = core.registered_nodes[n]
+				if def and def.walkable and not (def.groups.leaves or def.groups.tree) then
+					return { x = x, y = y + 1, z = z }
+				end
+				seen[n] = (seen[n] or 0) + 1
 			end
 		end)
-	T.wait(function() return done end, 60, "emerge")
-	for y = 168, -10, -1 do
-		local n = core.get_node({ x = x, y = y, z = z }).name
-		local def = core.registered_nodes[n]
-		if def and def.walkable and not (def.groups.leaves or def.groups.tree) then
-			return { x = x, y = y + 1, z = z }
-		end
+	if ground then
+		return ground
 	end
-	-- 偶爾才發生（2027-01-01 整合時十幾次完整測試裡一次），原因還沒查到：把這一柱實際是什麼寫進錯誤訊息
-	local seen = {}
-	for y = 168, -10, -1 do
-		local n = core.get_node({ x = x, y = y, z = z }).name
-		seen[n] = (seen[n] or 0) + 1
-	end
+	-- 把這一柱實際是什麼寫進錯誤訊息（全是 ignore＝地形沒讀到，不是這裡真的沒有地面）
 	local parts = {}
 	for n, c in pairs(seen) do
 		parts[#parts + 1] = n .. "×" .. c

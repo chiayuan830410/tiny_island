@@ -2021,17 +2021,15 @@ core.after(40, function()
 	end
 	island_actors.demo_done = true
 	local origin = { x = 172, y = 30, z = 177 }
-	core.emerge_area(vector.offset(origin, -24, -30, -24), vector.offset(origin, 24, 40, 24),
-		function(bpos, action, remaining)
-			if remaining == 0 then
-				for y = 90, 1, -1 do
-					local n = core.get_node({ x = origin.x, y = y, z = origin.z }).name
-					if n ~= "air" and n ~= "ignore" then
-						origin.y = y + 1
-						break
-					end
+	island_core.emerge(vector.offset(origin, -24, -30, -24), vector.offset(origin, 24, 40, 24),
+		function()
+			for y = 90, 1, -1 do
+				local n = core.get_node({ x = origin.x, y = y, z = origin.z }).name
+				if n ~= "air" and n ~= "ignore" then
+					origin.y = y + 1
+					break
 				end
-				core.log("action", "[demo] " .. island_actors.run_demo(origin))
 			end
+			core.log("action", "[demo] " .. island_actors.run_demo(origin))
 		end)
 end)
