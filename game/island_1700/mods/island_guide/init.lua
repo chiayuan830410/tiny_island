@@ -26,10 +26,11 @@ local WORLD = {
 	{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快", { "沙", "沙灘" } },
 	{ "field", "田", "整好的空田可以撒種（sow）；作物靠雨水或旁邊的淡水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯",
 		{ "空田", "作物", "田土" } },
-	{ "fire", "火", "生火（start_fire）要火石，每次燒掉一根枝柴或一根竹竿；火邊可以煮飯、烤東西，人不會冷、濕衣服會乾；大約半天燒完；露天的火會被雨澆熄", { "營火", "火堆" } },
+	{ "fire", "火", "生火（start_fire）要火石，每次用掉一根枝柴、一根竹竿或一截殘柴；火邊可以煮飯、烤東西，人不會冷、濕衣服會乾；一根完好的柴大約燒半天，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地", { "營火", "火堆" } },
 	{ "crate", "貨箱", "裝東西的大木箱，搬不動，誰都打得開；走近才看得到裡面；拿用 pick_up，放進去是 put_down 的對象加「貨箱」",
 		{ "箱子", "箱" } },
-	{ "shelter", "搭起來的構件", "頭上有它就淋不到雨、吹不到風，底下的火不會被雨澆熄", { "構件", "屋頂", "遮蔽" } },
+	{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up）",
+		{ "構件", "屋頂", "遮蔽" } },
 }
 
 local ACTIVE_ZH = { day = "白天活動", night = "夜裡活動", always = "日夜都活動" }
@@ -59,7 +60,7 @@ local function add(key, cat, zh, brief, more, aliases)
 end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
-local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", mortar = "木臼" }
+local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具" }
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do
@@ -75,7 +76,15 @@ local function recipe_line(r)
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
 	end
-	return s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份
+	local mins = r.mins
+	if mins >= 90 then
+		s = s .. "；約要 " .. string.format("%.1f", mins / 60):gsub("%.0$", "") .. " 個小時"
+	else
+		s = s .. "；約要 " .. math.floor(mins / 10 + 0.5) * 10 .. " 分鐘"
+	end
+	return s
 end
 
 local function build()
@@ -102,7 +111,11 @@ local function build()
 				for _, a in ipairs(r.also or {}) do
 					aliases[#aliases + 1] = a
 				end
-				more[#more + 1] = "做法（craft，對象寫「" .. r.zh .. "」）：" .. recipe_line(r)
+				more[#more + 1] = r.in_place
+					and ("做法（craft，對象寫「" .. r.zh .. "」加方位，例如「" .. r.zh
+						.. " 北邊」；就地砌在身旁那一格，那格有東西就往上疊，做好就立在那裡；材料放在腳邊的地上也算）："
+						.. recipe_line(r))
+					or ("做法（craft，對象寫「" .. r.zh .. "」）：" .. recipe_line(r))
 			end
 		end
 		local made = {}
@@ -196,6 +209,17 @@ local function build()
 	for _, w in ipairs(WORLD) do
 		add(w[1], "地方與東西", w[2], w[3], {}, w[4])
 	end
+	-- 井：數字從「挖到一半的井」的定義印
+	local well = core.registered_nodes["island_nodes:well_pit"]._well
+	add("well", "地方與東西", "井",
+		"井水是淡水，可以喝（drink）、可以裝水囊（fill_waterskin）；井是在土地上往下挖出來的（dig，對象寫「井」加方位，例如「井 北邊」，挖在身旁那一格）",
+		{
+			("要往下挖約 %d 公尺才見水；每往下一公尺約要一個人 %d 個小時的工，幾個人挖同一口，工是加在一起算的"):format(
+				well.depth_m, well.hours_per_m),
+			("一次挖約 %d 個小時就停下來；沒挖完的留著，站在旁邊再下一次 dig（對象寫「井」）就接著挖"):format(well.round_min / 60),
+			"每挖深一公尺，挖出來的一擔土到手上",
+			"石頭地挖不了",
+		}, { "水井", "井水", "挖井", "挖到一半的井" })
 
 	table.sort(entries, function(a, b)
 		if a.cat ~= b.cat then

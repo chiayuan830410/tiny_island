@@ -16,6 +16,8 @@
         "attack",
         "dig",
         "place",
+        "open",
+        "close",
         "till",
         "sow",
         "harvest",

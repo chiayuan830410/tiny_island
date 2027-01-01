@@ -31,8 +31,15 @@ item("rice", "米（一斤裝）", "rice", 99)
 item("cooked_rice", "熟飯（一餐）", "cooked_rice", 20)
 item("log", "原木", "log", 10)
 item("branches", "枝柴", "branches", 30)
--- 能拿來生火的柴（SPEC §3.5 火堆），照這個順序用
-island_items.FUEL = { "island_items:branches", "island_items:bamboo_pole" }
+item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
+-- 能當柴燒的東西（SPEC §3.5.1 火堆）。frac＝燒得了「一根完好枝柴燒到熄」的幾分之幾；
+-- 順序＝生火沒指名用哪一種時先拿哪一種。
+-- 竹竿：能燒（SPEC §3.5.1，2027-01-01 加）；燒多久沒有文獻，暫與枝柴相同【假設】
+island_items.FUEL = {
+	{ name = island_nodes.FIRE.whole_item, frac = 1 },
+	{ name = "island_items:bamboo_pole", frac = 1 },
+	{ name = island_nodes.FIRE.stub_item, frac = island_nodes.FIRE.stub_frac },
+}
 item("bamboo_pole", "竹竿", "bamboo", 20)
 item("fruit", "野果", "fruit", 30)
 item("salt", "鹽（一斤裝）", "salt", 99)
@@ -54,6 +61,7 @@ item("sweet_potato_cooked", "烤地瓜", "sweet_potato_cooked", 30)
 item("fish_raw", "生魚（一斤）", "fish_raw", 30)
 item("fish_cooked", "烤魚", "fish_cooked", 30)
 item("mortar", "木臼", "mortar", 1, { mortar = 1 }) -- 木臼和杵：舂米去殼用
+item("rammer", "夯具（杵和模板）", "handle", 1, { rammer = 1 }) -- 版築用：木板夾成模、杵把土夯實
 
 -- ------------------------------------------------------------------
 -- 物品屬性資料（集中一處；單位寫在欄位名上）
@@ -108,6 +116,13 @@ end
 island_items.KG["island_nodes:thatch_roof"] = 12
 island_items.KG["island_nodes:earth_wall"] = 40
 island_items.KG["island_nodes:bamboo_fence"] = 6
+island_items.KG["island_items:charred_wood"] = 0.2 -- 【假設】
+island_items.KG["island_nodes:stove"] = 26
+island_items.KG["island_nodes:door"] = 17
+-- 就地砌的牆：重量＝用掉的材料（沒有人拿得動，這個數只給通則印）
+island_items.KG["island_nodes:rammed_earth_wall"] = 60
+island_items.KG["island_nodes:stone_wall"] = 16
+island_items.KG["island_items:rammer"] = 10 -- 【假設】
 -- 熱量：芋 123、花生仁 544（一斤帶殼約七成是仁）、椰肉 354（一顆約 300 克肉）、欖仁種仁 549（一把約 30 克仁）kcal/100 g；
 -- 林投果可食部分少【假設：一顆 300 大卡】。water_l＝吃下去同時補多少水（椰子水）
 table.insert(island_items.FOOD, 2, { name = "island_items:taro_cooked", kcal = 738, pathogen = 0.005, done = "吃了一份烤芋頭" })
@@ -192,7 +207,7 @@ island_items.USE = {
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
-	["island_items:flint_steel"] = "生火用（start_fire），每次燒掉一根枝柴或一根竹竿",
+	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
 	["island_items:waterskin_full"] = "裡面是淡水，可以喝（drink），喝完變成空水囊",
 	["island_items:waterskin_empty"] = "站在淡水邊可以裝滿（fill_waterskin）",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
@@ -201,7 +216,9 @@ island_items.USE = {
 	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
 	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
 	["island_items:log"] = "砍倒樹得到的木料",
-	["island_items:branches"] = "生火的柴；砍倒樹會有（砍竹子沒有枝柴，竹竿本身能當柴）",
+	["island_items:branches"] = "生火的柴（start_fire）；砍倒樹會有（砍竹子沒有枝柴，竹竿本身能當柴）；一根燒到火熄，剩下一截殘柴",
+	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire，對象寫「殘柴」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
+		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
 	["island_items:bamboo_pole"] = "砍倒竹子得到；也能當柴生火",
 	["island_items:fruit"] = "有的樹砍倒了會掉",
 	["island_items:rope"] = "綁東西用，用一次少一條",
@@ -220,8 +237,13 @@ island_items.USE = {
 	["island_items:taro"] = "能種在整好的田裡（sow）；生的不能吃，要在火邊烤過",
 	["island_items:peanut"] = "能種在整好的田裡（sow）；剝了殼就能吃",
 	["island_nodes:thatch_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有柱子或牆撐著；頭上有它就淋不到雨",
-	["island_nodes:earth_wall"] = "可以砌起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:earth_wall"] = "和了茅草的泥就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；頭上沒有東西遮著的話，淋過幾場大雨泥就被沖掉、牆就垮了；拆掉（pick_up）得回土堆",
+	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到；露天淋大雨也會壞，但比土牆捱得久得多；拆掉（pick_up）得回土堆",
+	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨；拆掉（pick_up）得回石塊",
+	["island_items:rammer"] = "築夯土牆的工具",
 	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
+	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風；拆得回來（pick_up）",
+	["island_nodes:stove"] = "石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得比露天的火堆久一倍；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風；拆掉（pick_up）得回石塊",
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",

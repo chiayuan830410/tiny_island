@@ -43,6 +43,7 @@ local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（�
 -- 人怎麼走（island_move 的參數）：爬得上多高、身體多高、浮在水裡時腳在水面下多深（頭露在外面）
 local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0 }
 island_actors.BODY = BODY
+local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺）
 
 -- ------------------------------------------------------------------
 -- 實體
@@ -460,7 +461,10 @@ local function walk_blocked(st, a, pos, why)
 		st.path_i = 1
 		return true
 	end
+	-- 擋路的是什麼要照實講：身邊有搭起來的東西（牆、關著的門、籬笆）就不是樹木草叢
 	stop_walk(st, st.in_water and "在水裡撲騰了半天，沒能游到那邊"
+		or core.find_node_near(pos, BUILT_NEAR_M, { "group:buildpart" })
+			and "被搭起來的東西擋著，繞了幾次都過不去"
 		or "被樹木草叢擋著，繞了幾次都擠不過去")
 	return false
 end

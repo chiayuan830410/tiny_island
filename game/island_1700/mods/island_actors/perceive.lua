@@ -528,9 +528,13 @@ function island_actors.snapshot(st)
 		local ndef = core.registered_nodes[core.get_node(p).name]
 		gkeys[#gkeys + 1] = "shelter"
 		sight["shelter"] = "搭起來的構件"
-		seen[#seen + 1] = { d, "一" .. ((ndef.description == "木柱") and "根" or "面")
+		-- 量詞、現在的樣子（開著／關著、燒著火）寫在方塊定義裡（_measure、_state_zh）
+		seen[#seen + 1] = { d, "一" .. (ndef._measure or "面")
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d)
-			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "") .. "）" }
+			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "")
+			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "")
+			.. ((ndef._rain_days and island_weather and island_weather.wall_hits(p) > 0)
+				and "，被雨沖得坑坑洞洞" or "") .. "）" }
 	end
 	if #parts > 6 then
 		seen[#seen + 1] = { 10, "附近還有另外 " .. (#parts - 6) .. " 個搭起來的構件" }
@@ -545,6 +549,20 @@ function island_actors.snapshot(st)
 		sight["stream"] = "流水"
 		st.stream = fw -- 看過流水的地方：離開視線後還認得路（SPEC §4.3 移動）
 		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
+	end
+	-- 井（挖到一半的也看得到，挖多深了用「幾個人深」講）
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -wr, -3, -wr), vector.offset(pos, wr, 3, wr),
+		{ "group:well_water", "group:well_pit" })) do
+		local ndef = core.registered_nodes[core.get_node(p).name]
+		local d = vector.distance(pos, p)
+		local deep = ""
+		if ndef._well then
+			local m = core.get_meta(p):get_float("dug_min") / 60 / ndef._well.hours_per_m
+			deep = m < 1 and "，才剛開挖" or ("，約" .. persons(m) .. "深")
+		end
+		gkeys[#gkeys + 1] = "well"
+		seen[#seen + 1] = { d, "一口" .. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z)
+			.. dist_word(d) .. deep .. "）" }
 	end
 	local sw = island_actors.water_near(pos, wr, island_actors.SEAW)
 	if sw then
@@ -622,7 +640,7 @@ function island_actors.snapshot(st)
 			seen[#seen + 1] = { 0, "四周都是水，看不到岸" }
 		end
 	end
-	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "island_nodes:campfire" })
+	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "group:fire" })
 	if fire then
 		local d = vector.distance(pos, fire)
 		gkeys[#gkeys + 1] = "fire"
@@ -1039,6 +1057,13 @@ dispatch = function(st, intent)
 			end
 			return
 		end
+		if target:find("井", 1, true) then
+			local w = island_actors.water_near(pos, 40, island_actors.WELL)
+			if w then
+				go_waterside(st, pos, w, nil)
+				return
+			end
+		end
 		if target:find("溪") or target:find("水") then
 			local w = island_actors.water_near(pos, 40, island_actors.FRESH)
 			if w then
@@ -1302,22 +1327,32 @@ dispatch = function(st, intent)
 		table.sort(parts, function(a, b)
 			return vector.distance(pos, a) < vector.distance(pos, b)
 		end)
+		-- 指名的構件：名字對得上、而且對上的名字最長的那一個（「夯土牆」不能拆到旁邊的「土牆」）；一樣長取最近的
+		local hit, hit_len
 		for _, p in ipairs(parts) do
-			local n = core.get_node(p).name
-			local desc = core.registered_nodes[n].description
-			if target == "" or target:find(desc, 1, true) then
-				st.act = { kind = "busy", left = island_actors.DISMANTLE_S, done = function(st2)
-					local n2 = core.get_node(p).name
-					local def2 = core.registered_nodes[n2]
-					if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
-						core.remove_node(p)
-						island_actors.add_to_held(st2, n2, 1)
-						st2.wake = "把" .. def2.description .. "拆了下來"
-						island_actors.log_event(st2, "拆回" .. def2.description)
-					end
-				end }
-				return
+			local desc = core.registered_nodes[core.get_node(p).name].description
+			if (target == "" or target:find(desc, 1, true)) and (not hit_len or #desc > hit_len) then
+				hit, hit_len = p, #desc
+				if target == "" then
+					break
+				end
 			end
+		end
+		if hit then
+			local p = hit
+			st.act = { kind = "busy", left = island_actors.DISMANTLE_S, done = function(st2)
+				local n2 = core.get_node(p).name
+				local def2 = core.registered_nodes[n2]
+				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
+					-- 拆下來得回什麼寫在方塊定義裡（_salvage）；沒寫＝整個構件拿回手上
+					local back = def2._salvage or { n2, 1 }
+					core.remove_node(p)
+					island_actors.add_to_held(st2, back[1], back[2])
+					st2.wake = "把" .. def2.description .. "拆了下來"
+					island_actors.log_event(st2, "拆回" .. def2.description)
+				end
+			end }
+			return
 		end
 		local crate_d = st.crate and vector.distance(pos, st.crate)
 		if target ~= "" and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
@@ -1417,11 +1452,13 @@ dispatch = function(st, intent)
 	if act == "drink" then
 		-- 身邊有淡水喝淡水；有滿水囊就地喝水囊；否則才走向遠處的水
 		if island_actors.water_near(pos, 2.5, island_actors.FRESH)
+			or island_actors.water_near(pos, 2.5, island_actors.WELL)
 			or island_actors.holds(st, "island_items:waterskin_full")
 			or island_actors.water_near(pos, 2.5, island_actors.SEAW) then
 			island_actors.do_drink(st)
 		else
 			local far = island_actors.water_near(pos, 40, island_actors.FRESH)
+				or island_actors.water_near(pos, 40, island_actors.WELL)
 				or island_actors.water_near(pos, 40, island_actors.SEAW)
 			if far then
 				go_waterside(st, pos, far, { kind = "drinkarrive" })
@@ -1441,7 +1478,7 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "start_fire" then
-		island_actors.do_start_fire(st)
+		island_actors.do_start_fire(st, target)
 		return
 	end
 	if act == "cook_rice" then
@@ -1494,7 +1531,8 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "craft" then
-		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""),
+			intent.target, intent.reason)
 		return
 	end
 	if act == "place" then
@@ -1503,6 +1541,10 @@ dispatch = function(st, intent)
 	end
 	if act == "dig" then
 		island_actors.do_dig(st, intent.target, intent.reason)
+		return
+	end
+	if act == "open" or act == "close" then
+		island_actors.do_door(st, act == "open")
 		return
 	end
 	if act == "attack" then

@@ -28,6 +28,8 @@ local TYPHOON = {
 local RAIN_MM_PER_HOUR = 8 -- 下雨時的平均強度；一天的雨集中成一個時段【假設】
 local HEAVY_MM_PER_HOUR = 12 -- 這以上叫「大雨」
 local SHELTER_SCAN = 12 -- 頭上幾格內有實心方塊算有遮蔽
+local HEAVY_DAY_MM = 80 -- 一天下這麼多算「大雨日」（mm；中央氣象署「大雨」：24 小時累積 80 mm 以上）
+local WALL_CHECK_SEC = 60 -- 多久結算一次露天的泥牆（真實秒）
 island_weather.CLIMATE = CLIMATE
 
 local rand = island_clock.rand
@@ -196,7 +198,7 @@ function island_weather.env_at(pos)
 		rain = (rate > 0 and not sheltered) and rate or 0,
 		wind = island_weather.wind() * island_weather.open_sides(pos),
 		sheltered = sheltered,
-		fire = core.find_node_near(pos, 3, { "island_nodes:campfire" }) ~= nil,
+		fire = core.find_node_near(pos, 3, { "group:fire" }) ~= nil,
 	}
 end
 
@@ -223,20 +225,33 @@ function island_weather.describe(pos)
 end
 
 -- ------------------------------------------------------------------
--- 火：露天的營火被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
+-- 火：露天的火（營火、灶裡的火）被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
+-- 哪些方塊是火看 fire 群組，不看名字
 -- ------------------------------------------------------------------
 local fires = {}
-core.override_item("island_nodes:campfire", {
-	on_construct = function(pos)
-		fires[core.hash_node_position(pos)] = vector.new(pos)
-	end,
-	on_destruct = function(pos)
-		fires[core.hash_node_position(pos)] = nil
-	end,
-})
+local function is_fire(name)
+	local def = core.registered_nodes[name]
+	return def and def.groups and (def.groups.fire or 0) > 0
+end
+local fire_names = {} -- 先收集名字再改定義
+for name in pairs(core.registered_nodes) do
+	if is_fire(name) then
+		fire_names[#fire_names + 1] = name
+	end
+end
+for _, name in ipairs(fire_names) do
+	core.override_item(name, {
+		on_construct = function(pos)
+			fires[core.hash_node_position(pos)] = vector.new(pos)
+		end,
+		on_destruct = function(pos)
+			fires[core.hash_node_position(pos)] = nil
+		end,
+	})
+end
 core.register_lbm({
 	name = "island_weather:track_fires",
-	nodenames = { "island_nodes:campfire" },
+	nodenames = { "group:fire" },
 	run_at_every_load = true,
 	action = function(pos)
 		fires[core.hash_node_position(pos)] = vector.new(pos)
@@ -245,15 +260,88 @@ core.register_lbm({
 
 local function douse_fires()
 	for h, pos in pairs(fires) do
-		if core.get_node(pos).name ~= "island_nodes:campfire" then
+		if not is_fire(core.get_node(pos).name) then
 			fires[h] = nil
 		elseif not island_weather.sheltered(pos) then
-			core.remove_node(pos)
-			core.add_item(pos, "island_items:branches 1") -- 沒燒完的濕柴
+			island_nodes.fire_out(pos, true) -- 沒燒完的柴留在原地；灶本身還在
 			island_core.event("fire_doused", { x = pos.x, y = pos.y, z = pos.z })
 		end
 	end
 end
+
+-- ------------------------------------------------------------------
+-- 牆：露天的泥牆被大雨沖壞（SPEC §4.5 牆的耐雨）。
+-- 跟田一樣是「經過的每一天」的函數：天氣可重算，所以有人在旁邊（區塊醒著）時才結算，
+-- 一口氣補算上次結算到今天之間過完的每一天。有沒有遮蔽以結算當下為準（近似）。
+-- ------------------------------------------------------------------
+-- 第 from 天到第 to 天之前（不含 to）有幾個大雨日
+function island_weather.heavy_days(from, to)
+	local n = 0
+	for d = from, to - 1 do
+		if island_weather.day_info(d).rain >= HEAVY_DAY_MM then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+-- 這面牆已經捱了幾個大雨日（快照用：看得出被雨沖過）
+function island_weather.wall_hits(pos)
+	return core.get_meta(pos):get_int("rain_hits")
+end
+
+-- 結算一面牆；被沖垮了回傳 true
+function island_weather.settle_wall(pos)
+	local def = core.registered_nodes[core.get_node(pos).name]
+	if not (def and def._rain_days) then
+		return false
+	end
+	local meta = core.get_meta(pos)
+	local today = island_clock.day()
+	local since = tonumber(meta:get_string("rain_since"))
+	meta:set_string("rain_since", tostring(today))
+	if not since or today <= since then
+		return false -- 剛砌好，或今天已經算過
+	end
+	local n = island_weather.heavy_days(since, today)
+	if n == 0 or island_weather.sheltered(pos) then
+		return false
+	end
+	local hits = meta:get_int("rain_hits") + n
+	if hits < def._rain_days then
+		meta:set_int("rain_hits", hits)
+		return false
+	end
+	core.remove_node(pos)
+	if def._salvage then -- 沖下來的土堆在牆腳
+		core.add_item(pos, def._salvage[1] .. " " .. def._salvage[2])
+	end
+	island_core.event("wall_washed", { x = pos.x, y = pos.y, z = pos.z, kind = def.description })
+	return true
+end
+
+local soft_walls = {} -- 先收集名字再改定義：邊走訪註冊表邊改它不保險
+for name, def in pairs(core.registered_nodes) do
+	if def.groups and (def.groups.rain_soft or 0) > 0 then
+		soft_walls[#soft_walls + 1] = name
+	end
+end
+for _, name in ipairs(soft_walls) do
+	core.override_item(name, {
+		on_construct = function(pos) -- 從砌好那天起算
+			core.get_meta(pos):set_string("rain_since", tostring(island_clock.day()))
+		end,
+	})
+end
+core.register_abm({
+	label = "island_weather:rain_on_walls",
+	nodenames = { "group:rain_soft" },
+	interval = WALL_CHECK_SEC,
+	chance = 1,
+	action = function(pos)
+		island_weather.settle_wall(pos)
+	end,
+})
 
 -- ------------------------------------------------------------------
 -- 畫面：觀察者看得到雨（只是畫面；世界後果不靠這個）

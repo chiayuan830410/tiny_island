@@ -152,6 +152,12 @@ function T.actor(pos, held, opts)
 	T.check(st, "spawn 角色")
 	island_actors.attach_body(st, opts.weight or 60, opts.age or 30)
 	st.held = held or {}
+	-- 引擎每 2 秒才把新鎖住的區塊算進「啟用中」；在那之前剛放下去的實體偶爾會被收走
+	-- （island_actors.body 會當場接回）。等區塊啟用、身體確定在，案例才往下走，
+	-- 不然緊接著讀位置會讀到 nil（土牆案例曾經這樣失敗一次）
+	T.wait(function()
+		return core.compare_block_status(pos, "active") and island_actors.body(st)
+	end, 20, "角色站穩")
 	return st
 end
 

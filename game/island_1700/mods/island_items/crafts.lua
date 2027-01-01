@@ -1,6 +1,10 @@
 -- 配方表（SPEC §4.3.1、D30）：封閉表、查表裁定、模型不參與。
 -- 配方＝無序材料組合＋工具（＋之後的工作場所）。內容取自史實工藝，
 -- 絕不借用任何現成遊戲的配方。known=true＝時代工藝，開局人人會。
+-- mins＝做一個要多久（模擬分鐘；SPEC §5 世界只有一個時鐘）。
+-- 哪些工時有文獻、哪些是【假設】：SPEC §4.5「構件工時」表。
+-- in_place=true＝就地砌的東西：對象要帶方位，做完直接立在那一格（不經過手上），
+-- 腳邊地上的材料也算數（SPEC §4.3.1）。
 
 island_items.RECIPES = {
 	{
@@ -87,6 +91,17 @@ island_items.RECIPES = {
 		known = true,
 	},
 	{
+		id = "rammer",
+		zh = "夯具",
+		also = { "夯杵", "模板" },
+		product = "island_items:rammer", count = 1,
+		-- 一段原木劈成夾土的模板和一根杵【假設：用料、工時查無】
+		ingredients = { ["island_items:log"] = 1 },
+		tool_group = "axe",
+		mins = 60,
+		known = true,
+	},
+	{
 		id = "hull_rice",
 		zh = "舂米",
 		also = { "去殼", "脫殼", "碾米", "舂成米" },
@@ -104,7 +119,7 @@ island_items.RECIPES = {
 		ingredients = { ["island_items:sweet_potato"] = 1 },
 		mins = 30,
 		known = true,
-		near_node = "island_nodes:campfire",
+		near_node = "group:fire",
 		near_zh = "附近要有燒著的火",
 	},
 	{
@@ -114,7 +129,7 @@ island_items.RECIPES = {
 		ingredients = { ["island_items:fish_raw"] = 1 },
 		mins = 24,
 		known = true,
-		near_node = "island_nodes:campfire",
+		near_node = "group:fire",
 		near_zh = "附近要有燒著的火",
 	},
 	{
@@ -125,7 +140,7 @@ island_items.RECIPES = {
 		ingredients = { ["island_items:venison_raw"] = 1 },
 		mins = 24,
 		known = true,
-		near_node = "island_nodes:campfire", -- 場所條件：要在火邊
+		near_node = "group:fire", -- 場所條件：要在火邊
 		near_zh = "附近要有燒著的火",
 	},
 }
@@ -137,15 +152,30 @@ for _, r in ipairs({
 		ingredients = { ["island_items:rattan"] = 2 }, mins = 36 },
 	{ id = "knap", zh = "打石", also = { "尖石", "敲石", "打製石器" }, product = "island_items:sharp_stone", count = 1,
 		ingredients = { ["island_items:stone"] = 2 }, mins = 108 }, -- 一塊當錘、一塊敲出刃【假設：1–2 小時/件】
+	-- 茅草頂、土牆的工時照研究文件的建議值 0.5 人日/m²（一人日 8 小時【假設】→ 一格 240 模擬分鐘）。
+	-- 這個數本身也是【假設】：文獻查不到台灣的工時，茅草頂只有英國造價反推的 0.6–1.75 人日/m²（可信度低）
 	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,
-		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, mins = 54 },
+		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, mins = 240 },
 	{ id = "bamboo_fence", zh = "竹籬", also = { "籬笆", "圍籬", "竹籬笆" }, product = "island_nodes:bamboo_fence", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 2 }, mins = 36 }, -- 【假設：工時查無】
+	-- 竹框編上茅草的門（「織蓬為門」）【假設：用料、工時查無】
+	{ id = "door", zh = "竹門", also = { "門", "草門", "門板" }, product = "island_nodes:door", count = 1,
+		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 2, ["island_items:rope"] = 1 }, mins = 54 },
+	-- 三塊石支鍋、縫用泥糊（「泥以上或用石甃」）【假設：工時查無】
+	{ id = "stove", zh = "灶", also = { "爐灶", "石灶", "土灶", "爐子" }, product = "island_nodes:stove", count = 1,
+		ingredients = { ["island_items:stone"] = 3, ["island_items:dirt_pile"] = 1 }, mins = 72, in_place = true },
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
-		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, mins = 72 },
+		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, mins = 240, in_place = true },
+	-- 夯土：手工 4 人組一天 12–15 m² 牆面（約 3.5 m²/人日）；一人日算 8 小時【假設】→ 一格約 137 模擬分鐘。
+	-- 用土比土牆多：鬆土夯實後體積縮小【假設：3 擔】
+	{ id = "rammed_earth_wall", zh = "夯土牆", also = { "版築", "夯土" }, product = "island_nodes:rammed_earth_wall", count = 1,
+		ingredients = { ["island_items:dirt_pile"] = 3 }, tool_group = "rammer", mins = 137, in_place = true },
+	-- 石塊乾砌：工時查無，用 0.5 人日/m²【假設】→ 一格 240 模擬分鐘；用幾塊石也是【假設】
+	{ id = "stone_wall", zh = "石砌牆", also = { "石牆", "石垣", "砌石" }, product = "island_nodes:stone_wall", count = 1,
+		ingredients = { ["island_items:stone"] = 8 }, mins = 240, in_place = true },
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, mins = 36,
-		near_node = "island_nodes:campfire", near_zh = "附近要有燒著的火" },
+		near_node = "group:fire", near_zh = "附近要有燒著的火" },
 }) do
 	r.known = true
 	island_items.RECIPES[#island_items.RECIPES + 1] = r
@@ -161,7 +191,7 @@ for _, m in ipairs(island_items.MEATS) do
 		ingredients = { ["island_items:" .. m.id .. "_raw"] = 1 },
 		mins = 24,
 		known = true,
-		near_node = "island_nodes:campfire",
+		near_node = "group:fire",
 		near_zh = "附近要有燒著的火",
 	}
 end
