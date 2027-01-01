@@ -62,19 +62,17 @@ function island_items.strike_props(name)
 	return nil, island_items.SOFT[name] == true
 end
 
--- 通則用的一句：拿這樣東西打（attack）會怎樣。力道講成徒手的幾倍（四捨五入到半倍）
+-- 通則用的一句：拿這樣東西打（attack）會怎樣。只講傷的類別、會不會流血；
+-- 不講力道多大——那等於給角色一張武器排行（第一原則：不暗示行為）
 function island_items.strike_line(name)
 	local props = island_items.strike_props(name)
 	if not props then
 		return nil
 	end
-	local dmg, kinds = island_body.strike_of(props)
-	local bare = island_body.strike_of(nil)
+	local _, kinds = island_body.strike_of(props)
 	local how = {}
 	for _, k in ipairs(kinds) do
-		how[#how + 1] = ({ blunt = "鈍的，打出來的是瘀傷", cut = "有刃，砍出來的是會流血的口子", stab = "有尖，刺出來的是又深又會流血的傷" })[k]
+		how[#how + 1] = ({ blunt = "鈍的，打出來的是不流血的瘀傷", cut = "有刃，砍出來的是會流血的口子", stab = "有尖，刺出來的是又深又會流血的傷" })[k]
 	end
-	local times = math.floor(dmg / bare * 2 + 0.5) / 2
-	return "拿來打（attack，with 寫它）：" .. table.concat(how, "；") .. "；一下的力道大約是徒手的 "
-		.. (("%.1f"):format(times):gsub("%.0$", "")) .. " 倍"
+	return "拿來打（attack，with 寫它）：" .. table.concat(how, "；")
 end

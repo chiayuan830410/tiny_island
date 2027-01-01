@@ -493,6 +493,11 @@ case("拿來打：每樣拿得起來的東西都有屬性（硬的有長度、�
 	-- 軟的東西跟徒手一樣
 	T.eq(island_items.strike_props("island_items:cloth"), nil, "布是軟的")
 	T.check(island_items.strike_line("island_items:axe"):find("有刃", 1, true), "通則講得出斧頭有刃")
+	-- 通則不給武器排行：只講類別，不講力道
+	for name in pairs(island_items.KG) do
+		local line = island_items.strike_line(name)
+		T.check(not line or not (line:find("倍", 1, true) or line:find("力道", 1, true)), name .. " 的通則不講力道：" .. tostring(line))
+	end
 	T.eq(island_items.strike_line("island_items:cloth"), nil, "軟的東西通則不講")
 end)
 
