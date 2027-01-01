@@ -51,7 +51,7 @@ local OFF = S.CAVE.off -- 軸線上的礦點中線離軸線幾格
 S.LAYOUT = {
 	{ site = "fumarole", at = "axis", node = "island_nodes:fumarole", cells = { { 52, OFF } } },
 	{ site = "fumarole", at = "axis", ore = "sulfur", cells = ring(52, OFF) },
-	{ site = "iron", at = "axis", ore = "iron_ore", cells = block(67, 69, OFF - 1, OFF + 1) },
+	{ site = "iron", at = "axis", ore = "iron_ore", cells = block(65, 70, OFF - 2, OFF + 2) },
 	{ site = "vein", at = "axis", ore = "copper_ore", cells = block(88, 89, 36, 36), mirror = "axis" },
 	{ site = "vein", at = "axis", ore = "quartz", cells = block(88, 89, 37, 37), mirror = "axis" },
 	{ site = "cave", at = "axis", ore = "niter_earth", cells = block(S.CAVE.inner_r, S.CAVE.inner_r + 1, OFF - S.CAVE.half_w, OFF + S.CAVE.half_w), in_cave = true },

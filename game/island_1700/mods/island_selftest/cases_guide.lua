@@ -113,8 +113,9 @@ case("通則：每條配方的工時、材料跟配方表一致（不四捨五�
 	local e = by_key()
 	for _, r in ipairs(island_items.RECIPES) do
 		T.eq(r.mins, math.floor(r.mins), r.zh .. " 的工時是整數分鐘")
-		local entry = e[r.product]
-		T.check(entry, "配方的成品有條目：" .. r.product)
+		-- 沒有固定成品的做法（開爐、重打）掛在 under 那樣東西的條目底下
+		local entry = e[r.product or r.under]
+		T.check(entry, "配方的成品有條目：" .. (r.product or r.under))
 		local line
 		for _, m in ipairs(entry.more) do
 			if m:find("對象寫「" .. r.zh .. "」", 1, true) then
@@ -167,7 +168,7 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	T.check(not text:find("傷人", 1, true), "通則沒寫世界沒做的「傷人」")
 	-- 括號裡的動作名都是真的有的動作（brain/character_system.txt 的動作清單）
 	local ACTIONS = {}
-	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire add_fuel put_out cook_rice craft place open close "
+	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire add_fuel put_out bellows cook_rice craft place open close "
 		.. "dig till sow harvest fish attack butcher stop_bleeding speak sleep rest observe gather give"):gmatch("%S+") do
 		ACTIONS[a] = true
 	end

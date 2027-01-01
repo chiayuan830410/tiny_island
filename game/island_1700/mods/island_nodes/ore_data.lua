@@ -29,8 +29,9 @@ D.ORES = {
 		where_zh = "山頂火口外緣的岩坡上",
 		item_zh = "鐵礦石（一塊）", item_kg = 5, stack = 20,
 		level = 1, mins = 60, n = 4, base = "stone",
-		-- 礦石到打好的鐵料 21%（Sauder & Williams 2002 全流程、熟手；docs/research_iron.md）
-		metal_zh = "鐵料", metal_frac = 0.21 },
+		-- 礦石到打好的鐵料 6.25%＝煉鐵那條鏈實際的產率（SPEC §4.6.1：一爐 30 公斤礦石平均得粗鐵 3.75 公斤、
+		-- 鍛實剩一半；人力鼓風的小爐。Sauder & Williams 2002 熟手全流程的 21% 是上限）。puretest 釘住兩邊一致
+		metal_zh = "鐵料", metal_frac = 0.0625 },
 	{ id = "copper_ore", zh = "銅礦", site_zh = "銅礦露頭", also = { "銅礦石", "孔雀石", "自然銅" },
 		seen = "一處銅礦露頭", look = "灰褐的岩石上一片片翠綠色的鏽斑，裂縫裡夾著紅銅色的小粒",
 		where_zh = "山頂火口外側的山腰岩坡上，跟石英脈長在一起",

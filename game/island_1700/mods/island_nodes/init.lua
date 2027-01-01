@@ -133,6 +133,10 @@ end
 function island_nodes.fire_out(pos, doused)
 	local F = island_nodes.FIRE
 	local def = core.registered_nodes[core.get_node(pos).name]
+	-- 不是燒柴的火（煉爐、鍛爐燒的是木炭，爐子的狀態還要留著）：照它自己的規則熄
+	if def and def._fire_out then
+		return def._fire_out(pos, doused)
+	end
 	local meta = core.get_meta(pos)
 	local wholes
 	if meta:contains("wholes") then
@@ -619,6 +623,7 @@ core.register_node("island_nodes:tile_roof", {
 	tiles = { "island_stone.png^[colorize:#7a3a2a:170" },
 	groups = { cracky = 3, buildpart = 1 },
 })
+dofile(core.get_modpath("island_nodes") .. "/furnace.lua")
 
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")

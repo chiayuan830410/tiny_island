@@ -139,18 +139,23 @@ end
 
 -- 所有拿得起來的東西（有重量的就是拿得起來的）。叫法＝全名、去掉括號的名字、做出它的配方名稱
 local item_entry_list
+table.insert(island_items.on_recipes_changed, function()
+	item_entry_list = nil
+end)
 function island_actors.item_entries()
 	if item_entry_list then
 		return item_entry_list
 	end
 	local alias = {}
 	for _, r in ipairs(island_items.RECIPES) do
-		local a = alias[r.product] or {}
-		a[#a + 1] = r.zh
-		for _, x in ipairs(r.also or {}) do
-			a[#a + 1] = x
+		if r.product then -- 沒有固定成品的做法（開爐、重打）不是哪樣東西的叫法
+			local a = alias[r.product] or {}
+			a[#a + 1] = r.zh
+			for _, x in ipairs(r.also or {}) do
+				a[#a + 1] = x
+			end
+			alias[r.product] = a
 		end
-		alias[r.product] = a
 	end
 	local keys = {}
 	for name in pairs(island_items.KG) do

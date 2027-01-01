@@ -33,7 +33,8 @@
         "gather",
         "give",
         "put_out",
-        "lie_with"
+        "lie_with",
+        "bellows"
       ]
     },
     "target": {

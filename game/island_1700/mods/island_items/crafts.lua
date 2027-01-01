@@ -7,10 +7,31 @@
 -- 腳邊地上的材料也算數（SPEC §4.3.1）。
 -- dismantle_mins＝構件拆一件要多久（模擬分鐘）。每一種構件都必須寫；現在一律 30（SPEC §4.5「拆除得回」，Ken 定，文獻查無）。
 -- salvage＝構件拆下來每種材料得回幾成（0～1，單位：比例；沒寫的材料＝0，收不回來）。
+-- tools＝除了 tool／tool_group 之外還要的工具群組（打鐵要鎚、夾、風箱；每一件都照工時磨損）。
+-- near_also＝第二個場所（鍛爐之外還要石砧）。special＝結果不是固定成品的做法（開爐、重打），規則在 island_actors/smelt.lua。
 -- 得回個數＝用量 × 比例，無條件捨去。每一種構件都必須寫；出處在 SPEC §4.5「拆除得回」表。
 -- 常用的兩種理由：綁的繩拆的時候割斷（收不回來）；竹竿、石塊、沒燒過的土拆了還能再用。
 -- effort＝做的時候的勞動強度（island_body.EFFORT 的級別，SPEC §4.1「勞動強度」表）；
 -- 沒寫＝輕活（坐著、站著做手工），出處在 SPEC §4.3 動作表「強度」欄。
+
+-- 配方表在開機後還會變的只有一處（metal.lua：別的檔登記的東西在了才接上的配方）；
+-- 照配方表做了對照表的地方把「重做」的函式放進這裡，配方一變就叫一次
+island_items.on_recipes_changed = {}
+
+-- 一條配方要的全部工具：{ { item = 物品 id } 或 { group = 群組 }, ... }（加工、通則、認名字共用）
+function island_items.recipe_tools(r)
+	local out = {}
+	if r.tool then
+		out[#out + 1] = { item = r.tool }
+	end
+	if r.tool_group then
+		out[#out + 1] = { group = r.tool_group }
+	end
+	for _, g in ipairs(r.tools or {}) do
+		out[#out + 1] = { group = g }
+	end
+	return out
+end
 
 island_items.RECIPES = {
 	{
@@ -303,6 +324,9 @@ end
 for _, r in ipairs(island_items.FIRING_RECIPES) do
 	island_items.RECIPES[#island_items.RECIPES + 1] = r
 end
+-- 煉鐵與打鐵（SPEC §4.6.1）：物品、配方、數字都在 metal.lua。放在這裡載入，
+-- 煉爐、鍛爐、石砧的配方才趕得上下面「拆除得回」的核對
+dofile(core.get_modpath("island_items") .. "/metal.lua")
 
 -- ------------------------------------------------------------------
 -- 拆除得回（SPEC §4.5「拆除得回」）：照配方的 salvage 比例算好，填進每個構件方塊的 _salvage、_salvage_lost；

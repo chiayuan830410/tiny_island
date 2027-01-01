@@ -114,13 +114,19 @@ local function recipe_line(r)
 	end
 	table.sort(parts)
 	local s = table.concat(parts, "、")
-	if r.tool then
-		s = s .. "；工具：" .. item_zh(r.tool)
-	elseif r.tool_group then
-		s = s .. "；工具：" .. tool_group_zh(r.tool_group) .. slow_note(r.tool_group)
+	-- 要的工具可以不只一件（打鐵：鎚、夾、風箱），每一件都要在手上
+	local tools = {}
+	for _, t in ipairs(island_items.recipe_tools(r)) do
+		tools[#tools + 1] = t.item and item_zh(t.item) or (tool_group_zh(t.group) .. slow_note(t.group))
+	end
+	if #tools > 0 then
+		s = s .. "；工具：" .. table.concat(tools, "＋")
 	end
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
+	end
+	if r.near_also_zh then
+		s = s .. "；" .. r.near_also_zh
 	end
 	if r.note then
 		s = s .. "；" .. r.note
@@ -308,7 +314,7 @@ local function build()
 		local aliases = { (zh:gsub("（.*）", "")) }
 		local made_here = false
 		for _, r in ipairs(island_items.RECIPES) do
-			if r.product == name then
+			if (r.product or r.under) == name then
 				made_here = true
 				-- 配方的叫法（「烤鹿肉」「舂米」）也查得到這一條
 				aliases[#aliases + 1] = r.zh

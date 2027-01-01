@@ -396,7 +396,7 @@ case("拆除得回的取整：用量 × 比例無條件捨去；每一種構件�
 	-- 做成構件（方塊）的配方都寫了 salvage，也寫了拆一件多久：一律 30 模擬分鐘（SPEC §4.5「拆除得回」，Ken 定）
 	for _, r in ipairs(island_items.RECIPES) do
 		-- 堆燒的柴堆是方塊但不是構件（拆不了）
-		local pdef = core.registered_nodes[r.product]
+		local pdef = r.product and core.registered_nodes[r.product] -- 開爐、重打沒有固定的成品
 		if pdef and (pdef.groups.buildpart or 0) > 0 then
 			T.check(r.salvage, r.zh .. " 的配方沒寫拆下來得回幾成")
 			T.eq(r.dismantle_mins, 30, r.zh .. " 拆一件的工時（模擬分鐘）")
@@ -1189,7 +1189,7 @@ case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦�
 	-- 原始碼裡每一個「做一段時間」的動作（busy、work）都要寫強度：漏寫的會被照站著算，
 	-- 以前就是這樣把歇著、等大腦回覆全算成勞動
 	local files = { "island_actors/actions.lua", "island_actors/perceive.lua", "island_actors/gather.lua",
-		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_actors/family.lua", "island_brain/init.lua" }
+		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_actors/family.lua", "island_actors/smelt.lua", "island_brain/init.lua" }
 	local found, marks = 0, {}
 	for _, f in ipairs(files) do
 		local mod, rel = f:match("^([^/]+)/(.+)$")
@@ -1813,7 +1813,8 @@ case("空手起步：採集得到的東西出發，照配方表做得出石斧�
 	while grew do
 		grew = false
 		for _, r in ipairs(island_items.RECIPES) do
-			local ok = not have[r.product] and not r.near_node and tool_ok(r)
+			-- 沒有固定成品的做法（開爐、重打）不算在這條鏈裡
+			local ok = r.product and not have[r.product] and not r.near_node and tool_ok(r)
 			for iname in pairs(r.ingredients) do
 				ok = ok and have[iname]
 			end
@@ -2449,7 +2450,7 @@ end)
 -- ------------------------------------------------------------------
 -- 每一種礦全島幾格、總共挖得出幾份（SPEC §3.5.4 的儲量表；改了數量這裡要跟著改）
 local ORE_GOLDEN = {
-	iron_ore = { nodes = 36, units = 144 },
+	iron_ore = { nodes = 120, units = 480 },
 	copper_ore = { nodes = 16, units = 64 },
 	quartz = { nodes = 16, units = 80 },
 	jade = { nodes = 16, units = 16 },
@@ -2621,7 +2622,9 @@ case("陶與燒製的資料：每種坯有濕、乾、燒成三樣與做法；�
 	local S, F = island_items.SITES, island_items.FIRE_OF
 	local recipe_of = {}
 	for _, r in ipairs(island_items.RECIPES) do
-		recipe_of[r.product] = recipe_of[r.product] or r
+		if r.product then
+			recipe_of[r.product] = recipe_of[r.product] or r
+		end
 	end
 	for _, w in ipairs(island_items.WARES) do
 		for _, name in ipairs({ w.raw, w.dry, w.fired }) do
@@ -2973,7 +2976,7 @@ case("皮骨角羽筋脂（SPEC §3.5.3）：解體表照性別、長成與肥�
 
 	-- 配方用到的材料、成品、工具都得是登記過的物品或方塊（獸皮還沒註冊時，用到它的配方不上表）
 	for _, r in ipairs(island_items.RECIPES) do
-		T.check(core.registered_items[r.product] or core.registered_nodes[r.product], r.zh .. " 的成品是物品：" .. r.product)
+		T.check(not r.product or core.registered_items[r.product] or core.registered_nodes[r.product], r.zh .. " 的成品是物品：" .. tostring(r.product))
 		for name in pairs(r.ingredients) do
 			T.check(core.registered_items[name], r.zh .. " 的材料是物品：" .. name)
 		end
@@ -3176,4 +3179,97 @@ case("共用的查表與每日機率：牲口和人用同一份", function()
 		hits = hits + (R.is_female(id, 5109, 100 / 205) and 1 or 0)
 	end
 	T.check(math.abs(hits / 4000 - 100 / 205) < 0.03, "女嬰約佔 100/205：" .. hits / 4000)
+end)
+
+-- 煉鐵與打鐵（SPEC §4.6.1）--------------------------------------------------
+
+local function recipe_by_id(id)
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.id == id then
+			return r
+		end
+	end
+end
+
+case("煉鐵的資料：新東西都有名字、重量、用法；煉爐、鍛爐、石砧有配方和拆除得回；會用壞的工具都在磨損表", function()
+	for _, id in ipairs({ "iron_bloom", "iron_bar", "scrap_iron", "slag", "iron_ore_roasted", "iron_ore_crushed",
+		"copper_ore_crushed", "copper_ingot", "gold_ingot", "gold_coin", "bellows", "stone_hammer", "tongs",
+		"iron_hammer", "iron_tongs", "iron_pick", "axe_head", "hoe_head", "knife_blade" }) do
+		local name = "island_items:" .. id
+		T.check(core.registered_items[name] and core.registered_items[name].description, id .. " 有中文名")
+		T.check(island_items.KG[name] and island_items.KG[name] > 0, id .. " 有重量")
+		T.check(island_items.USE[name], id .. " 有用法")
+	end
+	for _, id in ipairs({ "bellows", "stone_hammer", "tongs", "iron_hammer", "iron_tongs", "iron_pick" }) do
+		T.check(island_items.WEAR["island_items:" .. id], id .. " 會用壞")
+	end
+	for _, id in ipairs({ "bloomery", "forge", "stone_anvil" }) do
+		local r = recipe_by_id(id)
+		T.check(r and r.in_place and r.salvage, id .. " 是就地砌的構件、寫了拆除得回")
+		T.check(island_items.USE[r.product] and island_items.KG[r.product] > 0, id .. " 有通則條目的資料")
+	end
+	T.eq(core.registered_items["island_items:iron_pick"].groups.pick, 3, "鐵鎬是第三級的鎬（石 1、銅 2、鐵 3）")
+	-- 鐵的取代石頭、木頭的：同一個群組
+	T.eq(core.registered_items["island_items:stone_hammer"].groups.hammer, 1, "石鎚是鎚")
+	T.eq(core.registered_items["island_items:iron_hammer"].groups.hammer, 2, "鐵鎚是鎚")
+	T.check(island_items.METAL.blow_tick_min * 2 < island_items.METAL.stall_min, "鼓風結算的間隔比停風容忍短得多")
+end)
+
+case("煉鐵的換算：礦石、木炭、皮革照它們登記的重量換算一爐的料、焙燒與敲碎、鍛打用料；礦點的量夠煉約 150 公斤鐵料", function()
+	island_items.metal_hookup() -- 相依的東西（木炭、礦石、皮革）都載入之後再接一次
+	local I = "island_items:"
+	local C = I .. "charcoal"
+	local function jin(kg) -- 幾公斤木炭是幾個（一個一斤，進位）
+		return math.ceil(kg / island_items.kg(C) - 1e-9)
+	end
+	T.check(recipe_by_id("open_furnace") and recipe_by_id("rehaft_axe"), "開爐在；裝柄走換柄那一條")
+	T.check(not recipe_by_id("axe_haft"), "沒有另一條裝柄的配方")
+	local iron = island_items.smelt("iron")
+	T.eq(iron.charge[C], jin(85), "一爐 85 公斤木炭")
+	T.eq(iron.charge[C], 142, "＝142 斤")
+	T.eq(iron.charge[I .. "iron_ore_crushed"], 6, "25 公斤礦料＝6 份（一份 5 公斤的礦焙燒後剩 4.4 公斤）")
+	T.check(math.abs(island_items.kg(I .. "iron_ore_crushed") - 4.4) < 1e-9, "礦料一份 4.4 公斤")
+	local roast = recipe_by_id("roast_iron_ore")
+	T.eq(roast.ingredients[I .. "iron_ore"], 6, "焙燒一次一爐的量")
+	T.eq(roast.ingredients[I .. "log"], 2, "柴與礦約一比一：30 公斤礦用原木 2 根")
+	T.eq(recipe_by_id("crush_iron_ore").count, 6, "敲碎不增不減")
+	local copper = island_items.smelt("copper")
+	T.eq(copper.charge[I .. "copper_ore_crushed"], 1, "銅礦料一份")
+	T.eq(copper.charge[C], jin(4.5), "4.5 公斤木炭")
+	-- 鍛打用料：成品含鐵 ÷ 0.7（鐵料，一塊 0.1 公斤）或 ÷ 0.9（廢鐵，一塊一兩 37.5 克），進位
+	local want = { knife_blade = { 8, 15 }, axe_head = { 15, 30 }, hoe_head = { 22, 45 },
+		iron_pick = { 22, 45 }, iron_hammer = { 15, 30 }, iron_tongs = { 15, 30 } }
+	for id, n in pairs(want) do
+		T.eq(recipe_by_id(id).ingredients[I .. "iron_bar"], n[1], id .. " 用鐵料")
+		T.eq(recipe_by_id(id .. "_scrap").ingredients[I .. "scrap_iron"], n[2], id .. " 用廢鐵")
+	end
+	T.eq(recipe_by_id("iron_pick").ingredients[I .. "handle"], 1, "鐵鎬要木柄")
+	-- 打鐵要的工具不只一件
+	local tools = island_items.recipe_tools(recipe_by_id("axe_head"))
+	T.eq(#tools, 3, "打鐵要鎚、夾、風箱")
+	T.eq(tools[1].group .. tools[2].group .. tools[3].group, "hammertongsbellows", "三件都認群組")
+	T.eq(recipe_by_id("axe_head").near_also, "group:anvil", "還要石砧")
+	-- 風箱的皮：鞣過的皮革，張數照面積
+	local bel = recipe_by_id("bellows")
+	T.eq(bel.ingredients[I .. "leather"], math.ceil(island_items.METAL.bellows_m2 / island_items.RAWHIDE_M2 - 1e-9), "風箱的皮革照面積算")
+	T.eq(bel.ingredients[I .. "leather"], 7, "2 平方公尺＝7 張皮革")
+	for name in pairs(bel.ingredients) do
+		T.check(((core.registered_items[name].groups or {}).hide or 0) == 0, "風箱不直接吃沒處理的獸皮")
+	end
+	-- 重打：磨掉多少補多少
+	local life = island_items.WEAR[I .. "axe"].life
+	T.eq(island_items.reforge_need(I .. "axe", life * 0.5)[I .. "iron_bar"], 2, "用掉一半的斧頭補 2 小塊")
+	T.eq(island_items.reforge_need(I .. "axe", life * 0.99)[I .. "iron_bar"], 4, "快壞的斧頭補 4 小塊")
+	T.eq(island_items.reforge_need(I .. "axe", life * 0.5)[C], jin(5), "重打用木炭 5 公斤")
+	-- 重跑不會重複加
+	local n = #island_items.RECIPES
+	island_items.metal_hookup()
+	T.eq(#island_items.RECIPES, n, "重跑 hookup 配方不變多")
+	-- 礦點那張表的比例＝這條鏈實際的產率：一爐 6 塊礦石（30 公斤）平均得粗鐵 3.75 公斤、鍛實剩一半
+	local bar = recipe_by_id("iron_bar")
+	local bloom_kg = (iron.yield_kg[1] + iron.yield_kg[2]) / 2
+	local bar_per_bloom = bar.count * island_items.kg(I .. "iron_bar") / (bar.ingredients[I .. "iron_bloom"] * island_items.kg(I .. "iron_bloom"))
+	local frac = bloom_kg * bar_per_bloom / (roast.ingredients[I .. "iron_ore"] * island_items.kg(I .. "iron_ore"))
+	T.check(math.abs(island_nodes.ORE_BY_ID.iron_ore.metal_frac - frac) < 1e-9,
+		("礦表的礦石到鐵料比例 %.4f 對得上煉鐵這條鏈 %.4f"):format(island_nodes.ORE_BY_ID.iron_ore.metal_frac, frac))
 end)

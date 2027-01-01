@@ -1177,6 +1177,8 @@ function island_actors.snapshot(st)
 		local ndef = core.registered_nodes[core.get_node(p).name]
 		gkeys[#gkeys + 1] = "shelter"
 		sight["shelter"] = "搭起來的構件"
+		-- 現在的樣子多半寫死在定義裡；要看方塊身上記的東西才知道的（煉爐的泥乾了沒）問 _state_fn
+		local state = ndef._state_fn and ndef._state_fn(p) or ndef._state_zh
 		-- 量詞、現在的樣子（開著／關著、燒著火）寫在方塊定義裡（_measure、_state_zh）
 		saw(d, "一" .. (ndef._measure or "面")
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. sight_dist(d)
@@ -2700,7 +2702,14 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "start_fire" then
-		island_actors.do_start_fire(st, target)
+		-- 對象寫了煉爐、鍛爐：在爐裡生火（smelt.lua）；其餘照原本的生火
+		if not island_actors.light_furnace(st, target) then
+			island_actors.do_start_fire(st, target)
+		end
+		return
+	end
+	if act == "bellows" then
+		island_actors.do_bellows(st)
 		return
 	end
 	if act == "add_fuel" then

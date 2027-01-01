@@ -674,9 +674,9 @@ island_items.USE = {
 	["island_items:clay_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水，跟鐵鍋一樣用",
 	["island_items:knife"] = "削竹竿、削木柄、削火鑽的工具；割得開皮肉（butcher）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉" .. island_items.fuel_zh() .. "；往燒著的火裡添柴（add_fuel）不用它",
-	["island_items:axe_head"] = "斧頭的木柄斷了剩下的鐵頭；裝上木柄又是一把斧頭",
-	["island_items:hoe_head"] = "鋤頭的木柄斷了剩下的鐵頭；裝上木柄又是一把鋤頭",
-	["island_items:knife_blade"] = "刀柄壞了剩下的刀身；裝上木柄又是一把刀",
+	["island_items:axe_head"] = "斧頭沒裝柄的鐵頭（木柄斷了剩下的，或鍛爐打出來的斧刃）；裝上木柄又是一把斧頭",
+	["island_items:hoe_head"] = "鋤頭沒裝柄的鐵頭（木柄斷了剩下的，或鍛爐打出來的鋤刃）；裝上木柄又是一把鋤頭",
+	["island_items:knife_blade"] = "沒裝柄的刀身（刀柄壞了剩下的，或鍛爐打出來的）；裝上木柄又是一把刀",
 	["island_items:broken_handle"] = ("能當柴生火（start_fire，對象寫「斷掉的木柄」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒到火熄剩下一截殘柴")
 		:format(math.floor(1 / BROKEN_HANDLE_FRAC + 0.5)),
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",

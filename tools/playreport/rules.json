@@ -60,7 +60,8 @@
     { "id": "fished",  "label": "捕魚成功" },
     { "id": "gathered","label": "採集／收成成功" },
     { "id": "built",   "label": "蓋了東西（place）" },
-    { "id": "put_out", "label": "弄熄了火（put_out）" }
+    { "id": "put_out", "label": "弄熄了火（put_out）" },
+    { "id": "smelted", "label": "開爐得到金屬" }
   ],
 
   "outcomes": [
@@ -106,6 +107,7 @@
     { "pattern": "^貨箱不在那裡了", "category": "not_found" },
     { "pattern": "^地上沒撿到什麼", "category": "not_found" },
     { "pattern": "^通則裡沒有「", "category": "not_found" },
+    { "pattern": "^身邊沒有(煉爐|鍛爐|燒著的煉爐)$", "category": "not_found" },
 
     { "pattern": "^已經在.+了$", "category": "already_there" },
     { "pattern": "^就在.+身邊$", "category": "already_there" },
@@ -162,6 +164,25 @@
     { "pattern": "東西沒給出去$", "category": "other_fail" },
     { "pattern": "^頭浸在水裡", "category": "other_fail" },
     { "pattern": "^嗆了好幾口水", "category": "other_fail" },
+    { "pattern": "^(煉爐|鍛爐)已經燒著了$", "category": "other_fail" },
+    { "pattern": "^煉爐裡上一爐的東西還沒敲出來$", "category": "other_fail" },
+    { "pattern": "^沒有能放進煉爐煉的東西$", "category": "other_fail" },
+    { "pattern": "^沒有能在鍛爐裡燒的炭$", "category": "other_fail" },
+    { "pattern": "^(煉爐|鍛爐)已經不是剛才那個樣子了$", "category": "other_fail" },
+    { "pattern": "^(炭坑|柴堆|窯|煉爐|鍛爐)(點不著|沒點著)：", "category": "other_fail" },
+    { "pattern": "^材料不見了", "category": "other_fail" },
+    { "pattern": "^工具不在手上了", "category": "other_fail" },
+    { "pattern": "不在手上了，沒做成$", "category": "other_fail" },
+    { "pattern": "^火一燒起來，還沒乾透的爐壁就裂開、垮了$", "category": "other_fail" },
+    { "pattern": "^煉爐的火已經熄了$", "category": "other_fail" },
+    { "pattern": "^煉爐還燒著，開不得$", "category": "other_fail" },
+    { "pattern": "^煉爐裡沒有燒過的東西$", "category": "other_fail" },
+    { "pattern": "^煉爐已經被人敲開了$", "category": "other_fail" },
+    { "pattern": "^爐裡的火熄了，風鼓不進去了$", "category": "other_fail" },
+    { "pattern": "^風箱不能用了，鼓風停下來了$", "category": "other_fail" },
+    { "pattern": "^敲開煉爐，裡面沒有結成塊", "category": "other_fail" },
+    { "pattern": "^鼓風停下來了$", "category": "interrupted" },
+    { "pattern": "^鼓了一陣風，爐子還在燒$", "category": "progress" },
 
     { "pattern": "^有人對我說話$", "category": "interrupted" },
     { "pattern": "^走到一半，聽到有人叫我", "category": "interrupted" },
@@ -208,6 +229,14 @@
     { "pattern": "^(摘了|採了|割了茅草|撿了石塊)", "category": "ok", "milestones": ["gathered"] },
     { "pattern": "^把身邊熟了的.+收下來了", "category": "ok", "milestones": ["gathered"] },
     { "pattern": "^把.+安好了$", "category": "ok", "milestones": ["built"] },
+
+    { "pattern": "^料裝進煉爐，火生起來了$", "category": "ok", "milestones": ["fire"] },
+    { "pattern": "^鍛爐裡的炭火生起來了$", "category": "ok", "milestones": ["fire"] },
+    { "pattern": "^爐裡的炭燒完了，火落下去了$", "category": "ok" },
+    { "pattern": "^敲開煉爐，得到", "category": "ok", "milestones": ["smelted"] },
+    { "pattern": "^沒燒到的.+留在爐邊$", "category": "ok" },
+    { "pattern": "^爐壁燒穿了，煉爐垮成一堆土$", "category": "ok" },
+    { "pattern": "^把.+重打好了$", "category": "ok", "milestones": ["crafted"] },
 
     { "pattern": "^到了$", "category": "ok" },
     { "pattern": "^話說完了$", "category": "ok" },

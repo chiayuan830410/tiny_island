@@ -18,6 +18,18 @@ island_items.STRIKE = {
 	[P .. "sharp_stone"] = { len = 0.1, edge = true, sharp = 0.5 },
 	[P .. "sharp_bamboo"] = { len = 1.0, point = true, sharp = 0.5 },
 	[P .. "stone_pick"] = { len = 0.6, point = true, sharp = 0.4 },
+	-- 煉鐵與打鐵（SPEC §4.6.1）：長度、利度都沒有量過【假設】。鎬有尖；鎚、夾、鐵塊、礦塊是鈍的
+	[P .. "iron_pick"] = { len = 0.9, point = true, sharp = 0.5 },
+	[P .. "iron_hammer"] = { len = 0.4 },
+	[P .. "stone_hammer"] = { len = 0.6 },
+	[P .. "iron_tongs"] = { len = 0.5 },
+	[P .. "tongs"] = { len = 0.5 },
+	[P .. "iron_bloom"] = { len = 0.08 },
+	[P .. "iron_bar"] = { len = 0.05 },
+	[P .. "copper_ingot"] = { len = 0.05 },
+	[P .. "gold_ingot"] = { len = 0.02 },
+	[P .. "slag"] = { len = 0.2 },
+	[P .. "iron_ore_roasted"] = { len = 0.12 },
 	[P .. "hoe"] = { len = 1.2, edge = true, sharp = 0.3 },
 	[P .. "iron_pot"] = { len = 0.35 },
 	[P .. "flint_steel"] = { len = 0.08 },
@@ -73,7 +85,7 @@ island_items.SOFT = {}
 for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "fruit", "salt", "cloth", "rope",
 	"feather", "sinew", "fat", "rawhide", "leather", "leather_thong", "bone_needle", "bone_hook", "glue",
 	"clay", "sand", "pot_clay_raw", "jar_raw", "bowl_raw", "brick_raw", "roof_tile_raw",
-	"dirt_pile", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
+	"dirt_pile", "bellows", "iron_ore_crushed", "copper_ore_crushed", "gold_coin", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true
 end
 -- 獸皮是軟的（整張生皮）
