@@ -118,8 +118,6 @@ local GIVE_REACH_M = 2.5    -- 遞東西要走到對方這麼近（公尺）
 local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺）
 local KNOWN_WALK_MIN_GAIN = 5 -- 往認得的地方走，一段（25 m）至少要靠近這麼多才接著走（公尺）
 local FISH_SEE_M = 25       -- 這麼近的魚群，下 fish 會自己走到水邊（公尺）
-local FIRE_SEE_M = 20       -- 白天看得到多遠的火（公尺）；煮飯、烤東西看得到就先走過去
-local FIRE_SEE_DARK_M = 40  -- 晨昏、夜裡火光看得到多遠（公尺）
 local GROUND_KINDS_MAX = 4  -- 「地勢」欄最多列幾種別的地面
 local TERRAIN_MIN_RANGE = 6 -- 再黑也看得到腳邊這麼遠的地勢（公尺）
 local SCAN_M = 40           -- 找地面時往上、往下最多看多遠（公尺）
@@ -326,12 +324,6 @@ local function vision_factor()
 	return 0.3
 end
 
--- 看得到的火（SPEC §4.2 視野隨光照：火光夜裡反而遠遠可見）；快照和「先走到火邊」共用
-function island_actors.fire_seen(pos)
-	local r = vision_factor() < 1 and FIRE_SEE_DARK_M or FIRE_SEE_M
-	return island_actors.water_near(pos, r, island_actors.FIRE, r)
-end
-
 -- 這個位置「看不看得到」：距離在視距內，或該處被光照亮（光級≥9）
 local function visible(pos, target_pos, base_range, f)
 	local d = vector.distance(pos, target_pos)
@@ -368,6 +360,111 @@ local SIGHT_LOAD = 64
 function island_actors.load_sight(pos)
 	core.load_area(vector.offset(pos, -SIGHT_LOAD, -24, -SIGHT_LOAD),
 		vector.offset(pos, SIGHT_LOAD, 24, SIGHT_LOAD))
+end
+
+-- 看火（SPEC §4.2 火光與煙）。距離、高度的單位都是公尺
+local FIRE_SIGHT = {
+	near_day_m = 20,       -- 白天這麼近看得出是一堆火
+	near_dark_m = 40,      -- 夜裡、晨昏這麼近看得出是一堆火
+	-- 夜裡火光看多遠：一根蠟燭的肉眼極限約 2.6 km（Krisciunas & Carona 2015, arXiv:1507.06270），
+	-- 營火比蠟燭亮得多，拿它當下限——比島的直徑（1 km）長，所以夜裡擋得住火光的只有山、樹、牆
+	glow_night_m = 2600,
+	glow_twilight_m = 500, -- 晨昏火光看多遠【假設：天還沒全黑，火光沒那麼顯眼；取島的半徑】
+	-- 白天、晨昏煙看多遠【假設：查不到小營火的數字。四分之一英畝（約 1,000 m²）火場的煙，
+	-- 瞭望員平均 7–13 km 看得到（Byram & Jemison 1948, USDA Tech. Bull. 954）；
+	-- 照煙柱寬度∝火場邊長縮到 1 m² 的營火（約 1/30），得 230–430 m，取 300】
+	smoke_m = 300,
+	flame_up_m = 1,        -- 火光在火堆上方多高
+	smoke_up_m = 15,       -- 煙升到多高還看得出是一道煙【假設：約兩棵樹高；島上的樹頂離地 8 m】
+	terrain_step_m = 4,    -- 山有沒有擋住：沿視線每隔這麼遠比一次地面高度
+	fire_end_m = 16,       -- 火那一頭有沒有牆、樹擋著：照實際的方塊看這麼長一段
+	ray_step_m = 0.5,      -- 照實際的方塊看遮蔽時，沿視線每隔多遠看一格
+	far_m = 200,           -- 這以上只講「很遠的地方」
+	seen_s = 86400,        -- 看過的火過多久就不再講它在哪（模擬秒；一堆火只燒半天）
+	forget_m = 6,          -- 走到看過火的地方這麼近、卻沒看到火，就不再記得那裡有火
+	standoff_m = 1.5,      -- 走向火時停在離火多遠
+}
+island_actors.FIRE_SIGHT = FIRE_SIGHT
+local FAR_FIRE_ZH = { -- 遠處看到的是什麼：叫法、「看到」欄的句尾
+	glow = { "火光", "有火光" },
+	smoke = { "煙", "有一道煙" },
+}
+
+-- 兩點之間照實際的方塊有沒有實心的東西擋著（樹幹、竹、牆、土石）。樹葉不算：
+-- 枝葉有縫，火光和煙從縫裡看得到（雨和風的遮蔽也不算樹葉，SPEC §3.3）
+local function blocks_clear(a, b)
+	local d = vector.distance(a, b)
+	local dir = vector.direction(a, b)
+	for s = 0, d, FIRE_SIGHT.ray_step_m do
+		local def = core.registered_nodes[core.get_node(vector.round(vector.add(a, vector.multiply(dir, s)))).name]
+		if def and def.walkable and (def.groups.leaves or 0) == 0 then
+			return false
+		end
+	end
+	return true
+end
+
+-- 從 eye 看不看得到遠處的 target。中間的山照天然地形算，不必把沿路的區塊載進來；
+-- 眼前那一段（跟看人同一個距離）照實際的方塊算；far_end＝火那一頭也照實際的方塊算
+local function far_clear(eye, target, far_end)
+	local d = vector.distance(eye, target)
+	local dir = vector.direction(eye, target)
+	local step = FIRE_SIGHT.terrain_step_m
+	for s = step, d - step, step do
+		local p = vector.add(eye, vector.multiply(dir, s))
+		if island_mapgen.height(math.floor(p.x + 0.5), math.floor(p.z + 0.5)) + 0.5 >= p.y then
+			return false
+		end
+	end
+	local near = math.min(d, PERSON_SEE_M)
+	if not blocks_clear(eye, vector.add(eye, vector.multiply(dir, near))) then
+		return false
+	end
+	if far_end and d > near then
+		local back = vector.subtract(target, vector.multiply(dir, math.min(FIRE_SIGHT.fire_end_m, d - near)))
+		local minp, maxp = vector.sort(target, back)
+		core.load_area(minp, maxp)
+		return blocks_clear(target, back)
+	end
+	return true
+end
+
+-- 站在 pos 看得到哪些火：near＝近到看得出是一堆火的（最近那一堆）{ pos, d }；
+-- far＝更遠的，每堆 { pos, d, kind }，kind＝glow（火光）或 smoke（煙）。near_only＝只問近的那一堆（不算遠處的遮蔽）
+local function fires_in_view(pos, vf, near_only)
+	local C = FIRE_SIGHT
+	local near_m = vf < 1 and C.near_dark_m or C.near_day_m
+	local glow_m = vf < 0.6 and C.glow_night_m or vf < 1 and C.glow_twilight_m or 0
+	-- 煙要有天光才看得到；下雨、風大就散了（FM 21-76 第 19 章）
+	local smoke_m = vf >= 0.6 and not (island_weather and (island_weather.rain_rate() > 0
+		or island_weather.wind() >= island_weather.STRONG_WIND_MS)) and C.smoke_m or 0
+	local eye = vector.offset(pos, 0, EYE_M, 0)
+	local near, far = nil, {}
+	for _, f in ipairs(island_core.fires.list()) do
+		local d = vector.distance(pos, f)
+		if d <= near_m then
+			if not near or d < near.d then
+				near = { pos = f, d = d }
+			end
+		elseif near_only then
+			-- 遠處的不問
+		elseif d <= glow_m and far_clear(eye, vector.offset(f, 0, C.flame_up_m, 0), true) then
+			far[#far + 1] = { pos = f, d = d, kind = "glow" }
+		elseif d <= smoke_m and far_clear(eye, vector.offset(f, 0, C.smoke_up_m, 0), false) then
+			far[#far + 1] = { pos = f, d = d, kind = "smoke" }
+		end
+	end
+	table.sort(far, function(a, b)
+		return a.d < b.d
+	end)
+	return near, far
+end
+
+-- 看得出是一堆火的那一堆（最近的；沒有＝nil）。快照的「有一堆火在…」和煮飯、烤東西「先走到火邊」共用，
+-- 都查火的登記表（island_core.fires），不各找各的
+function island_actors.fire_seen(pos)
+	local near = fires_in_view(pos, vision_factor(), true)
+	return near and near.pos
 end
 
 -- 身邊的東西引擎放出來了沒。地上的東西（引擎存的實體）只有在「啟用中」的區塊才存在；
@@ -609,7 +706,7 @@ function island_actors.snapshot(st)
 		seen[#seen + 1] = { 10, "附近還有另外 " .. (#parts - 6) .. " 個搭起來的構件" }
 	end
 
-	-- 水與火（夜裡水難辨，火光反而遠遠可見）
+	-- 水（夜裡水難辨）
 	-- 上下看的範圍至少跟「伸手搆得到」一樣大：「就在旁邊」才跟 island_actors.at_hand 對得上
 	local wr, wdy = math.max(6, math.floor(20 * vf)), math.max(3, NEAR_M)
 	local fw = island_actors.water_near(pos, wr, island_actors.FRESH, wdy)
@@ -640,6 +737,31 @@ function island_actors.snapshot(st)
 		gkeys[#gkeys + 1] = "sea"
 		sight["sea"] = "大海"
 		seen[#seen + 1] = { d, dir_word(sw.x - pos.x, sw.z - pos.z) .. dist_word(d) .. "是大海" }
+	end
+	-- 火：近的是「一堆火」；遠的夜裡是火光、白天是煙（同一個方位、同樣遠近的併成一句）
+	local fire_near, fires_far = fires_in_view(pos, vf)
+	local fire_now = fire_near or fires_far[1] -- 這一輪看到的火裡最近的那一堆
+	if fire_near then
+		local fire, d = fire_near.pos, fire_near.d
+		sight["fire"] = "火"
+		seen[#seen + 1] = { d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
+	end
+	local said = {}
+	for _, f in ipairs(fires_far) do
+		local zh = FAR_FIRE_ZH[f.kind]
+		local line = dir_word(f.pos.x - pos.x, f.pos.z - pos.z)
+			.. (f.d < FIRE_SIGHT.far_m and far_word(f.d) or "很遠的地方") .. zh[2]
+		sight[f.kind] = zh[1]
+		if not said[line] then
+			said[line] = true
+			seen[#seen + 1] = { f.d, line }
+		end
+	end
+	if fire_now then
+		gkeys[#gkeys + 1] = "fire"
+		-- 最後看到火的地方（SPEC §4.2）：離開視線後方位欄還講得出來
+		st.fire_seen = { x = fire_now.pos.x, y = fire_now.pos.y, z = fire_now.pos.z, t = island_clock.now(),
+			zh = fire_now.kind and FAR_FIRE_ZH[fire_now.kind][1] or "火" }
 	end
 	-- 方位欄：認得的地方各在哪一邊
 	local places = {}
@@ -708,6 +830,17 @@ function island_actors.snapshot(st)
 			.. (d < 6 and "這附近" or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)))
 			.. (rec.going and ("，那時牠往" .. rec.going .. "跑") or "")
 	end
+	-- 最後看到的火：現在看不到任何火才講。過了一天、或人已經走到那裡卻沒有火，就不再記得
+	local fs = st.fire_seen
+	if fs and not fire_now then
+		local d = vector.distance(pos, fs)
+		if island_clock.now() - fs.t > FIRE_SIGHT.seen_s or d < FIRE_SIGHT.forget_m then
+			st.fire_seen = nil
+		else
+			places[#places + 1] = "最後看到" .. fs.zh .. "是在" .. dir_word(fs.x - pos.x, fs.z - pos.z)
+				.. "，" .. far_word(d)
+		end
+	end
 	if #places == 0 then
 		places = nil
 	end
@@ -725,14 +858,6 @@ function island_actors.snapshot(st)
 			seen[#seen + 1] = { 0, "四周都是水，看不到岸" }
 		end
 	end
-	local fire = island_actors.fire_seen(pos)
-	if fire then
-		local d = vector.distance(pos, fire)
-		gkeys[#gkeys + 1] = "fire"
-		sight["fire"] = "火"
-		seen[#seen + 1] = { d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
-	end
-
 	table.sort(seen, function(a, b)
 		return a[1] < b[1]
 	end)
@@ -846,14 +971,17 @@ local function split_crate(text)
 	return text, true
 end
 
--- 走到貨箱邊要站的位置
-local function crate_side(pos, cpos)
-	local dx, dz = pos.x - cpos.x, pos.z - cpos.z
+-- 走到一樣東西旁邊要站的位置（離它 standoff 公尺）；已經在旁邊回 nil
+local function side_of(pos, at, standoff)
+	local dx, dz = pos.x - at.x, pos.z - at.z
 	local d = math.sqrt(dx * dx + dz * dz)
-	if d <= CRATE_STANDOFF + 0.3 then
+	if d <= standoff + 0.3 then
 		return nil
 	end
-	return { x = cpos.x + dx / d * CRATE_STANDOFF, y = pos.y, z = cpos.z + dz / d * CRATE_STANDOFF }
+	return { x = at.x + dx / d * standoff, y = pos.y, z = at.z + dz / d * standoff }
+end
+local function crate_side(pos, cpos)
+	return side_of(pos, cpos, CRATE_STANDOFF)
 end
 
 -- 構件的叫法：拿得起來的構件跟物品同一套（含配方名稱）；就地砌的、門開著的樣子沒有物品那一筆，用方塊自己的名字
@@ -1297,6 +1425,45 @@ dispatch = function(st, intent)
 		if st.stream and (target:find("溪") or target:find("水")) then
 			walk_known(st.stream, "看過流水的地方")
 			return
+		end
+		-- 火、火光、煙：看得出是一堆火的就走到火邊；遠處看得到的朝它走；
+		-- 現在看不到就朝最後看到的地方走，到了沒有火照實回報（跟走向人同一套）
+		if target:find("火", 1, true) or target:find("煙", 1, true) then
+			local near, far = fires_in_view(pos, vision_factor())
+			if near then
+				local side = side_of(pos, near.pos, FIRE_SIGHT.standoff_m)
+				if side then
+					island_actors.walk_to(st, side, nil)
+				else
+					st.wake = "已經在火邊了"
+					st.act = { kind = "idle" }
+				end
+				return
+			end
+			-- 朝遠處的一個地方走，停在它旁邊（不踩進火裡）；最後一段走完再看一次那裡有什麼
+			local function toward(place, zh)
+				local spot = side_of(pos, place, FIRE_SIGHT.standoff_m) or pos
+				if vector.distance(pos, place) > WALK_STEP then
+					walk_known(spot, zh)
+					return
+				end
+				island_actors.walk_to(st, spot, { kind = "busy", left = 0, done = function(st2)
+					island_actors.apply_intent(st2, { action = "walk", target = target, after_speaking = true })
+				end })
+			end
+			local fs = st.fire_seen
+			if far[1] then
+				toward(far[1].pos, "有" .. FAR_FIRE_ZH[far[1].kind][1] .. "的地方")
+				return
+			elseif fs and vector.distance(pos, fs) < FIRE_SIGHT.forget_m then
+				st.wake = "走到最後看到" .. fs.zh .. "的地方，沒看到火"
+				st.fire_seen = nil
+				st.act = { kind = "idle" }
+				return
+			elseif fs then
+				toward(fs, "最後看到" .. fs.zh .. "的地方")
+				return
+			end
 		end
 		-- 「沙地」「草地」這類地勢欄講過的地面：走到最近的那一塊
 		for zh, gp in pairs(st.ground_seen or {}) do

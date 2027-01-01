@@ -27,6 +27,7 @@ local TYPHOON = {
 }
 local RAIN_MM_PER_HOUR = 8 -- 下雨時的平均強度；一天的雨集中成一個時段【假設】
 local HEAVY_MM_PER_HOUR = 12 -- 這以上叫「大雨」
+island_weather.STRONG_WIND_MS = 8 -- 這以上叫「風很大」（m/s）；遠處的煙也是這以上就被吹散看不到（§4.2）
 local SHELTER_SCAN = 12 -- 頭上幾格內有實心方塊算有遮蔽
 local HEAVY_DAY_MM = 80 -- 一天下這麼多算「大雨日」（mm；中央氣象署「大雨」：24 小時累積 80 mm 以上）
 local WALL_CHECK_SEC = 60 -- 多久結算一次露天的泥牆（真實秒）
@@ -218,7 +219,7 @@ function island_weather.describe(pos)
 	local w = island_weather.wind()
 	if w >= 17 then
 		out[#out + 1] = "狂風大作，人都站不穩"
-	elseif w >= 8 then
+	elseif w >= island_weather.STRONG_WIND_MS then
 		out[#out + 1] = "風很大"
 	end
 	return out
@@ -228,41 +229,13 @@ end
 -- 火：露天的火（營火、灶裡的火）被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
 -- 哪些方塊是火看 fire 群組，不看名字
 -- ------------------------------------------------------------------
-local fires = {}
-local function is_fire(name)
-	local def = core.registered_nodes[name]
-	return def and def.groups and (def.groups.fire or 0) > 0
-end
-local fire_names = {} -- 先收集名字再改定義
-for name in pairs(core.registered_nodes) do
-	if is_fire(name) then
-		fire_names[#fire_names + 1] = name
-	end
-end
-for _, name in ipairs(fire_names) do
-	core.override_item(name, {
-		on_construct = function(pos)
-			fires[core.hash_node_position(pos)] = vector.new(pos)
-		end,
-		on_destruct = function(pos)
-			fires[core.hash_node_position(pos)] = nil
-		end,
-	})
-end
-core.register_lbm({
-	name = "island_weather:track_fires",
-	nodenames = { "group:fire" },
-	run_at_every_load = true,
-	action = function(pos)
-		fires[core.hash_node_position(pos)] = vector.new(pos)
-	end,
-})
-
+-- 哪裡有火查登記表（island_core.fires）。沒人在附近的火所在的區塊不一定載著，
+-- 先把那一柱讀進來再看有沒有遮蔽：遠處的人看得到那堆火（§4.2），它不能因為沒人在旁邊就淋不熄
 local function douse_fires()
-	for h, pos in pairs(fires) do
-		if not is_fire(core.get_node(pos).name) then
-			fires[h] = nil
-		elseif not island_weather.sheltered(pos) then
+	for _, rec in ipairs(island_core.fires.list()) do
+		local pos = vector.new(rec.x, rec.y, rec.z)
+		core.load_area(pos, vector.offset(pos, 0, SHELTER_SCAN, 0))
+		if island_core.fires.is_fire(core.get_node(pos).name) and not island_weather.sheltered(pos) then
 			island_nodes.fire_out(pos, true) -- 沒燒完的柴留在原地；灶本身還在
 			island_core.event("fire_doused", { x = pos.x, y = pos.y, z = pos.z })
 		end

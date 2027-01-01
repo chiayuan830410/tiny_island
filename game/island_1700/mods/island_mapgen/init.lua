@@ -107,6 +107,9 @@ local function height(x, z)
 	return floor(h), channel, t
 end
 
+-- 給別的 mod 查天然地形用（遠處的火光有沒有被山擋住，SPEC §4.2）：不必把那一帶的區塊載進來
+island_mapgen = { height = height, R = R }
+
 core.register_on_generated(function(minp, maxp, blockseed)
 	if minp.y > PEAK + 20 or maxp.y < -60 then
 		return
