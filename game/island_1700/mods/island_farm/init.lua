@@ -69,6 +69,7 @@ local SOW_MIN_PER_M2 = 0.5  -- 撒一格幾分鐘【假設】
 island_farm.TILL_MIN_PER_M2 = TILL_MIN_PER_M2
 island_farm.TILL_NO_HOE_FACTOR = TILL_NO_HOE_FACTOR
 island_farm.SOW_MIN_PER_M2 = SOW_MIN_PER_M2
+island_farm.WATER_REACH = WATER_REACH -- 通則講「離溪水幾步內」「離海幾步內」時印這個數
 
 -- 能整成田的地表 → 土的保水量
 local TILLABLE = {

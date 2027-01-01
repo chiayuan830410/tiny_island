@@ -7,8 +7,7 @@ local GATHER_SEE_M = 20     -- 這麼近的才會自己走過去（公尺）
 local THATCH_KG = 3         -- 一捆茅草幾公斤（從那一格草地的草量扣）
 local THATCH_MAX = 4        -- 一次最多割幾捆
 local STONE_N = 2           -- 一次撿幾塊石頭
-local WILD_FRUIT = { item = "island_items:fruit", n = 6, months = { 1, 12 }, regrow_days = 120 } -- 掛著果子的樹【假設】
-local FIBER_FROM_TREE = { n = 3, regrow_days = 120 } -- 林投葉【假設】
+local WILD_FRUIT = island_items.WILD_FRUIT -- 掛著果子的雜樹（數字在 island_items，通則也從那裡印）
 
 local function key(kind, p)
 	return ("gather:%s:%d,%d"):format(kind, p.x, p.z)
@@ -109,10 +108,10 @@ function island_actors.do_gather(st, target)
 					take(st2, f.item, f.n, "摘了" .. zh(f.item) .. " " .. f.n .. " 個")
 				end }
 			end
-			if sp and sp.fiber and regrown("fiber", base, FIBER_FROM_TREE.regrow_days) then
+			if sp and sp.fiber and regrown("fiber", base, sp.fiber.regrow_days) then
 				cands[#cands + 1] = { names = { zh("island_items:fiber"), sp.zh }, loose = { "葉" }, at = base, run = function(st2)
 					storage:set_string(key("fiber", base), tostring(island_clock.day()))
-					take(st2, "island_items:fiber", FIBER_FROM_TREE.n, "撕了" .. sp.zh .. "的葉子，得到纖維 " .. FIBER_FROM_TREE.n .. " 束")
+					take(st2, "island_items:fiber", sp.fiber.n, "撕了" .. sp.zh .. "的葉子，得到纖維 " .. sp.fiber.n .. " 束")
 				end }
 			end
 		end

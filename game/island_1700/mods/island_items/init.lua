@@ -313,17 +313,20 @@ for _, f in ipairs({
 end
 
 -- 樹種（SPEC §3.5.3）：地圖上的樹是同一種方塊，是哪一種由位置決定（海邊、平地、山坡各有幾種）。
--- fruit：結的果（item、一次摘幾個 n、月份 months、摘過幾天後再有 regrow_days）；fiber：葉子能撕成纖維
+-- fruit：結的果（item、一次摘幾個 n、月份 months、摘過幾天後再有 regrow_days）；
+-- fiber：葉子能撕成纖維（一次撕幾束 n、撕過幾天後再有 regrow_days）
 island_items.TREE_SPECIES = {
 	coconut = { zh = "椰子樹", fruit = { item = "island_items:coconut", n = 4, months = { 1, 12 }, regrow_days = 90 } },
 	terminalia = { zh = "欖仁樹", fruit = { item = "island_items:terminalia_nut", n = 8, months = { 7, 10 }, regrow_days = 300 } },
-	pandanus = { zh = "林投", fiber = true,
+	pandanus = { zh = "林投", fiber = { n = 3, regrow_days = 120 }, -- 林投葉【假設】
 		fruit = { item = "island_items:pandanus_fruit", n = 2, months = { 5, 6 }, regrow_days = 300 } },
 	camphor = { zh = "樟樹" },
 	melia = { zh = "苦楝" },
 	acacia = { zh = "相思樹" },
 	jiuqiong = { zh = "九芎" },
 }
+-- 樹冠掛著果子的雜樹（不是上面哪一種、但長了 leaves_fruit 的樹）摘得到的野果【假設】；欄位同 fruit
+island_items.WILD_FRUIT = { item = "island_items:fruit", n = 6, months = { 1, 12 }, regrow_days = 120 }
 -- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
 local ZONE_COAST_M, ZONE_SLOPE_M = 380, 290 -- 樹長到離島心約 465 公尺；290 以內是山坡密林
 local ZONES = {
@@ -353,11 +356,11 @@ end
 local MEAT_RAW_KG, MEAT_COOKED_KG = 0.45, 0.35
 local MEAT_COOK_GAIN = 600 / 550 -- 烤過好消化一些：跟鹿肉同一個比例
 island_items.MEATS = {
-	{ id = "pork", zh = "豬肉", kcal100 = 200, from = "豬、山豬" },      -- 食藥署資料庫 123–212，取 200
-	{ id = "goat_meat", zh = "羊肉", kcal100 = 140, from = "山羊" },    -- 109–170
-	{ id = "beef", zh = "牛肉", kcal100 = 99, from = "水牛" },          -- 水牛肉 99（USDA）
-	{ id = "chicken_meat", zh = "雞肉", kcal100 = 196, from = "雞" },   -- 土雞 196
-	{ id = "muntjac_meat", zh = "山羌肉", kcal100 = 120, from = "山羌" }, -- 查無，用鹿肉 120 代【假設】
+	{ id = "pork", zh = "豬肉", kcal100 = 200 },      -- 食藥署資料庫 123–212，取 200
+	{ id = "goat_meat", zh = "羊肉", kcal100 = 140 },    -- 109–170
+	{ id = "beef", zh = "牛肉", kcal100 = 99 },          -- 水牛肉 99（USDA）
+	{ id = "chicken_meat", zh = "雞肉", kcal100 = 196 },   -- 土雞 196
+	{ id = "muntjac_meat", zh = "山羌肉", kcal100 = 120 }, -- 查無，用鹿肉 120 代【假設】
 }
 for _, m in ipairs(island_items.MEATS) do
 	local raw, cooked = "island_items:" .. m.id .. "_raw", "island_items:" .. m.id .. "_cooked"
@@ -375,11 +378,15 @@ item("egg", "雞蛋", "fruit", 60)
 island_items.KG["island_items:egg"] = 0.04
 table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, pathogen = 0.02, done = "吃了一顆雞蛋" })
 
+-- 兩種屋頂同一套規則（place 的支撐檢查：頭頂那一格的前後左右要有構件）
+local ROOF_USE = "可以搭在頭上當屋頂（place，寫「上面」）；頭頂那一格的旁邊要先有搭好的構件撐著"
+	.. "（柱子、牆疊到那麼高，或另一片屋頂），不然擺不住；頭上有它就淋不到雨，底下的火也不會被雨澆熄"
+
 -- 每樣東西的用法（SPEC §0 常識、附錄 G 通則）：只講它是什麼、拿它做某個動作會怎樣。
 -- 做法（配方）、重量、能不能吃、構件拆下來得回什麼由 island_guide 從資料自動補，這裡不重寫。
 island_items.USE = {
 	["island_items:axe"] = "砍樹用（chop_tree）",
-	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
+	["island_items:stone_axe"] = "砍樹用（chop_tree），跟斧頭一樣用",
 	["island_items:stone_sword"] = "石頭打出來的長刃，有刃有尖（attack 的 with 寫它）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）",
@@ -391,41 +398,47 @@ island_items.USE = {
 		.. " 公升水煮成三餐飯；鍋裡的水有 3 公升煮成六碗稠粥，4 公升煮成八碗粥，米一樣多、粥比較稀",
 	["island_items:congee_thick"] = "米加很多水煮的（cook_rice，一斤米、鍋裡 3 公升水）；一碗的米是一餐飯的一半，喝下去也補到水",
 	["island_items:congee"] = "米加很多水煮的（cook_rice，一斤米、鍋裡 4 公升水）；比稠粥稀，一碗的米不到一餐飯的四成，喝下去也補到水",
+	["island_items:cooked_rice"] = "用鐵鍋在火邊把米煮熟得到（cook_rice）",
 	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
 	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
 	["island_items:log"] = "砍倒樹得到的木料",
 	["island_items:branches"] = "生火的柴（start_fire）；砍倒樹會有（砍竹子沒有枝柴，竹竿本身能當柴）；一根燒到火熄，剩下一截殘柴",
 	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire，對象寫「殘柴」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
 		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
-	["island_items:bamboo_pole"] = "砍倒竹子得到；也能當柴生火",
-	["island_items:fruit"] = "有的樹砍倒了會掉",
+	["island_items:bamboo_pole"] = "砍倒竹子得到（chop_tree）；也能當柴生火（start_fire），燒得跟一根枝柴一樣久",
+	["island_items:fruit"] = ("樹冠上掛著果子的雜樹摘得到（gather），一次約 %d 個，摘過要等約 %d 天才再有；砍倒這種樹也會掉下來")
+		:format(island_items.WILD_FRUIT.n, island_items.WILD_FRUIT.regrow_days),
+	["island_items:handle"] = "枝柴削成的木柄",
 	["island_items:rope"] = "綁東西用，用一次少一條",
 	["island_items:mortar"] = "舂米的工具",
-	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
+	["island_items:dirt_pile"] = "挖地得到（dig；土、草地、沙地、碎石地都挖得起來）；放下去變成一格土（place，要寫方位）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
-	["island_items:venison_raw"] = "打倒梅花鹿得到",
 	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子",
 	["island_items:rattan"] = "從黃藤採來（gather）；可以當繩子用",
 	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆",
 	["island_items:stone"] = "在碎石地、溪床撿來（gather）；敲成尖石",
-	["island_items:sharp_stone"] = "石塊敲出來的；綁上木柄就是石斧、石劍",
+	["island_items:sharp_stone"] = "石塊敲出來、有刃口的石片",
 	["island_items:coconut"] = "從椰子樹摘來（gather）；吃的時候連椰子水一起喝，解一點渴",
 	["island_items:terminalia_nut"] = "夏秋從欖仁樹摘來（gather）",
 	["island_items:pandanus_fruit"] = "五六月從林投摘來（gather）",
 	["island_items:taro"] = "能種在整好的田裡（sow）；生的不能吃，要在火邊烤過",
 	["island_items:peanut"] = "能種在整好的田裡（sow）；剝了殼就能吃",
-	["island_nodes:thatch_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有柱子或牆撐著；頭上有它就淋不到雨",
-	["island_nodes:earth_wall"] = "和了茅草的泥就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；頭上沒有東西遮著的話，淋過幾場大雨泥就被沖掉、牆就垮了",
-	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到；露天淋大雨也會壞，但比土牆捱得久得多",
+	["island_nodes:thatch_roof"] = ROOF_USE,
+	-- 露天淋大雨會垮（_rain_days）的牆：捱得住幾個大雨天由 island_guide 從方塊定義印，這裡不寫數字
+	["island_nodes:earth_wall"] = "和了茅草的泥就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨",
 	["island_items:rammer"] = "築夯土牆的工具",
 	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
 	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
-	["island_nodes:stove"] = "石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得比露天的火堆久一倍；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風",
+	["island_nodes:stove"] = ("石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得了 %d 個小時，"
+		.. "是露天火堆的 %d 倍久；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風")
+		:format(core.registered_nodes["island_nodes:stove_lit"]._burn_s / 3600,
+			core.registered_nodes["island_nodes:stove_lit"]._burn_s / core.registered_nodes["island_nodes:campfire"]._burn_s),
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊",
-	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
-	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
+	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位），同一個方位再放一片會往上疊；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:bamboo_roof"] = ROOF_USE,
 }
 
 -- 裝水的容器：用法從容器表產生，每一種講法一樣、數字照表；每一句都對得上 §3.5.1 的規則
@@ -435,7 +448,8 @@ end
 island_items.closed_container = closed
 for _, c in ipairs(island_items.WATER_CONTAINERS) do
 	local cap = fmt_l(c.water_l)
-	local fill = "站在淡水邊可以裝滿（fill_waterskin），裝得下 " .. cap .. " 公升"
+	-- 裝水的規則（SPEC §4.3 裝水）：溪水、井水就在旁邊就裝滿；不在旁邊而 40 m 內有，會先走過去
+	local fill = "裝水（fill_waterskin）一次裝滿，裝得下 " .. cap .. " 公升；溪水、井水就在旁邊才裝得到，不在旁邊而附近有，會先走過去"
 	if c.on_fire then
 		fill = fill .. "；裝了水、在燒著的火邊可以把水燒開（craft，對象寫「燒開水」）"
 	end
@@ -480,10 +494,6 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 			island_items.USE[name] = s
 		end
 	end
-end
-
-for _, m in ipairs(island_items.MEATS) do
-	island_items.USE["island_items:" .. m.id .. "_raw"] = "打倒" .. m.from .. "得到（attack）"
 end
 
 function island_items.kg(name)
