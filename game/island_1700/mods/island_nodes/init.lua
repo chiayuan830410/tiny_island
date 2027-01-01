@@ -9,7 +9,8 @@ island_nodes.FIRE = {
 	whole_item = "island_items:branches",     -- 完好的一根柴
 	stub_item = "island_items:charred_wood",  -- 殘柴
 	stub_frac = 0.1, -- 一截殘柴還能燒多久：一根完好的柴燒到熄那段時間的幾分之幾【假設】
-	-- 添柴（SPEC §3.5.1 添柴）：一堆火上還沒燒掉的柴最多這麼多（根完好的柴）【假設：查不到；取一晚加一個白天】
+	-- 添柴（SPEC §3.5.1 添柴）：火上還沒燒掉的柴已經有這麼多（根完好的柴）就放不下【假設：查不到；取一晚加一個白天】。
+	-- 看的是添之前：最後一根（或一根原木）可以讓它超過
 	max_fuel = 3,
 	-- 快照講火的樣子：還沒燒掉的柴超過這麼多（根）＝燒得正旺；不到 stub_frac＝餘燼【假設】
 	lively_fuel = 0.5,
@@ -77,14 +78,27 @@ function island_nodes.fire_size_zh(pos)
 	return F.size_zh.embers
 end
 
--- 添柴（SPEC §3.5.1 添柴）：把份量 frac 的柴加進燒著的火，火多燒那根柴在這種火裡燒得了的時間。
--- 不用火石——餘燼也還是燒著的火。回傳 true；火上的柴已經堆滿（超過 max_fuel）回傳 false、什麼都不變
-function island_nodes.add_fuel(pos, frac)
-	local F = island_nodes.FIRE
+-- 這根柴（island_items.FUEL 的一筆）添不添得進這堆火：nil＝添得進；
+-- "full"＝火上的柴已經堆滿；"small"＝火不夠大（那種柴要火燒到 min_fire 以上才燒得起來，例如原木）
+function island_nodes.cannot_add(pos, fuel)
 	local left = island_nodes.fuel_left(pos)
-	if left + frac > F.max_fuel + EPS then
-		return false
+	if left >= island_nodes.FIRE.max_fuel - EPS then
+		return "full"
 	end
+	if fuel.min_fire and left <= fuel.min_fire + EPS then
+		return "small"
+	end
+end
+
+-- 添柴（SPEC §3.5.1 添柴）：把一根柴（island_items.FUEL 的一筆）加進燒著的火，火多燒那根柴在這種火裡燒得了的時間。
+-- 不用火石——餘燼也還是燒著的火。回傳 nil＝添進去了；添不進去回傳 cannot_add 的原因、什麼都不變
+function island_nodes.add_fuel(pos, fuel)
+	local why = island_nodes.cannot_add(pos, fuel)
+	if why then
+		return why
+	end
+	local frac = fuel.frac
+	local left = island_nodes.fuel_left(pos)
 	local meta = core.get_meta(pos)
 	local per = burn_per_whole(pos) or (meta:get_float("burn_s") / math.max(EPS, meta:get_float("fuel_frac")))
 	meta:set_float("out_at", island_clock.now() + (left + frac) * per)
@@ -93,7 +107,6 @@ function island_nodes.add_fuel(pos, frac)
 		or (leaves_stub(meta:get_float("fuel_frac") > 0 and meta:get_float("fuel_frac") or 1) and 1 or 0)
 	meta:set_int("wholes", wholes + (leaves_stub(frac) and 1 or 0))
 	core.get_node_timer(pos):start(FIRE_CHECK_EVERY)
-	return true
 end
 
 -- 火熄了（燒完、被雨澆熄）：灶還在，變回沒火的灶（定義裡的 _unlit）；營火是整堆沒了。
@@ -122,12 +135,17 @@ function island_nodes.fire_out(pos, doused)
 		core.remove_node(pos)
 	end
 	local drop_at = unlit and vector.offset(pos, 0, 0.6, 0) or pos
-	if back > 0 then
-		core.add_item(drop_at, F.whole_item .. " " .. back)
+	-- 添過原木的火，沒燒完的可能比一疊還多：分成幾疊放
+	local function drop(item, n)
+		local max = (core.registered_items[item] or {}).stack_max or 99
+		while n > 0 do
+			local k = math.min(n, max)
+			core.add_item(drop_at, item .. " " .. k)
+			n = n - k
+		end
 	end
-	if stubs > 0 then
-		core.add_item(drop_at, F.stub_item .. " " .. stubs)
-	end
+	drop(F.whole_item, back)
+	drop(F.stub_item, stubs)
 end
 
 -- 火的計時器：還沒到熄的時刻就繼續燒

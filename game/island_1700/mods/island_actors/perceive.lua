@@ -1822,6 +1822,10 @@ dispatch = function(st, intent)
 		island_actors.do_start_fire(st, target)
 		return
 	end
+	if act == "add_fuel" then
+		island_actors.do_add_fuel(st, target)
+		return
+	end
 	if act == "cook_rice" then
 		island_actors.do_cook(st, target)
 		return

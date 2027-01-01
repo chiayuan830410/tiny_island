@@ -45,8 +45,9 @@ local real = {
 	log = function(level, msg) if (msg or level):find("%[selftest%] 　") then print(msg or level) end end,
 	register_node = function(name, def) rawget(core, "registered_nodes")[name] = def end,
 	register_craftitem = function(name, def) rawget(core, "registered_items")[name] = def end,
-	-- 假世界是空的：找方塊（身邊有沒有水、有沒有火）一律找不到
+	-- 假世界是空的：找方塊、找身邊的東西一律什麼都沒有
 	find_nodes_in_area = function() return {} end,
+	get_objects_inside_radius = function() return {} end,
 }
 -- 其餘的 core.xxx 一律是「什麼都不做、回傳 nil」的函式
 core = setmetatable(real, { __index = function() return function() end end })

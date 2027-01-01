@@ -738,8 +738,10 @@ end
 
 local HEARTH_REACH_M = 3 -- 灶在這麼近以內，生火就生在灶裡（公尺）
 
-function island_actors.do_start_fire(st, target)
-	-- 指名了哪一種柴就燒那一種（指名的身上沒有就照實說，不拿別的頂替）；沒指名照柴表的順序（完好的先）
+-- 身上的柴裡挑一根（SPEC §4.3 對象怎麼認）：指名了哪一種就用那一種（指名的身上沒有就照實說，不拿別的頂替）；
+-- 沒指名照柴表的順序。ok(f)＝這個動作用得上的那幾種（生火不認點不著的原木）。
+-- 回傳 柴表的一筆；或 nil, 回報的話
+local function pick_fuel(st, act, target, ok)
 	local have, fuel_of, kinds = {}, {}, {}
 	for _, f in ipairs(island_items.FUEL) do
 		kinds[#kinds + 1] = f.name
@@ -747,29 +749,49 @@ function island_actors.do_start_fire(st, target)
 			have[#have + 1], fuel_of[f.name] = f.name, f
 		end
 	end
-	local fuel = fuel_of[have[1]]
 	local i, named = island_actors.pick_named(target or "", island_actors.entries_of(kinds), have,
 		{ extra = island_actors.item_vocab() })
 	if i then
-		fuel = fuel_of[have[i]]
+		return fuel_of[have[i]]
 	elseif named then
-		st.wake = island_actors.report(st, "start_fire", target, "身上沒有" .. named)
-		st.act = { kind = "idle" }
-		return
+		return nil, island_actors.report(st, act, target, "身上沒有" .. named)
 	end
-	if not fuel then
-		st.wake = island_actors.report(st, "start_fire", target, "手邊沒有柴（枝柴或竹竿）")
-		st.act = { kind = "idle" }
-		return
+	for _, name in ipairs(have) do
+		if ok(fuel_of[name]) then
+			return fuel_of[name]
+		end
 	end
-	-- 身邊就有燒著的火（餘燼也算）：添柴，不用火石、不另生一堆（SPEC §3.5.1 添柴）
-	local lit = at_hand(st.obj:get_pos(), FIRE)
-	if lit then
-		island_actors.do_add_fuel(st, lit, fuel)
-		return
-	end
+	return nil, island_actors.report(st, act, target, "手邊沒有柴（枝柴或竹竿）")
+end
+
+-- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火、要火石，身邊有沒有燒著的火都一樣。
+-- 往燒著的火裡加柴是另一個動作（do_add_fuel）
+function island_actors.do_start_fire(st, target)
 	if not island_actors.holds(st, "island_items:flint_steel") then
 		st.wake = "沒有火石，生不了火"
+		st.act = { kind = "idle" }
+		return
+	end
+	local pos = st.obj:get_pos()
+	-- 對象寫了灶、身邊的灶卻都已經燒著：照實講，不另生一堆（灶的叫法看方塊資料的 description）
+	if not core.find_node_near(pos, HEARTH_REACH_M, { "group:hearth" }) then
+		for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -HEARTH_REACH_M, -HEARTH_REACH_M, -HEARTH_REACH_M),
+			vector.offset(pos, HEARTH_REACH_M, HEARTH_REACH_M, HEARTH_REACH_M), { "group:fire" }) or {}) do
+			local ldef = core.registered_nodes[core.get_node(p).name]
+			if ldef and ldef._unlit and (target or ""):find(ldef.description, 1, true) then
+				st.wake = ("這%s%s已經燒著火了"):format(ldef._measure or "個", ldef.description)
+				st.act = { kind = "idle" }
+				return
+			end
+		end
+	end
+	local fuel, why = pick_fuel(st, "start_fire", target, function(f) return f.kindle ~= false end)
+	if fuel and fuel.kindle == false then
+		why = "整根" .. short_zh(fuel.name) .. "點不著火"
+		fuel = nil
+	end
+	if not fuel then
+		st.wake = why
 		st.act = { kind = "idle" }
 		return
 	end
@@ -813,30 +835,6 @@ function island_actors.do_start_fire(st, target)
 	end }
 end
 
--- 往身邊燒著的那堆火（at）添一根柴（fuel＝柴表的一筆）。火上的柴堆滿了就不添、不花時間
-function island_actors.do_add_fuel(st, at, fuel)
-	-- 熄了會變回爐子的（_unlit，灶）＝生在爐裡的火；不比名字
-	local where = core.registered_nodes[core.get_node(at).name]._unlit and "灶裡的火" or "火裡"
-	if island_nodes.fuel_left(at) + fuel.frac > island_nodes.FIRE.max_fuel + 1e-6 then
-		st.wake = "火上的柴已經堆滿了，放不下這根" .. short_zh(fuel.name)
-		st.act = { kind = "idle" }
-		return
-	end
-	st.act = { kind = "busy", left = ADD_FUEL_S, hand = fuel.name, done = function(st2)
-		if not island_core.fires.is_fire(core.get_node(at).name) then
-			st2.wake = "火已經熄了，柴沒添進去"
-		elseif not island_actors.holds(st2, fuel.name) then
-			st2.wake = "手邊沒有柴了"
-		elseif not island_nodes.add_fuel(at, fuel.frac) then
-			st2.wake = "火上的柴已經堆滿了，放不下這根" .. short_zh(fuel.name)
-		else
-			island_actors.take_from_held(st2, fuel.name, 1)
-			st2.wake = ("把%s添進了%s，%s"):format(short_zh(fuel.name), where, island_nodes.fire_size_zh(at))
-			island_actors.remember(st2, "我往火裡添了柴")
-		end
-	end }
-end
-
 -- 火不在身邊：看得到火就先走到火邊，到了再做 redo（SPEC §4.3 生火/添柴）。看不到火回傳 false
 local function go_to_fire(st, pos, redo)
 	local fire = island_actors.fire_seen(pos)
@@ -845,6 +843,67 @@ local function go_to_fire(st, pos, redo)
 	end
 	island_actors.go_beside(st, pos, fire, FIRE, "火", { kind = "busy", left = 0, done = redo })
 	return true
+end
+
+-- 添柴（SPEC §3.5.1 添柴、§4.3 添柴）：把身上的一根柴添進身邊燒著的火，不用火石。
+-- 對象寫了方位＝那一邊最近的那一堆；沒寫＝最近的那一堆。火不在身邊、看得到＝先走過去；看不到＝照實講，不替他生火
+function island_actors.do_add_fuel(st, target)
+	local fuel, why = pick_fuel(st, "add_fuel", target, function() return true end)
+	if not fuel then
+		st.wake = why
+		st.act = { kind = "idle" }
+		return
+	end
+	local pos = st.obj:get_pos()
+	local dir = island_actors.dir_of(target)
+	local best, bd
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -NEAR_M, -NEAR_M),
+		vector.offset(pos, NEAR_M, NEAR_M, NEAR_M), { "group:fire" })) do
+		local d = vector.distance(pos, p)
+		local side = not dir or ((p.x - pos.x) * dir[1] + (p.z - pos.z) * dir[2] > 0)
+		if d < NEAR_M and side and (not bd or d < bd) then
+			best, bd = p, d
+		end
+	end
+	if not best then
+		if dir and at_hand(pos, FIRE) then
+			st.wake = "那一邊沒有燒著的火"
+			st.act = { kind = "idle" }
+		elseif not go_to_fire(st, pos, function(st2) island_actors.do_add_fuel(st2, target) end) then
+			st.wake = "附近沒有燒著的火"
+			st.act = { kind = "idle" }
+		end
+		return
+	end
+	local at = best
+	local function refused(why2, f)
+		return why2 == "full" and ("火上的柴已經堆滿了，放不下這根" .. short_zh(f.name))
+			or ("火不夠大，整根" .. short_zh(f.name) .. "燒不起來")
+	end
+	local no = island_nodes.cannot_add(at, fuel)
+	if no then
+		st.wake = refused(no, fuel)
+		st.act = { kind = "idle" }
+		return
+	end
+	-- 熄了會變回爐子的（_unlit，灶）＝生在爐裡的火；不比名字
+	local where = core.registered_nodes[core.get_node(at).name]._unlit and "灶裡的火" or "火裡"
+	st.act = { kind = "busy", left = ADD_FUEL_S, hand = fuel.name, done = function(st2)
+		if not island_core.fires.is_fire(core.get_node(at).name) then
+			st2.wake = "火已經熄了，柴沒添進去"
+		elseif not island_actors.holds(st2, fuel.name) then
+			st2.wake = "手邊沒有柴了"
+		else
+			local no2 = island_nodes.add_fuel(at, fuel)
+			if no2 then
+				st2.wake = refused(no2, fuel)
+			else
+				island_actors.take_from_held(st2, fuel.name, 1)
+				st2.wake = ("把%s添進了%s，%s"):format(short_zh(fuel.name), where, island_nodes.fire_size_zh(at))
+				island_actors.remember(st2, "我往火裡添了柴")
+			end
+		end
+	end }
 end
 
 function island_actors.do_cook(st, target)

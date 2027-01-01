@@ -406,15 +406,23 @@ case("對象指名：名字互相包住時挑對的、指名了卻沒有就說�
 	-- 生火：指名的柴
 	local st = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 },
 		{ name = "island_items:bamboo_pole", count = 1 } })
-	-- 站的地方要查身邊有沒有燒著的火（有就是添柴，SPEC §3.5.1）；這裡不放火
+	-- 生火要看身邊的灶（假世界裡什麼都沒有）
 	st.obj = { get_pos = function() return vector.new(0, 0, 0) end }
 	island_actors.do_start_fire(st, "竹竿")
 	T.check(st.act.kind == "busy", "有竹竿就開始生火")
 	st.held[3] = nil
 	st.act = { kind = "idle" }
-	st.obj = nil -- 這一步只看「身上沒有指名的柴」；假世界查不了身邊，拿掉位置
 	island_actors.do_start_fire(st, "竹竿")
 	T.eq(st.wake, "身上沒有竹竿", "沒有指名的柴就照實說，不改燒枝柴")
+	-- 原木點不著火（SPEC §3.5.1 添柴：只添得進燒得正旺的火）：指名照實講；沒指名不拿它生火
+	local st3 = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:log", count = 1 } })
+	st3.obj = st.obj
+	island_actors.do_start_fire(st3, "原木")
+	T.eq(st3.wake, "整根原木點不著火", "原木生不了火")
+	st3.act = { kind = "idle" }
+	island_actors.do_start_fire(st3, "")
+	T.eq(st3.wake, "手邊沒有柴（枝柴或竹竿）", "只有原木＝沒有生得了火的柴")
+	T.eq(st3.act.kind, "idle", "沒開始生火")
 	-- 吃：身上的東西不能吃
 	local st2 = fake({ { name = "island_items:rice", count = 1 } })
 	island_actors.do_eat(st2, "米")
