@@ -426,7 +426,7 @@ case("通則：拿著、看到的東西各附一句；查得到全文；查不�
 	T.sleep(1)
 	local snap = island_actors.snapshot(st)
 	local txt = table.concat(snap["通則"], "｜")
-	T.check(txt:find("水囊（空）：站在淡水邊可以裝滿（fill_waterskin）", 1, true), "身上的東西有一句：" .. txt)
+	T.check(txt:find("水囊（空）：裝水（fill_waterskin）一次裝滿", 1, true), "身上的東西有一句：" .. txt)
 	T.check(txt:find("竹竿：", 1, true), "看到的東西也有一句：" .. txt)
 	-- consult 拿掉了（全文每一輪都在提示詞最後）：舊對話的慣性回了它，照實講沒有這個動作，不會出事
 	local wake = T.intent(st, { action = "consult", target = "竹牆" }, 20)
@@ -551,7 +551,7 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 3, "一根竹竿做出三個竹筒")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 2, "用掉一根竹竿")
 	local txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
-	T.check(txt:find("竹筒（空）：站在淡水邊可以裝滿（fill_waterskin），裝得下 1 公升", 1, true), "身上的竹筒有一句：" .. txt)
+	T.check(txt:find("竹筒（空）：裝水（fill_waterskin）一次裝滿，裝得下 1 公升", 1, true), "身上的竹筒有一句：" .. txt)
 
 	-- 沒水的地方裝不了；到溪邊一次裝滿一個
 	-- 直接叫裝水那一步：下「裝水」的意圖、看得到流水時會先走到水邊再裝（SPEC §4.3 走到水邊），那條路另有案例
@@ -616,7 +616,7 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 
 	-- 通則查得到做法；竹竿那一條寫得出能做竹筒
 	local full = island_guide.lookup("竹筒") or ""
-	T.check(full:find("做法（craft，對象寫「竹筒」）：竹竿×1；工具：刀或斧頭", 1, true)
+	T.check(full:find("做法（craft，對象寫「竹筒」）：竹竿×1；工具：斧頭、刀、石斧（哪一樣都行）", 1, true)
 		and full:find("一次做出 3 個", 1, true), "查竹筒查得到做法：" .. full)
 	T.check((island_guide.lookup("竹竿") or ""):find("竹筒", 1, true), "竹竿那一條寫得出能做竹筒")
 	T.remove(st)
@@ -713,7 +713,8 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 
 	-- 通則查得到燒開水的做法；流水那一條講得到生水的後果
 	local full = island_guide.lookup("燒開水") or ""
-	T.check(full:find("做法（craft，對象寫「燒開水」）：鐵鍋×1；附近要有燒著的火", 1, true), "查燒開水查得到做法：" .. full)
+	T.check(full:find("做法（craft，對象寫「燒開水」）：裝著 1 公升水的鐵鍋×1；附近要有燒著的火；約要 6 分鐘", 1, true),
+		"查燒開水查得到做法（材料是裝著水的鍋、工時照實）：" .. full)
 	T.check((island_guide.lookup("溪水") or ""):find("燒開過的就沒有", 1, true), "流水那一條講到燒開")
 	island_weather.force = nil
 	core.remove_node(fire)

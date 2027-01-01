@@ -30,6 +30,7 @@ local HEAVY_MM_PER_HOUR = 12 -- 這以上叫「大雨」
 island_weather.STRONG_WIND_MS = 8 -- 這以上叫「風很大」（m/s）；遠處的煙也是這以上就被吹散看不到（§4.2）
 local SHELTER_SCAN = 12 -- 頭上幾格內有實心方塊算有遮蔽
 local HEAVY_DAY_MM = 80 -- 一天下這麼多算「大雨日」（mm；中央氣象署「大雨」：24 小時累積 80 mm 以上）
+island_weather.HEAVY_DAY_MM = HEAVY_DAY_MM -- 通則講牆捱得住幾個大雨天時印這個數
 local WALL_CHECK_SEC = 60 -- 多久結算一次露天的泥牆（真實秒）
 island_weather.CLIMATE = CLIMATE
 
