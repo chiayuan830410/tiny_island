@@ -254,3 +254,82 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 		end
 	end
 end)
+
+case("動物的長相：每種都有自己的模型與貼圖、公母幼體照資料切換、換模型不動走路的規則", function()
+	local SP, SIZES = island_animals.SPECIES, island_animals.MODEL_SIZES
+	local mp = core.get_modpath("island_animals")
+	local function exists(path)
+		local f = io.open(path, "rb")
+		if f then
+			f:close()
+		end
+		return f ~= nil
+	end
+	-- 每一種：用到的每個模型都有 .obj、有貼圖、有實際大小，而且沒有別的物種在用
+	local owner, kinds = {}, 0
+	for sp, def in pairs(SP) do
+		kinds = kinds + 1
+		local models = island_animals.models_of(sp)
+		T.check(#models >= 1, def.zh .. " 有模型")
+		for _, model in ipairs(models) do
+			T.check(not owner[model], ("%s 的模型 %s 沒有跟 %s 共用"):format(def.zh, model, tostring(owner[model])))
+			owner[model] = def.zh
+			T.check(exists(mp .. "/models/island_" .. model .. ".obj"), def.zh .. " 的模型檔在：" .. model)
+			T.check(exists(mp .. "/textures/island_" .. model .. ".png"), def.zh .. " 的貼圖檔在：" .. model)
+			local size = SIZES[model]
+			T.check(size and size.height > 0 and size.length > 0 and size.width > 0, def.zh .. " 的模型有實際大小：" .. model)
+		end
+		local props = core.registered_entities["island_animals:" .. sp].initial_properties
+		local first = def.look.all or def.look.f
+		T.eq(props.mesh, "island_" .. first .. ".obj", def.zh .. " 登記的模型")
+		T.eq(props.textures[1], "island_" .. first .. ".png", def.zh .. " 登記的貼圖")
+		T.eq(props.physical, false, def.zh .. " 的位置不交給引擎的碰撞")
+	end
+	T.check(kinds >= 15, "物種都在（" .. kinds .. " 種）")
+
+	-- 公母、幼體照資料切換
+	local look = island_animals.look_of
+	T.eq(look(SP.deer, "m", 3 * 365), "deer_stag", "成年公鹿有角")
+	T.eq(look(SP.deer, "f", 3 * 365), "deer_doe", "母鹿沒有角")
+	T.eq(look(SP.deer, "m", 200), "deer_doe", "沒成年的公鹿還沒有角")
+	T.eq(look(SP.boar, "m", 30), "boar_piglet", "一個月大的山豬有條紋")
+	T.eq(look(SP.boar, "m", 120), "boar_f", "條紋退了、還沒成年的公山豬沒有獠牙")
+	T.eq(look(SP.boar, "m", 400), "boar_m", "成年公山豬有獠牙")
+	T.eq(look(SP.chicken, "m", 200), "rooster", "公雞")
+	T.eq(look(SP.chicken, "f", 200), "hen", "母雞")
+	T.eq(look(SP.buffalo, "m", 100), "buffalo_calf", "小牛沒有角")
+	T.eq(look(SP.bird, nil, 0), "bird", "不分公母的")
+
+	-- 放進世界裡：初生的小、成年公的用公的模型、照原尺寸
+	local g = T.flat(-300, 230, 12)
+	T.set_day(5)
+	local today = island_clock.now() / DAY
+	local fawn = island_animals.restore({ sp = "deer", id = 90101, pos = vector.offset(g, 2, 0.5, 0), home = g,
+		sex = "m", born = today - 1, cond = 0.8, life_h = today * 24 })
+	local stag = island_animals.restore({ sp = "deer", id = 90102, pos = vector.offset(g, -2, 0.5, 0), home = g,
+		sex = "m", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
+	local doe = island_animals.restore({ sp = "deer", id = 90103, pos = vector.offset(g, 0, 0.5, 3), home = g,
+		sex = "f", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
+	T.check(fawn and stag and doe, "鹿放得上去")
+	local fp, sp_, dp = fawn.object:get_properties(), stag.object:get_properties(), doe.object:get_properties()
+	T.eq(fp.mesh, "island_deer_doe.obj", "小公鹿用沒有角的模型")
+	T.eq(sp_.mesh, "island_deer_stag.obj", "成年公鹿用有角的模型")
+	T.eq(sp_.textures[1], "island_deer_stag.png", "貼圖跟著模型換")
+	T.eq(dp.mesh, "island_deer_doe.obj", "母鹿用沒有角的模型")
+	T.check(math.abs(sp_.visual_size.y - 1) < 0.01, "成年公鹿照模型原尺寸（" .. sp_.visual_size.y .. "）")
+	T.check(math.abs(dp.visual_size.y - 1) < 0.01, "成年母鹿照模型原尺寸（" .. dp.visual_size.y .. "）")
+	T.check(fp.visual_size.y < 0.6, "初生的小鹿比成體小得多（" .. fp.visual_size.y .. "）")
+	T.check(fp.collisionbox[5] < dp.collisionbox[5], "點選框跟著個體的大小")
+	T.check(math.abs(sp_.collisionbox[5] - SIZES.deer_stag.height) < 0.01, "點選框的高＝模型的高")
+	for _, le in ipairs({ fawn, stag, doe }) do
+		island_animals.remove(le)
+	end
+
+	-- 換模型不動走路的規則：身體佔多高、跨得過多高，還是原本那些數（公尺；SPEC §3.6）
+	local body_h = { deer = 1.2, boar = 0.9, muntjac = 0.6, chicken = 0.45, pig = 0.85, goat = 0.8, buffalo = 1.5,
+		bird = 0.4, rat = 0.25, lizard = 0.15, snake = 0.15, crab = 0.3, fish = 0.25, seafish = 0.4, bat = 0.4 }
+	for sp, h in pairs(body_h) do
+		T.eq(SP[sp].body_h, h, SP[sp].zh .. " 走動時身體佔的高度")
+		T.eq(island_animals.climb_of(sp), sp == "deer" and 2.3 or 1.1, SP[sp].zh .. " 跨得過的高度")
+	end
+end)

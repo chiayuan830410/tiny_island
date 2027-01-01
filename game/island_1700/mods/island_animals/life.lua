@@ -128,14 +128,8 @@ function island_animals.life_tick(self, def)
 		self._life_h = now_h
 	end
 	if steps > 0 then
-		-- 體型跟著體重（小鹿看得出是小鹿）
-		local life = def.life
-		local w = weight_of(life, self, now_h / 24)
-		local s = (def.size or 1) * (0.45 + 0.55 * w / life.adult_kg.m)
-		if math.abs(s - (self._shown or 0)) > 0.03 then
-			self._shown = s
-			self.object:set_properties({ visual_size = { x = s, y = s, z = s } })
-		end
+		-- 體型跟著體重、長相跟著年紀（小鹿看得出是小鹿；公鹿成年才有角）
+		island_animals.apply_look(self, def, now_h / 24)
 	end
 	return true
 end

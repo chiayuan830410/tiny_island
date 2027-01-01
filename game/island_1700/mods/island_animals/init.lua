@@ -10,10 +10,17 @@ dofile(MP .. "/life.lua")
 
 -- 單位：速度 公尺／模擬秒、時間 模擬秒、警戒距離 m（SPEC §5：世界只有一個時鐘）。active：day／night／always。
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
+-- body_h：走動時身體佔多高（公尺）——過不過得去、游水時吃水多深都看這個數。這是規則值，
+--   不跟著模型的大小走（模型換了，行為不變；SPEC §3.6）。
+-- look：長什麼樣子＝用哪個模型（tools/animal_models 產生的 island_<名字>.obj 與 .png）。
+--   all＝這種動物不分公母大小都同一個；f／m＝成年母／成年公（沒寫 m＝公母共用 f 的）；
+--   young＝幼體專用的模型，用到 young_days 天大（沒寫＝到成年）。沒成年的公的用 f 的模型。
+--   不同物種不共用模型（自動測試會檢查）。
 local SPECIES = {
 	deer = { zh = "梅花鹿", guide = "吃草，也吃田裡的作物；跑得快但沒耐力，追久了會累垮",
+		look = { f = "deer_doe", m = "deer_stag" }, -- 公鹿成年才有角；小鹿跟母鹿同樣有白斑，用母鹿的模型縮小
 		medium = "ground", active = "day", step = 2.3, -- step：跨得過多高（公尺）；沒寫＝STEP_LOW
-		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
+		body_h = 1.2,
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
 		drops = { ["island_items:venison_raw"] = 50 }, -- 一頭成年母鹿：50 公斤 × 可食 45% ÷ 一塊 0.45 公斤；依體重與肥瘦增減
@@ -37,8 +44,9 @@ local SPECIES = {
 		count = 9, band = { 200, 380 }, ground = { grass = true, grass_dark = true } },
 	-- 野生（島上原有）。數字出處見 SPEC 附錄 C；【假設】＝查無文獻
 	boar = { zh = "山豬", guide = "吃草根野果，也吃田裡的作物；白天夜裡都出來",
-		mesh = "deer", tex = "boar", size = 0.8, medium = "ground", active = "always",
-		cbox = { -0.45, 0, -0.45, 0.45, 0.9, 0.45 },
+		look = { f = "boar_f", m = "boar_m", young = "boar_piglet", young_days = 90 }, -- 小豬的縱條紋約三個月消退（TaiEOL）
+		medium = "ground", active = "always",
+		body_h = 0.9,
 		wander = 1.1, flee_dist = 10, flee_speed = 4.0, hp = 6, sprint = 9,
 		drops = { ["island_items:pork_raw"] = 60 }, -- 60 公斤 × 可食 45%【假設】÷ 0.45
 		life = {
@@ -49,8 +57,9 @@ local SPECIES = {
 		},
 		count = 6, band = { 150, 400 }, ground = { grass = true, grass_dark = true } },
 	muntjac = { zh = "山羌", guide = "吃嫩葉嫩草；個子小，很會躲",
-		mesh = "deer", tex = "muntjac", size = 0.45, medium = "ground", active = "night",
-		cbox = { -0.3, 0, -0.3, 0.3, 0.6, 0.3 },
+		look = { f = "muntjac_doe", m = "muntjac_buck", young = "muntjac_fawn", young_days = 45 }, -- 初生的斑點約 45 天消失（臺北動物園）
+		medium = "ground", active = "night",
+		body_h = 0.6,
 		wander = 1.2, flee_dist = 12, flee_speed = 4.0, hp = 2.5, sprint = 6,
 		drops = { ["island_items:muntjac_meat_raw"] = 10 }, -- 去內臟重 6.8 公斤 × 0.6 ÷ 0.45
 		life = {
@@ -62,8 +71,9 @@ local SPECIES = {
 		count = 8, band = { 120, 380 }, ground = { grass = true, grass_dark = true } },
 	-- 家畜家禽（船上帶來的，count=0：島上原本沒有）。不怕人；吃草，也吃田裡的作物
 	chicken = { zh = "雞", guide = "不怕人；母雞會下蛋，掉在牠附近的地上；也吃田裡的作物",
-		mesh = "bird", tex = "chicken", size = 1.4, medium = "ground", active = "day",
-		cbox = { -0.2, 0, -0.2, 0.2, 0.45, 0.2 },
+		look = { f = "hen", m = "rooster" }, -- 小雞的絨羽顏色查無，用母雞的模型縮小
+		medium = "ground", active = "day",
+		body_h = 0.45,
 		wander = 0.8, flee_dist = 0, flee_speed = 0, hp = 1,
 		drops = { ["island_items:chicken_meat_raw"] = 2 }, -- 1.5 公斤 × 可食 50% ÷ 0.45
 		life = {
@@ -75,8 +85,9 @@ local SPECIES = {
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	pig = { zh = "豬", guide = "不怕人；一胎生得多；也吃田裡的作物",
-		mesh = "deer", tex = "pig", size = 0.75, medium = "ground", active = "day",
-		cbox = { -0.45, 0, -0.45, 0.45, 0.85, 0.45 },
+		look = { f = "pig" }, -- 公母外形差不多，共用
+		medium = "ground", active = "day",
+		body_h = 0.85,
 		wander = 0.7, flee_dist = 0, flee_speed = 0, hp = 6,
 		drops = { ["island_items:pork_raw"] = 105 }, -- 95 公斤 × 可食 50% ÷ 0.45
 		life = {
@@ -87,8 +98,9 @@ local SPECIES = {
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	goat = { zh = "山羊", guide = "不怕人；吃草和嫩葉，也吃田裡的作物",
-		mesh = "deer", tex = "goat", size = 0.6, medium = "ground", active = "day",
-		cbox = { -0.35, 0, -0.35, 0.35, 0.8, 0.35 },
+		look = { f = "goat_nanny", m = "goat_billy", young = "goat_kid" }, -- 小羊沒有角和鬚【假設：長到成年才換】
+		medium = "ground", active = "day",
+		body_h = 0.8,
 		wander = 0.9, flee_dist = 0, flee_speed = 0, hp = 3,
 		drops = { ["island_items:goat_meat_raw"] = 25 }, -- 28 公斤 × 可食 40% ÷ 0.45
 		life = {
@@ -99,8 +111,9 @@ local SPECIES = {
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	buffalo = { zh = "水牛", guide = "不怕人；吃草，吃得多，長得慢",
-		mesh = "deer", tex = "buffalo", size = 1.4, medium = "ground", active = "day",
-		cbox = { -0.6, 0, -0.6, 0.6, 1.5, 0.6 },
+		look = { f = "buffalo", young = "buffalo_calf", young_days = 365 }, -- 公母體型無顯著差異，共用；小牛沒有角【假設：滿一歲換】
+		medium = "ground", active = "day",
+		body_h = 1.5,
 		wander = 0.6, flee_dist = 0, flee_speed = 0, hp = 12,
 		drops = { ["island_items:beef_raw"] = 257 }, -- 350 公斤 × 可食 33% ÷ 0.45
 		life = {
@@ -110,45 +123,44 @@ local SPECIES = {
 			max_age_days = 20 * 365, starve_days = 50, recover_days = 30, move_below_frac = 0.3,
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
-	bird = { zh = "鳥", medium = "air", active = "day",
-		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
+	bird = { look = { all = "bird" }, zh = "鳥", medium = "air", active = "day",
+		body_h = 0.4,
 		wander = 3.0, flee_dist = 6, flee_speed = 5.0,
 		count = 12, band = { 120, 420 }, ground = { grass = true, grass_dark = true, sand = true } },
-	rat = { zh = "老鼠", medium = "ground", active = "always",
-		cbox = { -0.15, 0, -0.15, 0.15, 0.25, 0.15 },
+	rat = { look = { all = "rat" }, zh = "老鼠", medium = "ground", active = "always",
+		body_h = 0.25,
 		wander = 1.0, flee_dist = 4, flee_speed = 2.4,
 		count = 8, band = { 150, 430 }, ground = { grass = true, grass_dark = true, sand = true } },
-	lizard = { zh = "蜥蜴", medium = "ground", active = "day",
-		cbox = { -0.12, 0, -0.12, 0.12, 0.15, 0.12 },
+	lizard = { look = { all = "lizard" }, zh = "蜥蜴", medium = "ground", active = "day",
+		body_h = 0.15,
 		wander = 0.8, flee_dist = 3, flee_speed = 2.0,
 		count = 8, band = { 140, 420 }, ground = { grass = true, grass_dark = true, gravel = true } },
-	snake = { zh = "蛇", medium = "ground", active = "day",
-		cbox = { -0.15, 0, -0.15, 0.15, 0.15, 0.15 },
+	snake = { look = { all = "snake" }, zh = "蛇", medium = "ground", active = "day",
+		body_h = 0.15,
 		wander = 0.5, flee_dist = 0, flee_speed = 0, -- 青竹絲不逃，人自己要閃
 		count = 4, band = { 180, 350 }, ground = { grass_dark = true } },
-	crab = { zh = "椰子蟹", medium = "ground", active = "night",
-		cbox = { -0.3, 0, -0.3, 0.3, 0.3, 0.3 },
+	crab = { look = { all = "crab" }, zh = "椰子蟹", medium = "ground", active = "night",
+		body_h = 0.3,
 		wander = 0.7, flee_dist = 2, flee_speed = 1.2,
 		count = 6, band = { 430, 470 }, ground = { sand = true, gravel = true } },
 	-- 魚以「群」為單位（SPEC §3.6：小動物以群為單位）：一個實體＝一群，帶著現存量（公斤）。
 	-- school.k_kg：這群的環境容量；r_year：族群內稟成長率（logistic）；
 	-- q：每小時能撈走現存量的比例（網／魚叉／徒手）。出處與【假設】見 SPEC 附錄 C。
 	fish = { zh = "溪魚", guide = "住在溪裡；一群不多，捕了很久才長得回來",
-		unit = "群", medium = "water", active = "always",
-		cbox = { -0.12, 0, -0.12, 0.12, 0.25, 0.12 },
+		look = { all = "fish" }, unit = "群", medium = "water", active = "always",
+		body_h = 0.25,
 		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
 		count = 8, diag = true, -- 出生在對角線溪流的水裡
 		school = { k_kg = 5, r_year = 0.2, q = { net = 0.5, spear = 0.15, hand = 0.03 } } },
 	seafish = { zh = "魚", guide = "在近岸的淺海裡；捕多了會變少，慢慢才長得回來",
-		unit = "群", medium = "water", active = "always",
-		mesh = "fish", size = 1.6,
-		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
+		look = { all = "seafish" }, unit = "群", medium = "water", active = "always",
+		body_h = 0.4,
 		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
 		count = 24, band = { 508, 525 }, water = "island_nodes:sea_water_source", -- 近岸淺水一圈
 		-- 全島近岸約 32 公噸（未開發礁區約 1,000 kg/公頃 × 約 32 公頃）÷ 24 群
 		school = { k_kg = 1333, r_year = 0.2, q = { net = 0.0009, spear = 0.0003, hand = 0.00003 } } },
-	bat = { zh = "狐蝠", medium = "air", active = "night",
-		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
+	bat = { look = { all = "bat" }, zh = "狐蝠", medium = "air", active = "night",
+		body_h = 0.4,
 		wander = 3.5, flee_dist = 0, flee_speed = 0,
 		count = 6, band = { 150, 350 }, ground = { grass_dark = true, grass = true } },
 }
@@ -172,8 +184,7 @@ local SWIM_SUBSTEP_M = 0.5  -- 魚和鳥每挪這麼遠看一次前面（公尺�
 -- 每一種怎麼走（island_move 的參數），從物種資料算出來
 local MOVE = {}
 for sp, def in pairs(SPECIES) do
-	local h = def.cbox[5]
-	MOVE[sp] = { climb = def.step or STEP_LOW, height = h, float = h * FLOAT_FRAC }
+	MOVE[sp] = { climb = def.step or STEP_LOW, height = def.body_h, float = def.body_h * FLOAT_FRAC }
 end
 -- 這種動物跨得過多高（公尺）
 function island_animals.climb_of(sp)
@@ -185,6 +196,69 @@ function island_animals.heading(le)
 	return le._going
 end
 island_animals.SPECIES = SPECIES -- 通則（island_guide）從這份資料產生每種動物的說明
+
+-- ------------------------------------------------------------------
+-- 外觀：每個個體用哪個模型、多大（只影響畫面與點選，不影響任何規則）
+-- ------------------------------------------------------------------
+local SIZES = dofile(MP .. "/model_sizes.lua") -- 每個模型的實際大小（公尺），模型產生器寫的
+local MIN_BOX_H = 0.1    -- 點選框最矮多高（公尺）：蜥蜴、蛇貼地只有幾公分，再矮準星點不到
+local RESIZE_STEP = 0.03 -- 體型變了超過這個比例才重送外觀（省得每小時都送）
+island_animals.MODEL_SIZES = SIZES
+
+-- 這種動物、這個性別、這個日齡，用哪個模型；第二個回傳值＝那個模型是照成年公還是成年母的大小畫的
+-- （tools/animal_models/shapes.py 的約定：只有 m 專用的模型照成年公畫，其餘都照成年母）
+function island_animals.look_of(def, sex, age_days)
+	local look = def.look
+	if look.all then
+		return look.all
+	end
+	local mature = def.life.maturity_days
+	if look.young and age_days < (look.young_days or mature) then
+		return look.young, "f"
+	end
+	if sex == "m" and look.m and age_days >= mature then
+		return look.m, "m"
+	end
+	return look.f, "f"
+end
+
+-- 一種動物用到的所有模型名稱（排序過）
+function island_animals.models_of(sp)
+	local seen, out = {}, {}
+	for _, key in ipairs({ "all", "f", "m", "young" }) do
+		local model = SPECIES[sp].look[key]
+		if model and not seen[model] then
+			seen[model] = true
+			out[#out + 1] = model
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+-- 模型放大 scale 倍之後的外觀屬性。點選框跟著模型走：高＝頭頂，
+-- 寬取身寬與身長的平均（引擎的框不跟著轉向，只能是正方形）
+local function look_props(model, scale)
+	local size = SIZES[model]
+	local half = (size.width + size.length) / 4 * scale
+	return {
+		mesh = "island_" .. model .. ".obj",
+		textures = { "island_" .. model .. ".png" },
+		visual_size = { x = scale, y = scale, z = scale },
+		collisionbox = { -half, 0, -half, half, math.max(MIN_BOX_H, size.height * scale), half },
+	}
+end
+
+-- 照牠現在的性別、年紀、體重換上該有的樣子（有一生的動物；其餘的出生時就定了）。
+-- 大小：長度比＝體重比的立方根【假設：等比例縮放；幼獸腿比較長這類差別沒做】
+function island_animals.apply_look(self, def, now_day)
+	local model, drawn_as = island_animals.look_of(def, self._sex, now_day - self._born)
+	local scale = (island_animals.weight_of(def.life, self, now_day) / def.life.adult_kg[drawn_as]) ^ (1 / 3)
+	if model ~= self._model or math.abs(scale - (self._shown or 0)) > RESIZE_STEP then
+		self._model, self._shown = model, scale
+		self.object:set_properties(look_props(model, scale))
+	end
+end
 
 function island_animals.zh_of(entname)
 	local sp = SPECIES[entname:match("^island_animals:(%w+)$") or ""]
@@ -613,19 +687,17 @@ island_clock.on_tick(function(dt, _, first)
 end)
 
 for name, def in pairs(SPECIES) do
+	-- 出生那一刻先用成體（母）的樣子；有一生的動物在 on_activate 馬上照個體換
+	local props = look_props(def.look.all or def.look.f, 1)
+	props.visual = "mesh"
+	-- 不交給引擎的碰撞與重力：位置由 island_move 算（SPEC §5「移動的做法」），
+	-- 所以 collisionbox 只剩「準星點得到的範圍」這個用途。
+	-- 跨得過多高看 MOVE 表：鹿跟人一樣 2.3，其餘 STEP_LOW
+	props.physical = false
+	props.static_save = false
+	props.nametag = ""
 	core.register_entity("island_animals:" .. name, {
-		initial_properties = {
-			visual = "mesh",
-			mesh = "island_" .. (def.mesh or name) .. ".obj",
-			visual_size = { x = def.size or 1, y = def.size or 1, z = def.size or 1 },
-			textures = { "island_" .. (def.tex or def.mesh or name) .. ".png" },
-			-- 不交給引擎的碰撞與重力：位置由 island_move 算（SPEC §5「移動的做法」）。
-			-- 跨得過多高看 MOVE 表：鹿跟人一樣 2.3，其餘 STEP_LOW
-			physical = false,
-			collisionbox = def.cbox,
-			static_save = false,
-			nametag = "",
-		},
+		initial_properties = props,
 		on_activate = function(self, staticdata)
 			-- staticdata＝存檔紀錄（重開機、出生）或 {k=第幾隻}（開局）
 			local rec = staticdata and staticdata ~= "" and core.parse_json(staticdata) or {}
@@ -644,6 +716,7 @@ for name, def in pairs(SPECIES) do
 				self._cond = rec.cond or 0.8
 				self._due = rec.due
 				self._life_h = rec.life_h
+				island_animals.apply_look(self, def, now_day)
 			end
 			if def.life or def.school then
 				self._id = rec.id or new_id()
