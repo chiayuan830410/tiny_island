@@ -914,6 +914,7 @@ local TRANSIENT = {
 	awaiting = true, hand_shown = true, last_pos = true, last_yaw = true, lost = true, embody_fail_at = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 	sight = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
+	sight_at = true, recall_at = true, fetch_legs = true,
 }
 
 function island_actors.record(st)

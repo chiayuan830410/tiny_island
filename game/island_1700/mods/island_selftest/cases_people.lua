@@ -608,3 +608,111 @@ case("遺體：掉進深水沉到水底，岸上看不到；淺水裡的看得�
 		.. txt(island_actors.snapshot(a)["看到"]))
 	T.remove(a)
 end)
+
+-- ------------------------------------------------------------------
+-- 快照講到的東西，走路都認得（SPEC §4.2「走路都認得」）。
+-- 起因：2027-01-01 一局 32 次，快照寫著看得到火、月桃、竹子、竹牆，走路對象寫它卻回「看不到那個地方」。
+-- 這條把快照「看到」「方位」欄實際出現的每一行都拿來走：快照加了新東西、忘了登記或忘了接走路，這裡就失敗
+-- ------------------------------------------------------------------
+case("走路認得快照裡講到的每一樣東西：看到欄、方位欄每一行的叫法和整行原文都走得過去", function()
+	core.set_timeofday(0.5)
+	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 火要燒著、煙要看得到：固定成晴天
+	local g = T.flat(-200, 230, 16)
+	clear_animals(g)
+	local function at(dx, dy, dz)
+		return vector.offset(g, dx, dy, dz)
+	end
+	-- 場景：樹、竹、月桃、豬、地上的東西、貨箱、田、竹牆、流水、井、海水、火、認得的人、陌生人
+	local tree = at(6, 0, 6)
+	for dy = 0, 3 do
+		core.set_node(vector.offset(tree, 0, dy, 0), { name = "island_nodes:tree" })
+	end
+	for dy = 0, 2 do
+		core.set_node(at(-6, dy, -6), { name = "island_nodes:bamboo" })
+	end
+	local bush
+	for dx = -3, 3 do
+		local p = at(dx, 0, -9)
+		if select(2, island_items.bush_species(p)) == "alpinia" then
+			bush = p
+			break
+		end
+	end
+	T.check(bush, "附近有位置算出來是月桃")
+	core.set_node(bush, { name = "island_nodes:bush" })
+	core.add_item(at(3, 0.5, -3), "island_items:log 1")
+	island_crate.place(at(0, 0, 11), {})
+	core.set_node(at(10, -1, -2), { name = "island_farm:field" })
+	core.set_node(at(-10, 0, 0), { name = "island_nodes:bamboo_wall" })
+	for dz = -1, 1 do
+		core.set_node(at(5 + dz, -1, -12), { name = "island_nodes:water_source" })
+	end
+	core.set_node(at(-5, -1, 10), { name = "island_nodes:well" })
+	core.set_node(at(13, -1, 13), { name = "island_nodes:sea_water_source" })
+	local fire = at(-3, 0, 4)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	local st = T.actor(g, {}, { name = "丙某" })
+	local mate = T.actor(at(-8, 0, -2), {}, { name = "丁某" })
+	local stranger = T.actor(at(-8, 0, 6), {})
+	st.known[mate.id] = "丁某"
+	local pig = island_animals.spawn_at("pig", at(8, 0.5, -6), 1)
+	T.sleep(1)
+
+	-- 下 walk 之後只看世界安排他往哪裡走（不等走完）：目的地在那樣東西旁邊、或比出發時近得多；
+	-- 已經在旁邊的照實講。看完停下來、放回原地，每一行都從同一個地方出發
+	local function goes_to(target, p, tag)
+		local p0 = st.obj:get_pos()
+		island_actors.apply_intent(st, { action = "walk", target = target })
+		local a, wake = st.act, st.wake
+		local ok
+		if a.kind == "walk" then
+			local d0 = math.sqrt((p.x - p0.x) ^ 2 + (p.z - p0.z) ^ 2)
+			local d1 = math.sqrt((p.x - a.target.x) ^ 2 + (p.z - a.target.z) ^ 2)
+			ok = d1 < 3 or d1 < d0 - 3
+		else
+			ok = wake and (wake:find("已經在", 1, true) or wake:find("就在", 1, true) or wake:find("腳邊", 1, true)) ~= nil
+		end
+		st.act, st.queue, st.wake, st.instant_key = { kind = "idle" }, nil, nil, nil -- 不累積「碰壁重試」
+		st.obj:set_pos(p0)
+		T.check(ok, tag .. "：對象「" .. target .. "」沒有往那裡走（" .. tostring(a.kind) .. "，剛剛：" .. tostring(wake) .. "）")
+	end
+	-- 快照每一欄的每一行都有登記它講的地方；登記的叫法就是那一行裡的字；叫法和整行原文都走得過去
+	local function every_line(col, list, tag)
+		local lines = island_actors.snapshot(st)[col] or {}
+		local regs = list()
+		for i, line in ipairs(lines) do
+			local e = regs[i]
+			T.check(e and e.line == line, tag .. col .. "欄第 " .. i .. " 行有登記：" .. line)
+			T.check(e.place ~= nil, tag .. "這一行講的地方沒登記（快照加新東西要接上走路）：" .. line)
+			if e.place then
+				T.check(line:find(e.place.names[1], 1, true), tag .. "叫法「" .. e.place.names[1] .. "」是這一行裡的字：" .. line)
+				goes_to(e.place.names[1], e.place.pos, tag .. line)
+				goes_to(line, e.place.pos, tag .. line)
+			end
+		end
+		return lines
+	end
+
+	local seen = txt(every_line("看到", function() return st.sight_at end, "在場景中間："))
+	for _, want in ipairs({ "一棵", "一叢竹子", "一叢月桃", "豬", "地上有原木", "一個貨箱", "整好的空田",
+		"竹牆", "有流水", "一口井", "是大海", "有一堆火", "丁某", "一個陌生人" }) do
+		T.check(seen:find(want, 1, true), "場景裡的東西看得到（" .. want .. "）：" .. seen)
+	end
+
+	-- 走到 45 m 外：看不到的東西換到「方位」欄（貨箱、流水、井、認得的人、豬、火）
+	st.crate = at(0, 0, 11)
+	core.remove_node(fire)
+	island_animals.remove(pig)
+	T.remove(mate)
+	local far = T.flat(-155, 230, 8)
+	st.obj:set_pos(far)
+	T.sleep(1)
+	local where = txt(every_line("方位", function() return st.recall_at end, "走遠了："))
+	for _, want in ipairs({ "我們的貨箱在", "看過流水的地方在", "看過井的地方在", "最後看到丁某", "最後看到豬", "最後看到火" }) do
+		T.check(where:find(want, 1, true), "方位欄記得（" .. want .. "）：" .. where)
+	end
+	every_line("看到", function() return st.sight_at end, "走遠了：")
+	island_weather.force = nil
+	T.remove(stranger)
+	T.remove(st)
+end)
