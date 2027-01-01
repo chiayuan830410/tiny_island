@@ -75,10 +75,12 @@ function island_body.strike_energy(props)
 end
 
 -- 拿這樣東西打一下是幾個單位的傷（還沒算打中哪裡）、是哪一類的傷（kinds：可能的類別）
--- props＝{ kg, len, edge＝有利刃, point＝有尖, sharp＝利度 }；nil＝徒手
+-- props＝{ kg, len, edge＝有利刃, point＝有尖, sharp＝利度 }；nil＝徒手。
+-- props.dmg＝不是人揮出來的（動物的爪牙）：直接給幾個單位的傷，不照出手的力道算
 function island_body.strike_of(props)
 	local sharp = props and (props.edge or props.point) and (props.sharp or 0) or nil
-	local dmg = island_body.strike_energy(props) / I.j_per_dmg * (sharp and (1 + I.sharp_k * sharp) or 1)
+	local dmg = props and props.dmg
+		or island_body.strike_energy(props) / I.j_per_dmg * (sharp and (1 + I.sharp_k * sharp) or 1)
 	local kinds = {}
 	if props and props.edge then
 		kinds[#kinds + 1] = "cut"
@@ -90,6 +92,12 @@ function island_body.strike_of(props)
 		kinds[1] = "blunt"
 	end
 	return dmg, kinds
+end
+
+-- 一個不傷到大血管的割傷，從流血到自己凝住總共流掉 litres 公升，是幾個單位的傷
+--（動物抓咬的資料記的是「一下流多少血」，換成傷害模型的輸入；打中的部位倍率不算在內）
+function island_body.cut_dmg_for_blood(litres)
+	return litres / (I.bleed_l_min.cut * I.clot_half_min / math.log(2))
 end
 
 local function wounds(b)

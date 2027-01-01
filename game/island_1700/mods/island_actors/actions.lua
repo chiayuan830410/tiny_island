@@ -95,6 +95,47 @@ local function die(st, cause)
 end
 island_actors.die = die -- init.lua 的水物理（溺水）也要用
 
+-- 被動物抓咬了一下（island_animals/behavior.lua 的攻擊打到人）。attack＝那種動物的攻擊資料；
+-- first＝這一陣的第一下：打斷手上的事，讓大腦立刻反應（之後幾下不再打斷，人可能正在還手或逃）。
+-- 跟被人打是同一套受傷模型（SPEC §4.1「受傷與失血」）：一下留一個割傷，部位、有沒有傷到大血管照同一張表擲，
+-- 流血、凝血、止血、倒下、死都走 island_body/injury.lua。物種資料的 blood_l（一下流多少血）換成傷的大小
+local ANIMAL_RAND_SALT = 0x51ab -- 動物抓咬用的亂數鹽（跟人打人的分開）
+function island_actors.struck_by_animal(st, zh, attack, first)
+	if st.dead or not st.body then
+		return
+	end
+	st.mauled = (st.mauled or 0) + 1
+	local seed = st.id * 7919 + st.mauled
+	local props = { dmg = island_body.cut_dmg_for_blood(attack.blood_l), edge = true }
+	local w, cause = island_body.hit(st.body, props, island_clock.rand(seed, ANIMAL_RAND_SALT),
+		island_clock.rand(seed, ANIMAL_RAND_SALT + 1), island_clock.rand(seed, ANIMAL_RAND_SALT + 2), { name = zh })
+	local part = island_body.PART_ZH[w.part]
+	island_actors.log_event(st, "被" .. zh .. "抓咬，傷在" .. part)
+	if cause then
+		die(st, island_actors.killed_cause(st, cause))
+		return
+	end
+	local k = st.act.kind
+	if k == "down" then
+		return
+	end
+	local text = "被" .. zh .. "撲上來抓咬，" .. part .. "受了傷" .. (w.bleed and "、在流血" or "")
+	island_actors.remember(st, "被" .. zh .. "抓咬了")
+	if not island_body.conscious(st.body) then
+		island_actors.go_down(st)
+		return
+	end
+	st.wake = text
+	if first then
+		if k == "sleep" and st.obj and st.obj:get_pos() then
+			st.obj:set_properties({ nametag = island_actors.label(st) }) -- 被咬醒了
+		end
+		st.hit_fresh = true
+		st.queue = nil
+		st.act = { kind = "idle" }
+	end
+end
+
 -- 把角色從世界拿掉但不算死亡（自動測試收場用；東西不掉落）
 function island_actors.despawn(st)
 	island_actors.release_loaded(st)

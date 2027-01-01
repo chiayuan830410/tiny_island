@@ -45,14 +45,26 @@ end
 -- 死因（只給觀察者與紀錄）：被誰、用什麼打的，從傷口上記的資料組出來
 function island_actors.killed_cause(st, how)
 	local seen, parts = {}, {}
+	local beasts, people = {}, 0
 	for _, w in ipairs(st.body and st.body.wounds or {}) do
-		if w.by_name then
+		if w.by_name and not w.by then
+			-- 動物抓咬的傷（沒有「誰的編號」）
+			if not seen[w.by_name] then
+				seen[w.by_name] = true
+				beasts[#beasts + 1] = w.by_name
+			end
+		elseif w.by_name then
+			people = people + 1
 			local key = w.by_name .. "#" .. w.by .. (w.with and ("用" .. w.with) or "徒手")
 			if not seen[key] then
 				seen[key] = true
 				parts[#parts + 1] = key
 			end
 		end
+	end
+	if people == 0 and #beasts > 0 then
+		local by = table.concat(beasts, "、")
+		return how == "失血" and ("被" .. by .. "抓咬，失血而死") or ("被" .. by .. "咬死")
 	end
 	if #parts == 0 then
 		return how

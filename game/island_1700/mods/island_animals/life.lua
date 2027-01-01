@@ -1,6 +1,6 @@
 -- 動物的一生（SPEC §3.6）：找食物 → 吃掉實際存在的草或作物 → 有餘力就長大、生育 →
 -- 吃不夠就變瘦 → 撐不住就死。沒有數量上限，沒有暴增／崩潰的判斷。
--- 只有物種表裡帶 life 欄位的動物跑這個循環（梅花鹿、山豬、山羌與船上帶來的家畜家禽）；其餘是外觀級（SPEC §0.2）。
+-- 只有物種表裡帶 life 欄位的動物跑這個循環（梅花鹿、山豬、山羌、黑熊、石虎、穿山甲、野兔與船上帶來的家畜家禽、狗、貓）；其餘是外觀級（SPEC §0.2）。
 
 local LIFE_STEP_H = 1       -- 每幾個模擬小時結算一次
 -- 一次最多補算幾步。鹿一直是載入狀態，正常不會落後；落後太多（自動測試把時鐘
@@ -40,9 +40,12 @@ local function life_step(self, def, hour)
 	local w = weight_of(life, self, now_day)
 	local need = life.intake_frac * w * LIFE_STEP_H / 24
 
-	-- 吃：腳邊有作物先啃作物（比草好吃），不夠的吃腳下那格的草
-	local got = 0
-	local crop = core.find_node_near(pos, 1, { "group:forage" }, true)
+	-- 吃：腳邊有作物先啃作物（比草好吃），不夠的吃腳下那格的草。
+	-- feed = "none" 的物種（熊、石虎、穿山甲、狗、貓）：牠真正吃的東西世界裡還沒有，
+	-- 不拿草頂替（熊住的近山頂是石坡，沒有草，會一路被「找草」帶下山）——先當作吃得到【假設，SPEC §3.6】
+	local grazes = life.feed ~= "none"
+	local got = grazes and 0 or need
+	local crop = grazes and core.find_node_near(pos, 1, { "group:forage" }, true)
 	if crop and self._cond < 1 then
 		core.remove_node(crop)
 		got = got + CROP_BITE_KG
@@ -93,12 +96,14 @@ local function life_step(self, def, hour)
 		local day = math.floor(now_day)
 		if self._due and now_day >= self._due then
 			self._due = nil
+			self._rest = life.rest_days and now_day + life.rest_days or nil -- 帶幼獸的期間不再懷
 			if self._cond > life.birth_min_cond then
 				for _ = 1, life.litter or 1 do
 					island_animals.birth(self, def)
 				end
 			end
 		elseif not self._due and now_day - self._born >= life.maturity_days
+			and now_day >= (self._rest or 0)
 			and self._cond > life.mate_min_cond
 			and in_window(island_clock.doy_of(day), life.mating_doy)
 			and island_clock.rand(self._id * 1000 + day, 4711) < life.conceive_per_day
@@ -128,14 +133,8 @@ function island_animals.life_tick(self, def)
 		self._life_h = now_h
 	end
 	if steps > 0 then
-		-- 體型跟著體重（小鹿看得出是小鹿）
-		local life = def.life
-		local w = weight_of(life, self, now_h / 24)
-		local s = (def.size or 1) * (0.45 + 0.55 * w / life.adult_kg.m)
-		if math.abs(s - (self._shown or 0)) > 0.03 then
-			self._shown = s
-			self.object:set_properties({ visual_size = { x = s, y = s, z = s } })
-		end
+		-- 體型跟著體重、長相跟著年紀（小鹿看得出是小鹿；公鹿成年才有角）
+		island_animals.apply_look(self, def, now_h / 24)
 	end
 	return true
 end

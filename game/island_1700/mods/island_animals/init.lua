@@ -12,10 +12,17 @@ dofile(MP .. "/life.lua")
 -- kg：沒有一生（life）的外觀級動物的體重（公斤；受傷模型用）【假設：概略值，沒有逐一查】；有一生的照年紀、性別算。
 -- 單位：速度 公尺／模擬秒、時間 模擬秒、警戒距離 m（SPEC §5：世界只有一個時鐘）。active：day／night／always。
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
+-- look：長什麼樣子＝用哪個模型（tools/animal_models 產生的 island_<名字>.glb 與 .png）。
+--   all＝這種動物不分公母大小都同一個；f／m＝成年母／成年公（沒寫 m＝公母共用 f 的）；
+--   young＝幼體專用的模型，用到 young_days 天大（沒寫＝到成年）。沒成年的公的用 f 的模型。
+--   rest＝停著不動時換的姿勢（鳥收翅站著、狐蝠倒掛）；在動的時候用 all。
+--   在動的時候播哪一段動畫、播多快：模型產生器寫在 model_sizes.lua 的 motion（見下面「動畫」）。
+--   走動時身體佔多高（過不過得去、游水吃水多深）＝成體模型的實際高度，不另外寫一個數（SPEC §3.6）。
+--   不同物種不共用模型（自動測試會檢查）。
 local SPECIES = {
 	deer = { zh = "梅花鹿", guide = "吃草，也吃田裡的作物；跑得快但沒耐力，追久了會累垮",
+		look = { f = "deer_doe", m = "deer_stag" }, -- 公鹿成年才有角；小鹿跟母鹿同樣有白斑，用母鹿的模型縮小
 		medium = "ground", active = "day", step = 2.3, -- step：跨得過多高（公尺）；沒寫＝STEP_LOW
-		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
 		drops = { ["island_items:venison_raw"] = 50 }, -- 一頭成年母鹿：50 公斤 × 可食 45% ÷ 一塊 0.45 公斤；依體重與肥瘦增減
@@ -39,8 +46,8 @@ local SPECIES = {
 		count = 9, band = { 200, 380 }, ground = { grass = true, grass_dark = true } },
 	-- 野生（島上原有）。數字出處見 SPEC 附錄 C；【假設】＝查無文獻
 	boar = { zh = "山豬", guide = "吃草，也吃田裡的作物",
-		mesh = "deer", tex = "boar", size = 0.8, medium = "ground", active = "always",
-		cbox = { -0.45, 0, -0.45, 0.45, 0.9, 0.45 },
+		look = { f = "boar_f", m = "boar_m", young = "boar_piglet", young_days = 90 }, -- 小豬的縱條紋約三個月消退（TaiEOL）
+		medium = "ground", active = "always",
 		wander = 1.1, flee_dist = 10, flee_speed = 4.0, sprint = 9,
 		drops = { ["island_items:pork_raw"] = 60 }, -- 60 公斤 × 可食 45%【假設】÷ 0.45
 		life = {
@@ -51,8 +58,8 @@ local SPECIES = {
 		},
 		count = 6, band = { 150, 400 }, ground = { grass = true, grass_dark = true } },
 	muntjac = { zh = "山羌", guide = "吃草；個子小，很會躲",
-		mesh = "deer", tex = "muntjac", size = 0.45, medium = "ground", active = "night",
-		cbox = { -0.3, 0, -0.3, 0.3, 0.6, 0.3 },
+		look = { f = "muntjac_doe", m = "muntjac_buck", young = "muntjac_fawn", young_days = 45 }, -- 初生的斑點約 45 天消失（臺北動物園）
+		medium = "ground", active = "night",
 		wander = 1.2, flee_dist = 12, flee_speed = 4.0, sprint = 6,
 		drops = { ["island_items:muntjac_meat_raw"] = 9 }, -- 去內臟重 6.8 公斤 × 0.6 ÷ 0.45＝9.07（四捨五入）
 		life = {
@@ -64,8 +71,8 @@ local SPECIES = {
 		count = 8, band = { 120, 380 }, ground = { grass = true, grass_dark = true } },
 	-- 家畜家禽（船上帶來的，count=0：島上原本沒有）。不怕人；吃草，也吃田裡的作物
 	chicken = { zh = "雞", guide = "母雞會下蛋，掉在牠附近的地上；啄食草葉，也吃田裡的作物",
-		mesh = "bird", tex = "chicken", size = 1.4, medium = "ground", active = "day",
-		cbox = { -0.2, 0, -0.2, 0.2, 0.45, 0.2 },
+		look = { f = "hen", m = "rooster" }, -- 小雞的絨羽顏色查無，用母雞的模型縮小
+		medium = "ground", active = "day",
 		wander = 0.8, flee_dist = 0, flee_speed = 0,
 		drops = { ["island_items:chicken_meat_raw"] = 2 }, -- 1.5 公斤 × 可食 50% ÷ 0.45
 		life = {
@@ -78,8 +85,8 @@ local SPECIES = {
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	pig = { zh = "豬", guide = "吃草，也吃田裡的作物",
-		mesh = "deer", tex = "pig", size = 0.75, medium = "ground", active = "day",
-		cbox = { -0.45, 0, -0.45, 0.45, 0.85, 0.45 },
+		look = { f = "pig" }, -- 公母外形差不多，共用
+		medium = "ground", active = "day",
 		wander = 0.7, flee_dist = 0, flee_speed = 0,
 		drops = { ["island_items:pork_raw"] = 106 }, -- 95 公斤 × 可食 50% ÷ 0.45＝105.6（四捨五入，跟其他物種同一種取整）
 		life = {
@@ -90,8 +97,8 @@ local SPECIES = {
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	goat = { zh = "山羊", guide = "吃草，也吃田裡的作物",
-		mesh = "deer", tex = "goat", size = 0.6, medium = "ground", active = "day",
-		cbox = { -0.35, 0, -0.35, 0.35, 0.8, 0.35 },
+		look = { f = "goat_nanny", m = "goat_billy", young = "goat_kid" }, -- 小羊沒有角和鬚【假設：長到成年才換】
+		medium = "ground", active = "day",
 		wander = 0.9, flee_dist = 0, flee_speed = 0,
 		drops = { ["island_items:goat_meat_raw"] = 25 }, -- 28 公斤 × 可食 40% ÷ 0.45
 		life = {
@@ -102,59 +109,55 @@ local SPECIES = {
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	buffalo = { zh = "水牛", guide = "吃草，吃得多，也吃田裡的作物",
-		mesh = "deer", tex = "buffalo", size = 1.4, medium = "ground", active = "day",
-		cbox = { -0.6, 0, -0.6, 0.6, 1.5, 0.6 },
+		look = { f = "buffalo", young = "buffalo_calf", young_days = 365 }, -- 公母體型無顯著差異，共用；小牛沒有角【假設：滿一歲換】
+		medium = "ground", active = "day",
 		wander = 0.6, flee_dist = 0, flee_speed = 0,
-		drops = { ["island_items:beef_raw"] = 257 }, -- 350 公斤 × 可食 33% ÷ 0.45
+		drops = { ["island_items:beef_raw"] = 375 }, -- 512 公斤 × 可食 33% ÷ 0.45
 		life = {
-			adult_kg = { f = 350, m = 450 }, fawn_kg = 30, intake_frac = 0.022,
+			adult_kg = { f = 512, m = 607 }, fawn_kg = 30, intake_frac = 0.022, -- 成熟體重：農業知識入口網（臺灣水牛）
 			maturity_days = 1000, gestation_days = 330, mating_doy = { 1, 365 }, litter = 1,
 			conceive_per_day = 0.004, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
 			max_age_days = 20 * 365, starve_days = 50, recover_days = 30, move_below_frac = 0.3,
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
-	bird = { zh = "鳥", kg = 0.05, medium = "air", active = "day",
-		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
+	bird = { look = { all = "bird", rest = "bird_perch" }, zh = "鳥", kg = 0.05, medium = "air", active = "day",
 		wander = 3.0, flee_dist = 6, flee_speed = 5.0,
 		count = 12, band = { 120, 420 }, ground = { grass = true, grass_dark = true, sand = true } },
-	rat = { zh = "老鼠", kg = 0.2, medium = "ground", active = "always",
-		cbox = { -0.15, 0, -0.15, 0.15, 0.25, 0.15 },
+	rat = { look = { all = "rat" }, zh = "老鼠", kg = 0.2, medium = "ground", active = "always",
 		wander = 1.0, flee_dist = 4, flee_speed = 2.4,
 		count = 8, band = { 150, 430 }, ground = { grass = true, grass_dark = true, sand = true } },
-	lizard = { zh = "蜥蜴", kg = 0.02, medium = "ground", active = "day",
-		cbox = { -0.12, 0, -0.12, 0.12, 0.15, 0.12 },
+	lizard = { look = { all = "lizard" }, zh = "蜥蜴", kg = 0.02, medium = "ground", active = "day",
 		wander = 0.8, flee_dist = 3, flee_speed = 2.0,
 		count = 8, band = { 140, 420 }, ground = { grass = true, grass_dark = true, gravel = true } },
-	snake = { zh = "蛇", kg = 0.15, medium = "ground", active = "day",
-		cbox = { -0.15, 0, -0.15, 0.15, 0.15, 0.15 },
+	snake = { look = { all = "snake" }, zh = "蛇", kg = 0.15, medium = "ground", active = "day",
 		wander = 0.5, flee_dist = 0, flee_speed = 0, -- 青竹絲不逃，人自己要閃
 		count = 4, band = { 180, 350 }, ground = { grass_dark = true } },
-	crab = { zh = "椰子蟹", kg = 1.5, medium = "ground", active = "night",
-		cbox = { -0.3, 0, -0.3, 0.3, 0.3, 0.3 },
+	crab = { look = { all = "crab" }, zh = "椰子蟹", kg = 1.5, medium = "ground", active = "night",
 		wander = 0.7, flee_dist = 2, flee_speed = 1.2,
 		count = 6, band = { 430, 470 }, ground = { sand = true, gravel = true } },
 	-- 魚以「群」為單位（SPEC §3.6：小動物以群為單位）：一個實體＝一群，帶著現存量（公斤）。
 	-- school.k_kg：這群的環境容量；r_year：族群內稟成長率（logistic）；
 	-- q：每小時能撈走現存量的比例（網／魚叉／徒手）。出處與【假設】見 SPEC 附錄 C。
 	fish = { zh = "溪魚", guide = "住在溪裡；一群不多，捕了很久才長得回來",
-		unit = "群", medium = "water", active = "always",
-		cbox = { -0.12, 0, -0.12, 0.12, 0.25, 0.12 },
+		look = { all = "fish" }, unit = "群", medium = "water", active = "always",
 		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
 		count = 8, diag = true, -- 出生在對角線溪流的水裡
 		school = { k_kg = 5, r_year = 0.2, q = { net = 0.5, spear = 0.15, hand = 0.03 } } },
 	seafish = { zh = "魚", guide = "在近岸的淺海裡；捕多了會變少，慢慢才長得回來",
-		unit = "群", medium = "water", active = "always",
-		mesh = "fish", size = 1.6,
-		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
+		look = { all = "seafish" }, unit = "群", medium = "water", active = "always",
 		wander = 1.2, flee_dist = 2, flee_speed = 2.2,
 		count = 24, band = { 508, 525 }, water = "island_nodes:sea_water_source", -- 近岸淺水一圈
 		-- 全島近岸約 32 公噸（未開發礁區約 1,000 kg/公頃 × 約 32 公頃）÷ 24 群
 		school = { k_kg = 1333, r_year = 0.2, q = { net = 0.0009, spear = 0.0003, hand = 0.00003 } } },
-	bat = { zh = "狐蝠", kg = 0.5, medium = "air", active = "night",
-		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
+	bat = { look = { all = "bat", rest = "bat_roost" }, zh = "狐蝠", kg = 0.5, medium = "air", active = "night",
 		wander = 3.5, flee_dist = 0, flee_speed = 0,
 		count = 6, band = { 150, 350 }, ground = { grass_dark = true, grass = true } },
 }
+-- 清單定案新增的物種（黑熊、石虎、穿山甲、狗、貓……）在另一個檔，併進同一張表
+for sp, def in pairs(dofile(MP .. "/species_added.lua")) do
+	assert(not SPECIES[sp], "物種重複：" .. sp)
+	SPECIES[sp] = def
+end
 
 local STEP_LOW = 1.1 -- 一般走獸跨得過的高度（公尺）；一格半的竹籬過不去（SPEC §3.6）
 -- 閒晃：每隔一陣子決定一次要不要走動，要走就走一小段。
@@ -173,11 +176,22 @@ local LEASH_M = { ground = 40, air = 40, water = 8 } -- 離家多遠就往回走
 local FLOAT_FRAC = 0.8      -- 走獸游水時身體有幾成在水面下【假設】
 local SWIM_SUBSTEP_M = 0.5  -- 魚和鳥每挪這麼遠看一次前面（公尺）
 
--- 每一種怎麼走（island_move 的參數），從物種資料算出來
+local SIZES = dofile(MP .. "/model_sizes.lua") -- 每個模型的實際大小（公尺），模型產生器寫的
+
+-- 每一種怎麼走（island_move 的參數），從物種資料算出來。
+-- 身體佔多高＝成體模型裡最高的那個（公母不同取高的；幼體、停棲的姿勢不算）
 local MOVE = {}
 for sp, def in pairs(SPECIES) do
-	local h = def.cbox[5]
+	local h = 0
+	for _, key in ipairs({ "all", "f", "m" }) do
+		local model = def.look[key]
+		h = math.max(h, model and SIZES[model].height or 0)
+	end
 	MOVE[sp] = { climb = def.step or STEP_LOW, height = h, float = h * FLOAT_FRAC }
+end
+-- 這種動物走動的參數（climb 跨得過多高、height 身體佔多高、float 游水時腳在水面下多深；公尺）
+function island_animals.move_of(sp)
+	return MOVE[sp]
 end
 -- 這種動物跨得過多高（公尺）
 function island_animals.climb_of(sp)
@@ -189,6 +203,147 @@ function island_animals.heading(le)
 	return le._going
 end
 island_animals.SPECIES = SPECIES -- 通則（island_guide）從這份資料產生每種動物的說明
+
+-- ------------------------------------------------------------------
+-- 外觀：每個個體用哪個模型、多大（只影響畫面與點選，不影響任何規則）
+-- ------------------------------------------------------------------
+local MIN_BOX_H = 0.1    -- 點選框最矮多高（公尺）：蜥蜴、蛇貼地只有幾公分，再矮準星點不到
+local RESIZE_STEP = 0.03 -- 體型變了超過這個比例才重送外觀（省得每小時都送）
+island_animals.MODEL_SIZES = SIZES
+
+-- 這種動物、這個性別、這個日齡，用哪個模型；第二個回傳值＝那個模型是照成年公還是成年母的大小畫的
+-- （tools/animal_models/shapes.py 的約定：只有 m 專用的模型照成年公畫，其餘都照成年母）
+function island_animals.look_of(def, sex, age_days)
+	local look = def.look
+	if look.all then
+		return look.all
+	end
+	local mature = def.life.maturity_days
+	if look.young and age_days < (look.young_days or mature) then
+		return look.young, "f"
+	end
+	if sex == "m" and look.m and age_days >= mature then
+		return look.m, "m"
+	end
+	return look.f, "f"
+end
+
+-- 一種動物用到的所有模型名稱（排序過）
+function island_animals.models_of(sp)
+	local seen, out = {}, {}
+	for _, key in ipairs({ "all", "rest", "f", "m", "young", "pose" }) do
+		local model = SPECIES[sp].look[key]
+		if model and not seen[model] then
+			seen[model] = true
+			out[#out + 1] = model
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+-- 模型放大 scale 倍之後的外觀屬性。點選框跟著模型走：高＝頭頂，
+-- 寬取身寬與身長的平均（引擎的框不跟著轉向，只能是正方形）
+local function look_props(model, scale)
+	local size = SIZES[model]
+	local half = (size.width + size.length) / 4 * scale
+	return {
+		mesh = "island_" .. model .. ".glb",
+		textures = { "island_" .. model .. ".png" },
+		visual_size = { x = scale, y = scale, z = scale },
+		collisionbox = { -half, 0, -half, half, math.max(MIN_BOX_H, size.height * scale), half },
+	}
+end
+
+-- 照牠現在的性別、年紀、體重換上該有的樣子（有一生的動物；其餘的出生時就定了）。
+-- 大小：長度比＝體重比的立方根【假設：等比例縮放；幼獸腿比較長這類差別沒做】
+function island_animals.apply_look(self, def, now_day)
+	local model, drawn_as = island_animals.look_of(def, self._sex, now_day - self._born)
+	model = self._pose or model -- 擺著特別的姿勢（蜷成一團）：換那個姿勢的模型，大小照樣跟著體重
+	local scale = (island_animals.weight_of(def.life, self, now_day) / def.life.adult_kg[drawn_as]) ^ (1 / 3)
+	if model ~= self._model or math.abs(scale - (self._shown or 0)) > RESIZE_STEP then
+		if self._anim and model ~= self._model then
+			-- 換成沒有這段動畫的模型（蜷成一團）之前要先停掉（引擎的規定）
+			self.object:stop_animation(self._anim)
+			self._anim = nil
+		end
+		self._model, self._shown = model, scale
+		self.object:set_properties(look_props(model, scale))
+	end
+end
+
+-- ------------------------------------------------------------------
+-- 動畫（只是外觀：不讀也不改任何規則用的狀態以外的東西，位置、碰撞、走多快都不受影響）。
+-- 在動的時候照移動速度播一段、停下來就關掉（回到站著的姿勢）。
+-- 播放速度＝每秒幾個週期（模型裡每一段長 1 秒＝一個週期）。速度用的是「模擬的公尺／模擬秒」、
+-- 播放用真實秒：腿照這種動物那個速度真正的節奏動，跟 /speed 檔位無關（1 倍速時一個模擬秒
+-- 只佔 1/72 真實秒，照畫面上的位移去配步頻會快到看不見）。
+-- ------------------------------------------------------------------
+local GRAVITY = 9.81 -- m/s²
+-- 用腳走的：動態相似（Alexander）——一步的長度／髖高＝STRIDE_K ×（Froude 數）^STRIDE_EXP，
+-- Froude 數＝v²／(g·髖高)；超過 RUN_FROUDE 換成跑的那一段（走轉跑約在 0.5，Alexander 1989）
+local GAIT = { stride_k = 2.3, stride_exp = 0.3, run_froude = 0.5 }
+-- 魚：Bainbridge（1958）的擺尾頻率與速度 v＝L(3f−4)／4 反過來算 f＝(4v／L＋4)／3（L 體長，公尺）
+local ANIM_MAX_HZ = 6      -- 一秒最多幾個週期：再快客戶端畫不出來，只會看到亂閃【假設】
+local ANIM_RESEND = 0.15   -- 播放速度變了超過這個比例才重送給客戶端（省網路）
+
+-- 這個模型、用 speed 公尺／模擬秒在動（scale＝個體放大幾倍，幼獸腿短、步子小）：
+-- 播哪一段、每秒幾個週期。模型沒有動畫＝nil
+function island_animals.gait(model, speed, scale)
+	local m = SIZES[model] and SIZES[model].motion
+	if not m or not speed or speed <= 0 then
+		return nil
+	end
+	local has = {}
+	for _, t in ipairs(m.tracks) do
+		has[t] = true
+	end
+	local track, hz = m.tracks[1], nil
+	if m.kind == "legs" then
+		local hip = m.hip * (scale or 1)
+		local fr = speed * speed / (GRAVITY * hip)
+		track = (fr >= GAIT.run_froude and has.run) and "run" or "walk"
+		hz = speed / (hip * GAIT.stride_k * fr ^ GAIT.stride_exp)
+	elseif m.kind == "flap" then
+		hz = m.hz
+	elseif m.kind == "wave" then
+		hz = speed / (m.wave * (scale or 1))
+	elseif m.kind == "swim" then
+		hz = (4 * speed / (m.body * (scale or 1)) + 4) / 3
+	end
+	return track, math.min(ANIM_MAX_HZ, hz)
+end
+
+-- 一個伺服器步看一次：換姿勢（鳥、狐蝠停著收翅）、開關與調整動畫。
+-- 換成沒有這段動畫的模型之前要先停掉（引擎的規定），所以先停、再換、再播
+local function show_motion(self)
+	local def = SPECIES[self._sp]
+	local look, obj = def.look, self.object
+	local model = self._model or look.all
+	if look.rest then
+		model = self._going and look.all or look.rest
+	end
+	local track, hz
+	if self._going then
+		track, hz = island_animals.gait(model, self._pace, self._shown)
+	end
+	if self._anim and self._anim ~= track then
+		obj:stop_animation(self._anim)
+		self._anim = nil
+	end
+	if model ~= self._model then
+		self._model = model
+		obj:set_properties(look_props(model, self._shown or 1))
+	end
+	if track and track ~= self._anim then
+		obj:play_animation(track, { speed = hz })
+		self._anim, self._anim_hz = track, hz
+	elseif track and math.abs(hz - self._anim_hz) > ANIM_RESEND * self._anim_hz then
+		obj:update_animation(track, { speed = hz })
+		self._anim_hz = hz
+	end
+end
+island_animals.show_motion = show_motion -- 自動測試用
 
 function island_animals.zh_of(entname)
 	local sp = SPECIES[entname:match("^island_animals:(%w+)$") or ""]
@@ -214,12 +369,15 @@ function island_animals.describe(le)
 	if not sp then
 		return nil
 	end
+	if sp.season_doy and not island_animals.in_season(sp) then
+		return nil -- 洄游的：不在季節裡就不在這裡
+	end
 	local text = "一" .. (sp.unit or "隻") .. sp.zh
 	if sp.school then
 		local frac = school_kg(le) / sp.school.k_kg
 		text = text .. (frac > 0.6 and "，密密麻麻" or frac < 0.25 and "，稀稀落落" or "")
 	end
-	return text
+	return text .. island_animals.state_text(le, sp)
 end
 
 -- 離 pos 最近、還有魚的魚群（r 公尺內）
@@ -271,6 +429,7 @@ local function record_of(le)
 		kg = le._kg, kg_day = le._kg_day,
 		sex = le._sex, born = le._born, cond = le._cond, due = le._due, life_h = le._life_h,
 		inj = le._inj, -- 身上的傷（重開機帶著）
+		owner = le._owner, rest = le._rest,
 	}
 end
 island_animals.record_of = record_of
@@ -329,9 +488,10 @@ function island_animals.restore(rec)
 	return obj and obj:get_luaentity()
 end
 
--- 在 pos 放一隻（船上帶來的家畜用）：k 奇數是母的、偶數是公的，年紀是成年的
-function island_animals.spawn_at(sp, pos, k)
-	return SPECIES[sp] and island_animals.restore({ sp = sp, pos = pos, k = k, home = pos })
+-- 在 pos 放一隻（船上帶來的家畜用）：k 奇數是母的、偶數是公的，年紀是成年的。
+-- owner＝哪一船帶來的（跟著人的動物認這個；生下來的小的跟母親同一船）
+function island_animals.spawn_at(sp, pos, k, owner)
+	return SPECIES[sp] and island_animals.restore({ sp = sp, pos = pos, k = k, home = pos, owner = owner })
 end
 
 -- 等那一帶地圖載好再放回去
@@ -396,6 +556,18 @@ function island_animals.die(le, def, cause)
 	le.object:remove()
 end
 
+-- 被別的動物吃掉：整隻沒了，不留肉
+function island_animals.taken(le, cause)
+	local p = le.object:get_pos()
+	island_core.release_loaded(le)
+	if le._id then
+		tracked[le._id] = nil
+		island_animals.deaths[cause] = (island_animals.deaths[cause] or 0) + 1
+		island_core.event("animal_death", { sp = le._sp, cause = cause, x = math.floor(p.x), z = math.floor(p.z) })
+	end
+	le.object:remove()
+end
+
 -- 把動物從世界拿掉但不算死亡（自動測試清場用）：連清點名冊一起除名，不然會被當成無故消失放回來
 function island_animals.remove(le)
 	island_core.release_loaded(le)
@@ -413,7 +585,7 @@ function island_animals.birth(mother, def)
 	local le = island_animals.restore({
 		sp = mother._sp, id = id, pos = vector.offset(p, 1, 0.5, 0), home = mother._home,
 		sex = island_clock.rand(id, 4712) < 0.5 and "f" or "m", born = now_day, cond = 0.8,
-		life_h = now_day * 24,
+		life_h = now_day * 24, owner = mother._owner,
 	})
 	if le then
 		island_core.event("animal_birth", { sp = mother._sp, x = math.floor(p.x), z = math.floor(p.z) })
@@ -441,6 +613,7 @@ function island_animals.hurt(objref, props, r1, r2, r3, by)
 	end
 	local wound, cause = island_body.hit(body_of(le), props, r1, r2, r3, by)
 	le._flee = HURT_FLEE_S
+	le._provoked = def.attack and true or nil -- 會傷人的動物被打傷會還手（behavior.lua）
 	if cause then
 		island_animals.die(le, def, "被獵殺")
 		return true, def.zh, wound
@@ -491,6 +664,7 @@ local function nearest_threat(pos, range)
 	end
 	return best
 end
+island_animals.threat_near = nearest_threat
 
 -- 動物怕火（SPEC §3.5.4）：延燒中的火焰在這麼近以內就往反方向走。查的是火的登記表，沒有火的時候不花力氣
 local FIRE_FLEE_M = 12   -- 公尺【假設】
@@ -500,9 +674,10 @@ local function nearest_flame(pos, range)
 	return fire and fire.near(pos, range)[1]
 end
 
--- 往 dir 的方向挪 dist 公尺（依介質）。回傳 false＝被擋住、一步都沒動
-local function move(self, def, pos, dir, dist)
+-- 用 speed 公尺／模擬秒往 dir 的方向挪 dt 模擬秒（依介質）。回傳 false＝被擋住、一步都沒動
+local function move(self, def, pos, dir, speed, dt)
 	local obj = self.object
+	local dist = speed * dt
 	local np, moved = pos, 0
 	if def.medium == "ground" then
 		local far = dist + 1
@@ -532,8 +707,12 @@ local function move(self, def, pos, dir, dist)
 	obj:set_yaw(core.dir_to_yaw(dir))
 	obj:move_to(np, true) -- 平順位移
 	self._going = dir
+	self._pace = speed -- 只給動畫用（走多快就擺多快）
 	return true
 end
+
+island_animals.move = move
+dofile(MP .. "/behavior.lua") -- 幾種動物特有的行為（會傷人、跟著人、抓別的動物、蜷起來、洄游）
 
 -- 介質通用行為。dt＝這一小步的模擬秒；first＝伺服器這一步的第一小步
 local function animal_step(self, dt, first)
@@ -586,12 +765,15 @@ local function animal_step(self, dt, first)
 	self._bout = math.max(0, (self._bout or 0) - dt)
 	self._going = nil
 
-	-- 非活動時段：歸於靜止（空中的回到棲點附近才停）
 	local active = def.active == "always"
 		or (def.active == "day" and is_day()) or (def.active == "night" and not is_day())
+	if island_animals.behave(self, def, pos, dt, active) then
+		return -- 這一小步牠在撲人、跟人、抓東西、蜷著，或根本不在（洄游）
+	end
+	-- 非活動時段：歸於靜止（空中的回到棲點附近才停）
 	if not active then
 		if def.medium == "air" and vector.distance(pos, self._home) > 2 then
-			move(self, def, pos, vector.direction(pos, self._home), def.wander * dt)
+			move(self, def, pos, vector.direction(pos, self._home), def.wander, dt)
 		end
 		return
 	end
@@ -618,7 +800,7 @@ local function animal_step(self, dt, first)
 		self._wind = math.max(0, (self._wind or def.sprint or 6) - dt)
 		local fast = def.flee_speed > 0 and def.flee_speed or def.wander
 		local spd = self._wind > 0 and fast or fast * SPENT_FACTOR
-		move(self, def, pos, away, spd * dt)
+		move(self, def, pos, away, spd, dt)
 		self._flee = FLEE_HOLD_S
 		return
 	end
@@ -658,7 +840,7 @@ local function animal_step(self, dt, first)
 		if vector.length(back) > LEASH_M[def.medium] and vector.dot(back, self._dir) < 0 then
 			self._dir = vector.normalize(back)
 		end
-		if not move(self, def, pos, self._dir, def.wander * walk_t) then
+		if not move(self, def, pos, self._dir, def.wander, walk_t) then
 			self._dir = vector.multiply(self._dir, -1) -- 被擋住（岸、籬笆、陡坡）就掉頭
 		end
 	end
@@ -680,6 +862,9 @@ island_clock.on_tick(function(dt, _, first)
 	for _, le in ipairs(roll) do
 		if le.object:get_pos() then
 			animal_step(le, dt, first)
+			if first and le.object:get_pos() then
+				show_motion(le) -- 一個伺服器步只看一次，省得同一步裡來回換
+			end
 		else
 			alive[le] = nil
 		end
@@ -687,19 +872,17 @@ island_clock.on_tick(function(dt, _, first)
 end)
 
 for name, def in pairs(SPECIES) do
+	-- 出生那一刻先用成體（母）的樣子；有一生的動物在 on_activate 馬上照個體換
+	local props = look_props(def.look.all or def.look.f, 1)
+	props.visual = "mesh"
+	-- 不交給引擎的碰撞與重力：位置由 island_move 算（SPEC §5「移動的做法」），
+	-- 所以 collisionbox 只剩「準星點得到的範圍」這個用途。
+	-- 跨得過多高看 MOVE 表：鹿跟人一樣 2.3，其餘 STEP_LOW
+	props.physical = false
+	props.static_save = false
+	props.nametag = ""
 	core.register_entity("island_animals:" .. name, {
-		initial_properties = {
-			visual = "mesh",
-			mesh = "island_" .. (def.mesh or name) .. ".obj",
-			visual_size = { x = def.size or 1, y = def.size or 1, z = def.size or 1 },
-			textures = { "island_" .. (def.tex or def.mesh or name) .. ".png" },
-			-- 不交給引擎的碰撞與重力：位置由 island_move 算（SPEC §5「移動的做法」）。
-			-- 跨得過多高看 MOVE 表：鹿跟人一樣 2.3，其餘 STEP_LOW
-			physical = false,
-			collisionbox = def.cbox,
-			static_save = false,
-			nametag = "",
-		},
+		initial_properties = props,
 		on_activate = function(self, staticdata)
 			-- staticdata＝存檔紀錄（重開機、出生）或 {k=第幾隻}（開局）
 			local rec = staticdata and staticdata ~= "" and core.parse_json(staticdata) or {}
@@ -718,6 +901,9 @@ for name, def in pairs(SPECIES) do
 				self._cond = rec.cond or 0.8
 				self._due = rec.due
 				self._life_h = rec.life_h
+				self._owner = rec.owner
+				self._rest = rec.rest
+				island_animals.apply_look(self, def, now_day)
 			end
 			self._inj = type(rec.inj) == "table" and rec.inj or nil
 			if def.life or def.school then
@@ -754,14 +940,22 @@ local CANOPY = setmetatable({}, { __index = function(t, name)
 	return hit
 end })
 
-local function try_column(name, def, cx, cz, relaxed)
+-- extra：開局那一隻另外指定的欄位（固定點的公母）
+local function first_record(name, extra)
+	local rec = { k = (placed[name] or 0) + 1 }
+	for key, v in pairs(extra or {}) do
+		rec[key] = v
+	end
+	return core.write_json(rec)
+end
+
+local function try_column(name, def, cx, cz, relaxed, extra)
 	for y = 120, -2, -1 do -- 海面在 y=0，要掃到海平面以下
 		local n = core.get_node({ x = cx, y = y, z = cz }).name
 		if def.medium == "water" then
 			if n == (def.water or "island_nodes:water_source") then
 				local p = { x = cx, y = y, z = cz }
-				if core.add_entity(p, "island_animals:" .. name,
-					core.write_json({ k = (placed[name] or 0) + 1 })) then
+				if core.add_entity(p, "island_animals:" .. name, first_record(name, extra)) then
 					placed[name] = (placed[name] or 0) + 1
 				end
 				return true
@@ -778,8 +972,7 @@ local function try_column(name, def, cx, cz, relaxed)
 			end
 			if ok then
 				local p = { x = cx, y = y + 1 + (def.medium == "air" and 4 or 0), z = cz }
-				if core.add_entity(p, "island_animals:" .. name,
-					core.write_json({ k = (placed[name] or 0) + 1 })) then
+				if core.add_entity(p, "island_animals:" .. name, first_record(name, extra)) then
 					placed[name] = (placed[name] or 0) + 1
 				end
 				return true
@@ -790,7 +983,7 @@ local function try_column(name, def, cx, cz, relaxed)
 	return false
 end
 
-local function spawn_one(name, def, x, z)
+local function spawn_one(name, def, x, z, extra)
 	local origin = { x = math.floor(x), y = 60, z = math.floor(z) }
 	island_core.emerge(vector.offset(origin, -10, -60, -10), vector.offset(origin, 10, 60, 10),
 		function()
@@ -798,12 +991,12 @@ local function spawn_one(name, def, x, z)
 			local offs = { { 0, 0 }, { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 },
 				{ 6, 6 }, { -6, 6 }, { 6, -6 }, { -6, -6 } }
 			for _, off in ipairs(offs) do
-				if try_column(name, def, origin.x + off[1], origin.z + off[2]) then
+				if try_column(name, def, origin.x + off[1], origin.z + off[2], false, extra) then
 					return
 				end
 			end
 			for _, off in ipairs(offs) do
-				if try_column(name, def, origin.x + off[1], origin.z + off[2], true) then
+				if try_column(name, def, origin.x + off[1], origin.z + off[2], true, extra) then
 					return
 				end
 			end
@@ -822,9 +1015,13 @@ core.after(15, function()
 	for name, def in pairs(SPECIES) do
 		local stateful = def.life or def.school
 		for k = 1, (saved and stateful) and 0 or def.count do
-			if def.diag then
+			if def.spots then
+				-- 指定的固定點（黑熊：SPEC §3.6）
+				local s = def.spots[k]
+				spawn_one(name, def, s.x, s.z, { sex = s.sex })
+			elseif def.diag then
 				-- 對角線溪流上的點：四條溪輪流、距離交錯
-				local d = 110 + (k * 37) % 120
+				local d = 110 + (k * 37 + (def.diag_shift or 0)) % 120
 				local sx = (k % 4 < 2) and 1 or -1
 				local sz = (k % 2 == 0) and 1 or -1
 				spawn_one(name, def, sx * d, sz * d)

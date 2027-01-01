@@ -273,3 +273,426 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 		end
 	end
 end)
+
+case("動物的長相：每種都有自己的模型與貼圖、公母幼體照資料切換、換模型不動走路的規則", function()
+	local SP, SIZES = island_animals.SPECIES, island_animals.MODEL_SIZES
+	local mp = core.get_modpath("island_animals")
+	local function exists(path)
+		local f = io.open(path, "rb")
+		if f then
+			f:close()
+		end
+		return f ~= nil
+	end
+	-- 每一種：用到的每個模型都有 .glb、有貼圖、有實際大小，而且沒有別的物種在用
+	local owner, kinds = {}, 0
+	for sp, def in pairs(SP) do
+		kinds = kinds + 1
+		local models = island_animals.models_of(sp)
+		T.check(#models >= 1, def.zh .. " 有模型")
+		for _, model in ipairs(models) do
+			T.check(not owner[model], ("%s 的模型 %s 沒有跟 %s 共用"):format(def.zh, model, tostring(owner[model])))
+			owner[model] = def.zh
+			T.check(exists(mp .. "/models/island_" .. model .. ".glb"), def.zh .. " 的模型檔在：" .. model)
+			T.check(exists(mp .. "/textures/island_" .. model .. ".png"), def.zh .. " 的貼圖檔在：" .. model)
+			local size = SIZES[model]
+			T.check(size and size.height > 0 and size.length > 0 and size.width > 0, def.zh .. " 的模型有實際大小：" .. model)
+		end
+		local props = core.registered_entities["island_animals:" .. sp].initial_properties
+		local first = def.look.all or def.look.f
+		T.eq(props.mesh, "island_" .. first .. ".glb", def.zh .. " 登記的模型")
+		T.eq(props.textures[1], "island_" .. first .. ".png", def.zh .. " 登記的貼圖")
+		T.eq(props.physical, false, def.zh .. " 的位置不交給引擎的碰撞")
+	end
+	T.check(kinds >= 15, "物種都在（" .. kinds .. " 種）")
+
+	-- 公母、幼體照資料切換
+	local look = island_animals.look_of
+	T.eq(look(SP.deer, "m", 3 * 365), "deer_stag", "成年公鹿有角")
+	T.eq(look(SP.deer, "f", 3 * 365), "deer_doe", "母鹿沒有角")
+	T.eq(look(SP.deer, "m", 200), "deer_doe", "沒成年的公鹿還沒有角")
+	T.eq(look(SP.boar, "m", 30), "boar_piglet", "一個月大的山豬有條紋")
+	T.eq(look(SP.boar, "m", 120), "boar_f", "條紋退了、還沒成年的公山豬沒有獠牙")
+	T.eq(look(SP.boar, "m", 400), "boar_m", "成年公山豬有獠牙")
+	T.eq(look(SP.chicken, "m", 200), "rooster", "公雞")
+	T.eq(look(SP.chicken, "f", 200), "hen", "母雞")
+	T.eq(look(SP.buffalo, "m", 100), "buffalo_calf", "小牛沒有角")
+	T.eq(look(SP.bird, nil, 0), "bird", "不分公母的")
+
+	-- 放進世界裡：初生的小、成年公的用公的模型、照原尺寸
+	local g = T.flat(-300, 230, 12)
+	T.set_day(5)
+	local today = island_clock.now() / DAY
+	local fawn = island_animals.restore({ sp = "deer", id = 90101, pos = vector.offset(g, 2, 0.5, 0), home = g,
+		sex = "m", born = today - 1, cond = 0.8, life_h = today * 24 })
+	local stag = island_animals.restore({ sp = "deer", id = 90102, pos = vector.offset(g, -2, 0.5, 0), home = g,
+		sex = "m", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
+	local doe = island_animals.restore({ sp = "deer", id = 90103, pos = vector.offset(g, 0, 0.5, 3), home = g,
+		sex = "f", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
+	T.check(fawn and stag and doe, "鹿放得上去")
+	local fp, sp_, dp = fawn.object:get_properties(), stag.object:get_properties(), doe.object:get_properties()
+	T.eq(fp.mesh, "island_deer_doe.glb", "小公鹿用沒有角的模型")
+	T.eq(sp_.mesh, "island_deer_stag.glb", "成年公鹿用有角的模型")
+	T.eq(sp_.textures[1], "island_deer_stag.png", "貼圖跟著模型換")
+	T.eq(dp.mesh, "island_deer_doe.glb", "母鹿用沒有角的模型")
+	T.check(math.abs(sp_.visual_size.y - 1) < 0.01, "成年公鹿照模型原尺寸（" .. sp_.visual_size.y .. "）")
+	T.check(math.abs(dp.visual_size.y - 1) < 0.01, "成年母鹿照模型原尺寸（" .. dp.visual_size.y .. "）")
+	T.check(fp.visual_size.y < 0.6, "初生的小鹿比成體小得多（" .. fp.visual_size.y .. "）")
+	T.check(fp.collisionbox[5] < dp.collisionbox[5], "點選框跟著個體的大小")
+	T.check(math.abs(sp_.collisionbox[5] - SIZES.deer_stag.height) < 0.01, "點選框的高＝模型的高")
+	for _, le in ipairs({ fawn, stag, doe }) do
+		island_animals.remove(le)
+	end
+
+	-- 停著與在動換姿勢（鳥、狐蝠）
+	T.eq(SP.bird.look.rest, "bird_perch", "鳥有停棲的姿勢")
+	T.eq(SP.bat.look.rest, "bat_roost", "狐蝠有倒掛的姿勢")
+	local bird = core.add_entity(vector.offset(g, 0, 6, 0), "island_animals:bird"):get_luaentity()
+	T.wait(function() return bird.object:get_properties().mesh == "island_bird_perch.glb" end, 20, "鳥停著的時候是收翅的樣子")
+	island_animals.remove(bird)
+end)
+
+case("動物的動畫：在動的時候播、走得快擺得快、停下來就關掉；只是外觀，不動位置", function()
+	local SP, SIZES = island_animals.SPECIES, island_animals.MODEL_SIZES
+	local gait = island_animals.gait
+	-- 每一種在動的那個模型都有動畫；同一種的模型動畫段一樣（長大、換公母時不用重播）
+	for sp, def in pairs(SP) do
+		local moving = {}
+		for _, key in ipairs({ "all", "f", "m", "young" }) do
+			if def.look[key] then
+				moving[#moving + 1] = def.look[key]
+			end
+		end
+		local first = SIZES[moving[1]].motion
+		T.check(first and #first.tracks >= 1, def.zh .. " 在動的樣子有動畫")
+		for _, model in ipairs(moving) do
+			T.eq(table.concat(SIZES[model].motion.tracks, ","), table.concat(first.tracks, ","), def.zh .. " 的 " .. model .. " 動畫段跟同種的一樣")
+		end
+		if def.look.rest then
+			T.eq(SIZES[def.look.rest].motion, nil, def.zh .. " 停著的姿勢不動")
+		end
+	end
+	-- 用腳走的：閒晃是走、逃跑是跑，跑的時候一秒的步數比較多；幼獸（縮小）步子小、步數多
+	local walk_t, walk_hz = gait("deer_doe", SP.deer.wander)
+	local run_t, run_hz = gait("deer_doe", SP.deer.flee_speed)
+	T.eq(walk_t, "walk", "梅花鹿閒晃用走的")
+	T.eq(run_t, "run", "梅花鹿逃跑用跑的")
+	T.check(run_hz > walk_hz, ("跑得快擺得快（%.2f > %.2f 步／秒）"):format(run_hz, walk_hz))
+	local _, fawn_hz = gait("deer_doe", SP.deer.wander, 0.5)
+	T.check(fawn_hz > walk_hz, "小鹿同樣的速度步子比較碎")
+	T.eq(gait("deer_doe", 0), nil, "沒在動就沒有動畫")
+	T.eq(gait("bird", SP.bird.wander), "fly", "鳥飛的時候拍翅")
+	T.eq(gait("fish", SP.fish.wander), "swim", "魚游的時候擺尾")
+	local _, slow = gait("snake", 0.2)
+	local _, fast = gait("snake", 0.4)
+	T.check(fast > slow, "蛇爬得快扭得快")
+	for sp in pairs(SP) do
+		local _, hz = gait(SP[sp].look.all or SP[sp].look.f, math.max(SP[sp].wander, SP[sp].flee_speed))
+		T.check(hz and hz > 0 and hz <= 6, SP[sp].zh .. " 最快的時候一秒不超過 6 個週期（" .. tostring(hz) .. "）")
+	end
+
+	-- 放進世界：在動的時候動畫開著、停下來關掉，位置一點都沒被動到
+	local g = T.flat(-300, 290, 8)
+	T.set_day(5)
+	local today = island_clock.now() / DAY
+	local deer = island_animals.restore({ sp = "deer", id = 90201, pos = vector.offset(g, 0, 0.5, 0), home = g,
+		sex = "f", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
+	T.check(deer, "鹿放得上去")
+	local before = deer.object:get_pos()
+	deer._going, deer._pace = { x = 1, y = 0, z = 0 }, SP.deer.wander
+	island_animals.show_motion(deer)
+	local anims = deer.object:get_animations()
+	T.check(anims.walk and anims.walk.speed > 0, "走動的時候播走路的那一段")
+	deer._pace = SP.deer.flee_speed
+	island_animals.show_motion(deer)
+	anims = deer.object:get_animations()
+	T.check(anims.run and not anims.walk, "逃跑的時候換成跑的那一段")
+	deer._going = nil
+	island_animals.show_motion(deer)
+	T.eq(next(deer.object:get_animations()), nil, "停下來就關掉")
+	T.check(vector.equals(deer.object:get_pos(), before), "開關動畫不動牠的位置")
+	island_animals.remove(deer)
+
+	-- 鳥：飛的時候換張翅的模型並拍翅，停下來先關掉動畫再換收翅的模型
+	local bird = core.add_entity(vector.offset(g, 0, 6, 0), "island_animals:bird"):get_luaentity()
+	bird._going, bird._pace = { x = 1, y = 0, z = 0 }, SP.bird.wander
+	island_animals.show_motion(bird)
+	T.eq(bird.object:get_properties().mesh, "island_bird.glb", "鳥飛的時候張翅")
+	T.check(bird.object:get_animations().fly, "鳥飛的時候拍翅")
+	bird._going = nil
+	island_animals.show_motion(bird)
+	T.eq(bird.object:get_properties().mesh, "island_bird_perch.glb", "停下來收翅")
+	T.eq(next(bird.object:get_animations()), nil, "停著不拍翅")
+	island_animals.remove(bird)
+end)
+
+case("動物走動時身體佔多高跟著模型：小動物爬得上高出水面一格的岸、貼著水面的東西擋不住蜥蜴與蛇", function()
+	local SP, SIZES = island_animals.SPECIES, island_animals.MODEL_SIZES
+	-- 身體佔多高＝成體模型的高度（公母不同取高的）；游水時八成在水面下
+	local want = { deer = "deer_stag", boar = "boar_m", muntjac = "muntjac_buck", chicken = "rooster", pig = "pig",
+		goat = "goat_billy", buffalo = "buffalo", bird = "bird", rat = "rat", lizard = "lizard", snake = "snake",
+		crab = "crab", fish = "fish", seafish = "seafish", bat = "bat" }
+	local rows = {}
+	for sp, model in pairs(want) do
+		local mv = island_animals.move_of(sp)
+		T.eq(mv.height, SIZES[model].height, SP[sp].zh .. " 身體佔的高度＝模型 " .. model .. " 的高度")
+		T.check(math.abs(mv.float - mv.height * 0.8) < 1e-9, SP[sp].zh .. " 游水時八成在水面下")
+		T.eq(island_animals.climb_of(sp), sp == "deer" and 2.3 or 1.1, SP[sp].zh .. " 跨得過的高度")
+		rows[sp] = mv.height > 1 and 2 or 1
+	end
+	-- 站在地上佔幾格高沒有變：鹿、水牛兩格，其餘一格（籬笆、屋簷下過不過得去照舊）
+	for sp, n in pairs(rows) do
+		T.eq(n, (sp == "deer" or sp == "buffalo") and 2 or 1, SP[sp].zh .. " 站著佔幾格高")
+	end
+
+	-- 一格深的水池，旁邊的岸高出水面一格
+	local g = T.flat(-300, 260, 8)
+	local pool = vector.offset(g, 3, -1, 0)
+	core.set_node(pool, { name = "island_nodes:water_source" })
+	core.set_node(vector.offset(g, 4, 0, 0), { name = "island_nodes:dirt" })
+	local surf_top = pool.y + 0.5
+	local function out_of_water(sp)
+		local mv = island_animals.move_of(sp)
+		local fy = island_move.stand(pool.x, pool.z, g.y, mv)
+		T.check(fy, SP[sp].zh .. " 進得了水池")
+		-- 浮著；吃水比池子深的（鹿、水牛）踩著池底站著
+		T.check(math.abs(fy - math.max(surf_top - mv.float, surf_top - 1)) < 0.01, SP[sp].zh .. " 在水裡的高度（腳在 " .. fy .. "）")
+		return island_move.stand(pool.x + 1, pool.z, fy, mv)
+	end
+	for _, sp in ipairs({ "rat", "lizard", "snake" }) do
+		T.eq(out_of_water(sp), g.y + 0.5, SP[sp].zh .. " 身體小、浮得高：爬得上高出水面一格的岸")
+	end
+	for _, sp in ipairs({ "crab", "chicken", "muntjac", "goat", "pig", "boar", "buffalo" }) do
+		T.eq(out_of_water(sp), nil, SP[sp].zh .. " 吃水深：爬不上高出水面一格的岸")
+	end
+	T.eq(out_of_water("deer"), g.y + 0.5, "梅花鹿跨得高，照樣上得去")
+
+	-- 水面正上方貼著一塊實心的東西：蜥蜴與蛇幾乎整隻在水面下，鑽得過去；其他的頭會撞到
+	local low = vector.offset(g, -3, -1, 0)
+	core.set_node(low, { name = "island_nodes:water_source" })
+	core.set_node(vector.offset(low, 0, 1, 0), { name = "island_nodes:dirt" })
+	local function under(sp)
+		local mv = island_animals.move_of(sp)
+		local fy = island_move.stand(low.x, low.z, surf_top - mv.float, mv)
+		return fy ~= nil and fy < surf_top -- 還在水裡＝從底下過；爬到那塊東西上面不算
+	end
+	for _, sp in ipairs({ "lizard", "snake" }) do
+		T.check(under(sp), SP[sp].zh .. " 鑽得過貼著水面的東西底下")
+	end
+	for _, sp in ipairs({ "rat", "crab", "chicken", "pig" }) do
+		T.eq(under(sp), false, SP[sp].zh .. " 鑽不過貼著水面的東西底下")
+	end
+end)
+
+-- ------------------------------------------------------------------ 清單定案新增的物種（SPEC §3.6、附錄 C）
+-- 【這一段寫了還沒在引擎裡跑過】
+
+local function put(sp, pos, sex, age_days, extra)
+	local today = island_clock.now() / DAY
+	local rec = { sp = sp, pos = vector.offset(pos, 0, 0.5, 0), home = pos, sex = sex, born = today - age_days,
+		cond = 0.8, life_h = today * 24 }
+	for k, v in pairs(extra or {}) do
+		rec[k] = v
+	end
+	return island_animals.restore(rec)
+end
+
+case("新物種：資料齊全、叫法、模型、黑熊五個位置、洄游的季節外不在", function()
+	local SP, SIZES = island_animals.SPECIES, island_animals.MODEL_SIZES
+	local zh = { bear = "黑熊", leopardcat = "石虎", pangolin = "穿山甲", hare = "野兔", myna = "八哥", frog = "蛙",
+		bee = "野蜂", shorecrab = "螃蟹", dog = "狗", cat = "貓", horse = "馬", cattle = "黃牛", turtle = "海龜",
+		puffer = "河豚", squid = "鎖管", dolphin = "海豚", flyingfish = "飛魚", eel = "鰻", shrimp = "溪蝦" }
+	for sp, name in pairs(zh) do
+		T.check(SP[sp], "有這個物種：" .. sp)
+		T.eq(SP[sp].zh, name, sp .. " 的叫法")
+		T.eq(island_animals.zh_of("island_animals:" .. sp), name, sp .. " 的實體名認得")
+		T.check(island_guide.lookup(name), "通則有：" .. name)
+	end
+	-- 有一生的八種：整張表的欄位都有
+	for _, sp in ipairs({ "bear", "leopardcat", "pangolin", "hare", "dog", "cat", "horse", "cattle" }) do
+		local life = SP[sp].life
+		T.check(life and life.adult_kg.f > 0 and life.adult_kg.m > 0 and life.fawn_kg > 0 and life.maturity_days > 0
+			and life.gestation_days > 0 and life.litter >= 1 and life.max_age_days > 0, sp .. " 的一生資料齊全")
+	end
+	for _, sp in ipairs({ "bear", "leopardcat", "pangolin", "dog", "cat" }) do
+		T.eq(SP[sp].life.feed, "none", sp .. " 的食物還沒由世界結算")
+	end
+	T.eq(SP.pangolin.look.pose, "pangolin_ball", "穿山甲有蜷起來的模型")
+	T.eq(SIZES.pangolin_ball.motion, nil, "蜷起來的不動")
+	T.eq(SP.myna.look.rest, "myna_perch", "八哥有停棲的姿勢")
+	T.eq(island_animals.look_of(SP.cattle, "m", 3 * 365), "cattle_bull", "成年公黃牛有肩峰")
+	T.eq(island_animals.look_of(SP.cattle, "f", 3 * 365), "cattle_cow", "母黃牛")
+	-- 黑熊：五隻，四隻四向對稱、離島心一樣遠，東西母、南北公；第五隻在火口緣
+	local spots = SP.bear.spots
+	T.eq(SP.bear.count, 5, "黑熊五隻")
+	T.eq(#spots, 5, "五個固定的位置")
+	local seen, sexes = {}, { ew = "", ns = "" }
+	for k = 1, 4 do
+		local s = spots[k]
+		T.eq(math.abs(s.x) + math.abs(s.z), 110, "第 " .. k .. " 隻離島心 110 m")
+		T.check(s.x == 0 or s.z == 0, "在正東西南北")
+		seen[s.x .. "," .. s.z] = true
+		local axis = s.x ~= 0 and "ew" or "ns"
+		sexes[axis] = sexes[axis] .. s.sex
+	end
+	T.check(seen["110,0"] and seen["-110,0"] and seen["0,110"] and seen["0,-110"], "四個方向各一隻")
+	T.eq(sexes.ew, "ff", "東西兩隻母的")
+	T.eq(sexes.ns, "mm", "南北兩隻公的")
+	T.check(math.sqrt(spots[5].x ^ 2 + spots[5].z ^ 2) < 80, "第五隻在島心旁")
+	-- 開局放出來的熊真的在那裡
+	T.ground(110, 0)
+	T.wait(function()
+		for _, le in pairs(island_animals.tracked()) do
+			if le._sp == "bear" then
+				return true
+			end
+		end
+	end, 60, "東邊稜線上有熊")
+	-- 洄游：飛魚只在 season_doy 那段日子在
+	T.ground(520, 0)
+	local w = SP.flyingfish.season_doy
+	local function go_doy(doy) -- 往後撥到下一個「一年裡的第 doy 天」
+		local ahead = (doy - island_clock.doy_of(island_clock.day())) % 365
+		island_clock.advance((ahead == 0 and 365 or ahead) * DAY)
+	end
+	go_doy(w[1] + 10)
+	local fish = core.add_entity(vector.new(520, 0, 0), "island_animals:flyingfish"):get_luaentity()
+	T.wait(function() return island_animals.describe(fish) end, 20, "季節裡看得到飛魚")
+	T.eq(island_animals.describe(fish):sub(1, #"一群飛魚"), "一群飛魚", "飛魚論群")
+	go_doy(w[2] + 30)
+	T.eq(island_animals.describe(fish), nil, "季節外快照不列")
+	T.wait(function() return fish.object:get_properties().is_visible == false end, 20, "季節外看不到")
+	island_animals.remove(fish)
+end)
+
+case("黑熊：平常避開人；人突然出現在身邊、母熊帶小熊、被打傷才撲人；一陣就走；被抓咬會流血", function()
+	local at = island_animals.SPECIES.bear.attack
+	local g = T.flat(-250, -230, 30)
+	T.set_day(400)
+	-- 隔 12 m：不撲（15 m 內有人是走開）
+	local bear = put("bear", g, "m", 6 * 365)
+	local st = T.actor(vector.offset(g, 12, 0, 0))
+	T.sleep(3)
+	T.eq(bear._fight, nil, "十幾公尺外的人不會被撲")
+	T.eq(island_body.blood_frac(st.body), 0, "人沒事")
+	T.remove(st)
+	-- 突然出現在 5 m 內：撲上來、一陣最多兩下
+	local bp = bear.object:get_pos()
+	st = T.actor(vector.offset(bp, at.surprise_m - 1.5, 0, 0))
+	T.wait(function() return bear._fight end, 20, "人突然出現在身邊，熊撲過來")
+	T.check(island_animals.describe(bear):find("正撲向人", 1, true), "快照只述事實：" .. island_animals.describe(bear))
+	T.wait(function() return #(st.body.wounds or {}) > 0 end, 30, "被抓咬，身上有傷了")
+	T.check(island_body.bleeding(st.body) > 0, "傷口在流血")
+	T.check(st.wake and st.wake:find("被黑熊撲上來抓咬", 1, true), "第一下打斷手上的事：" .. tostring(st.wake))
+	T.wait(function() return not bear._fight end, 60, "一陣就結束")
+	T.check(#st.body.wounds <= math.ceil(at.bout_s / at.every_s), "一陣最多 " .. at.bout_s .. " 秒")
+	T.eq(st.body.alive, true, "一陣不會死")
+	local hits = #st.body.wounds
+	T.sleep(3)
+	T.check(#st.body.wounds <= hits, "打完一陣之後一段時間不再撲（人還在旁邊）")
+	T.remove(st)
+	island_animals.remove(bear)
+	-- 母熊帶小熊：10 m 內就撲；沒帶小熊的同樣距離不撲
+	local sow = put("bear", g, "f", 6 * 365)
+	local cub = put("bear", vector.offset(g, 2, 0, 2), "f", 100)
+	st = T.actor(vector.offset(sow.object:get_pos(), at.cub_guard_m - 2, 0, 0))
+	T.wait(function() return sow._fight end, 20, "帶小熊的母熊被人走近會撲人")
+	T.remove(st)
+	island_animals.remove(sow)
+	island_animals.remove(cub)
+	local lone = put("bear", g, "m", 6 * 365)
+	st = T.actor(vector.offset(lone.object:get_pos(), at.cub_guard_m - 2, 0, 0))
+	T.sleep(3)
+	T.eq(lone._fight, nil, "沒帶小熊的熊，同樣距離不撲")
+	-- 被打傷：還手
+	island_animals.hurt(lone.object, nil, 0.5, 0.5, 0.5)
+	T.wait(function() return lone._fight end, 20, "被打傷的熊找最近的人還手")
+	T.remove(st)
+	island_animals.remove(lone)
+	-- 一直被抓咬：傷加起來撐不住就死（跟被人打同一套）
+	st = T.actor(vector.offset(g, 0, 0, 8))
+	for _ = 1, 20 do
+		if not st.body.alive then
+			break
+		end
+		island_actors.struck_by_animal(st, "黑熊", at, false)
+	end
+	T.eq(st.body.alive, false, "一直被抓咬會死")
+end)
+
+case("穿山甲蜷成一團、狗跟自家人與吠生人、貓抓老鼠、石虎抓雞、肉食的不會餓、生過之後隔一陣才再懷", function()
+	local SP = island_animals.SPECIES
+	local g = T.flat(250, -250, 30)
+	T.set_day(800)
+	-- 穿山甲
+	local pg = put("pangolin", g, "f", 3 * 365)
+	T.eq(pg.object:get_properties().mesh, "island_pangolin.glb", "平常是走路的樣子")
+	local st = T.actor(vector.offset(g, SP.pangolin.curl.dist_m - 2, 0, 0))
+	T.wait(function() return pg._curled end, 20, "人走近就蜷起來")
+	T.eq(pg.object:get_properties().mesh, "island_pangolin_ball.glb", "換成蜷起來的模型")
+	T.eq(island_animals.describe(pg), "一隻穿山甲，蜷成一團", "快照的講法")
+	local at = pg.object:get_pos()
+	T.sleep(3)
+	T.check(vector.distance(at, pg.object:get_pos()) < 0.1, "蜷著不動、不逃")
+	T.remove(st)
+	island_clock.advance(SP.pangolin.curl.hold_s + 30)
+	T.wait(function() return not pg._curled end, 20, "人離開一陣子之後鬆開")
+	T.eq(pg.object:get_properties().mesh, "island_pangolin.glb", "換回來")
+	island_animals.remove(pg)
+
+	-- 狗：跟著自家那一船的人、別船的人走近就吠、附近的人聽得到
+	local b = SP.dog.bond
+	local mine = T.actor(vector.offset(g, 0, 0, 0))
+	mine.ship = "east"
+	local dog = island_animals.spawn_at("dog", vector.offset(g, 20, 0.5, 0), 1, "east")
+	T.eq(dog._owner, "east", "記得是哪一船帶來的")
+	T.wait(function() return vector.distance(dog.object:get_pos(), island_actors.pos_of(mine)) <= b.near_m + 1 end, 60,
+		"狗靠到自家人身邊")
+	T.eq(dog._bark, nil, "身邊只有自家人不吠")
+	T.eq(island_animals.describe(dog), "一隻狗", "平常的講法")
+	local other = T.actor(vector.offset(dog.object:get_pos(), b.stranger_m - 3, 0, 0))
+	other.ship = "west"
+	mine.heard = nil
+	T.wait(function() return dog._bark end, 20, "別船的人走近，狗吠")
+	T.eq(island_animals.describe(dog), "一隻狗，在吠叫", "快照的講法")
+	T.check(mine.heard and table.concat(mine.heard, "｜"):find("附近有狗在吠叫", 1, true), "附近的人聽到")
+	T.remove(other)
+	T.wait(function() return not dog._bark end, 20, "生人走了就不吠")
+	T.eq(island_animals.record_of(dog).owner, "east", "存檔記得是哪一船的")
+	island_animals.remove(dog)
+	T.remove(mine)
+
+	-- 貓抓老鼠：吃掉、不留肉、吃飽了一陣子不再抓
+	local cat = put("cat", g, "f", 2 * 365)
+	local rat = core.add_entity(vector.offset(g, 5, 0.5, 0), "island_animals:rat"):get_luaentity()
+	T.wait(function() return not rat.object:get_pos() end, 60, "貓抓到老鼠、吃掉")
+	T.check((cat._full_until or 0) > island_clock.now() / DAY, "吃了一隻，抵一段時間的食量")
+	local rat2 = core.add_entity(vector.offset(cat.object:get_pos(), 3, 0, 0), "island_animals:rat"):get_luaentity()
+	T.sleep(3)
+	T.check(rat2.object:get_pos(), "吃飽的貓不抓")
+	island_animals.remove(rat2)
+	island_animals.remove(cat)
+
+	-- 石虎夜裡抓雞
+	island_clock.advance(16 * 3600) -- 到夜裡
+	local lc = put("leopardcat", g, "f", 3 * 365)
+	local hen = put("chicken", vector.offset(g, 6, 0, 0), "f", 300)
+	T.wait(function() return not hen.object:get_pos() end, 60, "石虎夜裡抓走雞")
+	T.check(lc._full_until - island_clock.now() / DAY > 3, "一隻雞抵好幾天")
+	-- 肉食的：沒有草也不會瘦
+	local cond = lc._cond
+	island_clock.advance(60 * DAY)
+	T.sleep(3)
+	T.check(lc.object:get_pos() and lc._cond >= cond - 1e-6, "石虎不會因為沒草吃變瘦、餓死")
+	island_animals.remove(lc)
+
+	-- 繁殖間隔：剛生過的（rest 還沒到）不會懷
+	local today = island_clock.now() / DAY
+	local dam = put("dog", g, "f", 3 * 365, { rest = today + 100 })
+	local sire = put("dog", vector.offset(g, 2, 0, 0), "m", 3 * 365)
+	island_clock.advance(60 * DAY)
+	T.sleep(3)
+	T.eq(dam._due, nil, "生過之後 " .. SP.dog.life.rest_days .. " 天內不再懷")
+	island_animals.remove(dam)
+	island_animals.remove(sire)
+end)

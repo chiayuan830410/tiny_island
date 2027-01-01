@@ -466,14 +466,14 @@ end
 island_actors.sight_r = sight_r
 
 -- 站在 pos 看一隻動物（le＝牠的 luaentity）。回傳 看得到的程度、距離、牠正往哪邊動（沒在動＝nil）。
--- 大小＝牠的碰撞箱（資料）；快照、追獵、捕魚共用
+-- 大小＝牠現在身上的點選框（照模型與體型算出來的，幼獸比較小；island_animals 的 look_props）；快照、追獵、捕魚共用
 local function animal_look(pos, le, cond)
 	local op = le.object:get_pos()
 	local sp = op and le._sp and island_animals.SPECIES[le._sp]
 	if not sp then
 		return Sg.NONE
 	end
-	local box = sp.cbox
+	local box = le.object:get_properties().collisionbox
 	local tall = box[5] - box[2]
 	local vel = island_animals.heading(le)
 	local lvl, d = look(pos, op, { size = Sg.size_of_box(box), moving = vel ~= nil,

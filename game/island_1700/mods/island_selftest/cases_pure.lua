@@ -2703,3 +2703,44 @@ case("黏土地的位置：四個方向一模一樣；只在溪岸那一帶；�
 		T.check(not C(d, d) and not C(-d, d), "溪道中線上不是黏土：" .. d)
 	end
 end)
+
+case("動物抓咬（SPEC §3.6、§4.1）：一下留一個會流血的割傷，跟被人砍同一套受傷模型；止血有效；死因講得出是哪種動物", function()
+	local BLOOD_L = 0.3 -- 黑熊一下讓人流多少血（物種資料 attack.blood_l 的數）
+	local b = island_body.new(58, 28)
+	local props = { dmg = island_body.cut_dmg_for_blood(BLOOD_L), edge = true }
+	-- r1=0.5 打在身上（倍率 1）、r3=0.9 沒傷到大血管
+	local w, cause = island_body.hit(b, props, 0.5, 0.9, 0.9, { name = "黑熊" })
+	T.eq(cause, nil, "一下不會死")
+	T.eq(w.kind, "cut", "抓咬是割傷")
+	T.eq(w.part, "torso", "打在身上")
+	T.check(w.bleed and not w.major, "在流血、沒傷到大血管")
+	T.check(island_body.looks(b):find("傷", 1, true), "別人看得出受了傷：" .. island_body.looks(b))
+	-- 放著不管，流到自己凝住：總共約 0.3 公升
+	local c = island_body.new(58, 28)
+	island_body.hit(c, props, 0.5, 0.9, 0.9, { name = "黑熊" })
+	for _ = 1, 9 do
+		island_body.injury_step(c, 1 / 6)
+	end
+	T.check(math.abs(c.blood_lost - BLOOD_L) < 0.01, "放著不管約流 0.3 公升（" .. c.blood_lost .. "）")
+	-- 止血對動物造成的傷一樣有效
+	T.eq(island_body.press_done(b, "hand", 0.5), "stopped", "按住傷口血就止了")
+	T.eq(island_body.bleeding(b), 0, "不流了")
+	-- 死因：只有動物的傷＝被那種動物咬死／抓咬失血
+	T.eq(island_actors.killed_cause({ body = c }, "失血"), "被黑熊抓咬，失血而死", "失血的死因")
+	T.eq(island_actors.killed_cause({ body = c }, "傷重"), "被黑熊咬死", "傷重的死因")
+end)
+
+case("貨架上的新牲口（SPEC §8.2）：黃牛、馬、狗、貓買得到，有價錢與重量", function()
+	local by = {}
+	for _, g in ipairs(island_opening.GOODS) do
+		if g.animal then
+			by[g.animal] = g
+		end
+	end
+	for _, sp in ipairs({ "cattle", "horse", "dog", "cat" }) do
+		T.check(by[sp] and by[sp].price > 0 and by[sp].kg > 0, "貨架有 " .. sp)
+	end
+	T.eq(by.dog.unit, "隻", "狗論隻")
+	T.eq(by.horse.unit, "匹", "馬論匹")
+	T.check(by.horse.price > by.buffalo.price, "馬比牛貴（《裨海紀遊》：內地馬艱於渡海）")
+end)
