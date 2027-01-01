@@ -2,7 +2,7 @@
 -- 樹不必砍倒；採過的要過一陣子才再有（記在存檔裡）。
 
 local storage = core.get_mod_storage()
-local GATHER_SECS = 30      -- 採一次花多久（真實秒，受倍速影響；約半個模擬小時）
+local GATHER_S = 1800       -- 採一次花多久（模擬秒；半小時，SPEC §4.3）【假設】
 local GATHER_SEE_M = 20     -- 這麼近的才會自己走過去（公尺）
 local THATCH_KG = 3         -- 一捆茅草幾公斤（從那一格草地的草量扣）
 local THATCH_MAX = 4        -- 一次最多割幾捆
@@ -70,7 +70,7 @@ end
 
 -- 走到 p 旁邊、花一點時間，然後 fn(st)
 local function go_and(st, pos, p, fn)
-	local act = { kind = "busy", left = GATHER_SECS, done = fn }
+	local act = { kind = "busy", left = GATHER_S, done = fn }
 	local d = vector.distance(pos, p)
 	if d > 2 then
 		local dir = vector.direction(p, { x = pos.x, y = p.y, z = pos.z })

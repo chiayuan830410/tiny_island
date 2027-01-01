@@ -1,7 +1,19 @@
 -- 動作集（SPEC §4.3）：每個動作是可見過程，後果由世界計算。
--- 身體掛在每個角色上，照 island_body 逐秒推進（模擬倍速見 island_body.SIM_RATE）。
+-- 身體掛在每個角色上，跟著世界時鐘推進（island_clock.on_tick）。
+-- 這個檔裡所有耗時的單位都是模擬秒（SPEC §5：世界只有一個時鐘）。
 
-local SIM_RATE = island_body.SIM_RATE
+local BODY_TICK_S = 10      -- 身體每隔多久結算一次（模擬秒）；固定間隔，任何倍速算出來都一樣
+local EAT_S = 360           -- 吃一份東西（模擬秒；6 分鐘）【假設】
+local SPEAK_S_PER_CHAR = 0.4 -- 說話每個字多久（模擬秒；SPEC §5 對話：0.3–0.5）【假設】
+local SPEAK_MIN_S = 1.5     -- 再短的話也要這麼久（模擬秒）
+local FIRE_START_S = 864    -- 生火（模擬秒；14.4 分鐘）【假設】
+local FIRE_BURN_S = 6 * 3600 -- 一堆火燒多久（模擬秒；6 小時）【假設】
+local COOK_S = 1800         -- 煮一鍋飯（模擬秒；30 分鐘）【假設】
+local CRAFT_FAIL_S = 1440   -- 對不上配方、白忙一場（模擬秒；24 分鐘）【假設】
+local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 每件數十分鐘）【假設】
+local DIG_S = 720           -- 挖一格土（模擬秒；12 分鐘）【假設】
+island_actors.DISMANTLE_S = 720 -- 拆一個構件（模擬秒；12 分鐘）【假設】
+island_actors.HANDOVER_S = 1.5  -- 遞東西、放進箱子（模擬秒）
 
 -- 物品中文名（顯示與 target 解析用）
 local ITEM_ZH = {}
@@ -31,6 +43,12 @@ end
 
 local function now_us()
 	return core.get_us_time()
+end
+
+-- 幾個「字」（UTF-8；中文一字一算）
+local function utf8_len(s)
+	local _, n = s:gsub("[\1-\127\194-\244][\128-\191]*", "")
+	return n
 end
 
 -- 截到 n 個「字」（UTF-8 安全；中文一字一算）
@@ -65,6 +83,8 @@ end
 -- 死亡：東西掉落原地、實體移除、記錄（SPEC §4.1）
 local function die(st, cause)
 	island_actors.log_event(st, "死了（" .. cause .. "）")
+	island_actors.act_end(st, "死了（" .. cause .. "）")
+	island_actors.act_log(st, "death", { cause = cause })
 	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, age = st.age })
 	core.chat_send_all("※ " .. island_actors.tag(st) .. " 死了（" .. cause .. "）")
 	for _, fn in ipairs(island_actors.death_hooks) do
@@ -86,6 +106,7 @@ island_actors.die = die -- init.lua 的水物理（溺水）也要用
 -- 把角色從世界拿掉但不算死亡（自動測試收場用；東西不掉落）
 function island_actors.despawn(st)
 	island_actors.release_loaded(st)
+	island_actors.far_release(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
 		st.hand_ent:remove()
 	end
@@ -96,11 +117,11 @@ function island_actors.despawn(st)
 	island_actors.forget(st.id)
 end
 
--- 身體時鐘：每真實秒推 SIM_RATE 模擬秒
+-- 身體時鐘：世界每過 BODY_TICK_S 模擬秒結算一次
 local acc = 0
-core.register_globalstep(function(dtime)
-	acc = acc + dtime
-	if acc < 1.0 then
+island_clock.on_tick(function(dt)
+	acc = acc + dt
+	if acc < BODY_TICK_S then
 		return
 	end
 	local step = acc
@@ -120,8 +141,7 @@ core.register_globalstep(function(dtime)
 				env.light = island_actors.light_at(st.obj:get_pos())
 			end
 			local woke_before = st.wake
-			local cause = island_body.tick(st.body, activity,
-				step * SIM_RATE * island_speed.simmult() / 3600, env)
+			local cause = island_body.tick(st.body, activity, step / 3600, env)
 			if cause then
 				die(st, cause)
 			else
@@ -321,7 +341,7 @@ function island_actors.do_fill_skin(st)
 end
 
 function island_actors.do_eat(st, target)
-	-- 吃是看得見的過程（約 5 秒），手上拿著正在吃的東西。
+	-- 吃是看得見的過程，手上拿著正在吃的東西。
 	-- 指名了就吃指名的（對得上、身上有）；沒指名照食物表的順序拿。
 	local pick_food
 	for _, f in ipairs(island_items.FOOD) do
@@ -336,7 +356,7 @@ function island_actors.do_eat(st, target)
 	end
 	if pick_food then
 		local f = pick_food
-		st.act = { kind = "busy", left = 5, hand = f.name, done = function(st2)
+		st.act = { kind = "busy", left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
 				island_body.eat(st2.body, f.kcal, f.pathogen)
 				if f.water_l then
@@ -393,7 +413,8 @@ function island_actors.do_speak(st, text, to_name, claimed)
 		end
 	end
 	-- 說話本身花時間（D12）：依字數
-	st.act = { kind = "busy", left = math.max(1.5, #text * 0.05), done_wake = "話說完了" }
+	st.act = { kind = "busy", left = math.max(SPEAK_MIN_S, utf8_len(text) * SPEAK_S_PER_CHAR), done_wake = "話說完了",
+		state = "stand" }
 	return n, who
 end
 
@@ -446,7 +467,7 @@ function island_actors.do_start_fire(st)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = 12, hand = "island_items:flint_steel", done = function(st2)
+	st.act = { kind = "busy", left = FIRE_START_S, hand = "island_items:flint_steel", done = function(st2)
 		local pos = st2.obj:get_pos()
 		-- 身邊四格裡找一格「空的、底下有地」的放火堆。腳的高度常常剛好落在兩格交界，
 		-- 只看四捨五入的那一格會時有時無（平地上也回報「沒地方生火」）
@@ -464,7 +485,7 @@ function island_actors.do_start_fire(st)
 		if core.get_node(at).name == "air" then
 			island_actors.take_from_held(st2, fuel, 1)
 			core.set_node(at, { name = "island_nodes:campfire" })
-			core.get_node_timer(at):start(300 / math.max(1, island_speed.simmult())) -- 約 6 模擬小時【假設】
+			island_nodes.light_fire(at, FIRE_BURN_S)
 			st2.wake = "火生起來了"
 			island_actors.remember(st2, "我生了一堆火")
 		else
@@ -491,7 +512,7 @@ function island_actors.do_cook(st)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = 25, hand = "island_items:iron_pot", done = function(st2)
+	st.act = { kind = "busy", left = COOK_S, hand = "island_items:iron_pot", done = function(st2)
 		island_actors.take_from_held(st2, "island_items:rice", 1)
 		-- 一斤糙米約 2,100 大卡＝三餐（原本算兩餐 1,300 大卡，少算了四成）
 		island_actors.add_to_held(st2, "island_items:cooked_rice", 3)
@@ -544,7 +565,7 @@ function island_actors.do_craft(st, text)
 	end
 	if not recipe then
 		-- 試做：世界不解釋，只給外觀級結果（探索的成本是時間）
-		st.act = { kind = "busy", left = 20, done_wake = "弄了半天，不成個樣子" }
+		st.act = { kind = "busy", left = CRAFT_FAIL_S, done_wake = "弄了半天，不成個樣子" }
 		return
 	end
 	for iname, cnt in pairs(recipe.ingredients) do
@@ -570,7 +591,7 @@ function island_actors.do_craft(st, text)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = recipe.secs,
+	st.act = { kind = "busy", left = recipe.mins * 60,
 		hand = recipe.tool or next(recipe.ingredients), done = function(st2)
 		for iname, cnt in pairs(recipe.ingredients) do
 			island_actors.take_from_held(st2, iname, cnt)
@@ -695,7 +716,7 @@ function island_actors.do_place(st, target_text, reason_text)
 	end
 	local node_name = (part == "island_items:dirt_pile") and "island_nodes:dirt" or part
 	local zh = island_actors.item_zh(part)
-	st.act = { kind = "busy", left = 15, hand = part, done = function(st2)
+	st.act = { kind = "busy", left = PLACE_S, hand = part, done = function(st2)
 		if core.get_node(target).name ~= "air" then
 			st2.wake = "那裡已經有東西了，擺不下"
 			return
@@ -730,7 +751,7 @@ function island_actors.do_dig(st, target_text, reason_text)
 	cand[#cand + 1] = vector.offset(pos, 0, -1, 0) -- 腳邊
 	for _, tp in ipairs(cand) do
 		if DIGGABLE[core.get_node(tp).name] then
-			st.act = { kind = "busy", left = 10, done = function(st2)
+			st.act = { kind = "busy", left = DIG_S, done = function(st2)
 				local got = DIGGABLE[core.get_node(tp).name]
 				if got then
 					core.remove_node(tp)
@@ -805,9 +826,9 @@ end
 -- ------------------------------------------------------------------
 
 
--- 模擬分鐘 → 動作計時用的秒（計時再乘模擬倍速）
+-- 模擬分鐘 → 模擬秒
 local function sim_min(m)
-	return m * 60 / SIM_RATE
+	return m * 60
 end
 
 local REACH_TILL = 3  -- 站著不動，鋤頭構得到的半徑（格）

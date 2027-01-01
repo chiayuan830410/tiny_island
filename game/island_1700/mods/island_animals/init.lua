@@ -8,11 +8,11 @@ local MP = core.get_modpath("island_animals")
 dofile(MP .. "/grass.lua")
 dofile(MP .. "/life.lua")
 
--- 單位：速度 m/s、警戒距離 m。active：day／night／always。
+-- 單位：速度 公尺／模擬秒、時間 模擬秒、警戒距離 m（SPEC §5：世界只有一個時鐘）。active：day／night／always。
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
 local SPECIES = {
 	deer = { zh = "梅花鹿", guide = "吃草，也吃田裡的作物；跑得快但沒耐力，追久了會累垮",
-		medium = "ground", active = "day", step = 2.3,
+		medium = "ground", active = "day", step = 2.3, -- step：跨得過多高（公尺）；沒寫＝STEP_LOW
 		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
@@ -153,7 +153,37 @@ local SPECIES = {
 		count = 6, band = { 150, 350 }, ground = { grass_dark = true, grass = true } },
 }
 
-local STEP_LOW = 1.1 -- 一般走獸跨得過的高度（格）
+local STEP_LOW = 1.1 -- 一般走獸跨得過的高度（公尺）；一格半的竹籬過不去（SPEC §3.6）
+-- 閒晃：每隔一陣子決定一次要不要走動，要走就走一小段。
+-- 原本「決定的間隔」跟「走多久」是同一個數（真實秒）；世界只有一個時鐘之後兩個分開講：
+-- 間隔照原本 1 倍速時的模擬時間（5–14 真實秒 × 72），一段照原本走的距離（5–14 秒 × 速度）。
+-- 這樣一頭鹿一天閒晃約 1 公里【假設：梅花鹿日移動距離查無，取公里量級】
+local WANDER_EVERY_S = { 360, 1008 } -- 隔多久決定一次（模擬秒，下限與上限）
+local WANDER_BOUT_S = { 5, 14 }      -- 一段走多久（模擬秒，下限與上限）
+local WANDER_CHANCE = 0.55           -- 決定的時候有幾成會走動【假設】
+local FLEE_HOLD_S = 2.5     -- 威脅離開後還繃著多久不閒晃（模擬秒）
+local HURT_FLEE_S = 3.0     -- 被打到之後（模擬秒）
+local WIND_BACK_PER_S = 0.3 -- 沒在逃的時候，衝刺體力每模擬秒回多少秒
+local SPENT_FACTOR = 0.4    -- 衝刺體力用完後，逃跑速度剩幾成
+local LEASH_M = { ground = 40, air = 40, water = 8 } -- 離家多遠就往回走（公尺）；魚困在自己那段水裡
+local FLOAT_FRAC = 0.8      -- 走獸游水時身體有幾成在水面下【假設】
+local SWIM_SUBSTEP_M = 0.5  -- 魚和鳥每挪這麼遠看一次前面（公尺）
+
+-- 每一種怎麼走（island_move 的參數），從物種資料算出來
+local MOVE = {}
+for sp, def in pairs(SPECIES) do
+	local h = def.cbox[5]
+	MOVE[sp] = { climb = def.step or STEP_LOW, height = h, float = h * FLOAT_FRAC }
+end
+-- 這種動物跨得過多高（公尺）
+function island_animals.climb_of(sp)
+	return MOVE[sp] and MOVE[sp].climb
+end
+
+-- 牠正往哪邊動（單位向量；沒在動＝nil）。感知快照用
+function island_animals.heading(le)
+	return le._going
+end
 island_animals.SPECIES = SPECIES -- 通則（island_guide）從這份資料產生每種動物的說明
 
 function island_animals.zh_of(entname)
@@ -385,7 +415,7 @@ function island_animals.hurt(objref, dmg)
 		return false
 	end
 	le._hp = (le._hp or def.hp or 1.5) - dmg
-	le._flee = 3.0
+	le._flee = HURT_FLEE_S
 	if le._hp <= 0 then
 		island_animals.die(le, def, "被獵殺")
 		return true, def.zh
@@ -393,145 +423,185 @@ function island_animals.hurt(objref, dmg)
 	return false, def.zh
 end
 
-local function is_liquid_at(p)
-	local def = core.registered_nodes[core.get_node(p).name]
-	return def and def.liquidtype and def.liquidtype ~= "none"
-end
-
 local function is_day()
 	local tod = core.get_timeofday()
 	return tod > 0.23 and tod < 0.77
 end
 
--- 介質通用行為
-local function animal_step(self, dtime)
+-- 動物怕的東西在哪：人（角色）與玩家都算（動物分不出誰是誰）。伺服器每一步更新一次玩家的位置
+local player_pos = {}
+local function nearest_threat(pos, range)
+	local best, bd
+	local function consider(p)
+		local d = p and vector.distance(pos, p)
+		if d and d <= range and (not bd or d < bd) then
+			best, bd = p, d
+		end
+	end
+	for _, st in pairs(island_actors and island_actors.all() or {}) do
+		if not st.dead then
+			consider(st.last_pos)
+		end
+	end
+	for _, p in ipairs(player_pos) do
+		consider(p)
+	end
+	return best
+end
+
+-- 往 dir 的方向挪 dist 公尺（依介質）。回傳 false＝被擋住、一步都沒動
+local function move(self, def, pos, dir, dist)
+	local obj = self.object
+	local np, moved = pos, 0
+	if def.medium == "ground" then
+		local far = dist + 1
+		np, moved = island_move.advance(pos, pos.x + dir.x * far, pos.z + dir.z * far, dist, MOVE[self._sp])
+	else
+		-- 魚只能待在水裡、鳥不能飛進實心的東西：每挪一小段看一次前面
+		while moved < dist - 1e-6 do
+			local s = math.min(SWIM_SUBSTEP_M, dist - moved)
+			local q = vector.add(np, vector.multiply(dir, s))
+			local ndef = core.registered_nodes[core.get_node(q).name]
+			local ok
+			if def.medium == "water" then
+				ok = ndef and ndef.liquidtype and ndef.liquidtype ~= "none"
+			else
+				ok = ndef and not ndef.walkable and ndef.name ~= "ignore" -- 還沒載入的地方不飛進去
+			end
+			if not ok then
+				break
+			end
+			np, moved = q, moved + s
+		end
+	end
+	if moved <= 0 then
+		self._going = nil
+		return false
+	end
+	obj:set_yaw(core.dir_to_yaw(dir))
+	obj:move_to(np, true) -- 平順位移
+	self._going = dir
+	return true
+end
+
+-- 介質通用行為。dt＝這一小步的模擬秒；first＝伺服器這一步的第一小步
+local function animal_step(self, dt, first)
 	local def = SPECIES[self._sp]
 	local obj = self.object
 	local pos = obj:get_pos()
 	if not pos then
 		return
 	end
-	island_core.keep_loaded(self, pos)
-	if def.life and not island_animals.life_tick(self, def) then
-		return -- 這一步裡死了
-	end
-	self._timer = (self._timer or 0) - dtime * island_speed.simmult()
-	self._flee = math.max(0, (self._flee or 0) - dtime * island_speed.simmult())
-	local mv = island_speed.movemult() -- 移動倍率（有上限）
-	local v = obj:get_velocity()
-
-	-- 介質物理
-	if def.medium == "ground" then
-		if is_liquid_at(vector.offset(pos, 0, 0.3, 0)) then
-			obj:set_acceleration({ x = 0, y = 3.0, z = 0 }) -- 浮力：會游泳
-		else
-			obj:set_acceleration({ x = 0, y = -9.8, z = 0 })
+	if first then
+		island_core.keep_loaded(self, pos)
+		if def.life and not island_animals.life_tick(self, def) then
+			return -- 這一步裡死了
 		end
-	elseif def.medium == "water" then
-		obj:set_acceleration({ x = 0, y = 0, z = 0 })
-		if not is_liquid_at(pos) then -- 離水：掉回去
-			obj:set_acceleration({ x = 0, y = -9.8, z = 0 })
+		-- 重力與浮力（走獸）：腳下沒東西就落到底，在水裡就浮著
+		if def.medium == "ground" then
+			local y = island_move.stand(pos.x, pos.z, pos.y, MOVE[self._sp])
+			if y and math.abs(y - pos.y) > 0.01 then
+				pos.y = y
+				obj:move_to(pos, true)
+			end
 		end
 	end
+	self._timer = (self._timer or 0) - dt
+	self._flee = math.max(0, (self._flee or 0) - dt)
+	-- 這一小步裡還在走的時間：一段路剩不到一小步就只走剩下的（伺服器忙的時候一小步會變長，
+	-- 不能因此少走或多走）
+	local walk_t = math.min(dt, self._bout or 0)
+	self._bout = math.max(0, (self._bout or 0) - dt)
+	self._going = nil
 
 	-- 非活動時段：歸於靜止（空中的回到棲點附近才停）
 	local active = def.active == "always"
 		or (def.active == "day" and is_day()) or (def.active == "night" and not is_day())
 	if not active then
-		if def.medium == "air" then
-			local home = self._home
-			if vector.distance(pos, home) > 2 then
-				local dir = vector.direction(pos, home)
-				obj:set_yaw(core.dir_to_yaw(dir))
-				obj:set_velocity(vector.multiply(dir, def.wander))
-			else
-				obj:set_velocity({ x = 0, y = 0, z = 0 })
-			end
-		else
-			obj:set_velocity({ x = 0, y = v.y, z = 0 })
+		if def.medium == "air" and vector.distance(pos, self._home) > 2 then
+			move(self, def, pos, vector.direction(pos, self._home), def.wander * dt)
 		end
 		return
 	end
 
-	-- 警戒：人與玩家都算（動物分不出誰是誰）
+	-- 警戒
 	if def.flee_dist > 0 then
-		local threat
-		for _, o in ipairs(core.get_objects_inside_radius(pos, def.flee_dist)) do
-			local le = o:get_luaentity()
-			if o:is_player() or (le and le.name == "island_actors:person") then
-				threat = o:get_pos()
-				break
-			end
-		end
+		local threat = nearest_threat(pos, def.flee_dist)
 		if threat then
 			local away = vector.direction(threat, pos)
 			away.y = (def.medium == "air") and 0.5 or 0
-			obj:set_yaw(core.dir_to_yaw(away))
+			away = vector.normalize(away)
 			-- 衝刺體力：用完只能小跑（被追垮的那一刻）
-			self._wind = math.max(0, (self._wind or def.sprint or 6)
-				- dtime * island_speed.simmult())
-			local spd = (self._wind > 0 and def.flee_speed or def.flee_speed * 0.4) * mv
-			local vel = vector.multiply(vector.normalize(away), spd)
-			if def.medium == "ground" then
-				vel.y = v.y
-			end
-			obj:set_velocity(vel)
-			self._flee = 2.5
+			self._wind = math.max(0, (self._wind or def.sprint or 6) - dt)
+			local spd = self._wind > 0 and def.flee_speed or def.flee_speed * SPENT_FACTOR
+			move(self, def, pos, away, spd * dt)
+			self._flee = FLEE_HOLD_S
 			return
 		end
 	end
 	-- 沒在逃就回氣
-	self._wind = math.min(def.sprint or 6,
-		(self._wind or def.sprint or 6) + 0.3 * dtime * island_speed.simmult())
+	self._wind = math.min(def.sprint or 6, (self._wind or def.sprint or 6) + WIND_BACK_PER_S * dt)
 	if self._flee > 0 then
 		return
 	end
 
 	-- 遊蕩（依介質）
 	if self._timer <= 0 then
-		self._timer = 5 + math.random() * 9
-		if math.random() < 0.55 then
+		self._timer = WANDER_EVERY_S[1] + math.random() * (WANDER_EVERY_S[2] - WANDER_EVERY_S[1])
+		if math.random() < WANDER_CHANCE then
 			local ang = math.random() * 2 * math.pi
 			self._dir = { x = math.cos(ang), y = 0, z = math.sin(ang) }
 			if def.medium == "air" then
-				self._dir.y = (math.random() - 0.45) * 0.5
+				self._dir = vector.normalize({ x = self._dir.x, y = (math.random() - 0.45) * 0.5, z = self._dir.z })
 			end
 			-- 離家太遠就往回（魚困在自己那段溪、其他動物有活動圈）
-			local leash = def.medium == "water" and 8 or 40
-			if vector.distance(pos, self._home) > leash then
+			if vector.distance(pos, self._home) > LEASH_M[def.medium] then
 				self._dir = vector.direction(pos, self._home)
+				if def.medium ~= "air" then
+					self._dir = vector.normalize({ x = self._dir.x, y = 0, z = self._dir.z })
+				end
 			end
+			self._bout = WANDER_BOUT_S[1] + math.random() * (WANDER_BOUT_S[2] - WANDER_BOUT_S[1])
 		else
 			self._dir = nil
 		end
 	end
-	if self._dir then
-		if def.medium == "water"
-			and not is_liquid_at(vector.add(pos, vector.multiply(self._dir, 0.7))) then
-			self._dir = vector.multiply(self._dir, -1) -- 碰到岸就折返
+	if self._dir and walk_t > 0 then
+		-- 走到活動圈外就往回，不等下一次決定（一段路走完才看的話，會衝出圈外一大截）
+		local back = vector.subtract(self._home, pos)
+		if def.medium ~= "air" then
+			back.y = 0
 		end
-		obj:set_yaw(core.dir_to_yaw(self._dir))
-		local vel = vector.multiply(self._dir, def.wander * mv)
-		if def.medium == "ground" then
-			vel.y = v.y
-			-- 卡住：跳得高的（鹿）小跳過去；其餘的掉頭（不然一跳就翻過竹籬，SPEC §3.6 跨得過多高）
-			if vector.length({ x = v.x, y = 0, z = v.z }) < 0.1 then
-				if def.step then
-					vel.y = 4.5
-				else
-					self._dir = vector.multiply(self._dir, -1)
-				end
-			end
+		if vector.length(back) > LEASH_M[def.medium] and vector.dot(back, self._dir) < 0 then
+			self._dir = vector.normalize(back)
 		end
-		obj:set_velocity(vel)
-	else
-		if def.medium == "ground" then
-			obj:set_velocity({ x = 0, y = v.y, z = 0 })
-		else
-			obj:set_velocity({ x = 0, y = 0, z = 0 })
+		if not move(self, def, pos, self._dir, def.wander * walk_t) then
+			self._dir = vector.multiply(self._dir, -1) -- 被擋住（岸、籬笆、陡坡）就掉頭
 		end
 	end
 end
+
+-- 世界時鐘每一小步把每一隻推一次
+local alive = {} -- luaentity → true（還在世界裡的每一隻）
+local roll = {}  -- 這一步要推的名單（推的途中會有出生、死亡，不能邊走邊改 alive）
+island_clock.on_tick(function(dt, _, first)
+	if first then
+		player_pos, roll = {}, {}
+		for i, player in ipairs(core.get_connected_players()) do
+			player_pos[i] = player:get_pos()
+		end
+		for le in pairs(alive) do
+			roll[#roll + 1] = le
+		end
+	end
+	for _, le in ipairs(roll) do
+		if le.object:get_pos() then
+			animal_step(le, dt, first)
+		else
+			alive[le] = nil
+		end
+	end
+end)
 
 for name, def in pairs(SPECIES) do
 	core.register_entity("island_animals:" .. name, {
@@ -540,10 +610,10 @@ for name, def in pairs(SPECIES) do
 			mesh = "island_" .. (def.mesh or name) .. ".obj",
 			visual_size = { x = def.size or 1, y = def.size or 1, z = def.size or 1 },
 			textures = { "island_" .. (def.tex or def.mesh or name) .. ".png" },
-			physical = true,
+			-- 不交給引擎的碰撞與重力：位置由 island_move 算（SPEC §5「移動的做法」）。
+			-- 跨得過多高看 MOVE 表：鹿跟人一樣 2.3，其餘 STEP_LOW
+			physical = false,
 			collisionbox = def.cbox,
-			-- 跨得過多高：鹿跟人一樣 2.3；其餘 STEP_LOW（一格半的竹籬過不去）。SPEC §3.6
-			stepheight = def.medium == "ground" and (def.step or STEP_LOW) or 0,
 			static_save = false,
 			nametag = "",
 		},
@@ -570,16 +640,16 @@ for name, def in pairs(SPECIES) do
 				self._id = rec.id or new_id()
 				tracked[self._id] = self
 			end
-			self._timer = 0
+			self._timer = math.random() * WANDER_EVERY_S[1] -- 錯開，不要全島同一刻一起動
 			self._flee = 0
+			alive[self] = true
 			local p = self.object:get_pos()
 			self._home = rec.home or p
 			island_core.keep_loaded(self, p)
-			if def.medium == "ground" then
-				self.object:set_acceleration({ x = 0, y = -9.8, z = 0 })
-			end
 		end,
-		on_step = animal_step,
+		on_deactivate = function(self)
+			alive[self] = nil
+		end,
 	})
 end
 

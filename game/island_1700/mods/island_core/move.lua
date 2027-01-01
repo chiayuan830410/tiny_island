@@ -1,0 +1,175 @@
+-- 人與動物的移動（SPEC §5「移動的做法」）：不靠引擎的速度與碰撞，自己一格一格往前挪。
+-- 為什麼：世界只有一個時鐘，1 倍速時人一個真實秒要走 187 公尺、伺服器一步就是十幾公尺；
+-- 把這種速度交給引擎的碰撞，人會穿牆、卡進地裡、衝過目的地掉進水裡。
+-- 這裡每往前半公尺就看一次要踏進去的那一柱站不站得住，任何倍速走的都是同一條路。
+
+island_move = {}
+
+local SUBSTEP_M = 0.5 -- 每次往前挪多遠就檢查一次（公尺）；比一格小，不會跳過任何一柱
+local MAX_DROP = 64   -- 往下找地面最多找幾格；再深就當成沒有底
+
+local P = { x = 0, y = 0, z = 0 } -- 重複用同一張表查節點（走路是最熱的迴圈）
+local function def_at(x, y, z)
+	P.x, P.y, P.z = x, y, z
+	local name = core.get_node(P).name
+	if name == "ignore" then
+		return nil -- 還沒載入
+	end
+	return core.registered_nodes[name] or core.registered_nodes["air"]
+end
+
+local function is_liquid(def)
+	return def.liquidtype ~= nil and def.liquidtype ~= "none"
+end
+
+-- 這一格實心的東西頂面有多高（竹籬的碰撞箱比一格高，跨不跨得過要看它）
+local function top_of(def, y)
+	local cb = def.collision_box
+	if cb and cb.type == "fixed" and cb.fixed then
+		local f = cb.fixed
+		if type(f[1]) == "table" then
+			local top = -0.5
+			for _, b in ipairs(f) do
+				top = math.max(top, b[5])
+			end
+			return y + top
+		end
+		return y + f[5]
+	end
+	return y + 0.5
+end
+
+-- 擋路的是「東西」（樹、竹、灌叢、貨箱、搭起來的構件）還是地形：回報要講對是被什麼擋住
+local function blocker_kind(def)
+	local g = def.groups or {}
+	if g.tree or g.leaves or g.bamboo or g.bush or g.crate or g.buildpart then
+		return "obstacle"
+	end
+	return "steep"
+end
+
+-- 腳在 fy、身高 height 的身體，在 (x,z) 這一柱有沒有被實心的東西佔住。
+-- 回傳 true＝空的；false, 擋住的節點定義；nil＝沒載入
+local function body_free(x, z, fy, height)
+	for y = math.floor(fy + 0.51), math.floor(fy + height + 0.49) do
+		local def = def_at(x, y, z)
+		if not def then
+			return nil
+		end
+		if def.walkable then
+			return false, def
+		end
+	end
+	return true
+end
+
+-- 從腳高 fy 踏進 (x,z) 這一柱，會站在多高。
+-- opts：climb＝跨得上去的落差（公尺）、height＝身高（公尺）、float＝浮在水裡時腳在水面下多深（公尺）
+-- 回傳 腳的高度；走不進去回傳 nil, 原因（"steep" 地勢太陡／"obstacle" 被東西擋住／"unloaded" 那裡還沒載入）
+function island_move.stand(x, z, fy, opts)
+	x, z = math.floor(x + 0.5), math.floor(z + 0.5)
+	local free, blocker = body_free(x, z, fy, opts.height)
+	if free == nil then
+		return nil, "unloaded"
+	end
+	if free then
+		-- 身位是空的：走進去，腳下沒東西就落到底；底下是水就浮著（或踩著水底站著）
+		local a = math.floor(fy + 0.51)
+		local surf
+		local here = def_at(x, a, z)
+		if is_liquid(here) then
+			surf = a
+			for y = a + 1, a + MAX_DROP do
+				local d = def_at(x, y, z)
+				if not d then
+					return nil, "unloaded"
+				end
+				if not is_liquid(d) then
+					break
+				end
+				surf = y
+			end
+		end
+		local foot
+		for y = a - 1, a - MAX_DROP, -1 do
+			local d = def_at(x, y, z)
+			if not d then
+				return nil, "unloaded"
+			end
+			if d.walkable then
+				foot = top_of(d, y)
+				break
+			end
+			if not surf and is_liquid(d) then
+				surf = y
+			end
+		end
+		if surf then
+			foot = math.max(foot or -math.huge, surf + 0.5 - opts.float)
+		end
+		if not foot then
+			return nil, "steep" -- 底下深不見底
+		end
+		if foot - fy > opts.climb + 0.01 then
+			return nil, "steep"
+		end
+		return foot
+	end
+	-- 身位被佔住：找一個跨得上去、上面容得下身體的頂面
+	local kind = blocker_kind(blocker)
+	for y = math.floor(fy + 0.51), math.floor(fy + opts.climb + 0.5) do
+		local d = def_at(x, y, z)
+		if not d then
+			return nil, "unloaded"
+		end
+		if d.walkable then
+			local top = top_of(d, y)
+			if top - fy > opts.climb + 0.01 then
+				break
+			end
+			if top > fy and body_free(x, z, top, opts.height) then
+				return top
+			end
+		end
+	end
+	return nil, kind
+end
+
+-- 從 pos 朝 (tx,tz) 沿地面走最多 dist 公尺。
+-- 回傳 新位置, 實際走了幾公尺, 狀態：
+--   "arrived" 到了；nil 這次的距離用完了還沒到；"steep"／"obstacle"／"unloaded" 停在擋住的那一柱前面
+function island_move.advance(pos, tx, tz, dist, opts)
+	local x, y, z = pos.x, pos.y, pos.z
+	local cx, cz = math.floor(x + 0.5), math.floor(z + 0.5)
+	local moved, status = 0, nil
+	while true do
+		local dx, dz = tx - x, tz - z
+		local left = math.sqrt(dx * dx + dz * dz)
+		if left < 1e-3 then
+			status = "arrived"
+			break
+		end
+		local s = math.min(SUBSTEP_M, left, dist - moved)
+		if s <= 1e-6 then
+			break
+		end
+		local nx, nz = x + dx / left * s, z + dz / left * s
+		local ncx, ncz = math.floor(nx + 0.5), math.floor(nz + 0.5)
+		if ncx ~= cx or ncz ~= cz then
+			-- 斜著跨過兩柱的交角：兩邊都是牆就鑽不過去（牆角不是縫）
+			if ncx ~= cx and ncz ~= cz
+				and not island_move.stand(ncx, cz, y, opts) and not island_move.stand(cx, ncz, y, opts) then
+				status = "obstacle"
+				break
+			end
+			local ny, why = island_move.stand(ncx, ncz, y, opts)
+			if not ny then
+				status = why
+				break
+			end
+			y, cx, cz = ny, ncx, ncz
+		end
+		x, z, moved = nx, nz, moved + s
+	end
+	return { x = x, y = y, z = z }, moved, status
+end

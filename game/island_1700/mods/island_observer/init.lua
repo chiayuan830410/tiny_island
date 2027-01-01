@@ -98,19 +98,27 @@ function island_observer_show(player, st)
 		.. "button_exit[5.5," .. (10.6 + grid_h) .. ";3,0.6;close;關閉]")
 end
 
+-- 檔位表在 island_speed.TIERS（island_core/clock.lua）；這裡只把它列給人看、照打的字去找
+local function speed_keys()
+	local keys = {}
+	for i, t in ipairs(island_speed.TIERS) do
+		keys[i] = t.key
+	end
+	return table.concat(keys, "|")
+end
 core.register_chatcommand("speed", {
-	params = "1|2|5|10|20",
-	description = "調模擬倍速（1=一天 20 分鐘；人與動物的世界上限 5 倍，10/20 只加速日夜）",
+	params = speed_keys(),
+	description = "調模擬倍速（1＝一天 20 分鐘；1/20、1/10、1/5 是慢速；世界上限 "
+		.. island_speed.sim_cap .. " 倍，更快的檔位只加速日夜）",
 	func = function(_, param)
-		local n = tonumber(param)
-		local allowed = { [1] = true, [2] = true, [5] = true, [10] = true, [20] = true }
-		if not n or not allowed[n] then
-			return false, "用法：/speed 1|2|5|10|20（目前 " .. island_speed.mult .. " 倍）"
+		local tier = island_speed.tier((param or ""):gsub("%s", ""))
+		if not tier then
+			return false, "用法：/speed " .. speed_keys() .. "（目前 " .. island_speed.label() .. " 倍）"
 		end
-		island_speed.set(n)
-		local note = n > island_speed.sim_cap
-			and "（人與動物上限 " .. island_speed.sim_cap .. " 倍，10/20 只加速日夜）" or ""
-		core.chat_send_all("※ 模擬倍速切到 " .. n .. " 倍" .. note)
+		island_speed.set(tier.mult)
+		local note = tier.mult > island_speed.sim_cap
+			and "（世界上限 " .. island_speed.sim_cap .. " 倍，這一檔只加速日夜）" or ""
+		core.chat_send_all("※ 模擬倍速切到 " .. tier.key .. " 倍" .. note)
 		return true
 	end,
 })
@@ -201,7 +209,7 @@ local function groups()
 end
 
 local function clock_line()
-	local line = ("登島第 %d 天 %d 時｜%d 倍速"):format(island_clock.day() + 1, island_clock.hour(), island_speed.mult)
+	local line = ("登島第 %d 天 %d 時｜%s 倍速"):format(island_clock.day() + 1, island_clock.hour(), island_speed.label())
 	if island_speed.paused then
 		line = line .. "｜暫停中（" .. island_speed.paused .. "）"
 	end

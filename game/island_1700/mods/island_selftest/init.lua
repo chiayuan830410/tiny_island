@@ -6,7 +6,7 @@ if not core.settings:get_bool("island_selftest_run", false) then
 	return
 end
 
-island_selftest = { cases = {} }
+island_selftest = { cases = {}, TIER = island_speed.tier("5") }
 local T = {}
 island_selftest.T = T
 
@@ -62,6 +62,19 @@ function T.pass_days(n)
 			coroutine.yield()
 		end
 	end
+end
+
+-- 換倍速檔（key＝/speed 後面打的字）；不給＝回到測試的預設檔
+function T.speed(key)
+	island_speed.set((key and island_speed.tier(key) or island_selftest.TIER).mult)
+end
+
+-- 讓世界過 sim_s 個模擬秒（等真的跑到，不是撥時鐘）
+function T.pass(sim_s, timeout)
+	local t1 = island_clock.now() + sim_s
+	T.wait(function()
+		return island_clock.now() >= t1
+	end, timeout or 60, "過 " .. sim_s .. " 模擬秒")
 end
 
 function T.sleep(secs)
@@ -173,7 +186,7 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people" }) do
+for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "clock" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
@@ -219,7 +232,8 @@ local function begin(waited)
 		end
 	end
 	core.log("action", ("[selftest] 開始：%d 個案例（等地形載好 %d 秒）"):format(#queue, waited))
-	island_speed.set(5) -- 動作時長、身體時鐘都跑 5 倍，測試快一點
+	-- 測試一律在 5 倍這一檔跑（世界的上限，最快）；要看「做到一半」的案例自己用 T.speed 換慢速檔
+	island_speed.set(island_selftest.TIER.mult)
 end
 
 local function wait_settled(waited)
@@ -244,6 +258,7 @@ core.register_globalstep(function()
 			finish()
 			return
 		end
+		T.speed() -- 上一個案例換過檔的話，換回來
 		co = coroutine.create(current.fn)
 	end
 	local ok, err = coroutine.resume(co, T)

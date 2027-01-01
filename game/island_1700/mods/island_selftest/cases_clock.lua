@@ -1,0 +1,236 @@
+-- 世界只有一個時鐘（SPEC §5）：走路、動作、身體、動物、火都用同一個「模擬秒／真實秒」比例；
+-- 換倍速檔，世界裡發生的事不變。以及動作紀錄（SPEC §7）。
+
+local case, T = island_selftest.case, island_selftest.T
+
+local WALK_MPS = 2.6 -- SPEC §4.3 移動（公尺／模擬秒）
+
+-- 沿著 points 一段接一段走完，回傳花了幾個模擬秒、身體多缺了多少水。
+-- 時間在世界的小步裡量（走完那一刻），不是等測試這邊輪到才看——那會差到伺服器的一整步
+local function walk_route(st, points)
+	local t0, w0 = island_clock.now(), st.body.water_deficit
+	local t1, w1
+	local i = 0
+	local function next_leg(st2)
+		i = i + 1
+		if not points[i] then
+			t1, w1 = island_clock.now(), st2.body.water_deficit
+			return
+		end
+		island_actors.walk_to(st2, points[i], { now = true, done = next_leg })
+	end
+	next_leg(st)
+	T.wait(function() return t1 end, 120, "走完全程")
+	return t1 - t0, w1 - w0
+end
+
+case("時鐘：同一段路在不同倍速檔，花的模擬時間和身體的消耗都一樣", function()
+	local g = T.flat(200, 100, 36)
+	local legs, len = 10, 60
+	local want = legs * len / WALK_MPS
+	local first_water
+	-- 三個檔位差 25 倍；1/20 這一檔另外用短的路測（整段要走一分多鐘真實時間）
+	for _, key in ipairs({ "1/5", "1", "5" }) do
+		T.speed(key)
+		local st = T.actor(vector.offset(g, -30, 0, 0), {})
+		local points = {}
+		for k = 1, legs do
+			points[k] = vector.offset(g, k % 2 == 1 and 30 or -30, 0, 0)
+		end
+		local secs, water = walk_route(st, points)
+		T.check(math.abs(secs - want) < 3, ("%s 倍：%d 公尺走了 %.1f 模擬秒（應為 %.1f）"):format(key, legs * len, secs, want))
+		first_water = first_water or water
+		T.check(water > 0 and math.abs(water - first_water) / first_water < 0.1,
+			("%s 倍：多缺的水 %.5f 公升，跟第一檔的 %.5f 差不到一成"):format(key, water, first_water))
+		T.check(math.abs(st.obj:get_pos().x - (g.x - 30)) < 0.1, "停在最後一個點上")
+		T.remove(st)
+	end
+	T.speed("1/20")
+	local st = T.actor(vector.offset(g, -10, 0, 0), {})
+	local secs = walk_route(st, { vector.offset(g, 10, 0, 0) })
+	T.check(math.abs(secs - 20 / WALK_MPS) < 1, ("1/20 倍：20 公尺走了 %.2f 模擬秒"):format(secs))
+	T.remove(st)
+end)
+
+case("時鐘：最高倍速走路不穿牆、不掉進水裡、停在目的地", function()
+	T.speed("5")
+	local g = T.flat(200, 200, 36)
+	-- 目的地：80 公尺外的一個點，停得準
+	local st = T.actor(vector.offset(g, -30, 0, -20), {})
+	local goal = vector.offset(g, 30, 0, 22)
+	walk_route(st, { goal })
+	local p = st.obj:get_pos()
+	T.check(math.abs(p.x - goal.x) < 0.05 and math.abs(p.z - goal.z) < 0.05,
+		("停在目的地（差 %.2f, %.2f）"):format(p.x - goal.x, p.z - goal.z))
+	T.remove(st)
+	-- 四面三格高的石牆圍成一圈，人在裡面、要去的地方在外面
+	local function ring(c, inside)
+		for dx = -9, 9 do
+			for dz = -9, 9 do
+				if inside(dx, dz) then
+					for y = c.y, c.y + 2 do
+						core.set_node({ x = c.x + dx, y = y, z = c.z + dz }, { name = "island_nodes:stone" })
+					end
+				end
+			end
+		end
+	end
+	ring(g, function(dx, dz) return math.max(math.abs(dx), math.abs(dz)) == 6 end)
+	st = T.actor(g, {})
+	island_actors.walk_to(st, vector.offset(g, 25, 0, 3), nil)
+	T.wait(function() return st.act.kind == "idle" end, 30, "走到走不動")
+	p = st.obj:get_pos()
+	T.check(math.max(math.abs(p.x - g.x), math.abs(p.z - g.z)) < 5.6, ("沒有穿過牆（%.1f, %.1f）"):format(p.x - g.x, p.z - g.z))
+	T.check(tostring(st.wake):find("太陡", 1, true), "回報是爬不上去：" .. tostring(st.wake))
+	T.remove(st)
+	-- 斜著排的一圈柱子（每根只跟下一根碰到角）：牆角不是縫，斜著也鑽不過去
+	g = T.flat(200, 290, 30)
+	ring(g, function(dx, dz) return math.abs(dx) + math.abs(dz) == 8 end)
+	st = T.actor(g, {})
+	island_actors.walk_to(st, vector.offset(g, 20, 0, 20), nil)
+	T.wait(function() return st.act.kind == "idle" end, 30, "走到走不動")
+	p = st.obj:get_pos()
+	T.check(math.abs(p.x - g.x) + math.abs(p.z - g.z) < 8, ("沒有從牆角鑽過去（%.1f, %.1f）"):format(p.x - g.x, p.z - g.z))
+	T.remove(st)
+	-- 深水：朝水走，停在岸上
+	g = T.flat(200, 370, 20)
+	for dx = 4, 12 do
+		for dz = -12, 12 do
+			for y = g.y - 4, g.y - 1 do
+				core.set_node({ x = g.x + dx, y = y, z = g.z + dz }, { name = "island_nodes:water_source" })
+			end
+		end
+	end
+	st = T.actor(vector.offset(g, -15, 0, 0), {})
+	local wake = T.intent(st, { action = "walk", target = "東邊" }, 30)
+	T.check(not st.in_water and st.obj:get_pos().x < g.x + 3.5, "停在岸上（x 差 " .. (st.obj:get_pos().x - g.x) .. "）")
+	T.check(tostring(wake):find("水", 1, true), "回報講到水：" .. tostring(wake))
+	-- 明講要游：下了水是浮著的，頭在水面上
+	T.intent(st, { action = "walk", target = "往東邊游幾步" }, 30)
+	T.pass(5)
+	T.check(st.in_water and not st.head_under and not st.on_bottom, "下水後浮著、頭在水面上")
+	T.remove(st)
+end)
+
+case("時鐘：每一類動作的耗時是模擬秒，換檔位不變", function()
+	local g = T.flat(200, 450, 14)
+	-- { 意圖, 該花幾個模擬秒, 身上要帶什麼 }；數字出自 SPEC §4.3 動作表
+	local rows = {
+		{ { action = "observe" }, 8 },
+		{ { action = "speak", say = "一二三四五六七八九十" }, 4 },
+		{ { action = "eat" }, 360, { { name = "island_items:cooked_rice", count = 1 } } },
+		{ { action = "dig" }, 720 },
+		{ { action = "start_fire" }, 864, { { name = "island_items:flint_steel", count = 1 },
+			{ name = "island_items:branches", count = 1 } } },
+		{ { action = "rest" }, 2880 },
+		{ { action = "craft", target = "把石頭磨成鏡子" }, 1440 },
+		{ { action = "gather", target = "茅草" }, 1800 },
+	}
+	for _, key in ipairs({ "1", "5" }) do
+		T.speed(key)
+		for _, row in ipairs(rows) do
+			local st = T.actor(g, table.copy(row[3] or {})) -- 每次一份新的：吃掉的不能算在下一檔頭上
+			T.intent(st, row[1], 120)
+			local rec = st.last_act
+			T.check(rec and rec.action == row[1].action, "有這個動作的紀錄")
+			T.check(math.abs(rec.sim_s - row[2]) <= 1.5,
+				("%s 倍 %s：花了 %.1f 模擬秒（應為 %d；結果：%s）"):format(key, row[1].action, rec.sim_s, row[2], tostring(rec.result)))
+			T.remove(st)
+			-- 生火留下的火、挖出來的坑：鋪回去
+			g = T.flat(200, 450, 14)
+		end
+	end
+end)
+
+case("時鐘：/speed 認得 1/20、1/10、1/5；世界上限 5 倍；開機是 1 倍", function()
+	local speed = core.registered_chatcommands["speed"].func
+	for key, mult in pairs({ ["1/20"] = 0.05, ["1/10"] = 0.1, ["1/5"] = 0.2, ["1"] = 1, ["2"] = 2, ["5"] = 5 }) do
+		T.check(speed("測試", key), "/speed " .. key .. " 可以設")
+		T.check(math.abs(island_speed.mult - mult) < 1e-9, key .. " 的倍率是 " .. mult)
+		T.check(math.abs(island_clock.scale() - island_clock.RATE * mult) < 1e-6, key .. "：一個真實秒＝" .. island_clock.RATE * mult .. " 模擬秒")
+		T.eq(island_speed.label(), key, "顯示的檔位")
+	end
+	T.check(speed("測試", " 1/20 "), "前後有空白也認得")
+	for _, key in ipairs({ "10", "20" }) do
+		T.check(speed("測試", key), "/speed " .. key .. " 可以設")
+		T.eq(island_speed.simmult(), island_speed.sim_cap, key .. " 倍：世界仍是上限 " .. island_speed.sim_cap .. " 倍")
+	end
+	for _, bad in ipairs({ "3", "0", "1/3", "", "快" }) do
+		local ok, msg = speed("測試", bad)
+		T.check(ok == false and tostring(msg):find("1/20", 1, true), "不認得的「" .. bad .. "」會列出可用的檔位")
+	end
+	T.eq(island_speed.DEFAULT_TIER, "1", "開機的檔位")
+	T.check(island_speed.tier(island_speed.DEFAULT_TIER), "開機的檔位在檔位表裡")
+	-- 暫停：比例是 0
+	island_speed.pause("測試", "test")
+	T.eq(island_clock.scale(), 0, "暫停時世界不走")
+	island_speed.resume()
+end)
+
+case("時鐘：動物的速度與計時是模擬秒，換檔位走的距離一樣", function()
+	local g = T.flat(200, 530, 36)
+	core.set_timeofday(0.5) -- 鹿白天才動
+	for _, key in ipairs({ "1/5", "5" }) do
+		T.speed(key)
+		local le = island_animals.spawn_at("deer", vector.offset(g, -15, 0, 0), 1)
+		T.check(le, "放得出鹿")
+		coroutine.yield()
+		-- 叫牠朝東走一段 10 模擬秒的路（閒晃的一段）；下次決定排到很久以後
+		le._dir, le._bout, le._timer = { x = 1, y = 0, z = 0 }, 10, 1e9
+		T.wait(function() return le._bout <= 0 end, 60, "這一段走完")
+		local moved = le.object:get_pos().x - (g.x - 15)
+		local want = island_animals.SPECIES.deer.wander * 10
+		T.check(math.abs(moved - want) < 1.5, ("%s 倍：鹿走了 %.1f 公尺（應為 %.1f）"):format(key, moved, want))
+		T.check(math.abs(le.object:get_pos().y - (g.y - 0.5)) < 0.05, "腳踩在地上")
+		le.object:remove()
+	end
+end)
+
+case("時鐘：火燒多久看的是世界時鐘", function()
+	T.speed("5")
+	local g = T.flat(240, 300, 8)
+	local at = vector.offset(g, 2, 0, 0)
+	core.set_node(vector.offset(at, 0, 3, 0), { name = "island_nodes:stone" }) -- 頭上遮著，下雨也澆不熄
+	core.set_node(at, { name = "island_nodes:campfire" })
+	-- 旁邊要有人：引擎只在有人的區塊才跑火的計時（沒人的地方，等有人走近時照時鐘補算）
+	local keeper = T.actor(g, {})
+	T.sleep(3)
+	local t0 = island_clock.now()
+	island_nodes.light_fire(at, 2400)
+	T.pass(1200)
+	T.eq(core.get_node(at).name, "island_nodes:campfire", "燒到一半還在")
+	T.wait(function() return core.get_node(at).name ~= "island_nodes:campfire" end, 60, "火燒完")
+	local burned = island_clock.now() - t0
+	-- 多久看一次是真實 1 秒（5 倍速＝360 模擬秒），加上測試輪到的誤差
+	T.check(burned >= 2400 and burned < 2400 + 800, ("燒了 %.0f 模擬秒（應為 2400 起）"):format(burned))
+	T.remove(keeper)
+end)
+
+case("動作紀錄：開始與結束各一行，帶船、編號、身體在做什麼、倍速檔", function()
+	T.speed("1")
+	local g = T.flat(160, 300, 20)
+	local st = T.actor(g, {}, { name = "同名" })
+	st.ship = "south"
+	local lines = {}
+	local real_log = island_actors.act_log
+	island_actors.act_log = function(st2, ev, fields)
+		real_log(st2, ev, fields)
+		lines[#lines + 1] = fields
+	end
+	T.intent(st, { action = "walk", target = "東邊不遠處" }, 30)
+	T.intent(st, { action = "walk", target = "那個地方" }, 30) -- 立刻就有結果的
+	st.body.water_deficit = 100
+	T.wait(function() return st.dead end, 30, "渴死")
+	island_actors.act_log = real_log
+	T.eq(#lines, 5, "走路兩行、沒動的兩行、死亡一行")
+	local a, b = lines[1], lines[2]
+	T.check(a.ev == "start" and a.action == "walk" and a.target == "東邊不遠處" and a.state == "walk", "開始：" .. core.write_json(a))
+	T.check(a.ship == "south" and a.id == st.id and a.name == "同名" and a.speed == "1", "帶船、編號、名字、倍速檔：" .. core.write_json(a))
+	T.check(b.ev == "end" and b.ship == "south" and b.id == st.id and b.result == "到了", "結束：" .. core.write_json(b))
+	T.check(math.abs(b.sim_s - 15 / WALK_MPS) < 1.1 and math.abs(b.states.walk - b.sim_s) < 1.1,
+		("15 公尺走了 %.1f 模擬秒，都在走"):format(b.sim_s))
+	T.check(lines[3].ev == "start" and lines[3].state == "stand" and lines[4].ev == "end" and lines[4].sim_s == 0
+		and lines[4].result:find("不知道往哪邊走", 1, true), "沒動的那次：" .. core.write_json(lines[4]))
+	T.check(lines[5].ev == "death" and lines[5].cause == "脫水" and lines[5].ship == "south" and lines[5].id == st.id,
+		"死亡：" .. core.write_json(lines[5]))
+end)
