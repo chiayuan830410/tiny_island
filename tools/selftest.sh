@@ -6,12 +6,17 @@
 #   tools/selftest.sh -g water        只跑一組（改哪裡跑哪組；可用逗號給多組）
 #   tools/selftest.sh -g water 淺水   一組裡名稱含這串字的案例
 #   tools/selftest.sh 淺水            所有組裡名稱含這串字的案例（一個容器）
+#   tools/selftest.sh --guide …     同上，跑完另外把這次開機產生的通則抄到專案根目錄的 GUIDE.md
+#                                   （--guide 放最前面；不加就不動 GUIDE.md——平常跑測試不該弄髒工作區）
 #
 # 完整日誌在 server/testdata/last-<組名>.log（單一容器時是 last-all.log）。
 cd "$(dirname "$0")/.."
 
 # 案例分組＝island_selftest/cases_<組名>.lua；新增一組要同時加進那個 mod 的 init.lua
 GROUPS=(pure building furnishing weather production ecology opening water people body clock wear fight guide vision fire plants mining pottery family metal cart)
+
+write_guide=0
+if [[ "$1" == "--guide" ]]; then write_guide=1; shift; fi
 
 groups="" filter=""
 if [[ "$1" == "-g" ]]; then
@@ -62,7 +67,9 @@ for l in $labels; do
   pass=$((pass + p)); fail=$((fail + f))
   print "[$l] $p 通過／$f 失敗"
 done
-# 通則是遊戲開機時從資料產生的；抄一份到專案根目錄給人看（SPEC 附錄 G）
-for g in server/testdata/world-*/GUIDE.md(N[1]); do cp "$g" GUIDE.md; done
+# 通則是遊戲開機時從資料產生的；要求了（--guide）才抄一份到專案根目錄給人看（SPEC 附錄 G）
+if (( write_guide )); then
+  for g in server/testdata/world-*/GUIDE.md(N[1]); do cp "$g" GUIDE.md; print "GUIDE.md 已重新產生"; done
+fi
 print "總計：$pass 通過／$fail 失敗，花了 $(( $(date +%s) - t0 )) 秒"
 (( fail == 0 && missing == 0 ))

@@ -994,7 +994,7 @@ end
 function island_guide.export_md()
 	return table.concat({ "# 通則", "",
 		"這個世界裡人人都知道的事。**這份檔案是從遊戲資料自動產生的，不要手改**",
-		"（改物品表、配方表、作物表、物種表或 `island_guide` 的世界元素表，再跑 `tools/selftest.sh`）。", "",
+		"（改物品表、配方表、作物表、物種表或 `island_guide` 的世界元素表，再跑 `tools/selftest.sh --guide`）。", "",
 		"這裡是每一條的全文，給人看的。角色怎麼看到（SPEC 附錄 G）：「物品」以外各節的全文和全部物品的名字，",
 		"每一輪都接在角色提示詞的最後；拿在身上、看在眼裡的物品，和用它們當材料做得出來的東西，",
 		"條目附在快照的「通則」欄；其餘物品的條目，角色要查（consult）才看得到。", "", "" }, "\n")
@@ -1014,6 +1014,6 @@ end
 island_guide.build = build
 core.register_on_mods_loaded(function()
 	build()
-	-- 每次開機把最新的通則寫進世界資料夾；tools/selftest.sh 會把它抄回專案根目錄的 GUIDE.md
+	-- 每次開機把最新的通則寫進世界資料夾；tools/selftest.sh --guide 會把它抄回專案根目錄的 GUIDE.md
 	core.safe_file_write(core.get_worldpath() .. "/GUIDE.md", island_guide.export_md())
 end)
