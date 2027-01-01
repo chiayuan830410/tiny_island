@@ -241,11 +241,16 @@ function island_items.label(name, used, hw)
 end
 
 -- 一串持有物講成一列：同一種、同一個樣子的併成一筆（「斧頭×3」「斧頭（用舊了 4/10）」）。
--- always_count＝只有一個也寫「×1」（貨箱的寫法）
-function island_items.list_zh(entries, always_count)
+-- always_count＝只有一個也寫「×1」（貨箱的寫法）；on_body＝這是某個人身上的東西：
+-- 穿戴類的後面註明穿著沒有（「皮甲〔穿著〕」「皮甲〔沒穿〕」；SPEC §3.5.1「穿戴」）
+function island_items.list_zh(entries, always_count, on_body)
 	local order, n = {}, {}
 	for _, it in ipairs(entries) do
 		local label = island_items.label(it.name, it.used, it.hw)
+		local note = on_body and island_items.worn_note(it)
+		if note then
+			label = label .. "〔" .. note .. "〕"
+		end
 		if not n[label] then
 			order[#order + 1] = label
 			n[label] = 0

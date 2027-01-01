@@ -969,6 +969,7 @@ dofile(core.get_modpath("island_actors") .. "/husbandry.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
 dofile(core.get_modpath("island_actors") .. "/identify.lua")
 dofile(core.get_modpath("island_actors") .. "/fight.lua")
+dofile(core.get_modpath("island_actors") .. "/dress.lua")
 dofile(core.get_modpath("island_actors") .. "/aid.lua")
 dofile(core.get_modpath("island_actors") .. "/butcher.lua")
 

@@ -182,6 +182,7 @@ local EFFORT = {
 	start_fire = "light",
 	add_fuel = "light",
 	write = "light", -- 刻木牌【假設：比照一般手工】
+	dress = "light", -- 穿上、脫下、舉盾、收盾【假設：查無】
 	lead = "light", -- 繫繩、解繩、拴【假設】
 	stop_bleeding = "light", -- 站著或蹲著按住傷口【假設】
 	put_out = "moderate",    -- 潑水、拿枝柴或布拍火【假設：查無；取跟採集、搭建同一級】
@@ -355,13 +356,14 @@ function island_actors.bed_warm_at(pos)
 	return def and def._bed and def._bed.warm_c or 0
 end
 
--- 一筆持有物＝{ name, count, used, hw }（island_items/wear.lua）：沒用過的同種疊成一筆，
--- 用過的工具一件一筆。下面這幾個函式是唯一會動 st.held 的地方。
+-- 一筆持有物＝{ name, count, used, hw, worn }（island_items/wear.lua）：沒用過的同種疊成一筆，
+-- 用過的工具一件一筆；穿著的（worn，SPEC §3.5.1「穿戴」）一件一筆。下面這幾個函式是唯一會動 st.held 的地方。
 
+-- 拿得走的有幾個：穿著的那一件不算（放下、給人、當材料都不會順手把穿著的拿走，世界不替他先脫）
 local function held_count(st, itemname)
 	local n = 0
 	for _, it in ipairs(st.held) do
-		if it.name == itemname then
+		if it.name == itemname and not it.worn then
 			n = n + (it.count or 1)
 		end
 	end
@@ -369,12 +371,32 @@ local function held_count(st, itemname)
 end
 island_actors.held_count = held_count
 
+-- 身上穿著的這一種的那一筆（沒有＝nil）
+function island_actors.worn_entry(st, itemname)
+	for _, it in ipairs(st.held) do
+		if it.worn and it.name == itemname then
+			return it
+		end
+	end
+end
+
+-- 要拿走的東西只剩穿著的那一件：照實講（none＝這個動作沒做成的那一句，例如「沒放下」）；不是這種情況＝nil
+function island_actors.worn_refusal(st, itemname, none)
+	local it = island_actors.worn_entry(st, itemname)
+	if not it then
+		return nil
+	end
+	local w = island_items.WEARABLE[itemname]
+	return island_actors.short_zh(itemname) .. w.state .. "，沒有" .. w.off .. "，" .. none
+end
+
 -- 身上符合 match(name) 的那一筆。符合的有好幾件時拿磨損最多的（先把舊的用完【假設】），
 -- 一樣舊就拿排在前面的。用、放下、給出去都是這個順序
-function island_actors.held_entry(st, match)
+-- loose＝只看沒穿著的（拿走用）
+function island_actors.held_entry(st, match, loose)
 	local best, bfrac
 	for _, it in ipairs(st.held) do
-		if match(it.name) then
+		if match(it.name) and not (loose and it.worn) then
 			local frac = island_items.wear_frac(it.name, it.used, it.hw)
 			if not best or frac > bfrac then
 				best, bfrac = it, frac
@@ -424,7 +446,9 @@ function island_actors.take_units(st, itemname, count)
 	end
 	local out = {}
 	while count > 0 do
-		local it = island_actors.entry_by_name(st, itemname)
+		local it = island_actors.held_entry(st, function(name)
+			return name == itemname
+		end, true)
 		local n = math.min(count, it.count or 1)
 		out[#out + 1] = { count = n, used = it.used, hw = it.hw }
 		it.count = (it.count or 1) - n
@@ -496,7 +520,7 @@ end
 local function add_raw(st, itemname, count, used, hw)
 	if island_items.fresh(used, hw) then
 		for _, it in ipairs(st.held) do
-			if it.name == itemname and island_items.fresh(it.used, it.hw) then
+			if it.name == itemname and island_items.fresh(it.used, it.hw) and not it.worn then
 				it.count = (it.count or 1) + count
 				return
 			end
@@ -1122,7 +1146,8 @@ function island_actors.do_give(st, other, itemname, count)
 	local have = held_count(st, itemname)
 	local n = math.min(count, have, island_actors.fits(other, itemname))
 	if n < 1 then
-		st.wake = have < 1 and "身上沒有那樣東西" or (label .. "身上的東西已經重得拿不動了，東西沒給出去")
+		st.wake = have < 1 and (island_actors.worn_refusal(st, itemname, "東西沒給出去") or "身上沒有那樣東西")
+			or (label .. "身上的東西已經重得拿不動了，東西沒給出去")
 		return
 	end
 	-- 用過的工具換手，磨損跟著那一件走（SPEC §4.6）
@@ -2414,7 +2439,7 @@ function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
 	end
 	local have = held_count(st, itemname)
 	if have == 0 then
-		st.wake = "身上沒有那樣東西"
+		st.wake = island_actors.worn_refusal(st, itemname, "沒放進去") or "身上沒有那樣東西"
 		return
 	end
 	-- 自己做的箱籃架櫃、牛車放得下多重是有限的（方塊資料 _store.kg，SPEC §3.5.1 存放、§3.5.4 牛車）；開局的貨箱不限
@@ -2437,7 +2462,7 @@ function island_actors.do_put_down(st, itemname, count)
 	local have = held_count(st, itemname)
 	st.act = { kind = "idle" }
 	if have == 0 then
-		st.wake = "身上沒有那樣東西"
+		st.wake = island_actors.worn_refusal(st, itemname, "沒放下") or "身上沒有那樣東西"
 		return
 	end
 	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do

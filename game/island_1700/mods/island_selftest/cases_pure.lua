@@ -3336,16 +3336,19 @@ case("苧麻、線、布（SPEC §3.5.3）：一條條配方接得起來，份�
 	T.check(math.abs(net - kg("island_items:fishing_net")) < 1, "漁網約 8 kg（" .. net .. "）")
 end)
 
-case("衣服的保暖（SPEC §4.1）：開局那身 0.67 clo＝乾的 24°C；布衣再低 1.5°C；濕透歸零；只算一件", function()
+case("衣服的保暖（SPEC §4.1）：開局那身 0.67 clo＝乾的 24°C；布衣再低 1.5°C；濕透歸零；穿著的才算、各件相加", function()
 	local C = island_body.CFG
 	T.check(math.abs(island_body.lct_still(0, 0) - 24) < 0.05, "開局的衣服、乾：約 24°C（" .. island_body.lct_still(0, 0) .. "）")
 	T.eq(island_body.lct_still(1, 0), C.lct_naked_c, "濕透：等同裸身 28°C")
 	T.eq(island_body.lct_still(1, 0.25), C.lct_naked_c, "穿了布衣、濕透：一樣歸零")
 	T.check(math.abs(island_body.lct_still(0, 0) - island_body.lct_still(0, 0.25) - 1.5) < 1e-9, "布衣：低 1.5°C")
-	local two = { { name = "island_items:clothes", count = 1 }, { name = "island_items:clothes", count = 1 },
-		{ name = "island_items:cloth", count = 3 } }
-	T.eq(island_items.extra_clo(two), 0.25, "兩件布衣只算一件；一匹布不是衣服")
+	local two = { { name = "island_items:clothes", count = 2 }, { name = "island_items:cloth", count = 3 } }
+	T.eq(island_items.extra_clo(two), 0, "帶在身上沒穿的布衣不保暖")
+	two[#two + 1] = { name = "island_items:clothes", count = 1, worn = true }
+	T.eq(island_items.extra_clo(two), 0.25, "穿著的那一件才算；一匹布不是衣服")
 	T.eq(island_items.extra_clo({}), 0, "沒帶衣服＝0")
+	-- 開局那身不是物品：什麼都沒帶的人就是 0.67 clo（開局的事實，不必穿）
+	T.check(math.abs(island_body.lct_still(0, island_items.extra_clo({})) - 24) < 0.05, "開局：身上沒東西也有那身衣褲")
 	-- 同樣 21°C 乾、沒風、坐著 8 小時：穿布衣的少燒熱量
 	local b1, b2 = island_body.new(60, 30), island_body.new(60, 30)
 	for _ = 1, 32 do
@@ -3856,22 +3859,35 @@ case("護甲：護住的部位照資料減傷、流的血跟著減；沒護到�
 		end
 		local line = island_items.armor_line(name)
 		T.check(line and not line:find("%d"), name .. " 的通則只講護哪裡、不講數字：" .. tostring(line))
-		T.check(a.worn == "戴著" or a.worn == "穿著" or a.worn == "拿著", name .. " 寫了穿在身上的樣子")
+		local how = island_items.WEARABLE[name].state
+		T.check(how == "戴著" or how == "穿著" or how == "舉著", name .. " 寫了穿在身上的樣子")
 		local has_recipe
 		for _, r in ipairs(island_items.RECIPES) do
 			has_recipe = has_recipe or r.product == name
 		end
 		T.check(has_recipe, name .. " 有配方")
 	end
+	-- 穿著的一筆（SPEC §3.5.1「穿戴」）
+	local function W(id)
+		return { name = I .. id, count = 1, worn = true }
+	end
+	for name in pairs(island_items.ARMOR) do
+		local w = island_items.WEARABLE[name]
+		T.check(w and w.slot and w.state and w.on and w.off, name .. " 在穿戴表上寫了哪一層、字眼")
+	end
 	T.eq(island_items.guard_of({ { name = I .. "knife" } }), nil, "沒有護甲＝nil")
+	T.eq(island_items.guard_of({ { name = I .. "leather_armor", count = 1 }, { name = I .. "wooden_shield", count = 1 } }, true), nil,
+		"帶在身上沒穿、沒舉的不算")
 	-- r1=0.3 打在身上、r2=0.9 砍、r3=0.99 沒傷到大血管
 	local bare = island_body.hit(body(), knife, 0.3, 0.9, 0.99)
-	local g = island_items.guard_of({ { name = I .. "leather_armor" } })
+	T.eq(island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "leather_armor" } })).dmg, bare.dmg,
+		"沒穿的皮甲不減傷")
+	local g = island_items.guard_of({ W("leather_armor") })
 	local w = island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, g)
 	local cut = island_items.ARMOR[I .. "leather_armor"].cut
 	T.check(math.abs(w.dmg - bare.dmg * (1 - cut)) < 1e-9, "皮甲護著身上：砍傷少 " .. cut * 100 .. "%")
 	T.check(math.abs(w.bleed - bare.bleed * (1 - cut)) < 1e-9, "流的血跟著少")
-	T.eq(w.guard, I .. "leather_armor", "傷口記著是哪一件擋的（磨損用）")
+	T.eq(#w.guard .. w.guard[1], "1" .. I .. "leather_armor", "傷口記著是哪一件擋的（磨損用）")
 	-- 刺（r2 小）減得比砍少
 	local stab_bare = island_body.hit(body(), knife, 0.3, 0.1, 0.99)
 	local stab = island_body.hit(body(), knife, 0.3, 0.1, 0.99, nil, g)
@@ -3881,11 +3897,16 @@ case("護甲：護住的部位照資料減傷、流的血跟著減；沒護到�
 	local head = island_body.hit(body(), knife, 0.01, 0.9, 0.99, nil, g)
 	T.eq(head.dmg, head_bare.dmg, "皮甲護不到頭")
 	T.eq(head.guard, nil, "沒擋到＝沒有哪一件磨損")
-	-- 兩件護同一處：只算減得最多的那一件
-	g = island_items.guard_of({ { name = I .. "leather_armor" }, { name = I .. "iron_armor" } })
+	-- 兩層穿著的護同一處（鎖子甲外面穿鐵甲）：一層一層減，兩件都記著（各磨損一次）
+	g = island_items.guard_of({ W("chainmail"), W("iron_armor"), { name = I .. "leather_armor", count = 1 } })
 	w = island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, g)
-	T.check(math.abs(w.dmg - bare.dmg * (1 - island_items.ARMOR[I .. "iron_armor"].cut)) < 1e-9, "皮甲＋鐵甲只算鐵甲")
-	T.eq(w.guard, I .. "iron_armor", "擋的是鐵甲")
+	local pass = (1 - island_items.ARMOR[I .. "chainmail"].cut) * (1 - island_items.ARMOR[I .. "iron_armor"].cut)
+	T.check(math.abs(w.dmg - bare.dmg * pass) < 1e-9, "鎖子甲＋鐵甲：兩層相乘；沒穿的皮甲不算")
+	T.eq(table.concat(w.guard, ","), I .. "chainmail," .. I .. "iron_armor", "擋到的是穿著的那兩件")
+	T.check(island_items.WEARABLE[I .. "chainmail"].slot ~= island_items.WEARABLE[I .. "iron_armor"].slot, "鎖子甲跟甲不同層，疊得起來")
+	T.eq(island_items.WEARABLE[I .. "leather_armor"].slot, island_items.WEARABLE[I .. "iron_armor"].slot, "皮甲跟鐵甲同一層")
+	T.eq(island_items.worn_in_slot({ W("iron_armor") }, "vest").name, I .. "iron_armor", "查得到這一層穿著什麼")
+	T.eq(island_items.worn_in_slot({ { name = I .. "iron_armor" } }, "vest"), nil, "沒穿的不佔那一層")
 	-- 傷到大血管的機率跟著減：r3 剛好落在「沒護甲會傷到、有護甲不會」的那一段
 	local p = island_body.INJURY.major_p.cut.torso
 	T.check(island_body.hit(body(), knife, 0.3, 0.9, p * 0.9).major, "沒護甲：傷到大血管")
@@ -3902,30 +3923,98 @@ case("護甲：護住的部位照資料減傷、流的血跟著減；沒護到�
 	local foot_bare = island_body.hit(body(), knife, 0.99, 0.9, 0.99)
 	T.eq(foot_bare.part, "foot", "r1 最大的那一段＝腳")
 	T.eq(island_body.PART_ZH.foot, "腳", "腳有中文名")
-	local foot = island_body.hit(body(), knife, 0.99, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "leather_boots" } }))
-	T.check(foot.dmg < foot_bare.dmg and foot.guard == I .. "leather_boots", "皮靴護腳")
+	local foot = island_body.hit(body(), knife, 0.99, 0.9, 0.99, nil, island_items.guard_of({ W("leather_boots") }))
+	T.check(foot.dmg < foot_bare.dmg and foot.guard[1] == I .. "leather_boots", "皮靴護腳")
 	local arm_bare = island_body.hit(body(), knife, 0.7, 0.9, 0.99)
 	T.eq(arm_bare.part, "arm", "r1=0.7＝手臂")
-	local arm = island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "leather_bracers" } }))
+	local arm = island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ W("leather_bracers") }))
 	T.check(arm.dmg < arm_bare.dmg, "護臂護手臂")
-	T.check(island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "chainmail" } })).dmg < arm.dmg,
+	T.check(island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ W("chainmail") })).dmg < arm.dmg,
 		"鎖子甲也護手臂，擋砍比皮的多")
-	-- 木盾拿在手上才擋：手空不出來（睡著、倒地、兩手拉弓）就不算
-	local shield = { { name = I .. "wooden_shield" } }
-	T.eq(island_items.guard_of(shield, false), nil, "手空不出來：木盾不算")
+	-- 木盾舉著才擋，而且人要醒著；舉著佔一隻手
+	local shield = { W("wooden_shield") }
+	T.eq(island_items.guard_of(shield, false), nil, "睡著、倒地：舉著的木盾不算")
 	g = island_items.guard_of(shield, true)
 	T.check(g and g.torso and g.arm and not g.head, "舉著的木盾護身上和手臂")
-	T.check(island_items.guard_of({ { name = I .. "leather_cap" } }, false).head, "穿在身上的不管手空不空都算")
-	T.check(island_items.armor_line(I .. "wooden_shield"):find("拿在手上", 1, true), "通則講木盾要拿在手上")
-	-- 旁人看得出來：照身上的順序、同一種只講一次；沒有護甲＝nil
-	T.eq(island_items.worn_zh({ { name = I .. "iron_helmet" }, { name = I .. "knife" }, { name = I .. "leather_armor" },
-		{ name = I .. "wooden_shield" }, { name = I .. "iron_helmet" } }), "戴著鐵盔、穿著皮甲、拿著木盾", "看得出穿戴著什麼")
-	T.eq(island_items.worn_zh({ { name = I .. "knife" } }), nil, "沒有護甲就沒得講")
-	-- 護甲算重量（負重照既有的重量表）、皮甲算一件厚背心的保暖
+	T.check(island_items.guard_of({ W("leather_cap") }, false).head, "穿在身上的不管醒不醒都算")
+	T.check(island_items.armor_line(I .. "wooden_shield"):find("舉起來（put_on）才算數", 1, true), "通則講木盾要舉起來")
+	T.check(island_items.armor_line(I .. "iron_helmet"):find("戴上（put_on）才算數", 1, true), "通則講鐵盔要戴上")
+	T.eq(island_items.hands_busy(shield), 1, "舉著的木盾佔一隻手")
+	T.eq(island_items.hands_busy({ { name = I .. "wooden_shield" }, W("iron_armor") }), 0, "沒舉的木盾、穿著的甲不佔手")
+	-- 旁人看得出來：只列穿著的，照身上的順序、同一種只講一次；沒有＝nil
+	local on = { W("iron_helmet"), { name = I .. "knife" }, W("leather_armor"), W("wooden_shield"),
+		{ name = I .. "iron_helmet", count = 1 }, { name = I .. "leather_trousers", count = 1 }, W("clothes") }
+	T.eq(island_items.worn_zh(on, true), "戴著鐵盔、穿著皮甲、舉著木盾", "看得出穿著什麼；沒穿的皮褲、布衣不列")
+	T.eq(island_items.worn_zh(on, false), "戴著鐵盔、穿著皮甲", "睡著、倒地的人不算舉著盾")
+	T.eq(island_items.worn_zh({ { name = I .. "iron_helmet" } }, true), nil, "帶著沒穿就沒得講")
+	-- 「身上」欄：穿戴類的註明穿著沒有；不是穿戴類的、貨箱和地上的不加註
+	T.eq(table.concat(island_items.list_zh(on, nil, true), "、"),
+		"鐵盔〔戴著〕、刀、皮甲（護身的皮背心）〔穿著〕、木盾〔舉著〕、鐵盔〔沒戴〕、皮褲〔沒穿〕、布衣（長袖上衣）〔穿著〕", "身上欄的寫法")
+	T.eq(table.concat(island_items.list_zh({ { name = I .. "iron_helmet", count = 2 } }), "、"), "鐵盔×2", "不是身上的不加註")
+	-- 護甲算重量（負重照既有的重量表；穿著、帶著都算）、皮甲穿著算一件厚背心的保暖
 	T.check(island_items.kg(I .. "iron_armor") > island_items.kg(I .. "leather_armor"), "鐵甲比皮甲重")
-	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" } }), 0.22, "皮甲保暖 0.22 clo")
-	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" }, { name = I .. "clothes" } }), 0.25, "跟布衣一起只算最暖的一件")
-	T.eq(island_items.extra_clo({ { name = I .. "iron_armor" } }), 0, "鐵甲不保暖")
+	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" } }), 0, "沒穿的皮甲不保暖")
+	T.eq(island_items.extra_clo({ W("leather_armor") }), 0.22, "穿著的皮甲保暖 0.22 clo")
+	T.check(math.abs(island_items.extra_clo({ W("leather_armor"), W("clothes") }) - 0.47) < 1e-9, "跟穿著的布衣加在一起")
+	T.eq(island_items.extra_clo({ W("iron_armor") }), 0, "鐵甲不保暖")
+end)
+
+case("穿上、脫下（SPEC §3.5.1「穿戴」）：穿上才算穿著；每種做不成的情況照實回報；重量不變；存檔讀得回來", function()
+	local I = "island_items:"
+	local D = island_items.DRESS
+	local st = fake({ { name = I .. "leather_armor", count = 2 }, { name = I .. "iron_armor", count = 1 },
+		{ name = I .. "clothes", count = 1 }, { name = I .. "wooden_shield", count = 1 }, { name = I .. "knife", count = 1 } })
+	st.log, st.name = {}, "測試"
+	local function run(action, target)
+		island_actors.do_dress(st, target, action == "put_on")
+		local secs = st.act.kind == "busy" and st.act.left or 0
+		if secs > 0 then
+			T.eq(st.act.effort, island_actors.EFFORT.dress, "穿脫有寫強度")
+			island_actors.busy_step(st, secs)
+		end
+		return st.wake, secs
+	end
+	local kg0 = island_actors.carried_kg(st)
+	T.eq(island_actors.guard_of(st), nil, "做出來、拿到的一律沒穿")
+	T.eq(run("put_on", ""), "沒寫要穿戴哪一件，沒穿上", "沒寫哪一件：不替他挑")
+	T.eq(run("take_off", ""), "沒寫要脫下哪一件，沒脫下", "沒寫脫哪一件")
+	T.eq(run("put_on", "刀"), "刀不是穿戴在身上的東西，沒穿上", "不是穿戴的東西")
+	T.eq(run("take_off", "皮甲"), "皮甲帶在身上，沒有穿著", "沒穿著的脫不了")
+	local said, secs = run("put_on", "皮甲")
+	T.eq(said, "穿上了皮甲", "穿上")
+	T.eq(secs, D.on_s, "穿上要 " .. D.on_s .. " 秒")
+	T.check(island_actors.guard_of(st).torso, "穿著的皮甲擋得到")
+	T.eq(island_actors.held_count(st, I .. "leather_armor"), 1, "另一件還是沒穿的（拿得走的只有它）")
+	T.eq(run("put_on", "鐵甲"), "身上已經穿著皮甲，鐵甲沒穿上", "同一層已經穿了別的：不替他先脫再穿")
+	T.eq(run("put_on", "皮甲"), "身上已經穿著皮甲，皮甲沒穿上", "同一種的第二件也穿不上")
+	T.eq(run("put_on", "布衣"), "穿上了布衣", "不同層疊得起來")
+	T.eq(island_items.extra_clo(st.held), 0.47, "皮甲＋布衣的保暖加起來")
+	T.eq(run("put_on", "布衣"), "已經穿著布衣了", "已經穿著")
+	said, secs = run("put_on", "木盾")
+	T.eq(said .. secs, "舉起了木盾" .. D.hand_on_s, "舉盾是同一個動作，快得多")
+	T.eq(island_items.hands_busy(st.held), 1, "舉著佔一隻手")
+	st.act = { kind = "sleep" }
+	T.eq(island_actors.guard_of(st).arm, nil, "睡著：舉著的木盾不算（皮甲照算）")
+	st.act = { kind = "idle" }
+	T.check(math.abs(island_actors.carried_kg(st) - kg0) < 1e-9, "穿著、帶著一樣重")
+	-- 穿著的不會被順手拿走
+	island_actors.do_put_down(st, I .. "clothes")
+	T.eq(st.wake, "布衣穿著，沒有脫下，沒放下", "放下：只剩穿著的那一件，照實講")
+	T.eq(island_actors.take_units(st, I .. "leather_armor", 2), nil, "兩件皮甲裡穿著的那一件拿不走")
+	-- 存檔：穿著的狀態跟著那一筆走
+	st.last_pos = vector.new(0, 0, 0)
+	-- （真的寫成字串再讀回來在引擎案例裡驗：純計算的環境沒有 core.serialize）
+	local rec = island_actors.record(st)
+	T.eq(island_items.worn_zh(rec.held, true), island_items.worn_zh(st.held, true), "存檔讀回來穿著的還是那幾件")
+	T.eq(island_items.extra_clo(rec.held), 0.47, "讀回來保暖一樣")
+	-- 脫下：沒用過的併回沒穿的那一疊
+	said, secs = run("take_off", "皮甲")
+	T.eq(said .. secs, "脫下了皮甲" .. D.off_s, "脫下")
+	T.eq(island_actors.held_count(st, I .. "leather_armor"), 2, "兩件都是沒穿的了")
+	T.eq(island_actors.guard_of(st).torso.cut.items[1], I .. "wooden_shield", "身上只剩木盾擋")
+	T.eq(run("take_off", "木盾"), "收起了木盾", "收盾")
+	T.eq(island_actors.guard_of(st), nil, "都脫了：沒有東西擋")
+	T.eq(run("put_on", "鐵甲"), "穿上了鐵甲", "那一層空出來了才穿得上")
 end)
 
 case("劍與鍛打：鐵劍、鐵箭鏃、鐵盔、鐵甲用鐵料或廢鐵在鍛爐打，銅劍用銅錠；會用壞、壞了留下金屬", function()
@@ -3974,7 +4063,7 @@ case("劍與鍛打：鐵劍、鐵箭鏃、鐵盔、鐵甲用鐵料或廢鐵在�
 	local bow = island_guide.lookup("竹弓")
 	T.check(bow:find("拿來射", 1, true) and not bow:find("拿來打", 1, true), "通則的竹弓：" .. bow)
 	T.check(island_guide.lookup("鐵劍"):find("有刃", 1, true), "通則的鐵劍講得出有刃")
-	T.check(island_guide.lookup("皮甲"):find("帶在身上就算穿著", 1, true), "通則的皮甲講得出怎麼穿")
+	T.check(island_guide.lookup("皮甲"):find("穿上（put_on）才算數", 1, true), "通則的皮甲講得出怎麼穿")
 end)
 
 -- 通則是全部載完才建的，建不起來整個伺服器開不了機（2027-01-01 整合時抓到：沒有成品的配方讓它拋錯）

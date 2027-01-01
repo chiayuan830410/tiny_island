@@ -952,7 +952,7 @@ function island_actors.snapshot(st)
 					gkeys_people = true
 				end
 				-- 身上穿戴著的護甲看得出來（SPEC §3.5.1 護甲；從護甲的資料印，不比名字）
-				local worn = island_items.worn_zh(other.held)
+				local worn = island_items.worn_zh(other.held, island_actors.awake(other))
 				doing = doing .. (carrying and ("，" .. carrying) or "") .. (belly and ("，" .. belly) or "")
 					.. (worn and ("，" .. worn) or "")
 				local looks = other.body and island_body.looks(other.body)
@@ -1489,7 +1489,7 @@ function island_actors.snapshot(st)
 	st.recall_at = recall
 
 	-- 工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
-	local held = island_items.list_zh(st.held)
+	local held = island_items.list_zh(st.held, nil, true) -- 穿戴類的註明穿著沒有（SPEC §3.5.1「穿戴」）
 	held[#held + 1] = island_actors.carried_carcass_zh(st) -- 扛著的屍體（SPEC §3.6）
 	local carrying = island_family.carrying_text(st, st)
 	if carrying then
@@ -2914,6 +2914,10 @@ dispatch = function(st, intent)
 	end
 	if act == "put_out" then
 		island_actors.do_put_out(st, target)
+		return
+	end
+	if act == "put_on" or act == "take_off" then
+		island_actors.do_dress(st, target, act == "put_on") -- dress.lua
 		return
 	end
 	if act == "butcher" then

@@ -482,14 +482,26 @@ case("射獵物：動物走同一個受傷模型；射死了留下屍體；看�
 	T.remove(b)
 end)
 
-case("護甲：帶在身上就擋；護住的部位傷得輕、擋的那一件磨損一次；沒護到的部位照舊；被動物抓咬也擋", function()
+case("護甲：穿上才擋（帶著沒穿不算）；護住的部位傷得輕、擋的那一件磨損一次；沒護到的部位照舊；被動物抓咬也擋；舉盾、收盾", function()
 	local I = "island_items:"
 	local armor = { { name = I .. "iron_helmet", count = 1 }, { name = I .. "iron_armor", count = 1 },
 		{ name = I .. "leather_trousers", count = 1 } }
 	local g, a, b = pair(230, 20, 3, { { name = KNIFE, count = 1 } }, armor)
 	local knife = island_body.strike_of(island_items.strike_props(KNIFE))
 	local mult = { head = 2, torso = 1, arm = 0.5, leg = 0.5, foot = 0.5 }
-	local guard = island_items.guard_of(b.held)
+	-- 帶在身上沒穿：不擋、旁人看不出來（SPEC §3.5.1「穿戴」）
+	T.eq(island_actors.guard_of(b), nil, "沒穿的護甲不算")
+	T.check(not txt(island_actors.snapshot(a)["看到"]):find("鐵盔", 1, true), "沒穿的旁人看不出來")
+	T.check(txt(island_actors.snapshot(b)["身上"]):find("鐵盔〔沒戴〕", 1, true), "身上欄：沒戴：" .. txt(island_actors.snapshot(b)["身上"]))
+	T.eq(T.intent(b, { action = "put_on" }, 30), "沒寫要穿戴哪一件，沒穿上", "沒寫哪一件：不替他挑")
+	T.eq(T.intent(b, { action = "put_on", target = "皮帽" }, 30), "身上沒有皮帽", "那一件不在身上")
+	T.eq(T.intent(b, { action = "put_on", target = "鐵盔" }, 300), "戴上了鐵盔", "戴上鐵盔")
+	T.eq(T.intent(b, { action = "put_on", target = "鐵甲" }, 300), "穿上了鐵甲", "穿上鐵甲")
+	T.eq(T.intent(b, { action = "put_on", target = "皮褲" }, 300), "穿上了皮褲", "穿上皮褲")
+	T.eq(T.intent(b, { action = "put_on", target = "鐵盔" }, 30), "已經戴著鐵盔了", "已經穿著")
+	T.check(txt(island_actors.snapshot(b)["身上"]):find("鐵盔〔戴著〕", 1, true), "身上欄：戴著：" .. txt(island_actors.snapshot(b)["身上"]))
+	T.eq(T.intent(b, { action = "put_down", target = "鐵盔" }, 30), "鐵盔戴著，沒有脫下，沒放下", "穿著的不會被順手放下")
+	local guard = island_actors.guard_of(b)
 	local blocked = 0
 	for _ = 1, 6 do
 		b.body.wounds, b.body.out_until, b.body.blood_lost = {}, nil, 0
@@ -519,12 +531,25 @@ case("護甲：帶在身上就擋；護住的部位傷得輕、擋的那一件�
 	local snap = island_actors.snapshot(a)
 	T.check(txt(snap["看到"]):find("戴著鐵盔、穿著鐵甲、穿著皮褲", 1, true), "看到欄講得出穿戴：" .. txt(snap["看到"]))
 	T.check(not txt(island_actors.snapshot(b)["看到"]):find("戴著", 1, true), "沒穿護甲的人沒有這一段")
-	-- 木盾：醒著才擋；睡著的人身上的木盾不算
-	b.held = { { name = I .. "wooden_shield", count = 1 } }
-	T.check(island_actors.guard_of(b).torso, "醒著：木盾舉著")
+	-- 脫下：不擋了，東西還在身上
+	T.eq(T.intent(b, { action = "take_off", target = "鐵甲" }, 300), "脫下了鐵甲", "脫下鐵甲")
+	T.eq(island_actors.guard_of(b).torso, nil, "脫下的鐵甲不擋")
+	T.eq(T.count(b, I .. "iron_armor"), 1, "脫下的還在身上")
+	-- 木盾：舉起來才擋，醒著才擋；舉著時兩手的弓放不了；存檔讀回來還舉著
+	b.held = { { name = I .. "wooden_shield", count = 1 }, { name = I .. "bow", count = 1 }, { name = I .. "arrow_bamboo", count = 3 } }
+	T.eq(island_actors.guard_of(b), nil, "帶著沒舉：木盾不算")
+	T.eq(T.intent(b, { action = "put_on", target = "木盾" }, 60), "舉起了木盾", "舉盾")
+	T.check(island_actors.guard_of(b).torso, "舉著、醒著：木盾擋")
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("舉著木盾", 1, true), "旁人看得到舉著盾：" .. txt(island_actors.snapshot(a)["看到"]))
 	b.act = { kind = "sleep" }
 	T.eq(island_actors.guard_of(b), nil, "睡著：木盾不算")
 	b.act = { kind = "idle" }
+	T.eq(T.intent(b, { action = "attack", target = "甲某", with = "竹弓" }, 30), "舉著木盾，空不出兩手，沒放箭", "舉著盾拉不了弓")
+	T.eq(T.count(b, I .. "arrow_bamboo"), 3, "箭沒少")
+	local rec = core.deserialize(core.serialize(island_actors.record(b)))
+	T.eq(island_items.worn_zh(rec.held, true), "舉著木盾", "存檔寫出去再讀回來，還舉著")
+	T.eq(T.intent(b, { action = "take_off", target = "木盾" }, 60), "收起了木盾", "收盾")
+	T.eq(island_actors.guard_of(b), nil, "收起來就不擋")
 	-- 快照的「通則」查得到護甲怎麼用
 	T.check(island_guide.lookup("鐵盔"):find("頭", 1, true), "通則：鐵盔護頭")
 	T.remove(a)

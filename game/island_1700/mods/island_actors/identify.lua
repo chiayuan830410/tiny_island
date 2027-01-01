@@ -373,6 +373,11 @@ island_actors.ACTS_ON = {
 		fits = function(t) return item_of(t) end },
 	put_down = { on = "身上帶著的東西", none = "沒放下", unknown = HELD_NONE,
 		fits = function(t) return item_of(t) end },
+	-- 穿上、脫下：穿戴表上的東西（SPEC §3.5.1「穿戴」）
+	put_on = { on = "穿戴在身上的東西", none = "沒穿上", unknown = HELD_NONE,
+		fits = function(t) return item_of(t) and island_items.WEARABLE[t.item] and t.item end },
+	take_off = { on = "穿戴在身上的東西", none = "沒脫下", unknown = HELD_NONE,
+		fits = function(t) return item_of(t) and island_items.WEARABLE[t.item] and t.item end },
 }
 
 -- 動作做不成時的回報。對象欄沒提到在場的東西＝照原本那句（fallback）；

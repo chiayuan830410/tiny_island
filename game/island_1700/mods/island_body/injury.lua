@@ -148,8 +148,8 @@ end
 
 -- 打中一下。props＝手上東西的屬性（nil＝徒手）；r1、r2、r3＝三個 0..1 的固定種子亂數
 --（打中哪裡、是砍是刺、有沒有傷到大血管）；by＝誰、用什麼（記在傷口上，死因用）。
--- guard＝挨打的人身上的護甲護住了什麼（part → kind → { frac＝減幾成, item＝哪一件 }；island_items.guard_of）：
--- 打在護住的部位上，傷減那幾成，流的血、傷到大血管的機率跟著減；擋的是哪一件記在傷口的 guard 上（磨損用）。
+-- guard＝挨打的人穿著的護甲護住了什麼（part → kind → { frac＝合起來減幾成, items＝哪幾件 }；island_items.guard_of）：
+-- 打在護住的部位上，傷減那幾成，流的血、傷到大血管的機率跟著減；擋到的是哪幾件記在傷口的 guard 上（磨損用）。
 -- 回傳這個傷口，以及 "傷重"（當場死）或 nil
 function island_body.hit(b, props, r1, r2, r3, by, guard)
 	local dmg, kinds = island_body.strike_of(props)
@@ -170,7 +170,7 @@ function island_body.hit(b, props, r1, r2, r3, by, guard)
 	local pass = g and (1 - g.frac) or 1
 	dmg = dmg * pass
 	local w = { part = part.id, kind = kind, dmg = dmg * part.mult, dmg0 = dmg * part.mult,
-		by = by and by.id, by_name = by and by.name, with = by and by.with, guard = g and g.item or nil }
+		by = by and by.id, by_name = by and by.name, with = by and by.with, guard = g and g.items or nil }
 	local rate = I.bleed_l_min[kind]
 	if rate then
 		w.major = r3 < I.major_p[kind][part.id] * pass or nil
