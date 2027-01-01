@@ -43,6 +43,23 @@ core.register_on_mods_loaded(function()
 	island_speed.set(1) -- 每局開機回到 1 倍（蓋掉上次殘留的 time_speed）
 end)
 
+island_nodes = {}
+
+-- 火熄了（燒完、被雨澆熄）：灶還在，變回沒火的灶（定義裡的 _unlit）；營火是整堆沒了。
+-- leftover＝原地留下什麼（殘柴、濕柴）
+function island_nodes.fire_out(pos, leftover)
+	local def = core.registered_nodes[core.get_node(pos).name]
+	local unlit = def and def._unlit
+	if unlit then
+		core.set_node(pos, { name = unlit })
+	else
+		core.remove_node(pos)
+	end
+	if leftover then
+		core.add_item(unlit and vector.offset(pos, 0, 0.6, 0) or pos, leftover)
+	end
+end
+
 local function solid(name, desc, tex, groups)
 	core.register_node("island_nodes:" .. name, {
 		description = desc,
@@ -272,7 +289,9 @@ core.register_node("island_nodes:bamboo_roof", {
 	groups = { choppy = 3, buildpart = 1 },
 })
 
--- 營火：有光、會燒完（node timer）。雨熄之後接天氣系統再做【假設】。
+-- 火。fire 群組＝燒著的火：取暖、烤東西、煮飯、被雨澆熄（island_weather）都認這個群組，不認名字。
+-- _burn_sec＝一根柴燒多久（真實秒＠1 倍速；300 約 6 模擬小時【假設】）
+-- 營火：有光、會燒完（node timer）。
 core.register_node("island_nodes:campfire", {
 	description = "營火",
 	tiles = { {
@@ -284,9 +303,41 @@ core.register_node("island_nodes:campfire", {
 	light_source = 12,
 	walkable = false,
 	groups = { fire = 1 },
+	_burn_sec = 300,
 	on_timer = function(pos)
-		core.remove_node(pos)
-		core.add_item(pos, "island_items:branches 1") -- 殘柴
+		island_nodes.fire_out(pos, "island_items:branches 1") -- 殘柴
+		return false
+	end,
+})
+
+-- 灶（SPEC §4.5 第二批）：石塊圍起來、用泥糊住縫的爐（《番俗六考》「灶支三木，泥以上或用石甃」）。
+-- hearth 群組＝可以在裡面生火的爐；_lit／_unlit＝點著、熄掉之後變成哪個方塊。
+-- 火圍在石和泥裡，同一根柴燒得比露天的火堆久【假設：兩倍；文獻沒有數字】。矮矮一座，不擋風（porous）
+local STOVE_BOX = { type = "fixed", fixed = { -0.45, -0.5, -0.45, 0.45, 0.1, 0.45 } }
+local STOVE_TILE = "island_gravel.png^[colorize:#7a5a3a:110"
+core.register_node("island_nodes:stove", {
+	description = "灶",
+	tiles = { STOVE_TILE },
+	drawtype = "nodebox",
+	node_box = STOVE_BOX,
+	paramtype = "light",
+	groups = { cracky = 3, buildpart = 1, porous = 1, hearth = 1 },
+	_measure = "口", _lit = "island_nodes:stove_lit",
+	_salvage = { "island_items:stone", 3 }, -- 糊縫的泥收不回來
+})
+core.register_node("island_nodes:stove_lit", {
+	description = "灶",
+	tiles = { "island_gravel.png^[colorize:#ff6a00:170", STOVE_TILE },
+	drawtype = "nodebox",
+	node_box = STOVE_BOX,
+	paramtype = "light",
+	light_source = 10,
+	groups = { cracky = 3, buildpart = 1, porous = 1, fire = 1, not_in_creative_inventory = 1 },
+	_measure = "口", _state_zh = "燒著火", _unlit = "island_nodes:stove",
+	_burn_sec = 600,
+	_salvage = { "island_items:stone", 3 },
+	on_timer = function(pos)
+		island_nodes.fire_out(pos, "island_items:branches 1") -- 跟營火一樣留一根殘柴
 		return false
 	end,
 })

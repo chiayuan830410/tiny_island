@@ -386,6 +386,8 @@ function island_actors.do_speak(st, text, to_name, claimed)
 	st.act = { kind = "busy", left = math.max(1.5, #text * 0.05), done_wake = "話說完了" }
 end
 
+local HEARTH_REACH_M = 3 -- 灶在這麼近以內，生火就生在灶裡（公尺）
+
 function island_actors.do_start_fire(st)
 	if not island_actors.holds(st, "island_items:flint_steel") then
 		st.wake = "沒有火石，生不了火"
@@ -399,16 +401,24 @@ function island_actors.do_start_fire(st)
 	end
 	st.act = { kind = "busy", left = 12, hand = "island_items:flint_steel", done = function(st2)
 		local pos = st2.obj:get_pos()
-		local at = vector.round(vector.offset(pos, 1, 0, 0))
-		if core.get_node(at).name ~= "air" then
-			at = vector.round(vector.offset(pos, 0, 0, 1))
+		-- 身邊有還沒生火的灶：火生在灶裡；沒有才在旁邊的空地上生一堆
+		local at = core.find_node_near(pos, HEARTH_REACH_M, { "group:hearth" })
+		local fire = at and core.registered_nodes[core.get_node(at).name]._lit
+		if not at then
+			at = vector.round(vector.offset(pos, 1, 0, 0))
+			if core.get_node(at).name ~= "air" then
+				at = vector.round(vector.offset(pos, 0, 0, 1))
+			end
+			fire = core.get_node(at).name == "air" and "island_nodes:campfire" or nil
 		end
-		if core.get_node(at).name == "air" then
+		if fire then
 			island_actors.take_from_held(st2, "island_items:branches", 1)
-			core.set_node(at, { name = "island_nodes:campfire" })
-			core.get_node_timer(at):start(300 / math.max(1, island_speed.simmult())) -- 約 6 模擬小時【假設】
-			st2.wake = "火生起來了"
-			island_actors.remember(st2, "我生了一堆火")
+			core.set_node(at, { name = fire })
+			-- 一根柴燒多久寫在那種火的定義裡（灶比露天的火堆久）
+			core.get_node_timer(at):start(core.registered_nodes[fire]._burn_sec / math.max(1, island_speed.simmult()))
+			local in_stove = fire ~= "island_nodes:campfire"
+			st2.wake = in_stove and "灶裡的火生起來了" or "火生起來了"
+			island_actors.remember(st2, in_stove and "我在灶裡生了火" or "我生了一堆火")
 		else
 			st2.wake = "這裡沒地方生火"
 		end
@@ -417,7 +427,7 @@ end
 
 function island_actors.do_cook(st)
 	local pos = st.obj:get_pos()
-	local fire = core.find_node_near(pos, 3, { "island_nodes:campfire" })
+	local fire = core.find_node_near(pos, 3, { "group:fire" })
 	if not fire then
 		st.wake = "附近沒有燒著的火"
 		st.act = { kind = "idle" }

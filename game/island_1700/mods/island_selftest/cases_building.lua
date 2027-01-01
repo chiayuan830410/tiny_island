@@ -349,3 +349,51 @@ case("竹門：關著擋風擋路、開著走得過；門口有人關不上；�
 	T.check(island_guide.lookup("門"):find("做法", 1, true), "通則查得到門怎麼做")
 	T.remove(st)
 end)
+
+case("灶：就地砌、火生在灶裡燒得久一倍、能烤東西取暖；露天照樣被雨澆熄，灶還在", function()
+	local STOVE, LIT, FIRE, STONE = "island_nodes:stove", "island_nodes:stove_lit", "island_nodes:campfire", "island_items:stone"
+	local g = T.flat(-100, -320, 8)
+	local st = T.actor(g, { { name = STONE, count = 3 }, { name = "island_items:dirt_pile", count = 1 },
+		{ name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 4 },
+		{ name = "island_items:sweet_potato", count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local north = vector.offset(base, 0, 0, -1)
+	T.eq(T.intent(st, { action = "craft", target = "灶 北邊" }, 60), "做好了：灶，就立在那裡", "三塊石一擔土砌一口灶")
+	T.eq(core.get_node(north).name, STOVE, "北邊是灶")
+	island_weather.force = { rate = 0, temp = 20, wind = 8 }
+	T.eq(island_weather.env_at(base).wind, 8, "灶矮，不擋風")
+	T.check(not island_weather.env_at(base).fire, "還沒生火：不算在火邊")
+	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 40), "這裡做不了——附近要有燒著的火", "沒火烤不了")
+	-- 身邊有灶：火生在灶裡
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "灶裡的火生起來了", "在灶裡生火")
+	T.eq(core.get_node(north).name, LIT, "灶燒著")
+	local stove_secs = core.get_node_timer(north):get_timeout()
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口灶（北就在旁邊，燒著火）", 1, true), "快照看得到灶燒著火：" .. txt)
+	T.check(island_weather.env_at(base).fire, "灶邊算在火邊（取暖、烘乾）")
+	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 40), "做好了：烤地瓜", "灶上烤東西")
+	-- 灶已經燒著：再生火就是在旁邊地上另生一堆；同一根柴，灶裡燒得久一倍
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "另生一堆營火")
+	local camp = core.find_node_near(base, 2, { FIRE })
+	T.check(camp, "旁邊有一堆營火")
+	T.eq(stove_secs, 2 * core.get_node_timer(camp):get_timeout(), "灶裡的火燒得比營火久一倍")
+	-- 露天下雨：兩個都熄，灶還在
+	island_weather.force = { rate = 10, temp = 20, wind = 3 }
+	T.wait(function() return core.get_node(north).name == STOVE end, 15, "露天的灶火被雨澆熄，灶還在")
+	T.wait(function() return core.get_node(camp).name ~= FIRE end, 15, "營火也熄了")
+	-- 有頂遮著：灶火不怕雨
+	core.set_node(vector.offset(north, 0, 3, 0), { name = "island_nodes:thatch_roof" })
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "灶裡的火生起來了", "熄了的灶可以再生火")
+	T.sleep(8)
+	T.eq(core.get_node(north).name, LIT, "有頂的灶火沒被澆熄")
+	island_weather.force = nil
+	-- 燒完：灶還在
+	core.get_node_timer(north):start(0.5)
+	T.wait(function() return core.get_node(north).name == STOVE end, 10, "柴燒完，灶還在")
+	-- 拆：得回石塊
+	T.eq(T.intent(st, { action = "pick_up", target = "灶" }, 40), "把灶拆了下來", "拆灶")
+	T.eq(T.count(st, STONE), 3, "得回三塊石")
+	T.check(island_guide.lookup("灶"):find("做法", 1, true), "通則查得到灶怎麼做")
+	T.remove(st)
+end)

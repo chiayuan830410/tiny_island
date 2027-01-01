@@ -117,7 +117,7 @@ island_items.RECIPES = {
 		ingredients = { ["island_items:sweet_potato"] = 1 },
 		secs = 25,
 		known = true,
-		near_node = "island_nodes:campfire",
+		near_node = "group:fire",
 		near_zh = "附近要有燒著的火",
 	},
 	{
@@ -127,7 +127,7 @@ island_items.RECIPES = {
 		ingredients = { ["island_items:fish_raw"] = 1 },
 		secs = 20,
 		known = true,
-		near_node = "island_nodes:campfire",
+		near_node = "group:fire",
 		near_zh = "附近要有燒著的火",
 	},
 	{
@@ -138,7 +138,7 @@ island_items.RECIPES = {
 		ingredients = { ["island_items:venison_raw"] = 1 },
 		secs = 20,
 		known = true,
-		near_node = "island_nodes:campfire", -- 場所條件：要在火邊
+		near_node = "group:fire", -- 場所條件：要在火邊
 		near_zh = "附近要有燒著的火",
 	},
 }
@@ -157,6 +157,9 @@ for _, r in ipairs({
 	-- 竹框編上茅草的門（「織蓬為門」）【假設：用料、工時查無】
 	{ id = "door", zh = "竹門", also = { "門", "草門", "門板" }, product = "island_nodes:door", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 2, ["island_items:rope"] = 1 }, secs = 45 },
+	-- 三塊石支鍋、縫用泥糊（「泥以上或用石甃」）【假設：工時查無】
+	{ id = "stove", zh = "灶", also = { "爐灶", "石灶", "土灶", "爐子" }, product = "island_nodes:stove", count = 1,
+		ingredients = { ["island_items:stone"] = 3, ["island_items:dirt_pile"] = 1 }, secs = 60, in_place = true },
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
 		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60, in_place = true },
 	-- 夯土：手工 4 人組一天 12–15 m² 牆面（約 3.5 m²/人日）；一人日算 8 小時【假設】→ 一格約 137 模擬分鐘。
@@ -168,7 +171,7 @@ for _, r in ipairs({
 		ingredients = { ["island_items:stone"] = 8 }, secs = 200, in_place = true },
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, secs = 30,
-		near_node = "island_nodes:campfire", near_zh = "附近要有燒著的火" },
+		near_node = "group:fire", near_zh = "附近要有燒著的火" },
 }) do
 	r.known = true
 	island_items.RECIPES[#island_items.RECIPES + 1] = r
@@ -184,7 +187,7 @@ for _, m in ipairs(island_items.MEATS) do
 		ingredients = { ["island_items:" .. m.id .. "_raw"] = 1 },
 		secs = 20,
 		known = true,
-		near_node = "island_nodes:campfire",
+		near_node = "group:fire",
 		near_zh = "附近要有燒著的火",
 	}
 end

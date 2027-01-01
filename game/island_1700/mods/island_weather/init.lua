@@ -198,7 +198,7 @@ function island_weather.env_at(pos)
 		rain = (rate > 0 and not sheltered) and rate or 0,
 		wind = island_weather.wind() * island_weather.open_sides(pos),
 		sheltered = sheltered,
-		fire = core.find_node_near(pos, 3, { "island_nodes:campfire" }) ~= nil,
+		fire = core.find_node_near(pos, 3, { "group:fire" }) ~= nil,
 	}
 end
 
@@ -225,20 +225,33 @@ function island_weather.describe(pos)
 end
 
 -- ------------------------------------------------------------------
--- 火：露天的營火被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
+-- 火：露天的火（營火、灶裡的火）被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
+-- 哪些方塊是火看 fire 群組，不看名字
 -- ------------------------------------------------------------------
 local fires = {}
-core.override_item("island_nodes:campfire", {
-	on_construct = function(pos)
-		fires[core.hash_node_position(pos)] = vector.new(pos)
-	end,
-	on_destruct = function(pos)
-		fires[core.hash_node_position(pos)] = nil
-	end,
-})
+local function is_fire(name)
+	local def = core.registered_nodes[name]
+	return def and def.groups and (def.groups.fire or 0) > 0
+end
+local fire_names = {} -- 先收集名字再改定義
+for name in pairs(core.registered_nodes) do
+	if is_fire(name) then
+		fire_names[#fire_names + 1] = name
+	end
+end
+for _, name in ipairs(fire_names) do
+	core.override_item(name, {
+		on_construct = function(pos)
+			fires[core.hash_node_position(pos)] = vector.new(pos)
+		end,
+		on_destruct = function(pos)
+			fires[core.hash_node_position(pos)] = nil
+		end,
+	})
+end
 core.register_lbm({
 	name = "island_weather:track_fires",
-	nodenames = { "island_nodes:campfire" },
+	nodenames = { "group:fire" },
 	run_at_every_load = true,
 	action = function(pos)
 		fires[core.hash_node_position(pos)] = vector.new(pos)
@@ -247,11 +260,10 @@ core.register_lbm({
 
 local function douse_fires()
 	for h, pos in pairs(fires) do
-		if core.get_node(pos).name ~= "island_nodes:campfire" then
+		if not is_fire(core.get_node(pos).name) then
 			fires[h] = nil
 		elseif not island_weather.sheltered(pos) then
-			core.remove_node(pos)
-			core.add_item(pos, "island_items:branches 1") -- 沒燒完的濕柴
+			island_nodes.fire_out(pos, "island_items:branches 1") -- 沒燒完的濕柴；灶本身還在
 			island_core.event("fire_doused", { x = pos.x, y = pos.y, z = pos.z })
 		end
 	end

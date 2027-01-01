@@ -495,7 +495,7 @@ function island_actors.snapshot(st)
 			seen[#seen + 1] = { 0, "四周都是水，看不到岸" }
 		end
 	end
-	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "island_nodes:campfire" })
+	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "group:fire" })
 	if fire then
 		local d = vector.distance(pos, fire)
 		gkeys[#gkeys + 1] = "fire"
