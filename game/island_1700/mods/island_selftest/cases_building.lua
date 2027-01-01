@@ -76,6 +76,39 @@ case("水裡：看得到岸在哪、說『岸邊』游得回去", function()
 	T.remove(st)
 end)
 
+-- 以 g 往北 5 公尺為中心圍一圈 5×5 的竹籬，回傳圈中心的站立座標
+local function fence_ring(g)
+	local c = vector.offset(g, 0, 0, 5)
+	for dx = -2, 2 do
+		for dz = -2, 2 do
+			if math.abs(dx) == 2 or math.abs(dz) == 2 then
+				core.set_node(vector.offset(c, dx, 0, dz), { name = "island_nodes:bamboo_fence" })
+			end
+		end
+	end
+	return c
+end
+
+local FENCE_OUT_M = 2.5 -- 東邊的籬笆在圈中心往東 2 公尺那一格（涵蓋 1.5–2.5）：過了 2.5 公尺＝到了籬笆外
+local DEER_BOUT_S = 4   -- 叫鹿朝東走多久（模擬秒，五公尺多）：再久會走到測試平台的邊上被擋住、掉頭走回來
+
+-- 鹿放在圈裡中心偏西一格，叫牠朝東走一段，回傳牠最東到過哪（離圈中心的 x 差，公尺）。
+-- prep(鹿)：放出來之後、讓出控制權之前對牠做的事（放出來到叫牠走之間隔一個伺服器步）
+local function deer_east(c, prep)
+	local deer = island_animals.spawn_at("deer", vector.offset(c, -1, 0.5, 0), 1)
+	prep(deer)
+	coroutine.yield()
+	deer._dir, deer._bout, deer._timer = { x = 1, y = 0, z = 0 }, DEER_BOUT_S, 1e9
+	local far_x = -math.huge
+	T.wait(function()
+		local dp = deer.object:get_pos()
+		far_x = math.max(far_x, dp and dp.x - c.x or far_x)
+		return deer._bout <= 0
+	end, 30, "鹿走完一段")
+	island_animals.remove(deer)
+	return far_x
+end
+
 case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 	local g = T.flat(-150, -350, 10)
 	island_weather.force = { rate = 10, temp = 20, wind = 8 }
@@ -111,16 +144,10 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 	T.eq(core.get_node(fpos).name, "island_nodes:bamboo_fence", "那一格是竹籬")
 	T.remove(st)
 	-- 圍一圈（5×5 的框），豬放在裡面：過一陣子還在圈裡；鹿跨得過的高度比籬笆高
-	local c = vector.offset(g2, 0, 0, 5)
-	for dx = -2, 2 do
-		for dz = -2, 2 do
-			if math.abs(dx) == 2 or math.abs(dz) == 2 then
-				core.set_node(vector.offset(c, dx, 0, dz), { name = "island_nodes:bamboo_fence" })
-			end
-		end
-	end
+	local c = fence_ring(g2)
 	core.set_timeofday(0.5) -- 豬和鹿白天才動
 	local pig = island_animals.spawn_at("pig", vector.offset(c, 0, 0.5, 0), 1)
+	T.still(pig) -- 從圈中央出發、只走下面叫牠走的那幾段（T.still 的說明）
 	coroutine.yield()
 	-- 叫牠朝四個方向各硬闖一段（一段 20 模擬秒，夠牠走到籬笆邊好幾次）
 	for _, dir in ipairs({ { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = -1, y = 0, z = 0 }, { x = 0, y = 0, z = -1 } }) do
@@ -132,20 +159,30 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 		"豬還在籬笆圈裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")
 	T.check(island_animals.climb_of("pig") < 1.5, "豬跨不過一格半")
 	-- 鹿放在同一個圈裡，朝東走：跳得出去
-	local deer = island_animals.spawn_at("deer", vector.offset(c, -1, 0.5, 0), 1)
 	T.check(island_animals.climb_of("deer") > 1.5, "鹿跨得過的高度比籬笆高")
-	coroutine.yield()
-	-- 只走 4 模擬秒（五公尺多）：再久會走到測試平台的邊上被擋住、掉頭走回來
-	deer._dir, deer._bout, deer._timer = { x = 1, y = 0, z = 0 }, 4, 1e9
-	local far_x = -math.huge
-	T.wait(function()
-		local dp = deer.object:get_pos()
-		far_x = math.max(far_x, dp and dp.x - c.x or far_x)
-		return deer._bout <= 0
-	end, 30, "鹿走完一段")
-	T.check(far_x > 2.5, "鹿跳過了籬笆（最遠到 x 差 " .. far_x .. "）")
+	local far_x = deer_east(c, T.still)
+	T.check(far_x > FENCE_OUT_M, "鹿跳過了籬笆（最遠到 x 差 " .. far_x .. "）")
 	island_animals.remove(pig) -- 收場用 remove：die 會在平台上留下屍體
-	island_animals.remove(deer)
+end)
+
+-- 上一案的鹿曾經偶發「最遠到 x 差 -8.6」：放出來到叫牠朝東走之間隔了一個伺服器步，測試的倍速下那一步就是
+-- 三十幾模擬秒，牠的第一次閒晃決定（放出來時擲在 0–360 模擬秒內）剛好落在裡面就朝別處走掉了，
+-- 之後那 4 模擬秒走不回籬笆邊。這裡把「那一步裡已經決定朝西走一段」排成必然：
+-- 舊的做法（不先站住）跳不出圈；放出來當場 T.still 就跟牠自己沒決定過一樣
+case("測試的前提：鹿放出來那一步裡自己朝西走開了，之後才叫牠朝東走就跳不出圈；放出來當場站住就跳得出去", function()
+	local c = fence_ring(T.flat(-150, -320, 10))
+	core.set_timeofday(0.5)
+	local WEST_BOUT_S = 6 -- 朝西走 6 模擬秒（約 8 公尺，還在平台上）；伺服器一步在這個倍速下遠比它長，一定走完
+	local function walked_west(deer)
+		deer._timer, deer._dir, deer._bout = 1e9, { x = -1, y = 0, z = 0 }, WEST_BOUT_S
+	end
+	local old = deer_east(c, walked_west)
+	T.check(old <= FENCE_OUT_M, ("不先站住：朝東走的那一段還沒走回籬笆就結束了（最遠到 x 差 %.1f）"):format(old))
+	local new = deer_east(c, function(deer)
+		walked_west(deer)
+		T.still(deer)
+	end)
+	T.check(new > FENCE_OUT_M, ("放出來當場站住：跳過了籬笆（最遠到 x 差 %.1f）"):format(new))
 end)
 
 -- 地上某一種東西一共幾個（半徑 r 公尺內）

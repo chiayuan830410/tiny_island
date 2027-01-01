@@ -224,6 +224,40 @@ case("地勢：平地只講一句；水邊講得出深水在哪邊", function()
 	T.remove(st)
 end)
 
+-- 讀不到不是空的（SPEC §7）：找地面往下看 40 公尺，比人鎖住的那一圈（往下 16–32 公尺）和感知前讀回來的
+-- 範圍（上下 24 公尺）都遠。站在高處邊上時，崖下的地面那一塊不在記憶體，讀出來是 ignore，以前被當成「找不到地面」
+-- 而講成平地。這裡把它排成必然（引擎設定不動）：遠海上空鋪一層地當崖下、立一根柱子，人站在柱頂，
+-- 崖下那一層放在人鎖不到、感知也讀不到的那個區塊裡，等它被卸掉再看地勢
+local CLIFF_SPOT = { x = 2400, z = -400 } -- 離島夠遠的海上：沒有動物會鎖到
+local CLIFF_FLOOR_Y = 31                   -- 崖下的地面：區塊（16–31）的最上面一層
+local CLIFF_TOP_Y = 55                     -- 柱頂那一格；人站在 56（區塊 48–63，鎖 32–79；感知讀回 32 以上）
+local CLIFF_FLOOR_R = 27                   -- 崖下鋪多大（公尺）：比地勢看的 25 公尺大
+local CLIFF_UNLOAD_WAIT_S = 90             -- 等卸載最多等多久（秒）：期限 29 秒、每 2.95 秒檢查一次
+case("地勢：站在高處邊上，崖下的地面那一塊不在記憶體，照樣講得出地面陡降，不講成平地", function()
+	core.set_timeofday(0.5)
+	local cx, cz = CLIFF_SPOT.x, CLIFF_SPOT.z
+	T.emerge({ x = cx - CLIFF_FLOOR_R, y = CLIFF_FLOOR_Y - 8, z = cz - CLIFF_FLOOR_R },
+		{ x = cx + CLIFF_FLOOR_R, y = CLIFF_TOP_Y + 8, z = cz + CLIFF_FLOOR_R }, function()
+			for x = cx - CLIFF_FLOOR_R, cx + CLIFF_FLOOR_R do
+				for z = cz - CLIFF_FLOOR_R, cz + CLIFF_FLOOR_R do
+					core.set_node({ x = x, y = CLIFF_FLOOR_Y, z = z }, { name = "island_nodes:stone" })
+				end
+			end
+			for y = CLIFF_FLOOR_Y + 1, CLIFF_TOP_Y do
+				core.set_node({ x = cx, y = y, z = cz }, { name = "island_nodes:stone" })
+			end
+		end)
+	local st = T.actor({ x = cx, y = CLIFF_TOP_Y + 1, z = cz }, {})
+	local floor = { x = cx + 2, y = CLIFF_FLOOR_Y, z = cz }
+	T.wait(function() return not core.compare_block_status(floor, "loaded") end, CLIFF_UNLOAD_WAIT_S,
+		"崖下那一塊閒置被卸掉（人鎖不到它）")
+	T.eq(core.get_node(floor).name, "ignore", "崖下那一塊不在記憶體，直接讀是 ignore")
+	local txt = table.concat(island_actors.snapshot(st)["地勢"], "｜")
+	T.check(txt:find("東：就在旁邊，地面陡降", 1, true), "講出東邊的陡降：" .. txt)
+	T.check(not txt:find("平地", 1, true), "沒有一個方向講成平地：" .. txt)
+	T.remove(st)
+end)
+
 case("方位：認得上岸的地方在哪，說得出口就走得回去；陸地上說海邊也往那裡走", function()
 	local g = T.flat(160, 220, 70) -- 要連走三段，平台鋪大一點
 	local st = T.actor(g, {})

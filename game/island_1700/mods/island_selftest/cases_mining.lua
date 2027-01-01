@@ -18,37 +18,36 @@ local function seen_txt(st)
 	return table.concat(island_actors.snapshot(st)["看到"], "｜")
 end
 
-local function emerge(minp, maxp, what)
-	local done = false
-	core.emerge_area(minp, maxp, function(_, _, remaining)
-		done = done or remaining == 0
-	end)
-	T.wait(function() return done end, 120, "生成 " .. what)
-end
+-- 生成出來的地要對照規則的案例：讀地圖都寫在 T.emerge／T.emerge_all 的 fn 裡（生成完、讀進記憶體的那一步）。
+-- 以前這裡自己包一層引擎的 emerge_area、等它回報完成才讀：回報完成不代表讀得到（SPEC §7「等地形生成完再讀」）
 
 case("生成出來的礦點跟規則對得上：東邊那一份每一格都是該有的方塊；南邊那一份的高度一模一樣；礦點上不長樹", function()
 	-- 東邊軸線一帶（噴氣孔、硫磺地、褐鐵礦、銅礦、石英脈、岩洞）和它轉 90 度的南邊那一份
-	emerge({ x = 40, y = 40, z = -48 }, { x = 112, y = 170, z = 48 }, "東邊的礦點")
-	emerge({ x = -48, y = 40, z = 40 }, { x = 48, y = 170, z = 112 }, "南邊的礦點")
+	local east = { { x = 40, y = 40, z = -48 }, { x = 112, y = 170, z = 48 } }
+	local south = { { x = -48, y = 40, z = 40 }, { x = 48, y = 170, z = 112 } }
 	local checked = {}
-	for _, p in ipairs(island_mapgen.ore_plan()) do
-		if p.at == "axis" and (p.k == 0 or p.k == 1) then
-			local y = island_mapgen.ore_y(p)
-			local at = { x = p.x, y = y, z = p.z }
-			T.eq(core.get_node(at).name, p.node, ("(%d,%d,%d)"):format(p.x, y, p.z))
-			checked[p.node] = (checked[p.node] or 0) + 1
-			if p.k == 0 then
-				-- 轉 90 度的那一格（南邊那一份）高度要一樣：四個方向的礦點地形相同
-				local y2 = island_mapgen.ore_y({ x = -p.z, z = p.x, k = 1, in_cave = p.in_cave })
-				T.eq(y2, y, ("(%d,%d) 轉 90 度後的高度"):format(p.x, p.z))
-			end
-			if not p.in_cave then
-				local above = core.get_node(vector.offset(at, 0, 1, 0)).name
-				T.check(core.get_item_group(above, "tree") == 0 and core.get_item_group(above, "bamboo") == 0
-					and core.get_item_group(above, "bush") == 0, ("(%d,%d) 礦上面長了東西：%s"):format(p.x, p.z, above))
+	T.emerge_all({ east, south }, function()
+		for _, p in ipairs(island_mapgen.ore_plan()) do
+			if p.at == "axis" and (p.k == 0 or p.k == 1) then
+				local y = island_mapgen.ore_y(p)
+				local at = { x = p.x, y = y, z = p.z }
+				T.eq(core.get_node(at).name, p.node, ("(%d,%d,%d)"):format(p.x, y, p.z))
+				checked[p.node] = (checked[p.node] or 0) + 1
+				if p.k == 0 then
+					-- 轉 90 度的那一格（南邊那一份）高度要一樣：四個方向的礦點地形相同
+					local y2 = island_mapgen.ore_y({ x = -p.z, z = p.x, k = 1, in_cave = p.in_cave })
+					T.eq(y2, y, ("(%d,%d) 轉 90 度後的高度"):format(p.x, p.z))
+				end
+				if not p.in_cave then
+					local above = core.get_node(vector.offset(at, 0, 1, 0)).name
+					-- 讀不到（ignore）沒有任何群組，會被當成「上面沒長東西」：先擋掉
+					T.check(above ~= "ignore", ("(%d,%d) 礦上面那一格讀不到"):format(p.x, p.z))
+					T.check(core.get_item_group(above, "tree") == 0 and core.get_item_group(above, "bamboo") == 0
+						and core.get_item_group(above, "bush") == 0, ("(%d,%d) 礦上面長了東西：%s"):format(p.x, p.z, above))
+				end
 			end
 		end
-	end
+	end)
 	for _, o in ipairs(island_nodes.ORES) do
 		if o.id ~= "jade" and o.id ~= "gold_ore" then
 			T.check((checked[o.node] or 0) > 0, "東、南兩份裡沒有" .. o.zh)
@@ -58,30 +57,31 @@ case("生成出來的礦點跟規則對得上：東邊那一份每一格都是�
 end)
 
 case("岩洞：洞口進得去、洞裡淨空兩格、硝土頭上有岩石遮著（淋不到雨）", function()
-	emerge({ x = 80, y = 40, z = -16 }, { x = 112, y = 170, z = 16 }, "東邊的岩洞")
 	local S = island_mapgen.ORE
 	local cave = S.caves()[1]
 	local floor = island_mapgen.height(cave.mouth.x, cave.mouth.z)
-	for _, c in ipairs(cave.cells) do
-		for dy = 1, S.CAVE.room do
-			T.eq(core.get_node({ x = c.x, y = floor + dy, z = c.z }).name, "air", ("洞裡 (%d,%d) 上面第 %d 格"):format(c.x, c.z, dy))
-		end
-	end
-	T.eq(core.get_node({ x = cave.mouth.x, y = floor + 1, z = cave.mouth.z }).name, "air", "洞口是空的")
-	local niter = 0
-	for _, p in ipairs(S.plan()) do
-		if p.in_cave and p.k == 0 then
-			niter = niter + 1
-			T.eq(core.get_node({ x = p.x, y = floor, z = p.z }).name, "island_nodes:ore_niter_earth", "洞底的硝土")
-			local roof = false
-			for dy = S.CAVE.room + 1, 12 do -- 跟天氣的遮蔽同一個高度（SPEC §3.3：頭頂 12 格內有實心方塊）
-				local def = core.registered_nodes[core.get_node({ x = p.x, y = floor + dy, z = p.z }).name]
-				roof = roof or (def and def.walkable and (def.groups.leaves or 0) == 0)
+	T.emerge({ x = 80, y = 40, z = -16 }, { x = 112, y = 170, z = 16 }, function()
+		for _, c in ipairs(cave.cells) do
+			for dy = 1, S.CAVE.room do
+				T.eq(core.get_node({ x = c.x, y = floor + dy, z = c.z }).name, "air", ("洞裡 (%d,%d) 上面第 %d 格"):format(c.x, c.z, dy))
 			end
-			T.check(roof, ("硝土 (%d,%d) 頭上沒有東西遮著"):format(p.x, p.z))
 		end
-	end
-	T.eq(niter, 6, "一個岩洞六格硝土")
+		T.eq(core.get_node({ x = cave.mouth.x, y = floor + 1, z = cave.mouth.z }).name, "air", "洞口是空的")
+		local niter = 0
+		for _, p in ipairs(S.plan()) do
+			if p.in_cave and p.k == 0 then
+				niter = niter + 1
+				T.eq(core.get_node({ x = p.x, y = floor, z = p.z }).name, "island_nodes:ore_niter_earth", "洞底的硝土")
+				local roof = false
+				for dy = S.CAVE.room + 1, 12 do -- 跟天氣的遮蔽同一個高度（SPEC §3.3：頭頂 12 格內有實心方塊）
+					local def = core.registered_nodes[core.get_node({ x = p.x, y = floor + dy, z = p.z }).name]
+					roof = roof or (def and def.walkable and (def.groups.leaves or 0) == 0)
+				end
+				T.check(roof, ("硝土 (%d,%d) 頭上沒有東西遮著"):format(p.x, p.z))
+			end
+		end
+		T.eq(niter, 6, "一個岩洞六格硝土")
+	end)
 	-- 人站在洞口看得到洞裡的硝土，走得進去挖
 	local st = T.actor({ x = cave.mouth.x, y = floor + 1, z = cave.mouth.z }, {})
 	core.set_timeofday(0.5)
@@ -95,16 +95,17 @@ case("岩洞：洞口進得去、洞裡淨空兩格、硝土頭上有岩石遮�
 end)
 
 case("溪裡的砂金：生成在溪床上、上面是流水；空手淘得到，淘過的那一格變回普通的溪床", function()
-	emerge({ x = 176, y = -20, z = 176 }, { x = 208, y = 80, z = 208 }, "東南溪的砂金")
 	local cells = {}
-	for _, p in ipairs(island_mapgen.ore_plan()) do
-		if p.ore == "gold_ore" and p.k == 0 then
-			local y = island_mapgen.ore_y(p)
-			T.eq(core.get_node({ x = p.x, y = y, z = p.z }).name, "island_nodes:ore_gold_ore", "含金砂的溪床")
-			T.eq(core.get_item_group(core.get_node({ x = p.x, y = y + 1, z = p.z }).name, "water"), 3, "上面是水")
-			cells[#cells + 1] = { x = p.x, y = y, z = p.z }
+	T.emerge({ x = 176, y = -20, z = 176 }, { x = 208, y = 80, z = 208 }, function()
+		for _, p in ipairs(island_mapgen.ore_plan()) do
+			if p.ore == "gold_ore" and p.k == 0 then
+				local y = island_mapgen.ore_y(p)
+				T.eq(core.get_node({ x = p.x, y = y, z = p.z }).name, "island_nodes:ore_gold_ore", "含金砂的溪床")
+				T.eq(core.get_item_group(core.get_node({ x = p.x, y = y + 1, z = p.z }).name, "water"), 3, "上面是水")
+				cells[#cells + 1] = { x = p.x, y = y, z = p.z }
+			end
 		end
-	end
+	end)
 	T.eq(#cells, 16, "一條溪十六格")
 	local st = T.actor(vector.offset(cells[1], 0, 1, 0), {})
 	core.set_timeofday(0.5)

@@ -81,3 +81,30 @@ case("寒冷：濕＋風＋低溫要多燒熱量；火邊不冷；撐過頭會�
 	local _, cause = run({ temp = 16, rain = 20, wind = 35 }, 48)
 	T.eq(cause, "失溫", "颱風夜淋兩天：失溫而死")
 end)
+
+-- 讀不到不是空的（SPEC §7）：頭上那一柱跨到上面一個區塊、而上面那一塊不在記憶體時，
+-- 屋頂讀出來是 ignore，有頂的火、燈、泥牆會被當成露天的。這裡把它排成必然（引擎設定不動）：
+-- 在沒有動物會鎖到的遠海上，腳下那一格放在一個區塊的最上面一層、屋頂放在上面那個區塊，
+-- 等兩塊都閒置被卸掉之後，只把腳下那一塊讀回來
+local ROOF_SPOT = { x = 2400, y = 31, z = 400 } -- y=31 是區塊（16–31）的最上面一層
+local ROOF_UP = 5                                -- 屋頂在頭上第幾格（在上面那個區塊裡；遮蔽往上看 12 格）
+local UNLOAD_WAIT_S = 90                         -- 等卸載最多等多久（秒）：期限 29 秒、每 2.95 秒檢查一次
+case("遮蔽：頭上的屋頂在沒讀進記憶體的區塊裡，照樣算有遮（讀不到先讀回來，不當成沒有頂）", function()
+	local pos = vector.new(ROOF_SPOT)
+	local roof = vector.offset(pos, 0, ROOF_UP, 0)
+	T.emerge(vector.offset(pos, 0, -1, 0), roof, function()
+		core.set_node(vector.offset(pos, 0, -1, 0), { name = "island_nodes:stone" })
+		core.set_node(roof, { name = "island_nodes:bamboo_roof" })
+		T.check(island_weather.sheltered(pos), "都在記憶體時：有遮")
+	end)
+	T.wait(function()
+		return not core.compare_block_status(pos, "loaded") and not core.compare_block_status(roof, "loaded")
+	end, UNLOAD_WAIT_S, "腳下和屋頂那兩塊都閒置被卸掉")
+	core.load_area(pos)
+	T.check(core.compare_block_status(pos, "loaded"), "腳下那一塊讀回來了")
+	T.eq(core.get_node(roof).name, "ignore", "屋頂那一塊不在記憶體，直接讀是 ignore")
+	T.check(island_weather.sheltered(pos), "屋頂那一塊不在記憶體：照樣算有遮")
+	core.remove_node(roof)
+	T.check(not island_weather.sheltered(pos), "屋頂拿掉之後：沒有遮")
+	core.remove_node(vector.offset(pos, 0, -1, 0))
+end)
