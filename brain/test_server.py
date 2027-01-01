@@ -13,7 +13,9 @@ json.dump({'argv': sys.argv[1:], 'cwd': os.getcwd(), 'has_key': 'ANTHROPIC_API_K
            'no_memory': os.environ.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'),
            'stdin': sys.stdin.read()}, open(os.path.join(d, 'last_call.json'), 'w'), ensure_ascii=False)
 mode = open(os.path.join(d, 'fake_mode')).read().strip()
-if mode == 'error':
+if mode == 'lost' and '--resume' in sys.argv:
+    print('No conversation found with session ID: x')
+elif mode == 'error':
     print(json.dumps({'is_error': True, 'result': 'rate limit reached'}))
 elif mode == 'garbage':
     print(json.dumps({'result': '這不是 JSON', 'total_cost_usd': 0.001}))
@@ -87,6 +89,42 @@ class BrainServerTest(unittest.TestCase):
         rec = json.loads(open(os.path.join(self.dir, 'calls.jsonl')).read().strip())
         self.assertEqual((rec['name'], rec['ship'], rec['kind']), ('林阿水', 'east', 'decide'))
         self.assertEqual(self.call('/status')[1]['calls_today'], 1)
+
+    def test_session_continues_and_restarts_when_lost(self):
+        # 帶了鍵：第一輪開新對話，第二輪接同一個；不同的鍵是不同的對話
+        self.assertEqual(self.decide(session='w1:7')[0], 200)
+        argv = self.last()['argv']
+        sid = argv[argv.index('--session-id') + 1]
+        self.assertNotIn('--no-session-persistence', argv)
+        self.assertEqual(argv[argv.index('--autocompact') + 1], '100000')
+        self.decide(session='w1:7')
+        argv = self.last()['argv']
+        self.assertEqual(argv[argv.index('--resume') + 1], sid)
+        self.decide(session='w1:8')
+        argv = self.last()['argv']
+        self.assertNotEqual(argv[argv.index('--session-id') + 1], sid)
+        # 重開服務還接得上
+        self.httpd.shutdown()
+        self.start()
+        self.decide(session='w1:7')
+        argv = self.last()['argv']
+        self.assertEqual(argv[argv.index('--resume') + 1], sid)
+        # 對話檔不見了：重開一個新的，這一輪照樣有回覆
+        self.mode('lost')
+        code, resp = self.decide(session='w1:7')
+        self.assertEqual((code, resp['intent']['action']), (200, 'rest'))
+        argv = self.last()['argv']
+        new_sid = argv[argv.index('--session-id') + 1]
+        self.assertNotEqual(new_sid, sid)
+        self.mode('ok')
+        self.decide(session='w1:7')
+        argv = self.last()['argv']
+        self.assertEqual(argv[argv.index('--resume') + 1], new_sid)
+        # 出發前的決定不接對話
+        self.mode('plan')
+        self.call('/prepare', {'name': 'east', 'ship': 'east', 'input': '{}', 'model': 'claude-haiku-5-5',
+                               'session': 'w1:7'})
+        self.assertIn('--no-session-persistence', self.last()['argv'])
 
     def test_fable_models_are_refused_without_calling(self):
         for model in ('claude-fable-5-2', 'claude-mythos-5-2', 'Claude-FABLE-9'):

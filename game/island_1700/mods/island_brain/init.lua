@@ -19,6 +19,15 @@ local CALL_TIMEOUT = 190  -- 比服務端的 180 秒略長
 
 island_brain = { calls = 0, cost = 0 }
 
+-- 這個世界的代號：角色的對話用「世界代號:角色編號」當鍵（SPEC D36）。
+-- 換一個新世界就是新的代號，不會接到上一個世界同編號角色的對話
+local storage = core.get_mod_storage()
+local WORLD_KEY = storage:get_string("world_key")
+if WORLD_KEY == "" then
+	WORLD_KEY = ("%d-%06d"):format(os.time(), math.random(0, 999999))
+	storage:set_string("world_key", WORLD_KEY)
+end
+
 -- D21：模擬角色絕不用這些系列的模型（大腦服務會再擋一次）
 local FORBIDDEN = { "fable", "mythos" }
 function island_brain.model_allowed(model)
@@ -86,7 +95,7 @@ local function ask(st)
 	st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true }
 	local snap = island_actors.snapshot(st)
 	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
-		model = st.brain, system_extra = st.brain_extra,
+		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
 		guide_index = island_guide and island_guide.index() or nil }, function(res)
 		st.awaiting = false
 		if st.dead or not st.obj:get_pos() then

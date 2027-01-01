@@ -13,7 +13,7 @@
 # 回應碼（世界端靠這個分辨要不要暫停世界，SPEC §9）：
 #   200 成功｜400 請求有問題（含禁用的模型）｜422 模型回的東西格式不對（那個人稍後再問）
 #   429 今天的上限到了｜503 叫不到模型（限流、逾時、claude 指令失敗）
-import datetime, json, os, subprocess, threading, time
+import datetime, json, os, subprocess, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +26,8 @@ PORT = int(os.environ.get('ISLAND_BRAIN_PORT', '17777'))
 BIND = os.environ.get('ISLAND_BRAIN_BIND', '127.0.0.1')
 EMPTY = os.environ.get('ISLAND_EMPTY_DIR', '/tmp/island-empty')
 LOG = os.path.join(DATA, 'calls.jsonl')
+SESSIONS = os.path.join(DATA, 'sessions.json')  # 角色的鍵 → 對話代號（SPEC D36）
+AUTOCOMPACT_TOKENS = 100000  # 對話多長時讓 claude 自己把前面換成摘要（token；它允許的最小值）
 CONFIG = os.path.join(DATA, 'config.json')
 os.makedirs(EMPTY, exist_ok=True)
 
@@ -136,7 +138,33 @@ def note_error(kind, message, name):
         del ledger.errors[:-RECENT_KEEP]
 
 
-def call_model(kind, name, text, model, ship=None, system_extra=None, guide_index=None):
+def load_sessions():
+    try:
+        with open(SESSIONS, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+sessions = load_sessions()
+
+
+def session_args(key, fresh=False):
+    """這個角色的對話要怎麼接：表裡沒有（或指定重開）就開新的，有就接下去。"""
+    if not key:
+        return ['--no-session-persistence'], None
+    with lock:
+        sid = None if fresh else sessions.get(key)
+        if sid:
+            return ['--resume', sid, '--autocompact', str(AUTOCOMPACT_TOKENS)], sid
+        sid = str(uuid.uuid4())
+        sessions[key] = sid
+        with open(SESSIONS, 'w', encoding='utf-8') as f:
+            json.dump(sessions, f, ensure_ascii=False)
+    return ['--session-id', sid, '--autocompact', str(AUTOCOMPACT_TOKENS)], sid
+
+
+def call_model(kind, name, text, model, ship=None, system_extra=None, guide_index=None, session=None):
     if any(bad in model.lower() for bad in FORBIDDEN_MODELS):
         raise Refused(400, 'forbidden_model', '模擬角色不能用這個模型（D21）：' + model)
     with lock:
@@ -154,19 +182,27 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide_inde
     if system_extra:  # 測試場景用的附加提示（正式局不帶）
         system += '\n\n' + system_extra
     t0 = time.time()
-    try:
-        p = subprocess.run(
-            [CLAUDE, '-p', '--model', model,
-             '--system-prompt', system,
-             '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config',
-             '--setting-sources', '', '--disable-slash-commands',
-             '--no-session-persistence',
-             '--output-format', 'json', '--json-schema', SCHEMA[kind]],
-            input=text.encode(), capture_output=True, cwd=EMPTY, env=env, timeout=CALL_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        raise Refused(503, 'timeout', '模型 %d 秒沒有回覆' % CALL_TIMEOUT_S)
-    except OSError as e:
-        raise Refused(503, 'no_claude', '跑不了 claude 指令：%s' % e)
+
+    def run(sess):
+        try:
+            return subprocess.run(
+                [CLAUDE, '-p', '--model', model,
+                 '--system-prompt', system,
+                 '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config',
+                 '--setting-sources', '', '--disable-slash-commands'] + sess +
+                ['--output-format', 'json', '--json-schema', SCHEMA[kind]],
+                input=text.encode(), capture_output=True, cwd=EMPTY, env=env, timeout=CALL_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise Refused(503, 'timeout', '模型 %d 秒沒有回覆' % CALL_TIMEOUT_S)
+        except OSError as e:
+            raise Refused(503, 'no_claude', '跑不了 claude 指令：%s' % e)
+
+    sess, sid = session_args(session if kind == 'decide' else None)
+    p = run(sess)
+    if sid and b'No conversation found' in p.stdout + p.stderr:
+        # 對話檔不見了（被清掉、換過機器）：當成新對話重開，世界不因此卡住
+        sess, sid = session_args(session, fresh=True)
+        p = run(sess)
     dur = int((time.time() - t0) * 1000)
     try:
         out = json.loads(p.stdout.decode() or '{}')
@@ -189,6 +225,7 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide_inde
            'tokens_in': usage.get('input_tokens'),
            'tokens_out': usage.get('output_tokens'),
            'cache_read': usage.get('cache_read_input_tokens'),
+           'cache_write': usage.get('cache_creation_input_tokens'), 'session': sid,
            'intent' if kind == 'decide' else 'plan': result, 'input': text}
     with lock:
         ledger.roll()
@@ -271,7 +308,7 @@ class H(BaseHTTPRequestHandler):
             name = req.get('name') or '？'
             result, dur, cost = call_model(kind, name, req['input'], req.get('model') or DEFAULT_MODEL,
                                            req.get('ship'), req.get('system_extra'),
-                                           req.get('guide_index'))
+                                           req.get('guide_index'), req.get('session'))
             key = 'intent' if kind == 'decide' else 'plan'
             self.send(200, {key: result, 'duration_ms': dur, 'cost_usd': cost})
         except Refused as e:
