@@ -1,0 +1,267 @@
+-- 弓箭、劍、護甲（SPEC §3.5.1「射的東西」「護甲」、§4.1 受傷與失血、§4.3 攻擊）。
+-- 這個檔只有物品、資料表、配方和算數，不碰世界（純計算測試也載得進來）。
+-- 打與受傷沿用既有的那一套：劍進 STRIKE 表（strike.lua）、箭射中走 island_body.hit、
+-- 護甲是 island_body.hit 的一個輸入（哪個部位、哪一類的傷減幾成）。規則在 island_actors/fight.lua。
+-- 每個數字的出處與哪些是【假設】：SPEC §3.5.1 與附錄 D「弓箭、劍、護甲」。
+
+local P = "island_items:"
+local item = island_items.item
+
+-- 新物品一律先借相近的縮圖、列進 ICON_PENDING（SPEC §10 物品縮圖；畫好一張就從這裡自動接上）
+local function add(id, desc, borrow, stack, groups, kg, use)
+	item(id, desc, borrow, stack, groups)
+	island_items.KG[P .. id] = kg
+	island_items.USE[P .. id] = use
+	if not island_items.own_icon(P .. id) then
+		island_items.ICON_PENDING[P .. id] = true
+	end
+end
+
+-- ------------------------------------------------------------------
+-- 射的東西（弓；火繩槍之後加一列就接得上）
+-- ------------------------------------------------------------------
+-- 一種射的東西一列。射出去的那一發怎麼傷人、傷動物，跟拿東西打是同一個模型（island_body.strike_of）：
+-- 只是力道不是手揮出來的，而是這張表給的（energy_j），尖不尖照那一發自己的利度（STRIKE 的 sharp）。
+--   ammo        用哪一類的東西當一發（物品群組；箭＝arrow）
+--   verb／unit  回報用的字（「射了 3 箭」「射中身上」）
+--   energy_j    一發離手時的動能（焦耳）。弓：Pontzer 等 2017 量 Hadza 獵人的單體木弓，箭的動能 36.9 ± 13.4 J
+--               （拉力約 70 磅、箭速 45 m/s）；竹弓沒有量測，借這個數【假設】。飛行途中掉多少沒算
+--   pierce      一發的傷再乘幾倍：箭細，整支的力道集中在鏃尖上，穿得比手刺的深
+--               【假設：定成鐵鏃箭一箭約等於刀刺一下（約 1.1 個單位）；沒有能換算的文獻】
+--   spread_rad  瞄不準的程度：落點的散布（一個標準差）佔距離的幾成（弧度）【假設：逐箭命中率查無】
+--   range_m     超過這麼遠不放（公尺）【假設：Hadza 的實驗靶距 15、30、50 公尺，取最遠的】
+--   draw_s      搭一發、拉開、瞄、放要多久（模擬秒）【假設】
+--   break_hit／break_miss  射中、沒射中時這一發折損的機率（0～1）【假設】；沒折的落在地上，撿得回來
+--   miss_past_m 沒射中的那一發落在目標後面多遠（公尺）【假設】
+island_items.RANGED = {
+	[P .. "bow"] = { ammo = "arrow", verb = "射", unit = "箭",
+		energy_j = 37, pierce = 2.0, spread_rad = 0.02, range_m = 50, draw_s = 6,
+		break_hit = 0.3, break_miss = 0.15, miss_past_m = 5 },
+}
+-- 目標有多大：當成一個圓，半徑＝size_k × 體重（公斤）的立方根（公尺）
+-- 【假設：60 公斤的人軀幹約半徑 0.25 公尺；動物照同一條式子縮放】
+island_items.SHOT = { size_k = 0.064 }
+
+-- 這一發射不射得中的機率：落點是二維常態散布，目標是一個圓 → 1 − exp(−(半徑 ÷ (散布 × 距離))² ÷ 2)。
+-- 離得越遠越不容易中、目標越小越不容易中；不分目標在動不在動【假設】
+function island_items.shot_hit_p(ranged, dist_m, target_kg)
+	local r = island_items.SHOT.size_k * (target_kg or 0) ^ (1 / 3)
+	local sigma = ranged.spread_rad * math.max(dist_m, 0.5)
+	return 1 - math.exp(-(r / sigma) ^ 2 / 2)
+end
+
+-- 這一發打中時的屬性（給 island_body.strike_of／hit）：力道照射的東西，尖與利度照那一發自己的資料
+function island_items.shot_props(launcher, ammo)
+	local r, s = island_items.RANGED[launcher], island_items.STRIKE[ammo]
+	return { kg = island_items.kg(ammo), len = 0, point = true, sharp = s.sharp, energy_j = r.energy_j, pierce = r.pierce }
+end
+
+-- 某一樣東西是不是哪一類的一發（箭）
+function island_items.is_ammo(name, kind)
+	local def = core.registered_items[name]
+	return def and def.groups and (def.groups[kind] or 0) > 0 or false
+end
+
+-- 通則用的一句：拿這樣東西射會怎樣（數字全部從上面那一列印）
+function island_items.ranged_line(name)
+	local r = island_items.RANGED[name]
+	if not r then
+		return nil
+	end
+	return ("拿來%s（attack，with 寫它；身上要有箭）：站在原地一%s一%s放，不追上去；要看得到對方；"
+		.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不放；搭一%s、拉開到放出去約 %d 秒；"
+		.. "%s中的是刺傷；%s出去的箭有的折了，沒折的落在對方那邊的地上，撿得回來；身上有好幾種箭時，"
+		.. "with 裡也寫了哪一種就用那一種，沒寫就用身上排在最前面的那一種")
+		:format(r.verb, r.unit, r.unit, r.verb, r.range_m, r.unit, r.draw_s, r.verb, r.verb)
+end
+
+-- 弓：竹弓身、弓背纏藤、苧麻弦（《臺海使槎錄》卷五〈北路諸羅番二・器用〉、《諸羅縣志》卷八）。重量、長度【假設】
+add("bow", "竹弓", "bamboo_pole", 1, nil, 0.5,
+	"竹子削的弓，弓背纏藤、苧麻線當弦；有箭才射得出去（attack，with 寫它）")
+-- 箭：小竹當桿、傅翎（《諸羅縣志》卷八「小竹堅直……用為箭，傅以翎」）。箭鏃的材質就是這支箭的等級——
+-- 利度填在 STRIKE（跟同材質的刀、尖石、骨錐、削尖的竹竿一致）。文獻的鏃只寫「銛利」「如鎗舌」，鏢鏃是鐵；
+-- 骨、石、削尖的竹當鏃在 1700 年臺灣的文獻查無【假設：Ken 定的清單】。
+-- arrow 群組＝能搭在弓上射的；一支的重量【假設：由 Hadza 箭的動能與箭速反推約 36 公克】
+local ARROWS = {
+	{ id = "arrow_bamboo", zh = "竹箭（削尖的，沒有鏃）", sharp = 0.5, use = "箭桿前端直接削尖的竹箭" },
+	{ id = "arrow_bone", zh = "骨鏃箭", sharp = 0.4, use = "裝了骨頭磨的箭鏃的竹箭" },
+	{ id = "arrow_stone", zh = "石鏃箭", sharp = 0.5, use = "裝了石片打的箭鏃的竹箭" },
+	{ id = "arrow_iron", zh = "鐵鏃箭", sharp = 0.85, use = "裝了鐵打的箭鏃的竹箭" },
+}
+island_items.ARROWS = ARROWS
+local ARROW_KG, ARROW_LEN_M = 0.035, 0.8
+for _, a in ipairs(ARROWS) do
+	add(a.id, a.zh, "sharp_bamboo", 60, { arrow = 1 }, ARROW_KG, a.use .. "；搭在弓上射（attack，with 寫弓）")
+	island_items.STRIKE[P .. a.id] = { len = ARROW_LEN_M, point = true, sharp = a.sharp }
+	island_items.FLAMMABLE[P .. a.id] = true
+end
+add("arrowhead_iron", "鐵箭鏃", "knife_blade", 60, nil, 0.03, "鐵打的箭鏃，綁在竹箭桿上就是鐵鏃箭")
+island_items.STRIKE[P .. "arrowhead_iron"] = { len = 0.08, point = true, sharp = 0.85 }
+-- 弓拿在手上揮是一根竹條（鈍的）；with 寫弓＝射，不是拿弓打（fight.lua）
+island_items.STRIKE[P .. "bow"] = { len = 1.4 }
+island_items.FLAMMABLE[P .. "bow"] = true
+-- 弓用幾次會壞查無【假設：2000 發】
+island_items.WEAR[P .. "bow"] = { per = "use", life = 2000, broken = "竹弓的弓身裂了，不能用了" }
+
+-- ------------------------------------------------------------------
+-- 劍（Ken：「只做石頭、木頭、鐵、銅的劍」「劍最利，砍人最強」）。石劍在 init.lua／strike.lua
+-- ------------------------------------------------------------------
+-- 利度：鐵 1.0 ＞ 銅 0.95 ＞ 石 0.9（同一種東西鐵的最利）；木劍沒有刃口，是鈍的。
+-- 鐵劍的長度照《皇朝禮器圖式》卷十五的佩刀（刃長二尺二寸，約 0.7 公尺；通長二尺六寸四分）；重量該書沒寫【假設】
+add("iron_sword", "鐵劍", "stone_sword", 1, { cut = 1, steel = 1 }, 1.2,
+	"鐵打的長刃，有刃有尖（attack 的 with 寫它）")
+add("copper_sword", "銅劍", "stone_sword", 1, { cut = 1 }, 1.2,
+	"銅打的長刃，有刃有尖（attack 的 with 寫它）")
+add("wooden_sword", "木劍", "handle", 1, nil, 0.6, "木頭削成劍的樣子，沒有刃口")
+island_items.STRIKE[P .. "iron_sword"] = { len = 0.8, edge = true, point = true, sharp = 1.0 }
+island_items.STRIKE[P .. "copper_sword"] = { len = 0.7, edge = true, point = true, sharp = 0.95 }
+island_items.STRIKE[P .. "wooden_sword"] = { len = 0.7 }
+island_items.FLAMMABLE[P .. "wooden_sword"] = true
+-- 劍只拿來打，照揮中的次數算。用得了幾下查無【假設：鐵 5000、銅 2000、木 200；石劍 1000（wear.lua）】。
+-- 壞了留下的金屬【假設：約九成】
+island_items.WEAR[P .. "iron_sword"] = { per = "use", life = 5000,
+	broken = "鐵劍的刃崩裂、斷了，不能用了", left = { { P .. "scrap_iron", 24 } } }
+island_items.WEAR[P .. "copper_sword"] = { per = "use", life = 2000,
+	broken = "銅劍的刃捲了、斷了，不能用了", left = { { P .. "copper_ingot", 9 } } }
+island_items.WEAR[P .. "wooden_sword"] = { per = "use", life = 200, broken = "木劍裂開、斷了，不能用了" }
+
+-- ------------------------------------------------------------------
+-- 護甲
+-- ------------------------------------------------------------------
+-- 一件一列。帶在身上就算穿著（跟衣服同一個規矩）。
+--   parts   護住哪些部位（island_body.INJURY.parts 的 id）
+--   blunt／cut／stab  打在護住的部位上，這一類的傷減幾成（0～1）；流的血、傷到大血管的機率跟著減
+-- 好幾件護同一個部位：只算對這一下減得最多的那一件，擋的那一件磨損一次。
+-- 皮的：5 公釐厚的皮革擋得住約 50 焦耳的刃、30 焦耳的尖（Williams 2003，二手轉述）÷ 一下的力道上限 125 焦耳
+-- → 砍減四成、刺減兩成半；鈍擊【假設】。藤的、鐵的沒有查到量測，全是【假設】，只照材料排了順序：鐵 ＞ 藤 ＞ 皮
+island_items.ARMOR = {
+	[P .. "leather_cap"] = { parts = { "head" }, blunt = 0.1, cut = 0.4, stab = 0.25 },
+	[P .. "leather_armor"] = { parts = { "torso" }, blunt = 0.1, cut = 0.4, stab = 0.25 },
+	[P .. "leather_trousers"] = { parts = { "leg" }, blunt = 0.1, cut = 0.4, stab = 0.25 },
+	[P .. "rattan_helmet"] = { parts = { "head" }, blunt = 0.2, cut = 0.5, stab = 0.35 },
+	[P .. "rattan_armor"] = { parts = { "torso" }, blunt = 0.2, cut = 0.5, stab = 0.35 },
+	[P .. "iron_helmet"] = { parts = { "head" }, blunt = 0.3, cut = 0.8, stab = 0.6 },
+	[P .. "iron_armor"] = { parts = { "torso" }, blunt = 0.3, cut = 0.8, stab = 0.6 },
+}
+local KINDS = { "blunt", "cut", "stab" }
+
+-- 身上這些東西護住了什麼：part → kind → { frac＝減幾成, item＝擋的是哪一件 }（給 island_body.hit 的 guard）。
+-- 什麼護甲都沒有＝nil
+function island_items.guard_of(held)
+	local g
+	for _, it in ipairs(held or {}) do
+		local a = island_items.ARMOR[it.name]
+		for _, part in ipairs(a and a.parts or {}) do
+			g = g or {}
+			g[part] = g[part] or {}
+			for _, kind in ipairs(KINDS) do
+				local best = g[part][kind]
+				if (a[kind] or 0) > (best and best.frac or 0) then
+					g[part][kind] = { frac = a[kind], item = it.name }
+				end
+			end
+		end
+	end
+	return g
+end
+
+-- 通則用的一句：只講護住哪裡，不講減幾成（那等於給角色一張護甲排行；第一原則）
+function island_items.armor_line(name)
+	local a = island_items.ARMOR[name]
+	if not a then
+		return nil
+	end
+	local parts = {}
+	for _, p in ipairs(a.parts) do
+		parts[#parts + 1] = island_body.PART_ZH[p]
+	end
+	return "帶在身上就算穿著：" .. table.concat(parts, "、") .. "被打中、被抓咬、被射中時傷得輕一些，擋不掉全部；"
+		.. "好幾件護同一處只算一件；每擋一下磨損一次"
+end
+
+-- 重量：皮的＝用掉的皮革；藤的照臺史博藏的蘭嶼藤帽＋藤甲一副合計 3.41 公斤（藏品 2003.012.0003，日治到戰後）
+-- 分成帽 0.8、甲 2.6【怎麼分是假設】；鐵的＝成品含鐵＋皮條
+local function armor(id, zh, borrow, kg, use, life, broken, left)
+	add(id, zh, borrow, 1, { armor = 1 }, kg, use)
+	island_items.WEAR[P .. id] = { per = "use", life = life, broken = broken, left = left }
+end
+-- 擋得了幾下查無【假設：皮、藤 200 下，鐵 2000 下】
+armor("leather_cap", "皮帽", "cloth", 0.4, "皮革縫的帽子，護頭", 200, "皮帽被打得裂開了，不能用了")
+armor("leather_armor", "皮甲（護身的皮背心）", "cloth", 1.6, "皮革縫的背心，護身上", 200, "皮甲被打得裂開了，不能用了")
+armor("leather_trousers", "皮褲", "cloth", 1.6, "皮革縫的褲子，護腿", 200, "皮褲被打得裂開了，不能用了")
+armor("rattan_helmet", "藤盔", "rope", 0.8, "藤條編的硬帽，護頭", 200, "藤盔被打得散開了，不能用了")
+armor("rattan_armor", "藤甲", "rope", 2.6, "藤條編的背心，護身上", 200, "藤甲被打得散開了，不能用了")
+armor("iron_helmet", "鐵盔", "iron_pot", 1.5, "鐵打的盔，護頭", 2000, "鐵盔被打得裂開了，不能用了",
+	{ { P .. "scrap_iron", 36 } })
+armor("iron_armor", "鐵甲（皮條串的鐵片背心）", "iron_pot", 5.8, "鐵片用皮條串起來的背心，護身上", 2000,
+	"鐵甲的皮條斷了、鐵片散了，不能用了", { { P .. "scrap_iron", 120 } })
+-- 護甲拿在手上打人：皮的、藤的是軟的（跟徒手一樣）；鐵的是硬的鈍物【長度是假設】
+for _, id in ipairs({ "leather_cap", "leather_armor", "leather_trousers", "rattan_helmet", "rattan_armor" }) do
+	island_items.SOFT[P .. id] = true
+	island_items.FLAMMABLE[P .. id] = true
+end
+island_items.STRIKE[P .. "iron_helmet"] = { len = 0.25 }
+island_items.STRIKE[P .. "iron_armor"] = { len = 0.5 }
+-- 保暖（SPEC §4.1；island_items.WARMTH）：皮甲是一件厚背心
+-- 【假設：比照 ASHRAE 55 表 5.2.2.2B 的厚背心 0.22 clo；皮革實際多少查無】。帽、褲、藤的、鐵的不算
+island_items.WARMTH[P .. "leather_armor"] = { clo = 0.22 }
+
+-- ------------------------------------------------------------------
+-- 配方（不用鍛爐的）。工時全是【假設】
+-- ------------------------------------------------------------------
+local ARROWS_PER_POLE = 5 -- 一根竹竿劈出幾支箭桿【假設】
+local RECIPES = {
+	-- 「弓無弰，背密纏以籐；苧繩為弦，漬以鹿血」（泡鹿血沒做）
+	{ id = "bow", zh = "竹弓", also = { "弓" }, product = P .. "bow", count = 1,
+		ingredients = { [P .. "bamboo_pole"] = 1, [P .. "rattan"] = 1, [P .. "thread"] = 1 },
+		tool_group = "carve", mins = 240 },
+	-- 箭：竹桿＋羽毛；削尖的不用鏃，其餘各一種鏃。一把羽毛、一團線夠一批【假設】
+	{ id = "arrow_bamboo", zh = "竹箭", also = { "箭", "削箭" }, product = P .. "arrow_bamboo", count = ARROWS_PER_POLE,
+		ingredients = { [P .. "bamboo_pole"] = 1, [P .. "feather"] = 1, [P .. "thread"] = 1 },
+		tool_group = "carve", mins = 120 },
+	-- 骨鏃：一根長骨磨得出一批【假設】；石鏃：一塊尖石再敲成小片【假設】
+	{ id = "arrow_bone", zh = "骨鏃箭", also = { "骨箭" }, product = P .. "arrow_bone", count = ARROWS_PER_POLE,
+		ingredients = { [P .. "bamboo_pole"] = 1, [P .. "feather"] = 1, [P .. "thread"] = 1, [P .. "bone"] = 1 },
+		tool_group = "carve", mins = 240 },
+	{ id = "arrow_stone", zh = "石鏃箭", also = { "石箭" }, product = P .. "arrow_stone", count = ARROWS_PER_POLE,
+		ingredients = { [P .. "bamboo_pole"] = 1, [P .. "feather"] = 1, [P .. "thread"] = 1, [P .. "sharp_stone"] = 1 },
+		tool_group = "carve", mins = 240 },
+	{ id = "arrow_iron", zh = "鐵鏃箭", also = { "鐵箭" }, product = P .. "arrow_iron", count = ARROWS_PER_POLE,
+		ingredients = { [P .. "bamboo_pole"] = 1, [P .. "feather"] = 1, [P .. "thread"] = 1,
+			[P .. "arrowhead_iron"] = ARROWS_PER_POLE },
+		tool_group = "carve", mins = 120 },
+	{ id = "wooden_sword", zh = "木劍", also = { "木刀" }, product = P .. "wooden_sword", count = 1,
+		ingredients = { [P .. "branches"] = 2 }, tool_group = "carve", mins = 60 },
+	-- 皮的：骨錐（或刀尖）扎孔、筋當縫線（跟皮囊同一套）。一張皮革 0.3 平方公尺
+	{ id = "leather_cap", zh = "皮帽", product = P .. "leather_cap", count = 1,
+		ingredients = { [P .. "leather"] = 1, [P .. "sinew"] = 1 }, tool_group = "awl", mins = 120 },
+	{ id = "leather_armor", zh = "皮甲", also = { "皮背心" }, product = P .. "leather_armor", count = 1,
+		ingredients = { [P .. "leather"] = 4, [P .. "sinew"] = 2 }, tool_group = "awl", mins = 360 },
+	{ id = "leather_trousers", zh = "皮褲", product = P .. "leather_trousers", count = 1,
+		ingredients = { [P .. "leather"] = 4, [P .. "sinew"] = 2 }, tool_group = "awl", mins = 360 },
+	-- 藤的：藤條削成篾再編；有刃的東西剖藤
+	{ id = "rattan_helmet", zh = "藤盔", also = { "藤帽" }, product = P .. "rattan_helmet", count = 1,
+		ingredients = { [P .. "rattan"] = 2 }, tool_group = "blade", mins = 180 },
+	{ id = "rattan_armor", zh = "藤甲", product = P .. "rattan_armor", count = 1,
+		ingredients = { [P .. "rattan"] = 6 }, tool_group = "blade", mins = 480 },
+}
+for _, r in ipairs(RECIPES) do
+	r.known = true
+	island_items.RECIPES[#island_items.RECIPES + 1] = r
+end
+
+-- ------------------------------------------------------------------
+-- 鍛打的（鍛爐、石砧、鎚、夾、風箱那一套：metal.lua 的器物表，加幾列）。工時與耗炭【假設】
+-- ------------------------------------------------------------------
+for _, w in ipairs({
+	{ id = "iron_sword", zh = "鐵劍", also = { "長刀", "佩刀" }, kg = 1.0, charcoal_kg = 10, mins = 360, handle = 1 },
+	{ id = "arrowhead_iron", zh = "鐵箭鏃", also = { "箭鏃", "箭頭" }, kg = 0.03 * ARROWS_PER_POLE, count = ARROWS_PER_POLE,
+		charcoal_kg = 5, mins = 120 },
+	{ id = "iron_helmet", zh = "鐵盔", kg = 1.5, charcoal_kg = 10, mins = 480 },
+	{ id = "iron_armor", zh = "鐵甲", kg = 5.0, charcoal_kg = 30, mins = 1200, extra = { [P .. "leather_thong"] = 4 } },
+	-- 銅劍：清單上的做法是鑄（坩堝、石範）；鑄造還沒做，先用鍛爐打【假設】
+	{ id = "copper_sword", zh = "銅劍", kg = 1.0, charcoal_kg = 10, mins = 360, handle = 1, metal = "copper" },
+}) do
+	island_items.METAL_WARES[#island_items.METAL_WARES + 1] = w
+end
+island_items.metal_hookup()

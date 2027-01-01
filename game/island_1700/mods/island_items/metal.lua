@@ -108,6 +108,7 @@ island_items.METAL = {
 	},
 	loss_new = 0.7,       -- 鐵料打成器物剩幾成（《天工開物》〈治鐵〉：新熟鐵「十耗其三」）
 	loss_scrap = 0.9,     -- 廢鐵打成器物剩幾成（同上：廢器「十止耗去其一」）
+	loss_copper = 0.9,    -- 銅錠打成器物剩幾成【假設：查無，比照廢鐵重鍛】
 	reforge_frac = 0.3,   -- 一件鐵器用到報廢，磨掉、崩掉的鐵佔原重幾成【假設】
 	bellows_m2 = 2.0,     -- 一對皮囊要多少皮（平方公尺）【假設：兩張山羊大小的皮，各約 1 m²（中張獸皮）】
 	roast_loss = 0.12,    -- 褐鐵礦焙燒失重（針鐵礦脫水理論 10.13%、沼鐵礦化驗含水 12.63%）
@@ -228,7 +229,9 @@ local function smith(r)
 	return r
 end
 
--- 打成的器物。kg＝成品含鐵（公斤）；工時與耗炭查無，全部【假設】
+-- 打成的器物。kg＝成品含鐵（公斤）；工時與耗炭查無，全部【假設】。
+-- count＝一次打出幾個（沒寫＝1）；handle＝要幾支木柄；extra＝另外要的材料（物品 → 個數；那樣東西登記了才接上）；
+-- metal＝用哪一種金屬打（沒寫＝鐵：鐵料、廢鐵各一條配方）。別的檔可以往這張表加列（arms.lua：劍、箭鏃、盔甲）
 local WARES = {
 	{ id = "knife_blade", zh = "刀身", kg = 0.5, charcoal_kg = 5, mins = 120 },
 	{ id = "axe_head", zh = "斧刃", also = { "斧身" }, kg = 1.0, charcoal_kg = 10, mins = 240 },
@@ -317,13 +320,24 @@ function island_items.metal_hookup()
 		-- 鍛實：Crew 1991 鐵條約為粗鐵團的 50%；Sauder & Williams 2002 約 9.5 kg 炭／kg 粗鐵、鍛打 9.76 人時／kg 鐵條
 		add(smith({ id = "iron_bar", zh = "鐵料", also = { "鍛實" }, product = I .. "iron_bar", count = 5,
 			ingredients = { [I .. "iron_bloom"] = 2, [C] = n_of(C, 10) }, mins = 300 }))
+		local SOURCES = {
+			iron = { { "iron_bar", M.loss_new, "" }, { "scrap_iron", M.loss_scrap, "_scrap" } },
+			copper = { { "copper_ingot", M.loss_copper, "" } },
+		}
 		for _, w in ipairs(WARES) do
-			for _, src in ipairs({ { "iron_bar", M.loss_new, "" }, { "scrap_iron", M.loss_scrap, "_scrap" } }) do
+			local ready = has(w.id)
+			for name in pairs(w.extra or {}) do
+				ready = ready and core.registered_items[name] ~= nil
+			end
+			for _, src in ipairs(ready and SOURCES[w.metal or "iron"] or {}) do
 				local ing = { [I .. src[1]] = pieces(w.kg, src[2], I .. src[1]), [C] = n_of(C, w.charcoal_kg) }
 				if w.handle then
 					ing[I .. "handle"] = w.handle
 				end
-				add(smith({ id = w.id .. src[3], zh = w.zh, also = w.also, product = I .. w.id, count = 1,
+				for name, n in pairs(w.extra or {}) do
+					ing[name] = n
+				end
+				add(smith({ id = w.id .. src[3], zh = w.zh, also = w.also, product = I .. w.id, count = w.count or 1,
 					ingredients = ing, mins = w.mins }))
 			end
 		end

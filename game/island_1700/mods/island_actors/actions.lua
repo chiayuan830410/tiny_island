@@ -116,7 +116,9 @@ function island_actors.struck_by_animal(st, zh, attack, first)
 	local seed = st.id * 7919 + st.mauled
 	local props = { dmg = island_body.cut_dmg_for_blood(attack.blood_l), edge = true }
 	local w, cause = island_body.hit(st.body, props, island_clock.rand(seed, ANIMAL_RAND_SALT),
-		island_clock.rand(seed, ANIMAL_RAND_SALT + 1), island_clock.rand(seed, ANIMAL_RAND_SALT + 2), { name = zh })
+		island_clock.rand(seed, ANIMAL_RAND_SALT + 1), island_clock.rand(seed, ANIMAL_RAND_SALT + 2), { name = zh },
+		island_actors.guard_of(st)) -- 身上的護甲一樣擋（SPEC §3.5.1 護甲）
+	island_actors.guard_worn(st, w)
 	local part = island_body.PART_ZH[w.part]
 	island_actors.log_event(st, "被" .. zh .. "抓咬，傷在" .. part)
 	if cause then

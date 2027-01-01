@@ -1164,6 +1164,7 @@ dofile(core.get_modpath("island_items") .. "/animal_parts.lua") -- 要接在配�
 dofile(core.get_modpath("island_items") .. "/crate.lua")
 dofile(core.get_modpath("island_items") .. "/charcoal.lua")
 dofile(core.get_modpath("island_items") .. "/cart.lua")
+dofile(core.get_modpath("island_items") .. "/arms.lua") -- 要接在磨損、拿來打、配方、皮骨角、煉鐵的表之後
 
 -- 會燒的東西（SPEC §3.5.4；上面 FLAMMABLE 那張表的後半）：2027-01-01 同一天新增的物品裡，木、竹、草、纖維、布、
 -- 羽毛、穀子做的。放在最後是因為這些物品散在各個檔裡註冊，要等全部載完才核得到有沒有這樣東西

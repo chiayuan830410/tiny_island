@@ -76,11 +76,14 @@ end
 
 -- 拿這樣東西打一下是幾個單位的傷（還沒算打中哪裡）、是哪一類的傷（kinds：可能的類別）
 -- props＝{ kg, len, edge＝有利刃, point＝有尖, sharp＝利度 }；nil＝徒手。
--- props.dmg＝不是人揮出來的（動物的爪牙）：直接給幾個單位的傷，不照出手的力道算
+-- props.dmg＝不是人揮出來的（動物的爪牙）：直接給幾個單位的傷，不照出手的力道算。
+-- props.energy_j＝不是手揮出來的（弓射出去的箭）：力道直接給（焦耳），其餘照同一條式子；
+-- props.pierce＝這一下的傷再乘幾倍（箭細、穿得深；island_items.RANGED）
 function island_body.strike_of(props)
 	local sharp = props and (props.edge or props.point) and (props.sharp or 0) or nil
+	local energy = props and props.energy_j or island_body.strike_energy(props)
 	local dmg = props and props.dmg
-		or island_body.strike_energy(props) / I.j_per_dmg * (sharp and (1 + I.sharp_k * sharp) or 1)
+		or energy / I.j_per_dmg * (sharp and (1 + I.sharp_k * sharp) or 1) * (props and props.pierce or 1)
 	local kinds = {}
 	if props and props.edge then
 		kinds[#kinds + 1] = "cut"
@@ -143,8 +146,10 @@ end
 
 -- 打中一下。props＝手上東西的屬性（nil＝徒手）；r1、r2、r3＝三個 0..1 的固定種子亂數
 --（打中哪裡、是砍是刺、有沒有傷到大血管）；by＝誰、用什麼（記在傷口上，死因用）。
+-- guard＝挨打的人身上的護甲護住了什麼（part → kind → { frac＝減幾成, item＝哪一件 }；island_items.guard_of）：
+-- 打在護住的部位上，傷減那幾成，流的血、傷到大血管的機率跟著減；擋的是哪一件記在傷口的 guard 上（磨損用）。
 -- 回傳這個傷口，以及 "傷重"（當場死）或 nil
-function island_body.hit(b, props, r1, r2, r3, by)
+function island_body.hit(b, props, r1, r2, r3, by, guard)
 	local dmg, kinds = island_body.strike_of(props)
 	local kind = kinds[1]
 	if #kinds > 1 and r2 < I.point_stab_p then
@@ -159,11 +164,14 @@ function island_body.hit(b, props, r1, r2, r3, by)
 			break
 		end
 	end
+	local g = guard and guard[part.id] and guard[part.id][kind]
+	local pass = g and (1 - g.frac) or 1
+	dmg = dmg * pass
 	local w = { part = part.id, kind = kind, dmg = dmg * part.mult, dmg0 = dmg * part.mult,
-		by = by and by.id, by_name = by and by.name, with = by and by.with }
+		by = by and by.id, by_name = by and by.name, with = by and by.with, guard = g and g.item or nil }
 	local rate = I.bleed_l_min[kind]
 	if rate then
-		w.major = r3 < I.major_p[kind][part.id] or nil
+		w.major = r3 < I.major_p[kind][part.id] * pass or nil
 		w.bleed = w.major and I.major_l_min or rate * dmg
 	end
 	local list = wounds(b)

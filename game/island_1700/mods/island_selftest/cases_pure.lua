@@ -867,15 +867,22 @@ case("拿來打：每樣拿得起來的東西都有屬性（硬的有長度、�
 	local stone_axe, hoe = dmg("stone_axe"), dmg("hoe")
 	T.check(sword > axe and axe > stone_axe and stone_axe > hoe, ("劍 %.2f ＞ 斧 %.2f ＞ 石斧 %.2f ＞ 鋤頭 %.2f")
 		:format(sword, axe, stone_axe, hoe))
+	-- 劍最利、砍人最強（Ken）：鐵劍 ＞ 銅劍 ＞ 石劍 ＞ 其他每一樣；木劍沒有刃口，是鈍的
+	local iron_sword, copper_sword = dmg("iron_sword"), dmg("copper_sword")
+	T.check(iron_sword > copper_sword and copper_sword > sword, ("鐵劍 %.2f ＞ 銅劍 %.2f ＞ 石劍 %.2f")
+		:format(iron_sword, copper_sword, sword))
+	T.eq(select(2, dmg("wooden_sword")), "blunt", "木劍是鈍的")
 	for name, s in pairs(island_items.STRIKE) do
 		if s.edge or s.point then
 			T.check(s.sharp and s.sharp > 0 and s.sharp <= 1, name .. " 有刃或有尖，要填利度")
-			T.check(island_body.strike_of(island_items.strike_props(name)) <= sword, name .. " 不會比劍傷得重")
+			T.check(island_body.strike_of(island_items.strike_props(name)) <= iron_sword, name .. " 不會比鐵劍傷得重")
 		else
 			T.eq(s.sharp, nil, name .. " 是鈍的，沒有利度")
 		end
 	end
 	local S = island_items.STRIKE
+	T.check(S["island_items:iron_sword"].sharp > S["island_items:copper_sword"].sharp
+		and S["island_items:copper_sword"].sharp > S["island_items:stone_sword"].sharp, "利度：鐵劍、銅劍、石劍")
 	T.check(S["island_items:stone_sword"].sharp > S["island_items:knife"].sharp
 		and S["island_items:knife"].sharp > S["island_items:axe"].sharp
 		and S["island_items:axe"].sharp > S["island_items:stone_axe"].sharp
@@ -3739,6 +3746,181 @@ case("物品縮圖：每一樣拿得起來的東西都有自己的圖，檔案�
 		owner[img] = name
 		end
 	end
+end)
+
+-- ------------------------------------------------------------------
+-- 弓箭、劍、護甲（SPEC §3.5.1「射的東西」「護甲」；island_items/arms.lua）
+-- ------------------------------------------------------------------
+case("弓箭的資料：弓、每一種箭都有名字、重量、用法、配方；箭的等級是利度；射中的傷走同一個受傷模型", function()
+	local I = "island_items:"
+	local R = island_items.RANGED[I .. "bow"]
+	T.check(R and R.ammo == "arrow" and R.energy_j > 0 and R.range_m > 0 and R.draw_s > 0, "弓在射的東西那張表上")
+	for name, r in pairs(island_items.RANGED) do
+		T.check(core.registered_items[name] and island_items.WEAR[name], name .. " 是物品、會用壞")
+		T.check(r.break_hit >= 0 and r.break_hit <= 1 and r.break_miss >= 0 and r.break_miss <= 1, name .. " 的折損是機率")
+		T.check(island_items.ranged_line(name):find("attack", 1, true), name .. " 的通則講得出怎麼射")
+	end
+	local made = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.product then
+			made[r.product] = true
+			for ing in pairs(r.ingredients) do
+				T.check(core.registered_items[ing], r.id .. " 的材料 " .. ing .. " 是登記過的物品")
+			end
+		end
+	end
+	T.check(made[I .. "bow"], "弓有配方")
+	local prev
+	for _, a in ipairs(island_items.ARROWS) do
+		local name = I .. a.id
+		T.check(island_items.is_ammo(name, "arrow"), a.id .. " 是箭")
+		T.check(island_items.KG[name] > 0 and island_items.USE[name] and made[name], a.id .. " 有重量、用法、配方")
+		local s = island_items.STRIKE[name]
+		T.check(s.point and s.sharp == a.sharp, a.id .. " 的利度就是它的等級")
+		local d, kinds = island_body.strike_of(island_items.shot_props(I .. "bow", name))
+		T.eq(table.concat(kinds, "+"), "stab", a.id .. " 射中是刺傷")
+		T.check(d > 0, a.id .. " 射中有傷")
+		prev = d
+	end
+	T.check(not island_items.is_ammo(I .. "knife", "arrow") and not island_items.is_ammo(I .. "bow", "arrow"), "刀、弓不是箭")
+	-- 同一把弓：鏃越利傷越重；鐵鏃箭一箭約等於刀刺一下
+	local function shot(id)
+		return (island_body.strike_of(island_items.shot_props(I .. "bow", I .. id)))
+	end
+	T.check(shot("arrow_iron") > shot("arrow_stone") and shot("arrow_stone") > shot("arrow_bone"), "鐵鏃 ＞ 石鏃 ＞ 骨鏃")
+	T.eq(shot("arrow_stone"), shot("arrow_bamboo"), "石鏃和削尖的竹一樣利（同尖石、削尖的竹竿）")
+	local knife = (island_body.strike_of(island_items.strike_props(I .. "knife")))
+	T.check(math.abs(shot("arrow_iron") - 1.1) < 0.1 and shot("arrow_iron") >= knife, "鐵鏃箭一箭約 1.1：" .. shot("arrow_iron"))
+	core.log("action", ("[selftest] 　一箭的傷：鐵鏃 %.2f、石鏃 %.2f、骨鏃 %.2f、削尖的竹 %.2f")
+		:format(shot("arrow_iron"), shot("arrow_stone"), shot("arrow_bone"), shot("arrow_bamboo")))
+	-- 射中的箭跟揮的一樣進 island_body.hit：雞一箭倒，鹿要好幾箭
+	local hen = { weight = 1.5 }
+	local _, cause = island_body.hit(hen, island_items.shot_props(I .. "bow", I .. "arrow_iron"), 0.3, 0.9, 0.99)
+	T.eq(cause, "傷重", "鐵鏃箭射中雞的身上，一箭就死")
+	local deer = { weight = 50 }
+	_, cause = island_body.hit(deer, island_items.shot_props(I .. "bow", I .. "arrow_iron"), 0.3, 0.9, 0.99)
+	T.check(cause == nil and island_body.conscious(deer), "鹿挨一箭還站著")
+	-- 拿在手上戳（with 寫箭）：照手的力道算，比射出去的輕
+	T.check((island_body.strike_of(island_items.strike_props(I .. "arrow_iron"))) < shot("arrow_iron"), "手拿著箭戳比射的輕")
+end)
+
+case("射不射得中：越遠越難、目標越小越難；貼著射幾乎必中", function()
+	local R = island_items.RANGED["island_items:bow"]
+	local p = island_items.shot_hit_p
+	T.check(p(R, 1, 60) > 0.99, "一公尺外射人幾乎必中：" .. p(R, 1, 60))
+	local last = 1
+	for _, d in ipairs({ 5, 10, 20, 30, 50 }) do
+		local now = p(R, d, 60)
+		T.check(now < last and now > 0, d .. " 公尺比近的難：" .. now)
+		last = now
+	end
+	T.check(p(R, 20, 1.5) < p(R, 20, 50) and p(R, 20, 50) < p(R, 20, 350), "雞比鹿難射、鹿比水牛難射")
+	core.log("action", ("[selftest] 　射人（60 公斤）命中率：5 公尺 %d%%、10 公尺 %d%%、20 公尺 %d%%、30 公尺 %d%%、50 公尺 %d%%；"
+		.. "20 公尺射雞 %d%%、鹿 %d%%、水牛 %d%%"):format(p(R, 5, 60) * 100, p(R, 10, 60) * 100, p(R, 20, 60) * 100,
+		p(R, 30, 60) * 100, p(R, 50, 60) * 100, p(R, 20, 1.5) * 100, p(R, 20, 50) * 100, p(R, 20, 350) * 100))
+end)
+
+case("護甲：護住的部位照資料減傷、流的血跟著減；沒護到的部位照舊；好幾件只算減得最多的；鐵的擋得比皮的多", function()
+	local I = "island_items:"
+	local knife = island_items.strike_props(I .. "knife")
+	local function body()
+		return { weight = 60 }
+	end
+	for name, a in pairs(island_items.ARMOR) do
+		T.check(core.registered_items[name] and island_items.KG[name] > 0 and island_items.USE[name], name .. " 有名字、重量、用法")
+		T.check(island_items.WEAR[name] and island_items.WEAR[name].per == "use", name .. " 擋一下磨損一次")
+		T.check(#a.parts > 0, name .. " 寫了護哪裡")
+		for _, part in ipairs(a.parts) do
+			T.check(island_body.PART_ZH[part], name .. " 護的部位 " .. part .. " 是受傷模型裡的部位")
+		end
+		for _, k in ipairs({ "blunt", "cut", "stab" }) do
+			T.check(a[k] and a[k] >= 0 and a[k] < 1, name .. " 的 " .. k .. " 減幾成")
+		end
+		local line = island_items.armor_line(name)
+		T.check(line and not line:find("%d"), name .. " 的通則只講護哪裡、不講數字：" .. tostring(line))
+		local has_recipe
+		for _, r in ipairs(island_items.RECIPES) do
+			has_recipe = has_recipe or r.product == name
+		end
+		T.check(has_recipe, name .. " 有配方")
+	end
+	T.eq(island_items.guard_of({ { name = I .. "knife" } }), nil, "沒有護甲＝nil")
+	-- r1=0.3 打在身上、r2=0.9 砍、r3=0.99 沒傷到大血管
+	local bare = island_body.hit(body(), knife, 0.3, 0.9, 0.99)
+	local g = island_items.guard_of({ { name = I .. "leather_armor" } })
+	local w = island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, g)
+	local cut = island_items.ARMOR[I .. "leather_armor"].cut
+	T.check(math.abs(w.dmg - bare.dmg * (1 - cut)) < 1e-9, "皮甲護著身上：砍傷少 " .. cut * 100 .. "%")
+	T.check(math.abs(w.bleed - bare.bleed * (1 - cut)) < 1e-9, "流的血跟著少")
+	T.eq(w.guard, I .. "leather_armor", "傷口記著是哪一件擋的（磨損用）")
+	-- 刺（r2 小）減得比砍少
+	local stab_bare = island_body.hit(body(), knife, 0.3, 0.1, 0.99)
+	local stab = island_body.hit(body(), knife, 0.3, 0.1, 0.99, nil, g)
+	T.check(stab.dmg / stab_bare.dmg > w.dmg / bare.dmg, "皮甲擋刺不如擋砍")
+	-- 打在頭上（r1 小）：皮甲護不到
+	local head_bare = island_body.hit(body(), knife, 0.01, 0.9, 0.99)
+	local head = island_body.hit(body(), knife, 0.01, 0.9, 0.99, nil, g)
+	T.eq(head.dmg, head_bare.dmg, "皮甲護不到頭")
+	T.eq(head.guard, nil, "沒擋到＝沒有哪一件磨損")
+	-- 兩件護同一處：只算減得最多的那一件
+	g = island_items.guard_of({ { name = I .. "leather_armor" }, { name = I .. "iron_armor" } })
+	w = island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, g)
+	T.check(math.abs(w.dmg - bare.dmg * (1 - island_items.ARMOR[I .. "iron_armor"].cut)) < 1e-9, "皮甲＋鐵甲只算鐵甲")
+	T.eq(w.guard, I .. "iron_armor", "擋的是鐵甲")
+	-- 傷到大血管的機率跟著減：r3 剛好落在「沒護甲會傷到、有護甲不會」的那一段
+	local p = island_body.INJURY.major_p.cut.torso
+	T.check(island_body.hit(body(), knife, 0.3, 0.9, p * 0.9).major, "沒護甲：傷到大血管")
+	T.check(not island_body.hit(body(), knife, 0.3, 0.9, p * 0.9, nil, g).major, "有鐵甲：沒傷到")
+	-- 護甲算重量（負重照既有的重量表）、皮甲算一件厚背心的保暖
+	T.check(island_items.kg(I .. "iron_armor") > island_items.kg(I .. "leather_armor"), "鐵甲比皮甲重")
+	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" } }), 0.22, "皮甲保暖 0.22 clo")
+	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" }, { name = I .. "clothes" } }), 0.25, "跟布衣一起只算最暖的一件")
+	T.eq(island_items.extra_clo({ { name = I .. "iron_armor" } }), 0, "鐵甲不保暖")
+end)
+
+case("劍與鍛打：鐵劍、鐵箭鏃、鐵盔、鐵甲用鐵料或廢鐵在鍛爐打，銅劍用銅錠；會用壞、壞了留下金屬", function()
+	local I = "island_items:"
+	local function recipes(product)
+		local out = {}
+		for _, r in ipairs(island_items.RECIPES) do
+			if r.product == product then
+				out[#out + 1] = r
+			end
+		end
+		return out
+	end
+	for _, id in ipairs({ "iron_sword", "arrowhead_iron", "iron_helmet", "iron_armor" }) do
+		local rs = recipes(I .. id)
+		T.eq(#rs, 2, id .. " 有鐵料、廢鐵兩條配方")
+		for _, r in ipairs(rs) do
+			T.eq(r.near_node, "island_nodes:forge_lit", id .. " 要燒著的鍛爐")
+			T.eq(r.tool_group, "hammer", id .. " 要鎚")
+			T.check((r.ingredients[I .. "iron_bar"] or r.ingredients[I .. "scrap_iron"]) >= 1 and r.ingredients[I .. "charcoal"] >= 1,
+				id .. " 要鐵和木炭")
+		end
+	end
+	local sword = recipes(I .. "iron_sword")[1]
+	-- 含鐵 1 公斤、新鐵十耗其三、一小塊 0.1 公斤 → 15 小塊；要一支木柄
+	T.eq(sword.ingredients[I .. "iron_bar"], 15, "鐵劍用鐵料 15 小塊")
+	T.eq(sword.ingredients[I .. "handle"], 1, "鐵劍要一支木柄")
+	T.eq(recipes(I .. "arrowhead_iron")[1].count, 5, "鐵箭鏃一次打五個")
+	T.eq(recipes(I .. "iron_armor")[1].ingredients[I .. "leather_thong"], 4, "鐵甲要皮條串")
+	local copper = recipes(I .. "copper_sword")
+	T.eq(#copper, 1, "銅劍一條配方")
+	T.check(copper[1].ingredients[I .. "copper_ingot"] >= 10 and not copper[1].ingredients[I .. "iron_bar"], "銅劍用銅錠")
+	for _, id in ipairs({ "iron_sword", "copper_sword", "wooden_sword", "bow" }) do
+		local w = island_items.WEAR[I .. id]
+		T.check(w and w.per == "use" and w.life > 0 and w.broken, id .. " 會用壞")
+		T.check(island_items.KG[I .. id] > 0 and island_items.USE[I .. id], id .. " 有重量與用法")
+	end
+	T.eq(island_items.WEAR[I .. "iron_sword"].left[1][1], I .. "scrap_iron", "鐵劍壞了留下廢鐵")
+	T.check(#recipes(I .. "wooden_sword") == 1, "木劍有配方")
+	-- 通則：弓講怎麼射、不講「拿來打」；劍照有刃有尖講
+	island_guide.build()
+	local bow = island_guide.lookup("竹弓")
+	T.check(bow:find("拿來射", 1, true) and not bow:find("拿來打", 1, true), "通則的竹弓：" .. bow)
+	T.check(island_guide.lookup("鐵劍"):find("有刃", 1, true), "通則的鐵劍講得出有刃")
+	T.check(island_guide.lookup("皮甲"):find("帶在身上就算穿著", 1, true), "通則的皮甲講得出怎麼穿")
 end)
 
 -- 通則是全部載完才建的，建不起來整個伺服器開不了機（2027-01-01 整合時抓到：沒有成品的配方讓它拋錯）

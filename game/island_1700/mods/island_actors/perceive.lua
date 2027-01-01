@@ -434,7 +434,8 @@ end
 -- st 看 other（站在 op）看得到什麼程度。認出來之後只要一直看得出是個人，就還知道那是誰
 --（看著他走遠的人不會走到一半變成「一個人」）；st.tracked 由快照更新
 local function person_seen(st, pos, other, op, cond)
-	local moving = other.act.kind == "walk" or other.act.kind == "hunt"
+	-- 追著打的人在跑；拿弓射的人站在原地（fight.lua）
+	local moving = other.act.kind == "walk" or (other.act.kind == "hunt" and not other.act.ranged)
 	local lvl, d = look(pos, op, { size = PERSON_SIZE, detail = BODY.face, moving = moving }, cond,
 		vector.offset(op, 0, EYE_M, 0))
 	if lvl == Sg.RECOGNIZE and st.tracked and st.tracked[other.id] then
@@ -920,8 +921,11 @@ function island_actors.snapshot(st)
 				if other.act.kind == "hunt" then
 					-- 正在打誰、手上拿著什麼，旁人看得出來（SPEC §4.2）
 					local v = other.act.victim
-					doing = "正在追打" .. (v == st and "我" or v and (st.known[v.id] or "一個陌生人") or other.act.label)
-						.. (other.act.with_zh and ("，手上拿著" .. other.act.with_zh) or "")
+					local whom = v == st and "我" or v and (st.known[v.id] or "一個陌生人") or other.act.label
+					local R = other.act.ranged
+					-- 射的不追：站著拿弓朝誰放箭
+					doing = R and ("正在用" .. other.act.with_zh .. R.verb .. whom)
+						or ("正在追打" .. whom .. (other.act.with_zh and ("，手上拿著" .. other.act.with_zh) or ""))
 				end
 				if going then
 					doing = "正往" .. going .. "走"
