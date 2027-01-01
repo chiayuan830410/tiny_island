@@ -188,7 +188,7 @@ local GOLDEN = {
 	["tree:acacia@slope"] = 5476,
 	["tree:camphor@lowland"] = 564,
 	["tree:coconut@coast"] = 500,
-	["tree:jiuqiong@slope"] = 5784,
+	["tree:jiuqiong@slope"] = 5780, -- 2027-01-02 軸線的接縫接起來（island_mapgen），軸線附近地面高度變了，每個方向少一棵
 	["tree:melia@lowland"] = 588,
 	["tree:pandanus@coast"] = 564,
 	["tree:terminalia@coast"] = 584,
@@ -219,8 +219,10 @@ case("哪裡長什麼：四個方向一模一樣（每一棵樹、每一叢竹�
 		T.check(same(p, q), ("(%d,%d) 的 %s %s 轉 90 度後在 (%d,%d) 沒有同樣的一棵"):format(
 			p.x, p.z, p.kind, tostring(p.species), -p.z, p.x))
 	end
-	for k, n in pairs(count) do
+	for k, n in pairs(count) do -- 先全部印出來（地形改了要重釘時照抄），再一個一個比
 		core.log("action", ("[selftest] GOLDEN\t[%q] = %d,"):format(k, n))
+	end
+	for k, n in pairs(count) do
 		T.eq(n % 4, 0, k .. " 的數量是四的倍數")
 		T.eq(n, GOLDEN[k], k .. " 的數量")
 	end
@@ -247,6 +249,44 @@ case("哪裡長什麼：四個方向一模一樣（每一棵樹、每一叢竹�
 		end
 		T.eq(hts[kind][lo - 1], nil, kind .. " 沒有更矮的")
 		T.eq(hts[kind][lo + 3], nil, kind .. " 沒有更高的")
+	end
+end)
+
+-- 四重對稱的地形是把座標摺進同一個象限再取雜訊（island_mapgen 的 fold）。摺疊的接縫在東南西北四條軸線上：
+-- 軸線兩側相鄰的兩柱取的是象限兩條邊上的雜訊，接不起來的話，每條軸線上就是一道從山腰拉到海邊的斷層——
+-- 四個登陸點剛好都在軸線上。量法：離島心同樣遠的地方，跨過軸線的相鄰兩柱的高度差，
+-- 跟緊貼軸線、不跨軸線的相鄰兩柱（離軸線 1–10 m）比；同一個距離上比，山坡陡、海邊緩各比各的
+local AXIS_SLACK_M = 1 -- 跨軸線的落差最多比旁邊不跨軸線的多這麼多（公尺；高度取整數，差 1 是取整的誤差）
+case("地形在東南西北四條軸線上是連續的：跨過軸線的相鄰兩柱，高度差不比旁邊不跨軸線的大", function()
+	local R, height = island_mapgen.R, island_mapgen.height
+	-- 四條軸線：往外的方向 d、橫著的方向 t（跨軸線＝沿 t 走一格）
+	for _, ax in ipairs({ { "東", 1, 0 }, { "南", 0, 1 }, { "西", -1, 0 }, { "北", 0, -1 } }) do
+		local dx, dz = ax[2], ax[3]
+		local tx, tz = -dz, dx
+		local worst, at_r, worst_across, worst_beside, big = -math.huge, nil, 0, 0, 0
+		for s = 1, R - 1 do
+			local px, pz = dx * s, dz * s
+			local h = {}
+			for k = -10, 10 do
+				h[k] = height(px + k * tx, pz + k * tz)
+			end
+			-- 接縫只在軸線的一側（哪一側看是哪條軸線）：接不起來是「一側差很多、另一側不差」。
+			-- 兩側一樣陡的是地形本來的樣子（火口缺口的邊緣就正好在離島心 43 m 切過軸線兩側）
+			local dm, dp = math.abs(h[0] - h[-1]), math.abs(h[1] - h[0])
+			local across, other = math.max(dm, dp), math.min(dm, dp)
+			local beside = other
+			for k = 2, 10 do
+				beside = math.max(beside, math.abs(h[k] - h[k - 1]), math.abs(h[-k] - h[-k + 1]))
+			end
+			big = math.max(big, across)
+			if across - beside > worst then
+				worst, at_r, worst_across, worst_beside = across - beside, s, across, beside
+			end
+		end
+		core.log("action", ("[selftest] 　%s邊的軸線：跨軸線的相鄰兩柱最多差 %d m；最突出的一處離島心 %d m，跨軸線差 %d m、旁邊不跨軸線的最多差 %d m")
+			:format(ax[1], big, at_r, worst_across, worst_beside))
+		T.check(worst <= AXIS_SLACK_M, ("%s邊的軸線上有斷層：離島心 %d m 的地方跨過軸線的相鄰兩柱差 %d m，旁邊不跨軸線的最多差 %d m")
+			:format(ax[1], at_r, worst_across, worst_beside))
 	end
 end)
 
