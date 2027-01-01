@@ -1,6 +1,8 @@
 -- 配方表（SPEC §4.3.1、D30）：封閉表、查表裁定、模型不參與。
 -- 配方＝無序材料組合＋工具（＋之後的工作場所）。內容取自史實工藝，
 -- 絕不借用任何現成遊戲的配方。known=true＝時代工藝，開局人人會。
+-- in_place=true＝就地砌的東西：對象要帶方位，做完直接立在那一格（不經過手上），
+-- 腳邊地上的材料也算數（SPEC §4.3.1）。
 
 island_items.RECIPES = {
 	{
@@ -142,7 +144,7 @@ for _, r in ipairs({
 	{ id = "bamboo_fence", zh = "竹籬", also = { "籬笆", "圍籬", "竹籬笆" }, product = "island_nodes:bamboo_fence", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 2 }, secs = 30 }, -- 【假設：工時查無】
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
-		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60 },
+		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60, in_place = true },
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, secs = 30,
 		near_node = "island_nodes:campfire", near_zh = "附近要有燒著的火" },

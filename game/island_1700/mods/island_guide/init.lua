@@ -28,7 +28,8 @@ local WORLD = {
 	{ "fire", "火", "火邊可以煮飯、烤東西，人不會冷、濕衣服會乾；大約半天燒完；露天的火會被雨澆熄", { "營火", "火堆" } },
 	{ "crate", "貨箱", "裝東西的大木箱，搬不動，誰都打得開；走近才看得到裡面；拿用 pick_up，放進去是 put_down 的對象加「貨箱」",
 		{ "箱子", "箱" } },
-	{ "shelter", "搭起來的構件", "頭上有它就淋不到雨、吹不到風，底下的火不會被雨澆熄", { "構件", "屋頂", "遮蔽" } },
+	{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up）",
+		{ "構件", "屋頂", "遮蔽" } },
 }
 
 local ACTIVE_ZH = { day = "白天活動", night = "夜裡活動", always = "日夜都活動" }
@@ -101,7 +102,11 @@ local function build()
 				for _, a in ipairs(r.also or {}) do
 					aliases[#aliases + 1] = a
 				end
-				more[#more + 1] = "做法（craft，對象寫「" .. r.zh .. "」）：" .. recipe_line(r)
+				more[#more + 1] = r.in_place
+					and ("做法（craft，對象寫「" .. r.zh .. "」加方位，例如「" .. r.zh
+						.. " 北邊」；就地砌在身旁那一格，那格有東西就往上疊，做好就立在那裡；材料放在腳邊的地上也算）："
+						.. recipe_line(r))
+					or ("做法（craft，對象寫「" .. r.zh .. "」）：" .. recipe_line(r))
 			end
 		end
 		local made = {}

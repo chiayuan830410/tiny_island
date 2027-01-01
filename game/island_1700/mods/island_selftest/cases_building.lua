@@ -130,3 +130,48 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 	island_animals.die(pig, island_animals.SPECIES.pig, "測試結束")
 	island_animals.die(deer, island_animals.SPECIES.deer, "測試結束")
 end)
+
+-- 地上某一種東西一共幾個（半徑 r 公尺內）
+local function on_ground(pos, itemname, r)
+	local n = 0
+	for _, o in ipairs(core.get_objects_inside_radius(pos, r or 3)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring:match("^(%S+)") == itemname then
+			n = n + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
+		end
+	end
+	return n
+end
+
+case("土牆：土背不動就放腳邊，就地砌在指定那一邊；拆掉得回土", function()
+	local DIRT, EARTH = "island_items:dirt_pile", "island_nodes:earth_wall"
+	local g = T.flat(-150, -280, 8)
+	local st = T.actor(g, { { name = "island_items:thatch", count = 2 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	-- 一擔土 20 公斤、60 公斤的人最多背 30：第二擔背不動，落在腳邊
+	T.eq(T.intent(st, { action = "dig", target = "南邊" }, 40), "挖起了一堆土", "挖第一擔")
+	T.intent(st, { action = "dig", target = "東邊" }, 40)
+	T.eq(T.count(st, DIRT), 1, "手上只背得動一擔")
+	T.eq(on_ground(base, DIRT), 1, "另一擔在腳邊")
+	-- 沒寫方位：不知道砌哪邊，材料不動
+	T.eq(T.intent(st, { action = "craft", target = "土牆" }, 40), "要說清楚擺哪邊（北、南、東、西，或上面）", "沒寫方位")
+	T.eq(T.count(st, DIRT), 1, "材料還在")
+	-- 寫了方位：手上一擔＋腳邊一擔＝兩擔，就地砌在北邊
+	T.eq(T.intent(st, { action = "craft", target = "土牆 北邊" }, 60), "做好了：土牆，就立在那裡", "砌土牆")
+	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, EARTH, "北邊那格是土牆")
+	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 0, "兩擔土都用掉了")
+	T.eq(T.count(st, "island_items:thatch"), 1, "茅草用掉一捆")
+	T.eq(T.count(st, EARTH), 0, "土牆不在手上")
+	-- 土不夠：講缺什麼
+	T.eq(T.intent(st, { action = "craft", target = "土牆 北邊" }, 40), "材料不夠，缺土堆", "沒有土了")
+	-- 拆掉：得回兩擔土（茅草收不回來）
+	T.eq(T.intent(st, { action = "pick_up", target = "土牆" }, 40), "把土牆拆了下來", "拆土牆")
+	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, "air", "北邊空了")
+	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 2, "得回兩擔土")
+	T.eq(T.count(st, "island_items:thatch") + on_ground(base, "island_items:thatch"), 1, "和進泥裡的茅草沒回來")
+	-- 通則查得到做法，而且講明是就地砌、要加方位
+	local guide = island_guide.lookup("土牆")
+	T.check(guide:find("加方位", 1, true) and guide:find("土堆×2", 1, true), "通則講得出土牆怎麼做：" .. guide)
+	T.remove(st)
+end)

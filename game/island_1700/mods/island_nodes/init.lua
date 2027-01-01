@@ -181,8 +181,11 @@ core.register_node("island_nodes:sea_water_flowing", {
 	groups = { water = 3, sea = 1, liquid = 3, not_in_creative_inventory = 1 },
 })
 
--- 建造構件（SPEC §4.5 第一期，D31）：由加工產出、放置消耗、可拆回。
--- buildpart 群組＝支撐檢查認的「構件」。
+-- 建造構件（SPEC §4.5，D31）：由加工產出、放置消耗（或就地砌）、可拆回。
+-- buildpart 群組＝支撐檢查認的「構件」。每個構件自己的屬性寫在定義裡：
+--   _measure   快照裡的量詞（沒寫＝「面」）
+--   _state_zh  現在的樣子（「開著」「燒著火」），快照會附在後面
+--   _salvage   拆下來得回什麼 { 物品, 幾個 }（沒寫＝整個構件拿回手上）
 core.register_node("island_nodes:wooden_post", {
 	description = "木柱",
 	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
@@ -190,6 +193,7 @@ core.register_node("island_nodes:wooden_post", {
 	node_box = { type = "fixed", fixed = { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 } },
 	paramtype = "light",
 	groups = { choppy = 2, buildpart = 1, porous = 1 },
+	_measure = "根",
 })
 -- 竹籬：一格半高（碰撞箱比方塊高半格），最多跨一格的動物過不去
 core.register_node("island_nodes:bamboo_fence", {
@@ -217,6 +221,7 @@ core.register_node("island_nodes:earth_wall", {
 	description = "土牆",
 	tiles = { "island_dirt.png^[colorize:#9a7a50:90" },
 	groups = { crumbly = 2, buildpart = 1 },
+	_salvage = { "island_items:dirt_pile", 2 }, -- 拆掉得回土；和在泥裡的茅草收不回來
 })
 core.register_node("island_nodes:bamboo_roof", {
 	description = "竹頂",

@@ -436,9 +436,11 @@ function island_actors.snapshot(st)
 		local d = vector.distance(pos, p)
 		local ndef = core.registered_nodes[core.get_node(p).name]
 		gkeys[#gkeys + 1] = "shelter"
-		seen[#seen + 1] = { d, "一" .. ((ndef.description == "木柱") and "根" or "面")
+		-- 量詞、現在的樣子（開著／關著、燒著火）寫在方塊定義裡（_measure、_state_zh）
+		seen[#seen + 1] = { d, "一" .. (ndef._measure or "面")
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d)
-			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "") .. "）" }
+			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "")
+			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "") .. "）" }
 	end
 	if #parts > 6 then
 		seen[#seen + 1] = { 10, "附近還有另外 " .. (#parts - 6) .. " 個搭起來的構件" }
@@ -978,8 +980,10 @@ dispatch = function(st, intent)
 					local n2 = core.get_node(p).name
 					local def2 = core.registered_nodes[n2]
 					if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
+						-- 拆下來得回什麼寫在方塊定義裡（_salvage）；沒寫＝整個構件拿回手上
+						local back = def2._salvage or { n2, 1 }
 						core.remove_node(p)
-						island_actors.add_to_held(st2, n2, 1)
+						island_actors.add_to_held(st2, back[1], back[2])
 						st2.wake = "把" .. def2.description .. "拆了下來"
 						island_actors.log_event(st2, "拆回" .. def2.description)
 					end
@@ -1131,7 +1135,8 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "craft" then
-		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""))
+		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""),
+			intent.target, intent.reason)
 		return
 	end
 	if act == "place" then

@@ -443,16 +443,70 @@ function island_actors.do_cook(st)
 end
 
 -- 加工（SPEC §4.3.1 試做制）：查封閉配方表；對不上＝試做，花時間、外觀級失敗。
-local function holds_count(st, itemname, count)
+-- 就地砌的東西（配方 in_place）：腳邊這麼近的地上的材料也算數（公尺）。
+-- 一擔土 20 公斤、人最多背體重的一半：兩擔以上的土不可能全拿在手上
+local CRAFT_REACH_M = 3
+
+local function held_count(st, itemname)
+	local n = 0
 	for _, it in ipairs(st.held) do
-		if it.name == itemname and (it.count or 1) >= count then
-			return true
+		if it.name == itemname then
+			n = n + (it.count or 1)
 		end
 	end
-	return false
+	return n
 end
 
-function island_actors.do_craft(st, text)
+-- 腳邊地上的某一種東西：總數、每一堆 { 實體, 個數 }
+local function ground_stacks(pos, itemname)
+	local total, stacks = 0, {}
+	for _, o in ipairs(core.get_objects_inside_radius(pos, CRAFT_REACH_M)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring:match("^(%S+)") == itemname then
+			local cnt = tonumber(le.itemstring:match("%s(%d+)$")) or 1
+			total = total + cnt
+			stacks[#stacks + 1] = { le, cnt }
+		end
+	end
+	return total, stacks
+end
+
+-- 材料夠不夠（with_ground＝腳邊地上的也算）
+local function has_material(st, itemname, count, with_ground)
+	local n = held_count(st, itemname)
+	if n < count and with_ground then
+		n = n + ground_stacks(st.obj:get_pos(), itemname)
+	end
+	return n >= count
+end
+
+-- 用掉材料：先用手上的，不夠再用腳邊地上的
+local function use_material(st, itemname, count, with_ground)
+	local from_hand = math.min(count, held_count(st, itemname))
+	if from_hand > 0 then
+		island_actors.take_from_held(st, itemname, from_hand)
+	end
+	local need = count - from_hand
+	if need > 0 and with_ground then
+		local _, stacks = ground_stacks(st.obj:get_pos(), itemname)
+		for _, s in ipairs(stacks) do
+			local take = math.min(need, s[2])
+			if take >= s[2] then
+				s[1].object:remove()
+			else
+				s[1]:set_item(itemname .. " " .. (s[2] - take))
+			end
+			need = need - take
+			if need <= 0 then
+				break
+			end
+		end
+	end
+end
+
+local place_cell -- 定義在下面「建造」一節；就地砌的配方也用同一套落點規則
+
+function island_actors.do_craft(st, text, target_text, reason_text)
 	text = text or ""
 	-- 指名產物：取「最先出現」的配方名（「石斧：綁上木柄」要對到石斧，不是木柄）
 	local recipe, best_pos
@@ -490,7 +544,7 @@ function island_actors.do_craft(st, text)
 		return
 	end
 	for iname, cnt in pairs(recipe.ingredients) do
-		if not holds_count(st, iname, cnt) then
+		if not has_material(st, iname, cnt, recipe.in_place) then
 			st.wake = "材料不夠，缺" .. island_actors.item_zh(iname):gsub("（.*）", "")
 			st.act = { kind = "idle" }
 			return
@@ -512,13 +566,42 @@ function island_actors.do_craft(st, text)
 		st.act = { kind = "idle" }
 		return
 	end
+	-- 就地砌的（土牆、夯土牆、石砌牆、灶）：做完直接立在那一格，不經過手上
+	local cell
+	if recipe.in_place then
+		local why
+		cell, why = place_cell(st, target_text or text, reason_text)
+		if not cell then
+			st.wake = why
+			st.act = { kind = "idle" }
+			return
+		end
+	end
 	st.act = { kind = "busy", left = recipe.secs,
 		hand = recipe.tool or next(recipe.ingredients), done = function(st2)
-		for iname, cnt in pairs(recipe.ingredients) do
-			island_actors.take_from_held(st2, iname, cnt)
+		if cell then
+			-- 做的這段時間裡，那一格被占了、材料被人拿走了：沒做成，材料不扣
+			if core.get_node(cell).name ~= "air" then
+				st2.wake = "那裡已經有東西了，擺不下"
+				return
+			end
+			for iname, cnt in pairs(recipe.ingredients) do
+				if not has_material(st2, iname, cnt, true) then
+					st2.wake = "材料不見了，沒做成"
+					return
+				end
+			end
 		end
-		island_actors.add_to_held(st2, recipe.product, recipe.count)
-		st2.wake = "做好了：" .. recipe.zh
+		for iname, cnt in pairs(recipe.ingredients) do
+			use_material(st2, iname, cnt, recipe.in_place)
+		end
+		if cell then
+			core.set_node(cell, { name = recipe.product })
+			st2.wake = "做好了：" .. recipe.zh .. "，就立在那裡"
+		else
+			island_actors.add_to_held(st2, recipe.product, recipe.count)
+			st2.wake = "做好了：" .. recipe.zh
+		end
 		island_actors.remember(st2, "我做了" .. recipe.zh)
 		island_actors.log_event(st2, "做了" .. recipe.zh)
 	end }
@@ -582,16 +665,9 @@ local function has_support(target)
 	return false
 end
 
-function island_actors.do_place(st, target_text, reason_text)
-	local part = pick(target_text, reason_text, function(text)
-		for _, it in ipairs(st.held) do
-			local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
-			if text:find(zh, 1, true)
-				and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
-				return it.name
-			end
-		end
-	end)
+-- 構件要落在哪一格（放置和就地砌共用）：對象欄的方位＝身旁那格，那格有東西就往上疊；
+-- 「上面」＝頭頂上方。講不清楚、擺不下、沒支撐：回傳 nil 和原因
+function place_cell(st, target_text, reason_text)
 	local up = pick(target_text, reason_text, function(text)
 		if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
 			return true
@@ -600,11 +676,6 @@ function island_actors.do_place(st, target_text, reason_text)
 			return false
 		end
 	end)
-	if not part then
-		st.wake = "手上沒有能擺出來的那樣東西"
-		st.act = { kind = "idle" }
-		return
-	end
 	local pos = vector.round(st.obj:get_pos())
 	local target
 	if up then
@@ -612,9 +683,7 @@ function island_actors.do_place(st, target_text, reason_text)
 	else
 		local d = pick(target_text, reason_text, island_actors.dir_of)
 		if not d then
-			st.wake = "要說清楚擺哪邊（北、南、東、西，或上面）"
-			st.act = { kind = "idle" }
-			return
+			return nil, "要說清楚擺哪邊（北、南、東、西，或上面）"
 		end
 		target = { x = pos.x + d[1], y = pos.y, z = pos.z + d[2] }
 		for _ = 1, 5 do -- 該格有東西就往上疊
@@ -626,12 +695,32 @@ function island_actors.do_place(st, target_text, reason_text)
 		end
 	end
 	if core.get_node(target).name ~= "air" then
-		st.wake = "那裡已經有東西了，擺不下"
+		return nil, "那裡已經有東西了，擺不下"
+	end
+	if not has_support(target) then
+		return nil, "那裡沒有支撐，擺不住"
+	end
+	return target
+end
+
+function island_actors.do_place(st, target_text, reason_text)
+	local part = pick(target_text, reason_text, function(text)
+		for _, it in ipairs(st.held) do
+			local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
+			if text:find(zh, 1, true)
+				and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
+				return it.name
+			end
+		end
+	end)
+	if not part then
+		st.wake = "手上沒有能擺出來的那樣東西"
 		st.act = { kind = "idle" }
 		return
 	end
-	if not has_support(target) then
-		st.wake = "那裡沒有支撐，擺不住"
+	local target, why = place_cell(st, target_text, reason_text)
+	if not target then
+		st.wake = why
 		st.act = { kind = "idle" }
 		return
 	end
