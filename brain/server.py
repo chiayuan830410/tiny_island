@@ -27,7 +27,7 @@ PORT = int(os.environ.get('ISLAND_BRAIN_PORT', '17777'))
 BIND = os.environ.get('ISLAND_BRAIN_BIND', '127.0.0.1')
 EMPTY = os.environ.get('ISLAND_EMPTY_DIR', '/tmp/island-empty')
 LOG = os.path.join(DATA, 'calls.jsonl')
-SESSIONS = os.path.join(DATA, 'sessions.json')  # 角色的鍵 → 對話代號（SPEC D36）
+SESSIONS = os.path.join(DATA, 'sessions.json')  # 角色的鍵 → 對話代號與累計金額（SPEC D36、§11）
 AUTOCOMPACT_TOKENS = 100000  # 對話多長時讓 claude 自己把前面換成摘要（token；它允許的最小值）
 CONFIG = os.path.join(DATA, 'config.json')
 os.makedirs(EMPTY, exist_ok=True)
@@ -139,12 +139,42 @@ def note_error(kind, message, name):
         del ledger.errors[:-RECENT_KEEP]
 
 
+def logged_totals():
+    """紀錄裡每個對話最後一次回報的累計金額。舊版的紀錄沒有 cost_total，
+    它的 cost 記的就是 claude 回報的累計值。"""
+    totals = {}
+    try:
+        with open(LOG, encoding='utf-8') as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get('session'):
+                    totals[r['session']] = r.get('cost_total', r.get('cost')) or 0
+    except FileNotFoundError:
+        pass
+    return totals
+
+
 def load_sessions():
+    """鍵 → {'id': 對話代號, 'cost_total': claude 上一次回報的累計金額}。"""
     try:
         with open(SESSIONS, encoding='utf-8') as f:
-            return json.load(f)
+            table = json.load(f)
     except (OSError, ValueError):
         return {}
+    if any(isinstance(v, str) for v in table.values()):
+        # 舊版的表只存對話代號：累計金額從紀錄撿回來，不然升級後第一輪會把整段對話再算一次
+        old = logged_totals()
+        table = {k: {'id': v, 'cost_total': old.get(v, 0)} if isinstance(v, str) else v
+                 for k, v in table.items()}
+    return table
+
+
+def save_sessions():
+    with open(SESSIONS, 'w', encoding='utf-8') as f:
+        json.dump(sessions, f, ensure_ascii=False)
 
 
 sessions = load_sessions()
@@ -155,14 +185,25 @@ def session_args(key, fresh=False):
     if not key:
         return ['--no-session-persistence'], None
     with lock:
-        sid = None if fresh else sessions.get(key)
-        if sid:
-            return ['--resume', sid, '--autocompact', str(AUTOCOMPACT_TOKENS)], sid
+        entry = None if fresh else sessions.get(key)
+        if entry:
+            return ['--resume', entry['id'], '--autocompact', str(AUTOCOMPACT_TOKENS)], entry['id']
         sid = str(uuid.uuid4())
-        sessions[key] = sid
-        with open(SESSIONS, 'w', encoding='utf-8') as f:
-            json.dump(sessions, f, ensure_ascii=False)
+        sessions[key] = {'id': sid, 'cost_total': 0}
+        save_sessions()
     return ['--session-id', sid, '--autocompact', str(AUTOCOMPACT_TOKENS)], sid
+
+
+def turn_cost(key, sid, total):
+    """這一輪的金額。延續的對話裡 claude 回報的是整段對話的累計（SPEC §11、附錄 F），
+    要減掉上一次的；沒接對話的呼叫，回報的就是這一輪。呼叫前要先拿 lock。"""
+    entry = sessions.get(key) if sid else None
+    if not entry or entry['id'] != sid:
+        return total
+    before = entry['cost_total']
+    entry['cost_total'] = total
+    save_sessions()
+    return total - before if total >= before else total
 
 
 def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None, session=None):
@@ -223,8 +264,11 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None
     except ValueError:
         result = None
     usage = out.get('usage') or {}
+    total = out.get('total_cost_usd') or 0
+    with lock:
+        cost = turn_cost(session, sid, total)
     rec = {'t': time.time(), 'kind': kind, 'name': name, 'ship': ship, 'model': model, 'dur_ms': dur,
-           'cost': out.get('total_cost_usd', 0),
+           'cost': cost, 'cost_total': total,
            'tokens_in': usage.get('input_tokens'),
            'tokens_out': usage.get('output_tokens'),
            'cache_read': usage.get('cache_read_input_tokens'),
@@ -237,7 +281,7 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None
             f.write(json.dumps(rec, ensure_ascii=False) + '\n')
     if not isinstance(result, dict):
         raise Refused(422, 'bad_output', '模型回的不是約定的格式：' + str(res)[:200])
-    return result, dur, out.get('total_cost_usd', 0)
+    return result, dur, cost
 
 
 def stats():

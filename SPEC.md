@@ -568,6 +568,7 @@ env -u ANTHROPIC_API_KEY \
 - **上限與儀表板在大腦服務（D35）**：
   - 每日上限兩道，任一道到了就拒絕新的呼叫（世界隨之暫停，§9）：**每日呼叫次數**與**每日等值金額**（`claude -p` 回報的 `total_cost_usd`；走訂閱時不會真的扣這筆錢，只當用量的尺）。「一天」以本機時間午夜為界。預設 **5,000 次／10 美元**【建議：先保守，Ken 看過第一次試跑再調】。設定存 `brain/config.json`，儀表板上可以直接改、立刻生效。
   - 儀表板：瀏覽器開 `http://127.0.0.1:17777/dashboard`——今天用了幾次、等值多少錢、離上限多遠、各模型與各船各用多少、每小時次數、平均每次幾秒、最近的呼叫（誰、想做什麼、為什麼）、最近的錯誤。每 10 秒自己更新。
+  - **記的是「這一輪」的金額**：延續的對話（`--resume`）裡，`total_cost_usd` 回報的是整段對話累計到現在的金額，前面各輪都算在內（官方文件與實測，附錄 F），JSON 輸出裡沒有只算這一輪的金額欄位。所以大腦服務在對話表（`brain/sessions.json`）裡連同對話代號記著「上一次回報的累計金額」，這一輪的金額＝這次的累計－上次的累計；紀錄（`calls.jsonl`）的 `cost` 與每日金額上限用的都是這個差值，累計值另記在 `cost_total`。對話重開（新代號）從 0 算起；服務重開後從對話表接著算，不會把前面的再算一次。累計值比上次小（不該發生；發生了就當成它重新起算）＝這一輪的金額就是這次回報的值。
   - 出發前決策走同一個服務的另一個入口，同樣計入上限與紀錄。
   - **只聽本機位址（127.0.0.1）**：這台機器直接掛著公網 IP，聽全部介面等於把訂閱額度與上限開關放到網際網路上。容器裡的遊戲伺服器經 `host.docker.internal` 照樣連得到。
 - 開發期四族先用最便宜模型；之後換四個不同 Claude 模型（ID 見附錄 F），「呼叫模型」做成可替換介面（§6），日後可換別家模型。
@@ -791,6 +792,7 @@ env -u ANTHROPIC_API_KEY \
 - `--json-schema <schema>`：存在，強制結構化輸出。實作方式＝自動注入名為 `StructuredOutput` 的工具；**與 `--tools ""` 可同用**，此工具在全關工具時仍保留。因此呼叫記錄裡出現 `StructuredOutput` 的 tool_use **不算違規**，出現其他任何工具才算。schema 不符會自動重試到上限。✓
 - `--tools ""`：存在，關閉所有工具。`--disallowedTools`、`--strict-mcp-config`、`--disable-slash-commands`、`--no-session-persistence`（僅 `-p`）：均存在。✓
 - `--output-format json`：存在，欄位含 `result`、`session_id`、`total_cost_usd`、`is_error`、`subtype`，含 token 用量與耗時中繼資料。✓
+- **`total_cost_usd` 在延續的對話裡是累計值**（來源：headless「the run reports the conversation's whole total, earlier runs' spend included」、agent-sdk/cost-tracking；2027-01-01 實測三組對話都吻合）：同一個對話三輪回報 0.000437 → 0.000787 → 0.002964，相鄰兩次的差值正好等於那一輪 `usage` 的 token 照 Haiku 5.5 牌價算出來的金額（輸入 $0.10、輸出 $0.50、快取讀取 $0.01、一小時快取寫入 $0.20，每百萬 token）。`modelUsage` 裡的 token 數與 `costUSD` 同樣是累計；只有 `usage` 是這一輪的。沒有直接給單輪金額的欄位，所以用差值（§11）。這些金額是 `claude` 在本機照內建價目表估的，不是帳單。
 - 認證優先序：`ANTHROPIC_API_KEY` > `ANTHROPIC_AUTH_TOKEN` > `apiKeyHelper` > OAuth 訂閱。**設了 `ANTHROPIC_API_KEY` 就走 API 計費**，所以用 `env -u` 移除。✓
 - `--bare`：存在，**不使用訂閱登入**（依賴 API key），故不用。✓
 - `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`、`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`：均存在。✓

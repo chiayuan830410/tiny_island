@@ -23,8 +23,15 @@ elif mode == 'garbage':
 elif mode == 'plan':
     print(json.dumps({'result': json.dumps({'people': [], 'cargo': []}), 'total_cost_usd': 0.02}))
 else:
+    cost = 0.001
+    if mode in ('cumulative', 'lost'):
+        # 真的 claude：延續的對話回報整段對話累計的金額（每一輪 0.01）
+        sid = sys.argv[sys.argv.index('--resume' if '--resume' in sys.argv else '--session-id') + 1]
+        path = os.path.join(d, 'fake_total_' + sid)
+        cost = (float(open(path).read()) if os.path.exists(path) else 0) + 0.01
+        open(path, 'w').write(repr(cost))
     print(json.dumps({'result': json.dumps({'action': 'rest', 'reason': '累了'}, ensure_ascii=False),
-                      'total_cost_usd': 0.001, 'usage': {'input_tokens': 3, 'output_tokens': 9}}))
+                      'total_cost_usd': cost, 'usage': {'input_tokens': 3, 'output_tokens': 9}}))
 '''
 
 
@@ -168,6 +175,53 @@ class BrainServerTest(unittest.TestCase):
         self.assertNotIn('地瓜', argv[argv.index('--system-prompt') + 1])
         self.assertEqual(seen['no_claude_mds'], '1')
         self.assertEqual(argv[argv.index('--setting-sources') + 1], '')
+
+    def records(self):
+        return [json.loads(l) for l in open(os.path.join(self.dir, 'calls.jsonl'), encoding='utf-8')]
+
+    def test_session_cost_is_per_turn_not_cumulative(self):
+        self.mode('cumulative')
+        for _ in range(3):
+            code, resp = self.decide(session='w1:7')
+            self.assertEqual(code, 200)
+            self.assertAlmostEqual(resp['cost_usd'], 0.01)
+        self.assertEqual([round(r['cost'], 6) for r in self.records()], [0.01, 0.01, 0.01])
+        self.assertEqual([round(r['cost_total'], 6) for r in self.records()], [0.01, 0.02, 0.03])
+        self.assertAlmostEqual(self.call('/status')[1]['cost_today'], 0.03)
+        # 另一個角色是另一個對話，各算各的
+        self.assertAlmostEqual(self.decide(session='w1:8')[1]['cost_usd'], 0.01)
+        # 重開服務：接得上同一個對話，前面的不會再算一次
+        self.httpd.shutdown()
+        self.start()
+        self.assertAlmostEqual(self.decide(session='w1:7')[1]['cost_usd'], 0.01)
+        self.assertAlmostEqual(self.call('/status')[1]['cost_today'], 0.05)
+        # 對話檔不見了、重開新對話：新對話從 0 算起
+        self.mode('lost')
+        self.decide(session='w1:7')
+        self.mode('cumulative')
+        self.assertAlmostEqual(self.decide(session='w1:7')[1]['cost_usd'], 0.01)
+        self.assertAlmostEqual(self.records()[-1]['cost_total'], 0.02)
+        # 沒接對話的呼叫（出發前的決定、自動測試）回報的就是這一輪
+        self.mode('ok')
+        self.assertAlmostEqual(self.decide()[1]['cost_usd'], 0.001)
+
+    def test_old_session_table_picks_up_totals_from_log(self):
+        # 舊版的表只存對話代號、紀錄的 cost 是累計值：升級後第一輪不能把整段對話再算一次
+        self.httpd.shutdown()
+        with open(os.path.join(self.dir, 'sessions.json'), 'w') as f:
+            json.dump({'w1:7': 'old-sid'}, f)
+        with open(os.path.join(self.dir, 'calls.jsonl'), 'w') as f:
+            f.write(json.dumps({'t': 1, 'session': 'old-sid', 'cost': 0.02}) + '\n')
+            f.write(json.dumps({'t': 2, 'session': 'old-sid', 'cost': 0.05}) + '\n')
+        with open(os.path.join(self.dir, 'fake_total_old-sid'), 'w') as f:
+            f.write('0.05')
+        self.mode('cumulative')
+        self.start()
+        code, resp = self.decide(session='w1:7')
+        self.assertEqual(code, 200)
+        self.assertEqual(self.last()['argv'][self.last()['argv'].index('--resume') + 1], 'old-sid')
+        self.assertAlmostEqual(resp['cost_usd'], 0.01)
+        self.assertAlmostEqual(self.call('/status')[1]['cost_today'], 0.01)
 
     def test_fable_models_are_refused_without_calling(self):
         for model in ('claude-fable-5-2', 'claude-mythos-5-2', 'Claude-FABLE-9'):
