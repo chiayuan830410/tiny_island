@@ -33,6 +33,14 @@ local WORLD = {
 		{ "箱子", "箱" } },
 	{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件",
 		{ "構件", "屋頂", "遮蔽" } },
+	-- 受傷（SPEC §4.1 受傷與失血）：數字從受傷模型的資料印
+	{ "wound", "傷", ("被打中（attack）會受傷：鈍的東西打出瘀傷；有刃、有尖的東西打出會流血的傷口。傷越重越痛，走路做事越慢，"
+		.. "重到一個程度人會倒在地上不省人事，再重會死。淺的傷口血自己會止，傷到大血管的止不住；"
+		.. "血流多了會頭暈、站不穩、昏過去，流掉約 %d 成會死。按住在流血的傷口一陣子（stop_bleeding，約 %d 分鐘），一般的傷口血會止住；"
+		.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（with 寫布，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
+		.. "流掉的血身體會慢慢補回來，補的時候人會渴。傷大約 %d 個星期養得好")
+		:format(island_body.INJURY.death_frac * 10, island_body.INJURY.press.hand.min, island_body.INJURY.heal_days / 7),
+		{ "受傷", "傷口", "流血", "失血", "瘀傷" } },
 }
 
 local ACTIVE_ZH = { day = "白天活動", night = "夜裡活動", always = "日夜都活動" }
@@ -140,6 +148,14 @@ local function build()
 		local wear = island_items.wear_line(name)
 		if wear then
 			more[#more + 1] = wear
+		end
+		-- 拿來打會怎樣：從物品的屬性算（island_items/strike.lua）
+		local strike = island_items.strike_line(name)
+		if strike then
+			more[#more + 1] = strike
+		end
+		if island_items.DRESSING[name] then
+			more[#more + 1] = "能拿來把在流血的傷口包紮綁緊（stop_bleeding，with 寫它），包一次用掉一個"
 		end
 		more[#more + 1] = "一個約 " .. jin(island_items.kg(name))
 		-- 沒有寫用法、也沒有做法和吃法的東西：世界裡沒有規則用到它，照實講

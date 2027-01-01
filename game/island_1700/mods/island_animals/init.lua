@@ -8,6 +8,7 @@ local MP = core.get_modpath("island_animals")
 dofile(MP .. "/grass.lua")
 dofile(MP .. "/life.lua")
 
+-- kg：沒有一生（life）的外觀級動物的體重（公斤；受傷模型用）【假設：概略值，沒有逐一查】；有一生的照年紀、性別算。
 -- 單位：速度 公尺／模擬秒、時間 模擬秒、警戒距離 m（SPEC §5：世界只有一個時鐘）。active：day／night／always。
 -- band：出生距島心的半徑範圍（m）；ground：可站立的地表節點。
 local SPECIES = {
@@ -15,7 +16,7 @@ local SPECIES = {
 		medium = "ground", active = "day", step = 2.3, -- step：跨得過多高（公尺）；沒寫＝STEP_LOW
 		cbox = { -0.5, 0, -0.5, 0.5, 1.2, 0.5 },
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
-		hp = 5, sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
+		sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
 		drops = { ["island_items:venison_raw"] = 50 }, -- 一頭成年母鹿：50 公斤 × 可食 45% ÷ 一塊 0.45 公斤；依體重與肥瘦增減
 		-- 一生的參數（SPEC 附錄 C；【假設】＝查無文獻）
 		life = {
@@ -39,7 +40,7 @@ local SPECIES = {
 	boar = { zh = "山豬", guide = "吃草根野果，也吃田裡的作物；白天夜裡都出來",
 		mesh = "deer", tex = "boar", size = 0.8, medium = "ground", active = "always",
 		cbox = { -0.45, 0, -0.45, 0.45, 0.9, 0.45 },
-		wander = 1.1, flee_dist = 10, flee_speed = 4.0, hp = 6, sprint = 9,
+		wander = 1.1, flee_dist = 10, flee_speed = 4.0, sprint = 9,
 		drops = { ["island_items:pork_raw"] = 60 }, -- 60 公斤 × 可食 45%【假設】÷ 0.45
 		life = {
 			adult_kg = { f = 60, m = 90 }, fawn_kg = 0.9, intake_frac = 0.025,
@@ -51,7 +52,7 @@ local SPECIES = {
 	muntjac = { zh = "山羌", guide = "吃嫩葉嫩草；個子小，很會躲",
 		mesh = "deer", tex = "muntjac", size = 0.45, medium = "ground", active = "night",
 		cbox = { -0.3, 0, -0.3, 0.3, 0.6, 0.3 },
-		wander = 1.2, flee_dist = 12, flee_speed = 4.0, hp = 2.5, sprint = 6,
+		wander = 1.2, flee_dist = 12, flee_speed = 4.0, sprint = 6,
 		drops = { ["island_items:muntjac_meat_raw"] = 10 }, -- 去內臟重 6.8 公斤 × 0.6 ÷ 0.45
 		life = {
 			adult_kg = { f = 8, m = 10 }, fawn_kg = 0.6, intake_frac = 0.035,
@@ -64,7 +65,7 @@ local SPECIES = {
 	chicken = { zh = "雞", guide = "不怕人；母雞會下蛋，掉在牠附近的地上；也吃田裡的作物",
 		mesh = "bird", tex = "chicken", size = 1.4, medium = "ground", active = "day",
 		cbox = { -0.2, 0, -0.2, 0.2, 0.45, 0.2 },
-		wander = 0.8, flee_dist = 0, flee_speed = 0, hp = 1,
+		wander = 0.8, flee_dist = 0, flee_speed = 0,
 		drops = { ["island_items:chicken_meat_raw"] = 2 }, -- 1.5 公斤 × 可食 50% ÷ 0.45
 		life = {
 			adult_kg = { f = 1.5, m = 2.5 }, fawn_kg = 0.03, intake_frac = 0.06,
@@ -77,7 +78,7 @@ local SPECIES = {
 	pig = { zh = "豬", guide = "不怕人；一胎生得多；也吃田裡的作物",
 		mesh = "deer", tex = "pig", size = 0.75, medium = "ground", active = "day",
 		cbox = { -0.45, 0, -0.45, 0.45, 0.85, 0.45 },
-		wander = 0.7, flee_dist = 0, flee_speed = 0, hp = 6,
+		wander = 0.7, flee_dist = 0, flee_speed = 0,
 		drops = { ["island_items:pork_raw"] = 105 }, -- 95 公斤 × 可食 50% ÷ 0.45
 		life = {
 			adult_kg = { f = 95, m = 110 }, fawn_kg = 0.9, intake_frac = 0.025,
@@ -89,7 +90,7 @@ local SPECIES = {
 	goat = { zh = "山羊", guide = "不怕人；吃草和嫩葉，也吃田裡的作物",
 		mesh = "deer", tex = "goat", size = 0.6, medium = "ground", active = "day",
 		cbox = { -0.35, 0, -0.35, 0.35, 0.8, 0.35 },
-		wander = 0.9, flee_dist = 0, flee_speed = 0, hp = 3,
+		wander = 0.9, flee_dist = 0, flee_speed = 0,
 		drops = { ["island_items:goat_meat_raw"] = 25 }, -- 28 公斤 × 可食 40% ÷ 0.45
 		life = {
 			adult_kg = { f = 28, m = 35 }, fawn_kg = 1.8, intake_frac = 0.03,
@@ -101,7 +102,7 @@ local SPECIES = {
 	buffalo = { zh = "水牛", guide = "不怕人；吃草，吃得多，長得慢",
 		mesh = "deer", tex = "buffalo", size = 1.4, medium = "ground", active = "day",
 		cbox = { -0.6, 0, -0.6, 0.6, 1.5, 0.6 },
-		wander = 0.6, flee_dist = 0, flee_speed = 0, hp = 12,
+		wander = 0.6, flee_dist = 0, flee_speed = 0,
 		drops = { ["island_items:beef_raw"] = 257 }, -- 350 公斤 × 可食 33% ÷ 0.45
 		life = {
 			adult_kg = { f = 350, m = 450 }, fawn_kg = 30, intake_frac = 0.022,
@@ -110,23 +111,23 @@ local SPECIES = {
 			max_age_days = 20 * 365, starve_days = 50, recover_days = 30, move_below_frac = 0.3,
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
-	bird = { zh = "鳥", medium = "air", active = "day",
+	bird = { zh = "鳥", kg = 0.05, medium = "air", active = "day",
 		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
 		wander = 3.0, flee_dist = 6, flee_speed = 5.0,
 		count = 12, band = { 120, 420 }, ground = { grass = true, grass_dark = true, sand = true } },
-	rat = { zh = "老鼠", medium = "ground", active = "always",
+	rat = { zh = "老鼠", kg = 0.2, medium = "ground", active = "always",
 		cbox = { -0.15, 0, -0.15, 0.15, 0.25, 0.15 },
 		wander = 1.0, flee_dist = 4, flee_speed = 2.4,
 		count = 8, band = { 150, 430 }, ground = { grass = true, grass_dark = true, sand = true } },
-	lizard = { zh = "蜥蜴", medium = "ground", active = "day",
+	lizard = { zh = "蜥蜴", kg = 0.02, medium = "ground", active = "day",
 		cbox = { -0.12, 0, -0.12, 0.12, 0.15, 0.12 },
 		wander = 0.8, flee_dist = 3, flee_speed = 2.0,
 		count = 8, band = { 140, 420 }, ground = { grass = true, grass_dark = true, gravel = true } },
-	snake = { zh = "蛇", medium = "ground", active = "day",
+	snake = { zh = "蛇", kg = 0.15, medium = "ground", active = "day",
 		cbox = { -0.15, 0, -0.15, 0.15, 0.15, 0.15 },
 		wander = 0.5, flee_dist = 0, flee_speed = 0, -- 青竹絲不逃，人自己要閃
 		count = 4, band = { 180, 350 }, ground = { grass_dark = true } },
-	crab = { zh = "椰子蟹", medium = "ground", active = "night",
+	crab = { zh = "椰子蟹", kg = 1.5, medium = "ground", active = "night",
 		cbox = { -0.3, 0, -0.3, 0.3, 0.3, 0.3 },
 		wander = 0.7, flee_dist = 2, flee_speed = 1.2,
 		count = 6, band = { 430, 470 }, ground = { sand = true, gravel = true } },
@@ -147,7 +148,7 @@ local SPECIES = {
 		count = 24, band = { 508, 525 }, water = "island_nodes:sea_water_source", -- 近岸淺水一圈
 		-- 全島近岸約 32 公噸（未開發礁區約 1,000 kg/公頃 × 約 32 公頃）÷ 24 群
 		school = { k_kg = 1333, r_year = 0.2, q = { net = 0.0009, spear = 0.0003, hand = 0.00003 } } },
-	bat = { zh = "狐蝠", medium = "air", active = "night",
+	bat = { zh = "狐蝠", kg = 0.5, medium = "air", active = "night",
 		cbox = { -0.2, 0, -0.2, 0.2, 0.4, 0.2 },
 		wander = 3.5, flee_dist = 0, flee_speed = 0,
 		count = 6, band = { 150, 350 }, ground = { grass_dark = true, grass = true } },
@@ -163,6 +164,7 @@ local WANDER_BOUT_S = { 5, 14 }      -- 一段走多久（模擬秒，下限與�
 local WANDER_CHANCE = 0.55           -- 決定的時候有幾成會走動【假設】
 local FLEE_HOLD_S = 2.5     -- 威脅離開後還繃著多久不閒晃（模擬秒）
 local HURT_FLEE_S = 3.0     -- 被打到之後（模擬秒）
+local INJURY_TICK_S = 10    -- 受了傷的動物每隔多久結算一次流血與癒合（模擬秒；跟人的身體同一個間隔）
 local WIND_BACK_PER_S = 0.3 -- 沒在逃的時候，衝刺體力每模擬秒回多少秒
 local SPENT_FACTOR = 0.4    -- 衝刺體力用完後，逃跑速度剩幾成
 local LEASH_M = { ground = 40, air = 40, water = 8 } -- 離家多遠就往回走（公尺）；魚困在自己那段水裡
@@ -266,6 +268,7 @@ local function record_of(le)
 		sp = le._sp, id = le._id, pos = vector.round(p), home = le._home,
 		kg = le._kg, kg_day = le._kg_day,
 		sex = le._sex, born = le._born, cond = le._cond, due = le._due, life_h = le._life_h,
+		inj = le._inj, -- 身上的傷（重開機帶著）
 	}
 end
 island_animals.record_of = record_of
@@ -416,20 +419,31 @@ function island_animals.birth(mother, def)
 	return le
 end
 
--- 受擊（狩獵／攻擊的世界端）：扣血、必逃；倒下＝屍體化為肉等掉落物
-function island_animals.hurt(objref, dmg)
+-- 動物的身體（受傷模型用，island_body/injury.lua）：體重照現在的年紀算，傷口記在牠身上
+local function body_of(le)
+	local def = SPECIES[le._sp]
+	le._inj = le._inj or {}
+	le._inj.weight = def.life and island_animals.weight_of(def.life, le, island_clock.now() / 86400) or def.kg or 1
+	return le._inj
+end
+island_animals.body_of = body_of
+
+-- 受擊（狩獵／攻擊的世界端）：跟人同一套受傷模型（SPEC §4.1）。props＝手上東西的屬性（nil＝徒手）；
+-- r1–r3＝固定種子亂數；by＝誰打的。傷重當場死＝屍體化為肉等掉落物；沒死必逃（倒下的動不了）。
+-- 回傳：死了沒、叫什麼、這個傷口
+function island_animals.hurt(objref, props, r1, r2, r3, by)
 	local le = objref and objref:get_luaentity()
 	local def = le and SPECIES[le._sp or ""]
 	if not def then
 		return false
 	end
-	le._hp = (le._hp or def.hp or 1.5) - dmg
+	local wound, cause = island_body.hit(body_of(le), props, r1, r2, r3, by)
 	le._flee = HURT_FLEE_S
-	if le._hp <= 0 then
+	if cause then
 		island_animals.die(le, def, "被獵殺")
-		return true, def.zh
+		return true, def.zh, wound
 	end
-	return false, def.zh
+	return false, def.zh, wound
 end
 
 local function is_day()
@@ -513,6 +527,27 @@ local function animal_step(self, dt, first)
 				pos.y = y
 				obj:move_to(pos, true)
 			end
+		end
+	end
+	-- 受了傷的：流血、凝血、癒合（每 INJURY_TICK_S 結算一次）；失血過多就死；倒下的動不了
+	local inj = self._inj
+	if inj then
+		inj.acc = (inj.acc or 0) + dt
+		if inj.acc >= INJURY_TICK_S then
+			local h = inj.acc / 3600
+			inj.acc = 0
+			body_of(self)
+			if island_body.injury_step(inj, h) then
+				island_animals.die(self, def, "被獵殺")
+				return
+			end
+			if #(inj.wounds or {}) == 0 and (inj.blood_lost or 0) <= 0 then
+				self._inj = nil -- 傷都好了
+			end
+		end
+		if self._inj and not island_body.conscious(inj) then
+			self._going = nil
+			return
 		end
 	end
 	self._timer = (self._timer or 0) - dt
@@ -645,6 +680,7 @@ for name, def in pairs(SPECIES) do
 				self._due = rec.due
 				self._life_h = rec.life_h
 			end
+			self._inj = type(rec.inj) == "table" and rec.inj or nil
 			if def.life or def.school then
 				self._id = rec.id or new_id()
 				tracked[self._id] = self

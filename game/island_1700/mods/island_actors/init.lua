@@ -22,15 +22,11 @@ local next_id = 0
 -- 乘上 island_clock.scale() 才是畫面上的真實秒。
 local WALK_MPS = 2.6 -- 走路（公尺／模擬秒；約時速 9.4 km，Tobler 無路近似【假設】）
 local SWIM_FACTOR = 0.5 -- 在水裡前進的速度是走路的幾成【假設】
-local RUN_FACTOR = 1.5  -- 追獵用跑的，是走路的幾倍【假設】
 local CHOP_S_PER_TRUNK = 864 -- 樹幹每一格高要揮斧多久（模擬秒；14.4 分鐘）【假設，之後接品質/熟練】
 local CHOP_S_BAMBOO = 720    -- 砍一叢竹（模擬秒；12 分鐘）【假設】
 local PICKUP_S = 1.5         -- 彎腰撿、從箱裡拿要多久（模擬秒）
 island_actors.PICKUP_S = PICKUP_S
-local HUNT_GIVE_UP_S = 90    -- 追這麼久還追不上就放棄（模擬秒）
-local HUNT_LOST_M = 50       -- 獵物跑到這麼遠就追丟了（公尺）
-local STRIKE_REACH_M = 1.9   -- 這麼近才打得到（公尺）
-local STRIKE_EVERY_S = 1.2   -- 揮一下要多久（模擬秒）
+island_actors.WALK_MPS = WALK_MPS -- 追打用跑的，速度從這裡算（fight.lua）
 local BREATH_ALERT_S = 4     -- 頭在水裡這麼久，人會驚覺喘不過氣（模擬秒）
 local DROWN_S = 40           -- 頭在水裡這麼久就溺死（模擬秒）【假設】
 local WALK_CHAIN_MAX = 8     -- 一小步裡最多接著走幾段（小腦接的路；擋住無窮迴圈）
@@ -205,9 +201,9 @@ function island_actors.body(st)
 	if st.last_yaw then
 		st.obj:set_yaw(st.last_yaw)
 	end
-	if st.act.kind == "sleep" then
+	if st.act.kind == "sleep" or st.act.kind == "down" then
 		island_actors.pose(st, true)
-		st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）" })
+		st.obj:set_properties({ nametag = island_actors.label(st) .. (st.act.kind == "sleep" and "（睡著）" or "（倒地）") })
 	end
 	core.log("warning", ("[island_actors] %s 的實體不見了，已在原地接回（正在做的事照舊：%s）")
 		:format(st.name, st.act.kind))
@@ -258,7 +254,7 @@ end
 -- ------------------------------------------------------------------
 -- 身體實際在做什麼：由動作種類決定；站著做的事（說話、張望、歇著）在動作上另外標 state
 local KIND_STATE = {
-	walk = "walk", hunt = "walk",
+	walk = "walk", hunt = "walk", down = "down",
 	chop = "work", work = "work", pickup = "work", busy = "work",
 	sleep = "sleep", idle = "stand", drinkarrive = "stand",
 }
@@ -366,22 +362,6 @@ function island_actors.holds(st, itemname)
 	return false
 end
 
--- 揮擊殺傷力：手上最好的傢伙（weapon 群組值＝殺傷力；斧頭勉強能用；徒手很弱）
--- 回傳 殺傷力, 物品名（物品名給手持顯示用）
-function island_actors.strike_damage(st)
-	local best, best_name = 0.4, nil
-	for _, it in ipairs(st.held) do
-		local def = core.registered_craftitems[it.name]
-		local g = def and def.groups or {}
-		if (g.weapon or 0) > best then
-			best, best_name = g.weapon, it.name
-		elseif (g.axe or 0) > 0 and 1.2 > best then
-			best, best_name = 1.2, it.name
-		end
-	end
-	return best, best_name
-end
-
 -- 這一刻手上該亮出什麼（純視覺，由動作決定）
 local function hand_item_now(st)
 	local a = st.act
@@ -393,8 +373,7 @@ local function hand_item_now(st)
 			end
 		end
 	elseif a.kind == "hunt" then
-		local _, name = island_actors.strike_damage(st)
-		return name
+		return a.with -- 拿來打的那一樣（徒手＝nil）
 	elseif a.kind == "busy" or a.kind == "work" then
 		return a.hand
 	end
@@ -536,7 +515,7 @@ function island_actors.step(st, dt, real_dt, first)
 		return
 	end
 	-- 不在睡就恢復站姿（睡覺時是躺平的）
-	if st.lying and a.kind ~= "sleep" then
+	if st.lying and a.kind ~= "sleep" and a.kind ~= "down" then
 		island_actors.pose(st, false)
 	end
 	if first then
@@ -637,50 +616,14 @@ function island_actors.step(st, dt, real_dt, first)
 		return
 	end
 
+	-- 追著打（人或動物）：fight.lua
 	if a.kind == "hunt" then
-		local tp = a.prey and a.prey:get_pos()
-		if not tp then
-			st.act = { kind = "idle" }
-			st.wake = "獵物不見了"
-			return
-		end
-		a.t = (a.t or 0) + dt
-		local d = vector.distance(pos, tp)
-		if a.t > HUNT_GIVE_UP_S then
-			st.act = { kind = "idle" }
-			st.wake = "追了半天追不上，讓牠跑了"
-			return
-		end
-		if d > HUNT_LOST_M then
-			st.act = { kind = "idle" }
-			st.wake = "獵物跑遠了，追丟了"
-			return
-		end
-		local dirh = vector.direction(pos, { x = tp.x, y = pos.y, z = tp.z })
-		obj:set_yaw(core.dir_to_yaw(dirh))
-		a.cool = (a.cool or 0) - dt
-		if d < STRIKE_REACH_M then
-			if a.cool <= 0 then
-				a.cool = STRIKE_EVERY_S
-				local dmg, weapon = island_actors.strike_damage(st)
-				local dead, zh = island_animals.hurt(a.prey, dmg)
-				-- 手上的傢伙每揮中一下磨損一次；壞了下一下就換身上次好的（或空手）
-				island_actors.wear_tool(st, weapon and island_actors.entry_by_name(st, weapon))
-				if dead then
-					island_actors.log_event(st, "獵倒了一隻" .. (zh or "動物"))
-					st.wake = (zh or "獵物") .. "倒下了，東西散落在地上"
-					st.act = { kind = "idle" }
-					return
-				end
-			end
-		else
-			-- 追獵用跑的；體力差跑不快。只追到打得到的距離，不衝過頭
-			local stam = st.body and island_body.stamina_factor(st.body) or 1
-			local run = math.min(WALK_MPS * RUN_FACTOR * stam * dt, d - STRIKE_REACH_M * 0.8)
-			local np = island_move.advance(pos, tp.x, tp.z, run, BODY)
-			obj:move_to(np, true)
-			st.last_pos = np
-		end
+		island_actors.fight_step(st, a, dt, pos)
+		return
+	end
+
+	-- 倒在地上不省人事（SPEC §4.1 受傷與失血）：什麼都做不了，醒不醒由身體結算決定（actions.lua）
+	if a.kind == "down" then
 		return
 	end
 
@@ -796,7 +739,7 @@ island_actors.say = say_bubble
 island_clock.on_tick(function(dt, real_dt, first)
 	for _, st in pairs(actors) do
 		-- 一路走下去鎖住的整條路：人停下來（或死了）就放掉
-		if st.far_hold and (st.dead or st.act.kind == "idle" or st.act.thinking) then
+		if st.far_hold and (st.dead or st.act.kind == "idle" or st.act.kind == "down" or st.act.thinking) then
 			island_actors.far_release(st)
 		end
 		-- 伺服器這一步的第一小步先清點身體：被引擎收走的同一步就接回，這一步的動作照常推（SPEC §7）。
@@ -899,6 +842,8 @@ dofile(core.get_modpath("island_actors") .. "/actions.lua")
 dofile(core.get_modpath("island_actors") .. "/gather.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
 dofile(core.get_modpath("island_actors") .. "/identify.lua")
+dofile(core.get_modpath("island_actors") .. "/fight.lua")
+dofile(core.get_modpath("island_actors") .. "/aid.lua")
 
 -- ------------------------------------------------------------------
 -- 存檔與接續（SPEC §9）：每個活人的狀態存進世界資料夾，重開機放回原地。

@@ -17,10 +17,10 @@ end
 item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1 })
 item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
-item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
+item("stone_sword", "石劍", "stone_sword") -- 打起來怎樣由屬性算（strike.lua）
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
-item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
+item("knife", "刀", "knife", 1, { blade = 1 })
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -279,10 +279,10 @@ table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, patho
 island_items.USE = {
 	["island_items:axe"] = "砍樹用（chop_tree）",
 	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
-	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
+	["island_items:stone_sword"] = "石頭打出來的長刃，有刃有尖（attack 的 with 寫它）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
-	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
+	["island_items:knife"] = "削竹竿、削木柄的工具",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
@@ -450,5 +450,6 @@ if ent then -- 純計算測試的環境沒有引擎內建的實體
 end
 
 dofile(core.get_modpath("island_items") .. "/wear.lua")
+dofile(core.get_modpath("island_items") .. "/strike.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")

@@ -67,6 +67,10 @@ end
 
 -- 死亡：原地留下遺體、身上的東西散落在旁邊的地上、實體移除、記錄（SPEC §4.1 死後）
 local function die(st, cause)
+	-- 失血而死：把是誰、用什麼打傷的接上去（傷口上記著；fight.lua）
+	if cause == "失血" then
+		cause = island_actors.killed_cause(st, cause)
+	end
 	island_actors.log_event(st, "死了（" .. cause .. "）")
 	island_actors.act_end(st, "死了（" .. cause .. "）")
 	island_actors.act_log(st, "death", { cause = cause })
@@ -116,7 +120,7 @@ island_clock.on_tick(function(dt)
 		if st.body and not st.dead and st.obj:get_pos() then
 			local k = st.act.kind
 			local activity = (k == "sleep") and "sleep"
-				or (k == "idle" or k == "rest" or k == "observe") and "rest"
+				or (k == "idle" or k == "rest" or k == "observe" or k == "down") and "rest"
 				or (k == "chop" or k == "hunt") and "heavy"
 				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
 				or (k == "walk") and "light" or "work"
@@ -153,6 +157,24 @@ island_clock.on_tick(function(dt)
 					st.wake = st.wake or "累得眼皮直打架，很想睡"
 				elseif st.body.fatigue < 0.5 then
 					st.sleep_alerted = false
+				end
+				island_actors.press_check(st)
+				-- 失血的警報（遲滯帶）：頭暈心悸那條線（SPEC §4.1 受傷與失血）
+				local bf = island_body.blood_frac(st.body)
+				if bf >= island_body.INJURY.dizzy_frac and not st.blood_alerted then
+					st.blood_alerted = true
+					st.wake = st.wake or "頭暈，心跳得很快"
+				elseif bf < island_body.INJURY.dizzy_frac * 0.6 then
+					st.blood_alerted = false
+				end
+				-- 昏過去、失血太多＝倒在地上不省人事；緩過來就醒
+				local out = not island_body.conscious(st.body)
+				if out and k ~= "down" then
+					island_actors.go_down(st)
+					k = "down"
+				elseif not out and k == "down" then
+					island_actors.get_up(st)
+					k = "idle"
 				end
 				-- 寒冷警報（遲滯帶）
 				if st.body.cold > 8 and not st.cold_alerted then
@@ -450,6 +472,19 @@ function island_actors.container_named(text)
 	return i and of[keys[i]]
 end
 
+-- 對象欄講到了哪一種裝水的容器：完整的名字，或回報裡的簡稱（「鍋」，容器表的 short）
+function island_actors.container_mentioned(text)
+	if island_actors.container_named(text) then
+		return true
+	end
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if c.short and next(island_actors.mentions(text or "", { { key = 1, names = { c.short } } }, island_actors.item_vocab())) then
+			return true
+		end
+	end
+	return false
+end
+
 function island_actors.held_water(st, target, keep)
 	return held_pick(st, target, function(c, name)
 		local w = island_items.WATER_ITEM[name]
@@ -523,7 +558,7 @@ local function pour(st, src, src_name, target)
 	local dest = island_actors.held_fillable(st, target, function(c)
 		return c ~= src and not c.open_top
 	end)
-	local short = sr(c.short or c.zh)
+	local short = (src.short or src.zh)
 	if not dest then
 		return "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container)
 	end
@@ -545,7 +580,7 @@ function island_actors.do_fill_skin(st, target)
 	local fresh = at_hand(pos, FRESH) or at_hand(pos, WELL) -- 井水也裝得（SPEC §4.5 井）
 	local src, src_name = island_actors.held_water(st, target, function(c) return c.open_top end)
 	if src then
-		local names_src = target and target ~= "" and target:find(sr(c.short or c.zh), 1, true)
+		local names_src = target and target ~= "" and target:find(src.short or src.zh, 1, true)
 		local names_other = false
 		for _, c in ipairs(island_items.WATER_CONTAINERS) do
 			if c ~= src and target and target:find(c.zh, 1, true) then
@@ -611,9 +646,21 @@ function island_actors.spill_if_moved(st, pos)
 	end
 end
 
+-- 對象欄寫了、認不出要用哪一樣：照實講、什麼都不做（identify.lua 的 unresolved）。回傳 true＝已經講了
+local function refused(st, act, target, fallback)
+	local said = island_actors.unresolved(st, act, target, fallback)
+	if said then
+		st.wake = said
+		st.act = { kind = "idle" }
+	end
+	return said ~= nil
+end
+island_actors.refused = refused
+
 function island_actors.do_eat(st, target)
 	-- 吃是看得見的過程，手上拿著正在吃的東西。
-	-- 指名了就吃指名的；指名的身上沒有就照實說，不拿別的頂替。沒指名照食物表的順序拿，沒有吃的就喝身上容器裡的水
+	-- 指名了就吃指名的；指名的身上沒有、或認不出是哪一樣，就照實說，不拿別的頂替。
+	-- 沒寫照食物表的順序拿，沒有吃的就喝身上容器裡的水
 	local food_of, can = {}, {}
 	for _, f in ipairs(island_items.FOOD) do
 		if island_actors.holds(st, f.name) then
@@ -639,6 +686,8 @@ function island_actors.do_eat(st, target)
 		-- 指名的東西在場（在身上但不能吃、還結在樹上、在地上）：講它在哪、是不是能吃的（identify.lua）；哪裡都沒有＝身上沒有
 		st.wake = island_actors.report(st, "eat", target, held and (short_zh(held) .. "不能直接吃") or ("身上沒有" .. named))
 		st.act = { kind = "idle" }
+		return
+	elseif refused(st, "eat", target) then
 		return
 	end
 	local f = food_of[pick]
@@ -743,7 +792,7 @@ function island_actors.do_start_fire(st, target)
 		st.act = { kind = "idle" }
 		return
 	end
-	-- 指名了哪一種柴就燒那一種（指名的身上沒有就照實說，不拿別的頂替）；沒指名照柴表的順序（完好的先）
+	-- 指名了哪一種柴就燒那一種（指名的身上沒有、或認不出是哪一種，就照實說，不拿別的頂替）；沒寫照柴表的順序（完好的先）
 	local have, fuel_of, kinds = {}, {}, {}
 	for _, f in ipairs(island_items.FUEL) do
 		kinds[#kinds + 1] = f.name
@@ -759,6 +808,8 @@ function island_actors.do_start_fire(st, target)
 	elseif named then
 		st.wake = island_actors.report(st, "start_fire", target, "身上沒有" .. named)
 		st.act = { kind = "idle" }
+		return
+	elseif refused(st, "start_fire", target) then
 		return
 	end
 	if not fuel then
@@ -818,6 +869,11 @@ end
 
 function island_actors.do_cook(st, target)
 	local pos = st.obj:get_pos()
+	-- 對象欄寫了、卻不是米或鍋：照實講，不拿身上的米來煮
+	if not next(island_actors.mentions(target or "", island_actors.entries_of(island_actors.COOK_USES), island_actors.item_vocab()))
+		and refused(st, "cook_rice", target) then
+		return
+	end
 	-- 沒鍋沒米先講：不白走一趟火邊
 	if not island_actors.holds(st, "island_items:iron_pot") then
 		-- 鍋還在、只是裝著水：照實講（煮飯的規則沒改，要的仍是空鍋，SPEC §3.5.1）
@@ -1292,7 +1348,7 @@ function island_actors.do_place(st, target_text, reason_text)
 		return
 	end
 	if not part then
-		st.wake = island_actors.report(st, "place", target_text, "手上沒有能擺出來的那樣東西")
+		st.wake = island_actors.report(st, "place", target_text, island_actors.ACTS_ON.place.unknown)
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1534,9 +1590,16 @@ function island_actors.do_till(st, target_text, reason_text)
 end
 
 function island_actors.do_sow(st, target_text, reason_text)
-	-- 種什麼：對象欄指名的；沒指名就看身上帶著哪一種種子
+	-- 種什麼：對象欄指名的；對象欄寫了、卻認不出是哪一種種子＝照實講，不拿身上的種子來種；
+	-- 沒寫（或只寫了「田」這類不算指名的字）才看理由欄，再沒有就看身上帶著哪一種種子
 	-- （以前拿作物名的第一個字也算，「這塊地」的「地」被認成地瓜）
-	local crop_id = pick(target_text, reason_text, island_actors.crop_named)
+	local crop_id = island_actors.crop_named(target_text or "")
+	if not crop_id then
+		if refused(st, "sow", target_text) then
+			return
+		end
+		crop_id = island_actors.crop_named(reason_text or "")
+	end
 	if not crop_id then
 		for _, e in ipairs(island_actors.crop_entries()) do
 			if island_actors.holds(st, island_farm.CROPS[e.key].seed) then
@@ -1586,8 +1649,12 @@ end
 function island_actors.do_harvest(st, target)
 	local pos = vector.round(st.obj:get_pos())
 	local unripe = false
-	-- 指名了哪一種就只收那一種（SPEC §4.3「對象怎麼認」）；沒指名＝身邊熟了的全收
+	-- 指名了哪一種就只收那一種（SPEC §4.3「對象怎麼認」）；寫了、卻認不出是哪一種作物＝照實講，
+	-- 不把身邊熟了的收下來；沒寫＝身邊熟了的全收
 	local want = island_actors.crop_named(target)
+	if not want and refused(st, "harvest", target) then
+		return
+	end
 	local todo = cells_around(pos, REACH_FIELD, function(p)
 		local name = core.get_node(p).name
 		local def = core.registered_nodes[name]

@@ -181,9 +181,8 @@ case("工具磨損表：每一列都是真的物品、單位和數字齊全；�
 		T.check(type(w.life) == "number" and w.life > 0, name .. " 的耐用度")
 		T.check(type(w.broken) == "string" and w.broken ~= "", name .. " 壞掉時的回報")
 		T.check(island_items.wear_line(name), name .. " 在通則裡有一句")
-		-- 能當兵器的工時制工具要寫揮中一下算多少
-		local g = core.registered_items[name].groups or {}
-		if w.per == "min" and ((g.weapon or 0) > 0 or (g.axe or 0) > 0) then
+		-- 照工時算的硬東西拿來打（attack）要寫揮中一下算多少
+		if w.per == "min" and island_items.strike_props(name) then
 			T.check((w.hit_min or 0) > 0, name .. " 揮中一下算多少工時")
 		end
 	end
@@ -208,7 +207,8 @@ case("磨損怎麼算：照工時的耗工時、照次數的一次耗一、揮�
 	T.eq(island_items.wear_cost("island_items:axe"), W["island_items:axe"].hit_min, "斧頭揮中一下")
 	T.eq(island_items.wear_cost("island_items:flint_steel", 14.4), 1, "火石不看工時，一次耗一")
 	T.eq(island_items.wear_cost("island_items:stone_sword"), 1, "石劍揮中一下耗一")
-	T.eq(island_items.wear_cost("island_items:hoe"), 0, "鋤頭不是兵器，沒有揮擊的耗損")
+	T.eq(island_items.wear_cost("island_items:hoe"), W["island_items:hoe"].hit_min, "鋤頭拿來打，揮中一下也耗")
+	T.eq(island_items.wear_cost("island_items:fishing_net"), 0, "漁網是軟的，沒有揮擊的耗損")
 	T.eq(island_items.wear_cost("island_items:rice", 10), 0, "不會磨損的東西不耗")
 	-- 石斧的石刃跟石劍是同一種：揮到碎的下數一樣
 	local sa = W["island_items:stone_axe"]
@@ -490,4 +490,242 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+-- ------------------------------------------------------------------
+-- 打與受傷（SPEC §3.5.1 拿來打、§4.1 受傷與失血；D40）
+-- ------------------------------------------------------------------
+case("拿來打：每樣拿得起來的東西都有屬性（硬的有長度、軟的列在軟的那張表），傷害由屬性算", function()
+	local n = 0
+	for name in pairs(island_items.KG) do
+		local props, known = island_items.strike_props(name)
+		T.check(known, name .. " 沒有填拿來打的屬性（STRIKE 或 SOFT）")
+		if props then
+			n = n + 1
+			T.check(props.len and props.len >= 0 and props.kg > 0, name .. " 的長度與重量")
+		end
+	end
+	T.check(n >= 20, "硬的東西有 " .. n .. " 種")
+	local function dmg(name)
+		local d, kinds = island_body.strike_of(name and island_items.strike_props("island_items:" .. name))
+		return d, table.concat(kinds, "+")
+	end
+	local bare, bk = dmg(nil)
+	local knife, kk = dmg("knife")
+	local axe, ak = dmg("axe")
+	local sword, sk = dmg("stone_sword")
+	local spear, pk = dmg("sharp_bamboo")
+	local log, lk = dmg("log")
+	core.log("action", ("[selftest] 　一下的傷：徒手 %.2f、刀 %.2f、斧頭 %.2f、石劍 %.2f、削尖的竹竿 %.2f、原木 %.2f、石塊 %.2f")
+		:format(bare, knife, axe, sword, spear, log, (dmg("stone"))))
+	T.eq(bk, "blunt", "徒手是鈍傷")
+	T.eq(kk, "cut+stab", "刀有刃有尖")
+	T.eq(ak, "cut", "斧頭是砍")
+	T.eq(pk, "stab", "削尖的竹竿是刺")
+	T.eq(lk, "blunt", "原木是鈍的")
+	T.eq(sk, "cut+stab", "石劍有刃有尖")
+	-- 對上原本打動物的數字：徒手 0.4、刀 1.0
+	T.check(math.abs(bare - 0.4) < 0.03, "徒手約 0.4：" .. bare)
+	T.check(math.abs(knife - 1.0) < 0.05, "刀約 1.0：" .. knife)
+	T.check(log > bare and log < axe, "原木比徒手重、比不上有刃的")
+	-- 利度（Ken：「重點不是重不重，是劍利」）：劍 ＞ 斧 ＞ 農具；同一種東西鐵的比石的利
+	local stone_axe, hoe = dmg("stone_axe"), dmg("hoe")
+	T.check(sword > axe and axe > stone_axe and stone_axe > hoe, ("劍 %.2f ＞ 斧 %.2f ＞ 石斧 %.2f ＞ 鋤頭 %.2f")
+		:format(sword, axe, stone_axe, hoe))
+	for name, s in pairs(island_items.STRIKE) do
+		if s.edge or s.point then
+			T.check(s.sharp and s.sharp > 0 and s.sharp <= 1, name .. " 有刃或有尖，要填利度")
+			T.check(island_body.strike_of(island_items.strike_props(name)) <= sword, name .. " 不會比劍傷得重")
+		else
+			T.eq(s.sharp, nil, name .. " 是鈍的，沒有利度")
+		end
+	end
+	local S = island_items.STRIKE
+	T.check(S["island_items:stone_sword"].sharp > S["island_items:knife"].sharp
+		and S["island_items:knife"].sharp > S["island_items:axe"].sharp
+		and S["island_items:axe"].sharp > S["island_items:stone_axe"].sharp
+		and S["island_items:stone_axe"].sharp > S["island_items:hoe"].sharp, "利度：劍、刀、斧、石斧、鋤頭")
+	-- 打幾下（times 欄）
+	T.eq(island_actors.parse_times(nil), 1, "沒寫＝一下")
+	T.eq(island_actors.parse_times(""), 1, "空的＝一下")
+	T.eq(island_actors.parse_times("3"), 3, "數字")
+	T.eq(island_actors.parse_times("三下"), 3, "國字")
+	T.eq(island_actors.parse_times("打到倒下"), math.huge, "打到倒下")
+	T.eq(island_actors.parse_times("用力"), nil, "看不出幾下")
+	T.eq(island_actors.parse_times("0"), nil, "零下不算")
+	-- 軟的東西跟徒手一樣
+	T.eq(island_items.strike_props("island_items:cloth"), nil, "布是軟的")
+	T.check(island_items.strike_line("island_items:axe"):find("有刃", 1, true), "通則講得出斧頭有刃")
+	-- 通則不給武器排行：只講類別，不講力道
+	for name in pairs(island_items.KG) do
+		local line = island_items.strike_line(name)
+		T.check(not line or not (line:find("倍", 1, true) or line:find("力道", 1, true)), name .. " 的通則不講力道：" .. tostring(line))
+	end
+	T.eq(island_items.strike_line("island_items:cloth"), nil, "軟的東西通則不講")
+end)
+
+case("受傷：打中哪裡、傷幾成由固定的亂數決定；傷到六成倒下、到頂死；受得了多少照體重算", function()
+	local function body(kg)
+		return { weight = kg }
+	end
+	-- 受得了多少：對上原本每種動物幾下倒的數字
+	for _, c in ipairs({ { 1.5, 1 }, { 50, 5 }, { 350, 12 } }) do
+		local cap = island_body.capacity(body(c[1]))
+		T.check(math.abs(cap - c[2]) / c[2] < 0.1, c[1] .. " 公斤受得了 " .. cap)
+	end
+	local b = body(60)
+	local knife = island_items.strike_props("island_items:knife")
+	-- r1=0.3＝打中身上；r2=0.9＝砍；r3=0.99＝沒傷到大血管
+	local w = island_body.hit(b, knife, 0.3, 0.9, 0.99, { id = 7, name = "甲", with = "刀" })
+	T.eq(w.part, "torso", "打中身上")
+	T.eq(w.kind, "cut", "砍傷")
+	T.check(w.bleed and w.bleed > 0 and not w.major, "在流血、不是大血管")
+	T.eq(island_body.hit(body(60), knife, 0.01, 0.1, 0.99).kind, "stab", "r2 小＝刺")
+	T.eq(island_body.hit(body(60), knife, 0.01, 0.1, 0.99).part, "head", "r1 小＝打中頭")
+	local head = island_body.hit(body(60), nil, 0.01, 0.5, 0.5)
+	local arm = island_body.hit(body(60), nil, 0.7, 0.5, 0.5)
+	T.eq(head.kind, "blunt", "徒手是鈍傷")
+	T.eq(head.bleed, nil, "鈍傷不流血")
+	T.check(head.dmg > arm.dmg * 3.9, "打在頭上是打在手臂上的四倍")
+	T.check(island_body.conscious(b), "一刀還站著")
+	-- 一刀一刀砍在身上：先倒下、再死
+	local n, down_at, cause = 1, nil, nil
+	while not cause do
+		n = n + 1
+		_, cause = island_body.hit(b, knife, 0.3, 0.9, 0.99)
+		if not down_at and not island_body.conscious(b) then
+			down_at = n
+		end
+	end
+	T.eq(cause, "傷重", "傷到頂：死因")
+	T.check(down_at and down_at < n, ("第 %d 刀倒下、第 %d 刀死"):format(down_at or -1, n))
+	T.eq(n, math.ceil(island_body.capacity(body(60)) / w.dmg0), "幾刀死＝受得了的除以一刀的傷")
+end)
+
+case("失血：淺的傷口血自己止；傷到大血管約一刻鐘昏倒、接著死；流掉的血慢慢補回來、補的時候缺水", function()
+	local I = island_body.INJURY
+	local knife = island_items.strike_props("island_items:knife")
+	local STEP_H = 10 / 3600
+	-- 一刀、沒傷到大血管：流一陣子就止住，失血不到兩成
+	local b = { weight = 60, water_deficit = 0 }
+	island_body.hit(b, knife, 0.3, 0.9, 0.99)
+	local mins = 0
+	while island_body.bleeding(b) > 0 do
+		T.eq(island_body.injury_step(b, STEP_H), nil, "沒死")
+		mins = mins + 1 / 6
+	end
+	local frac = island_body.blood_frac(b)
+	core.log("action", ("[selftest] 　一刀（沒傷到大血管）：流了 %.0f 分鐘止住，失血 %.0f%%"):format(mins, frac * 100))
+	T.check(frac > 0.03 and frac < I.dizzy_frac, "失血 " .. frac)
+	T.check(mins > 20 and mins < 180, "流了 " .. mins .. " 分鐘")
+	-- 血補回來：補的是水
+	local lost = b.blood_lost + b.water_deficit -- 血止住的那一步已經開始補了
+	for _ = 1, 6 * 24 do
+		island_body.injury_step(b, 1 / 6)
+	end
+	T.check(b.blood_lost < lost, "一天後血補回來一些")
+	T.check(b.water_deficit > 0.3 and math.abs(b.water_deficit - (lost - b.blood_lost)) < 1e-6, "補多少血就多缺多少水")
+	for _ = 1, 24 * (I.heal_days + 1) do
+		island_body.injury_step(b, 1)
+	end
+	T.eq(#b.wounds, 0, "三個星期後傷好了")
+	T.eq(island_body.injury_factor(b), 1, "好了就不再慢")
+
+	-- 傷到大血管（r3=0）：止不住
+	b = { weight = 60 }
+	local w = island_body.hit(b, knife, 0.3, 0.9, 0)
+	T.check(w.major, "傷到大血管")
+	local t, dizzy, weak, faint, cause = 0, nil, nil, nil, nil
+	while not cause do
+		cause = island_body.injury_step(b, STEP_H)
+		t = t + 1 / 6
+		local f = island_body.blood_frac(b)
+		dizzy = dizzy or (f >= I.dizzy_frac and t)
+		weak = weak or (f >= I.weak_frac and t)
+		faint = faint or (not island_body.conscious(b) and t)
+		T.check(t < 120, "兩個小時內會死")
+	end
+	core.log("action", ("[selftest] 　傷到大血管（60 公斤）：%.0f 分鐘頭暈、%.0f 分鐘站不穩、%.0f 分鐘昏倒、%.0f 分鐘死")
+		:format(dizzy, weak, faint, t))
+	T.eq(cause, "失血", "死因")
+	T.check(dizzy < weak and weak < faint and faint < t, "先頭暈、再站不穩、再昏倒、再死")
+	T.check(faint > 8 and faint < 20 and t > 10 and t < 25, "時間線：昏倒 " .. faint .. "、死 " .. t)
+	-- 感覺與外表
+	b = island_body.new(60, 30)
+	island_body.hit(b, knife, 0.7, 0.9, 0.99)
+	local feel = table.concat(island_body.feelings(b), "｜")
+	T.check(feel:find("手臂有點痛（", 1, true) and feel:find("傷口在流血", 1, true), "感覺：" .. feel)
+	T.eq(island_body.looks(b), "受了傷、在流血", "看得出受了傷、在流血")
+	island_body.hit(b, knife, 0.3, 0.9, 0.99)
+	T.check(island_body.stamina_factor(b) < 0.95, "痛讓人變慢")
+	T.eq(island_body.looks(b, true), "身上有利器砍的傷口", "遺體上看得出是利器砍的")
+	b.blood_lost = 0.2 * 0.07 * 60
+	T.check(island_body.looks(b, true):find("流了很多血", 1, true), "遺體上看得出流了很多血")
+	feel = table.concat(island_body.feelings(b), "｜")
+	T.check(feel:find("頭暈、心跳得很快（", 1, true), "失血兩成的感覺：" .. feel)
+end)
+
+case("止血：按住一陣子，一般的傷口血就止了；手腳的大血管徒手按一成、用布五成止得住；頭和身上的壓不住；按著的時候流得少", function()
+	local I = island_body.INJURY
+	local knife = island_items.strike_props("island_items:knife")
+	local function looks(x)
+		return table.concat(island_body.injury_looks(x), "、")
+	end
+	-- 一般的傷口：按完就止
+	local b = { weight = 60 }
+	island_body.hit(b, knife, 0.7, 0.9, 0.99)
+	T.check(island_body.bleeding(b) > 0, "在流血")
+	T.eq(island_body.press_done(b, "hand", 0.5), "stopped", "徒手按：止住了")
+	T.eq(island_body.bleeding(b), 0, "不流了")
+	T.eq(looks(b), "受了傷", "徒手按的看不出包了布")
+	T.eq(island_body.press_done(b, "hand", 0.5), nil, "沒在流血：沒有東西可按")
+	-- 手臂的大血管（r1=0.7＝手臂、r3=0＝大血管）
+	local function limb()
+		local x = { weight = 60 }
+		T.check(island_body.hit(x, knife, 0.7, 0.9, 0).major, "傷到大血管")
+		return x
+	end
+	local function tally(how)
+		local ok, n = 0, 200
+		for i = 1, n do
+			local x = limb()
+			if island_body.press_done(x, how, (i - 0.5) / n) == "less" then
+				ok = ok + 1
+				T.check(not x.wounds[1].major and x.wounds[1].bleed < I.major_l_min, "止住的變成會自己止的")
+			else
+				T.check(x.wounds[1].major, "沒止住的還是大血管")
+			end
+		end
+		return ok / n
+	end
+	local hand, cloth = tally("hand"), tally("cloth")
+	core.log("action", ("[selftest] 　手腳大血管止得住的比例：徒手 %.0f%%、用布 %.0f%%"):format(hand * 100, cloth * 100))
+	T.check(math.abs(hand - I.press.hand.limb_p) < 0.02, "徒手：" .. hand)
+	T.check(math.abs(cloth - I.press.cloth.limb_p) < 0.02, "用布：" .. cloth)
+	-- 止住之後：血自己慢慢止，人活下來
+	b = limb()
+	T.eq(island_body.press_done(b, "cloth", 0.5), "less", "用布包：大血管的止住了，還在慢慢流")
+	T.check(looks(b):find("傷口包著布", 1, true), "看得出包著布：" .. looks(b))
+	for _ = 1, 6 * 24 do
+		T.eq(island_body.injury_step(b, 1 / 6), nil, "沒死")
+	end
+	T.eq(island_body.bleeding(b), 0, "一天後血止了")
+	T.check(island_body.blood_frac(b) < I.dizzy_frac, "失血不到頭暈那條線：" .. island_body.blood_frac(b))
+	-- 身上的大血管（r1=0.3＝身上）：壓不住
+	for _, how in ipairs({ "hand", "cloth" }) do
+		b = { weight = 60 }
+		island_body.hit(b, knife, 0.3, 0.9, 0)
+		T.eq(island_body.press_done(b, how, 0.0), "still", how .. "：身上的大血管壓不住")
+		T.eq(island_body.bleeding(b), I.major_l_min, "照舊在流")
+	end
+	-- 按著的那段時間流得少
+	local free, held = limb(), limb()
+	held.press = { by = 1, how = "cloth" }
+	island_body.injury_step(free, 1 / 6)
+	island_body.injury_step(held, 1 / 6)
+	T.check(math.abs(held.blood_lost - free.blood_lost * I.press.cloth.flow) < 1e-9, "用布按著：流掉的是沒按的三成")
+	-- 每一種能包傷口的東西都是拿得起來的軟東西
+	for name in pairs(island_items.DRESSING) do
+		T.check(island_items.KG[name] and island_items.SOFT[name], name .. " 是拿得起來的軟東西")
+	end
 end)

@@ -143,7 +143,8 @@ function island_body.tick(b, activity, sim_hours, env)
 		b.alive = false
 		return "失溫"
 	end
-	return nil
+	-- 傷口：流血、凝血、癒合（injury.lua）；失血過多回傳「失血」
+	return island_body.injury_step(b, h)
 end
 
 -- 喝水：litres 公升；sea=true 是海水（腎臟排鹽反而更缺水，SPEC 附錄 B）；boiled=true 是燒開過的淡水
@@ -206,6 +207,14 @@ function island_body.feelings(b)
 	elseif b.cold > 3 then
 		add("有點冷", 3)
 	end
+	-- 傷：哪裡痛、有沒有在流血、失血的感覺（injury.lua）
+	for _, f in ipairs(island_body.injury_feelings(b, score)) do
+		if f[2] then
+			add(f[1], f[2])
+		else
+			out[#out + 1] = f[1]
+		end
+	end
 	return out
 end
 
@@ -229,6 +238,10 @@ function island_body.looks(b, dead)
 			out[#out + 1] = word
 		end
 	end
+	-- 傷：活人「受了傷、在流血」；遺體上看得出是哪一類的傷、流了多少血（SPEC §4.1 死後）
+	for _, word in ipairs(island_body.injury_looks(b, dead)) do
+		out[#out + 1] = word
+	end
 	return #out > 0 and table.concat(out, "、") or nil
 end
 
@@ -240,7 +253,9 @@ function island_body.hunger_level(b)
 	return 1 - b.reserve / b.cap
 end
 
--- 體力係數：疲勞拖慢走路與工時（0.4 以下不扣，累到頂剩一半）
+-- 體力係數：疲勞拖慢走路與工時（0.4 以下不扣，累到頂剩一半）；痛和失血再往下扣（injury.lua）
 function island_body.stamina_factor(b)
-	return 1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6
+	return (1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6) * island_body.injury_factor(b)
 end
+
+dofile(core.get_modpath("island_body") .. "/injury.lua")

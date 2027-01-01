@@ -238,8 +238,10 @@ case("打獵磨兵器：每揮中一下磨一次；舊的那把碎了接著用�
 	local def = island_animals.SPECIES.buffalo
 	local cow = island_animals.spawn_at("buffalo", vector.offset(p, 2, 0.5, 0), 1)
 	T.check(cow, "水牛放得上去")
-	local hits = math.ceil((cow._hp or def.hp) / core.registered_craftitems[sword].groups.weapon)
-	T.eq(T.intent(st, { action = "attack", target = "水牛" }, 90), "水牛倒下了，東西散落在地上", "打倒")
+	-- 幾下倒由受傷模型算（打中哪裡是固定種子的亂數），從回報裡讀
+	local said = T.intent(st, { action = "attack", target = "水牛", with = "石劍", times = "打到倒下" }, 90)
+	local hits = tonumber(said:match("^用石劍打了水牛 (%d+) 下，打中.+，牠倒下了，東西散落在地上$"))
+	T.check(hits and hits > 2, "打倒：" .. tostring(said))
 	T.eq(T.count(st, sword), 1, "舊的那把碎了，剩一把")
 	T.eq(useds(st, sword)[1], hits - 2, "新的那把接著揮了剩下的幾下")
 	T.check(just(st):find(W[sword].broken, 1, true), "剛剛講了石劍碎了：" .. just(st))

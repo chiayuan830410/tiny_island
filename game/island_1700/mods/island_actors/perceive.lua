@@ -356,6 +356,8 @@ end
 
 -- 眼睛看得到的範圍（公尺）：感知與找路之前先把這個範圍從磁碟載進來，
 -- 沒有玩家在線時遠處的區塊不會自己載入（還沒生成過的地不會因此生成）
+island_actors.sees_person = sees_person
+island_actors.vision_factor = vision_factor
 local SIGHT_LOAD = 64
 function island_actors.load_sight(pos)
 	core.load_area(vector.offset(pos, -SIGHT_LOAD, -24, -SIGHT_LOAD),
@@ -533,8 +535,14 @@ function island_actors.snapshot(st)
 				local doing = ({
 					idle = "站著", sleep = "躺著睡覺", walk = "正在走路", work = other.act.zh,
 					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
-					rest = "坐著休息", observe = "在張望",
+					rest = "坐著休息", observe = "在張望", down = "倒在地上不動",
 				})[other.act.kind] or "站著"
+				if other.act.kind == "hunt" then
+					-- 正在打誰、手上拿著什麼，旁人看得出來（SPEC §4.2）
+					local v = other.act.victim
+					doing = "正在追打" .. (v == st and "我" or v and (st.known[v.id] or "一個陌生人") or other.act.label)
+						.. (other.act.with_zh and ("，手上拿著" .. other.act.with_zh) or "")
+				end
 				if going then
 					doing = "正往" .. going .. "走"
 				end
@@ -544,6 +552,10 @@ function island_actors.snapshot(st)
 					doing = "坐著休息"
 				elseif other.act.pose == "observe" then
 					doing = "在張望"
+				elseif other.act.pose == "press" then
+					-- 按著誰的傷口，旁人看得出來（SPEC §4.2）
+					local v = other.act.press_label
+					doing = "正按著" .. (v == st and "我" or v and (st.known[v.id] or "一個陌生人") or "自己") .. "的傷口"
 				end
 				local looks = other.body and island_body.looks(other.body)
 				seen[#seen + 1] = { d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
@@ -582,6 +594,9 @@ function island_actors.snapshot(st)
 	local gkeys = {}
 	for _, it in ipairs(st.held) do
 		gkeys[#gkeys + 1] = it.name
+	end
+	if st.body and st.body.wounds and #st.body.wounds > 0 then
+		gkeys[#gkeys + 1] = "wound" -- 身上有傷：附「傷」那一條
 	end
 
 	-- 樹（最近 4 棵，含座標代號供指認）
@@ -1122,6 +1137,8 @@ local function approach(st, pos, other, intent, reach)
 	return "going"
 end
 
+island_actors.approach = approach
+
 local dispatch
 
 -- 意圖落地。同一件「立刻就有結果」的事連做第三次起，每次要多花一段時間才知道結果：
@@ -1131,6 +1148,10 @@ local land
 function island_actors.apply_intent(st, intent)
 	-- 身體暫時不在而且放不回去：意圖作廢，「剛剛」原封不動（SPEC §7）
 	if st.dead or not island_actors.body(st) then
+		return
+	end
+	-- 倒在地上不省人事的人什麼都做不了（SPEC §4.1 受傷與失血）：意圖作廢
+	if st.act.kind == "down" then
 		return
 	end
 	land(st, intent)
@@ -1563,7 +1584,8 @@ dispatch = function(st, intent)
 			base = bases[1]
 		else
 			-- 指名了樹種就找那一種（SPEC §4.3「對象怎麼認」）；指名的樹種附近沒有＝照實說；
-			-- 對象講的是在場、但不是樹的東西＝照實講，不拿最近的樹來砍（identify.lua）；都沒有＝最近的樹
+			-- 對象講的是在場、但不是樹的東西、或認不出是哪一棵＝照實講，不拿最近的樹來砍（identify.lua）；
+			-- 沒寫（或只順帶講到身上的東西）＝最近的樹
 			local bases = island_actors.tree_bases_near(pos, 20)
 			local kinds = {}
 			for i, b in ipairs(bases) do
@@ -1571,7 +1593,7 @@ dispatch = function(st, intent)
 			end
 			local i, named = island_actors.pick_named(target, island_actors.tree_entries(), kinds,
 				{ extra = island_actors.item_vocab() })
-			local said = not i and island_actors.report(st, act, target, named and ("附近沒看到" .. named) or nil)
+			local said = not i and island_actors.unresolved(st, act, target, named and ("附近沒看到" .. named) or nil)
 			if said then
 				st.wake = said
 				st.act = { kind = "idle" }
@@ -1665,7 +1687,9 @@ dispatch = function(st, intent)
 			return
 		end
 		local crate_d = st.crate and vector.distance(pos, st.crate)
-		if target ~= "" and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
+		-- 對象寫的是東西的名字才走回貨箱找；在場但不是擺著的東西（月桃）、認不出的字，就地照實講
+		local _, item_named = island_actors.pick_named(target, island_actors.item_entries(), {})
+		if item_named and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
 			-- 先走回貨箱邊，到了再拿一次（at_crate：只走這一趟，到了還是沒有就照實回報）
 			island_actors.walk_to(st, crate_side(pos, st.crate), { kind = "busy", left = AT_ONCE, done = function(st2)
 				-- 數量要一起帶過去（target 這時只剩名字，不帶數量會整堆拿走）
@@ -1717,7 +1741,7 @@ dispatch = function(st, intent)
 			island_actors.do_put_down(st, best, n)
 			return
 		end
-		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or "身上沒有那樣東西")
+		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1740,7 +1764,7 @@ dispatch = function(st, intent)
 			best = st.held[1] and st.held[1].name
 		end
 		if not best then
-			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or "身上沒有那樣東西")
+			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
 			st.act = { kind = "idle" }
 			return
 		end
@@ -1764,6 +1788,10 @@ dispatch = function(st, intent)
 		-- 對象指名了哪一種容器：就喝那個容器裡的（SPEC §4.3「對象怎麼認」）
 		if island_actors.container_named(target) then
 			island_actors.do_drink(st, target)
+			return
+		end
+		-- 寫了、卻不是水也不是哪一種容器（月桃、認不出的字）：照實講，不替他喝身上或身邊的水
+		if not island_actors.container_mentioned(target) and island_actors.refused(st, act, target) then
 			return
 		end
 		-- 身邊有淡水（溪水、井水）喝淡水；身上有裝著水的容器就地喝；否則才走向遠處的水（淡水優先）
@@ -1791,6 +1819,10 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "fill_waterskin" then
+		-- 寫了、卻不是哪一種容器（月桃、認不出的字）：照實講，不替他裝身上第一個容器、也不走去水邊
+		if not island_actors.container_mentioned(target) and island_actors.refused(st, act, target) then
+			return
+		end
 		-- 看得到淡水（溪水、井水）、不在身邊：先走到水邊再裝（SPEC §4.3 喝水／裝水；以前只回「身邊沒有水」）。
 		-- 身上有裝著水的鍋時不走：那是「從鍋裡倒」（SPEC §3.5.1），端著鍋走水也會灑光
 		if island_actors.held_fillable(st, target)
@@ -1883,46 +1915,12 @@ dispatch = function(st, intent)
 		island_actors.do_door(st, act == "open")
 		return
 	end
+	if act == "stop_bleeding" then
+		island_actors.do_stop_bleeding(st, intent, pos) -- aid.lua
+		return
+	end
 	if act == "attack" then
-		-- 先只獵動物（人與人的攻擊之後做）；目標＝對象指名的那一種裡最近的，沒指名＝最近的
-		local near = {}
-		for _, ent in pairs(core.luaentities) do
-			local id = (ent.name or ""):match("^island_animals:(%w+)$")
-			local op = id and island_animals.SPECIES[id] and ent.object:get_pos()
-			local d = op and vector.distance(pos, op)
-			if d and d <= 40 then
-				near[#near + 1] = { obj = ent.object, id = id, d = d }
-			end
-		end
-		table.sort(near, function(a, b) return a.d < b.d end)
-		local ids = {}
-		for i, n in ipairs(near) do
-			ids[i] = n.id
-		end
-		local i, named = island_actors.pick_named(target, island_actors.animal_entries(), ids,
-			{ extra = island_actors.item_vocab() })
-		if named then
-			st.wake = "附近沒看到" .. named
-			st.act = { kind = "idle" }
-			return
-		end
-		-- 對象欄寫了東西、但不是哪一種動物：先看它是不是在場的別的東西（灌叢、樹、身上的東西），
-		-- 是就照實講，不拿最近的動物來打（跟砍樹同一個做法，identify.lua）
-		local said = not i and target ~= "" and island_actors.report(st, act, target, nil)
-		if said then
-			st.wake = said
-			st.act = { kind = "idle" }
-			return
-		end
-		local hit = near[i or 1]
-		local prey, pzh = hit and hit.obj, hit and island_animals.SPECIES[hit.id].zh
-		if prey then
-			st.act = { kind = "hunt", prey = prey }
-			island_actors.log_event(st, "開始追獵" .. pzh)
-		else
-			st.wake = island_actors.report(st, act, target, "附近沒看到能下手的獵物")
-			st.act = { kind = "idle" }
-		end
+		island_actors.do_attack(st, intent, pos) -- fight.lua
 		return
 	end
 	if act == "observe" then

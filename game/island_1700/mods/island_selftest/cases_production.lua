@@ -359,7 +359,8 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	-- 收成：月桃在身邊（今天實局：連收六次都是「附近沒有能收的作物」）
 	says({ action = "harvest", target = "月桃" }, "月桃在", "，可是它不是田裡種的作物，沒有東西可收", "收成對著月桃")
 	T.eq(T.intent(st, { action = "harvest" }, 30), "附近沒有能收的作物", "沒指名、附近也沒有作物：照原本的回報")
-	T.eq(T.intent(st, { action = "harvest", target = "黃藤" }, 30), "附近沒有能收的作物", "指名的東西不在場：照原本的回報")
+	-- 寫了、在場的東西一樣也對不上＝認不出時那句（2027-01-01 改：原本當成沒寫，身邊有熟的作物就全收了）
+	T.eq(T.intent(st, { action = "harvest", target = "黃藤" }, 30), "附近沒看到那樣東西", "指名的東西不在場：認不出")
 	-- 裝水：拿不是容器的東西裝（當時的實局是拿鐵鍋裝、回「沒有空水囊」；鐵鍋後來成了裝水的容器，這裡改拿布）
 	local kept = st.held
 	st.held = { { name = "island_items:cloth", count = 1 } }
@@ -387,10 +388,10 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	st.act, st.queue = { kind = "idle" }, nil
 	island_actors.take_from_held(st, "island_items:axe", 1)
 	-- 攻擊、放構件、放下、播種
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是動物，沒動手", "打月桃")
+	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "打月桃")
 	-- 旁邊剛好有動物也一樣：指名月桃不拿最近的動物來打（整合時偶發：附近有野生的椰子蟹就追過去了）
 	local crab = island_animals.spawn_at("crab", vector.offset(st.obj:get_pos(), 3, 0.5, 0), 1)
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是動物，沒動手", "旁邊有動物時打月桃")
+	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "旁邊有動物時打月桃")
 	island_animals.remove(crab)
 	T.eq(T.intent(st, { action = "place", target = "布 北邊" }, 30), "布在身上，可是它不是能搭起來的構件或土堆，沒擺", "拿布當構件擺")
 	says({ action = "put_down", target = "月桃" }, "月桃在", "，可是它不是身上帶著的東西，沒放下", "放下月桃")
@@ -410,4 +411,117 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 		"，可是它不是身上帶著的東西，東西沒給出去", "給月桃")
 	T.eq(island_actors.report(st, "give", "布", "身上沒有那樣東西"), "身上沒有那樣東西", "指名的東西不在場：照原本的回報")
 	T.remove(st)
+end)
+
+case("對象欄寫了在場但不是這一類、或認不出的東西：照實回報、什麼都不做，不拿身上別的東西頂替；沒寫才照預設", function()
+	-- 2027-01-01 決定：吃、生火、播種…比照砍樹和攻擊。原本認不出對象就當成沒指名：
+	-- 身上有熟飯時「吃 月桃」吃掉熟飯、有枝柴時「用月桃生火」燒掉枝柴、有種子時「種月桃」照種
+	local g = T.flat(440, -60, 14)
+	T.set_day(1)
+	local bush
+	for dx = -11, -3 do
+		local p = vector.offset(g, dx, 1, 7)
+		local _, id = island_items.bush_species(p)
+		if id == "alpinia" then
+			bush = p
+			break
+		end
+	end
+	T.check(bush, "附近有位置算出來是月桃")
+	core.set_node(bush, { name = "island_nodes:bush" })
+	local tree
+	for dx = 2, 8 do
+		local p = vector.offset(g, dx, 1, -3)
+		if island_items.tree_species(p) then
+			for dy = 0, 3 do
+				core.set_node(vector.offset(p, 0, dy, 0), { name = "island_nodes:tree" })
+			end
+			core.set_node(vector.offset(p, 0, 4, 0), { name = "island_nodes:leaves" })
+			tree = p
+			break
+		end
+	end
+	T.check(tree, "附近有一棵樹")
+	-- 身邊一格熟了的稻子（今天已經結算過，不會再變）
+	local ripe = vector.round(vector.offset(g, 1, 0, 1))
+	core.set_node(vector.offset(ripe, 0, -1, 0), { name = "island_farm:field" })
+	core.set_node(ripe, { name = "island_farm:rice_4" })
+	core.get_meta(ripe):set_int("last", math.floor(island_clock.now() / 86400))
+	local fire = vector.round(vector.offset(g, -1, 0, -1))
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	local held = {
+		{ name = "island_items:cooked_rice", count = 1 }, { name = "island_items:branches", count = 1 },
+		{ name = "island_items:flint_steel", count = 1 }, { name = "island_items:paddy", count = 1 },
+		{ name = "island_items:waterskin_full", count = 1 }, { name = "island_items:bamboo_tube_empty", count = 1 },
+		{ name = "island_items:iron_pot", count = 1 }, { name = "island_items:rice", count = 1 },
+		{ name = "island_items:axe", count = 1 },
+	}
+	local st = T.actor(g, table.copy(held))
+	local crab = island_animals.spawn_at("crab", vector.offset(g, 4, 0.5, 4), 1)
+	T.sleep(1)
+	local start = st.obj:get_pos()
+	-- 貨箱在三十步外：拿取認不出的東西不先走回貨箱
+	st.crate = vector.offset(g, 0, 0, 30)
+
+	-- 每一條都記下來最後一起報，修之前才看得出是哪幾個動作都有這個問題
+	local bad = {}
+	local function refused(action, target, head, tail)
+		local w = T.intent(st, { action = action, target = target }, 60)
+		core.log("action", "[selftest] 　" .. action .. "「" .. target .. "」→ " .. tostring(w))
+		local what = action .. "「" .. target .. "」"
+		if not (w and w:sub(1, #head) == head and (tail == "" or w:sub(-#tail) == tail)) then
+			bad[#bad + 1] = what .. "回報：" .. tostring(w)
+		end
+		for _, it in ipairs(held) do
+			if T.count(st, it.name) ~= it.count then
+				bad[#bad + 1] = what .. "動了身上的" .. island_actors.item_zh(it.name)
+			end
+		end
+		if core.get_node(ripe).name ~= "island_farm:rice_4" then
+			bad[#bad + 1] = what .. "收了田裡的稻子"
+			core.set_node(ripe, { name = "island_farm:rice_4" })
+			core.get_meta(ripe):set_int("last", math.floor(island_clock.now() / 86400))
+		end
+		if core.get_node(tree).name ~= "island_nodes:tree" then
+			bad[#bad + 1] = what .. "砍了樹"
+		end
+		if vector.distance(st.obj:get_pos(), start) > 1 then
+			bad[#bad + 1] = what .. "走開了"
+		end
+		-- 下一條從同一個樣子開始
+		st.act, st.queue, st.held = { kind = "idle" }, nil, table.copy(held)
+		st.obj:set_pos(start)
+	end
+	local NOT = "，可是它不是"
+	-- ③ 在場、但不是這一類
+	refused("eat", "月桃", "月桃在", NOT .. "能直接吃的東西，沒吃")
+	refused("start_fire", "月桃", "月桃在", NOT .. "柴（枝柴或竹竿），沒生火")
+	refused("sow", "月桃", "月桃在", NOT .. "能種進田裡的種子，沒種")
+	refused("drink", "月桃", "月桃在", NOT .. "水或裝著水的容器，沒喝到")
+	refused("fill_waterskin", "月桃", "月桃在", NOT .. "裝水的容器，沒裝水")
+	refused("cook_rice", "月桃", "月桃在", NOT .. "米，沒煮")
+	refused("harvest", "月桃", "月桃在", NOT .. "田裡種的作物，沒有東西可收")
+	refused("pick_up", "月桃", "月桃在", NOT .. "擺在地上或貨箱裡的東西，沒拿到")
+	-- ④ 一樣叫得出名字的東西也沒有
+	refused("eat", "早餐", "身上沒有那樣東西", "")
+	refused("start_fire", "早餐", "身上沒有那樣東西", "")
+	refused("sow", "早餐", "身上沒有那樣東西", "")
+	refused("drink", "早餐", "身上和附近都沒有那樣東西", "")
+	refused("fill_waterskin", "早餐", "身上沒有那樣東西", "")
+	refused("cook_rice", "早餐", "身上沒有那樣東西", "")
+	refused("harvest", "早餐", "附近沒看到那樣東西", "")
+	refused("chop_tree", "早餐", "附近沒看到那樣東西", "")
+	refused("attack", "早餐", "認不出要打的是誰、是什麼，沒動手", "")
+	refused("pick_up", "早餐", "這附近沒看到早餐", "")
+	T.check(#bad == 0, table.concat(bad, "｜"))
+
+	-- ① 沒寫、或只寫了順帶的場所（「流水」「田」）、喝水的「水」：照預設
+	st.crate = nil
+	T.eq(T.intent(st, { action = "eat", target = "" }, 60), "吃了一餐飯", "沒寫：熟的先")
+	T.check(T.intent(st, { action = "drink", target = "水" }, 30):find("喝", 1, true), "喝水的「水」不算指名")
+	T.check(T.intent(st, { action = "fill_waterskin", target = "流水" }, 30) ~= "身上沒有那樣東西", "裝水寫「流水」＝順帶講到的場所")
+	T.remove(st)
+	island_animals.remove(crab)
+	core.remove_node(ripe)
+	core.remove_node(fire)
 end)
