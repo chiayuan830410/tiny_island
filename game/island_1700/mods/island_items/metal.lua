@@ -277,10 +277,10 @@ function island_items.metal_hookup()
 		-- 柴與礦約 1:1【假設：只有兩筆弱數字 0.8:1、1:1】
 		add({ id = "roast_iron_ore", zh = "焙燒鐵礦", also = { "焙燒", "燒礦" }, product = I .. "iron_ore_roasted", count = n,
 			ingredients = { [I .. "iron_ore"] = n, [I .. "log"] = math.ceil(n * ore_kg / island_items.kg(I .. "log") - 1e-9) },
-			mins = 360, near_node = "group:fire", near_zh = "附近要有燒著的火" })
+			mins = 360, near_node = "group:fire", near_zh = "附近要有燒著的火", ground = true })
 		-- 敲碎：焙燒後敲到約 10 mm（WIRG、Cleere、Thiele、Sauder）；工時【假設：每公斤約 5 分鐘】
 		add({ id = "crush_iron_ore", zh = "鐵礦料", also = { "敲碎鐵礦", "敲礦" }, product = I .. "iron_ore_crushed", count = n,
-			ingredients = { [I .. "iron_ore_roasted"] = n }, tool_group = "hammer", mins = 120 })
+			ingredients = { [I .. "iron_ore_roasted"] = n }, tool_group = "hammer", mins = 120, ground = true })
 	end
 
 	if has("copper_ore") then
@@ -314,9 +314,11 @@ function island_items.metal_hookup()
 	end
 
 	if has("charcoal") then
+		-- 這條路的材料（焙燒、敲碎、鍛實、打器物）放在腳邊的地上也算（SPEC §4.6.1 步驟表）：
+		-- 一件要十公斤上下的木炭，加上十幾公斤的石鎚，全揹在身上會超過拿得動的上限
 		-- 鍛實：Crew 1991 鐵條約為粗鐵團的 50%；Sauder & Williams 2002 約 9.5 kg 炭／kg 粗鐵、鍛打 9.76 人時／kg 鐵條
 		add(smith({ id = "iron_bar", zh = "鐵料", also = { "鍛實" }, product = I .. "iron_bar", count = 5,
-			ingredients = { [I .. "iron_bloom"] = 2, [C] = n_of(C, 10) }, mins = 300 }))
+			ingredients = { [I .. "iron_bloom"] = 2, [C] = n_of(C, 10) }, mins = 300, ground = true }))
 		for _, w in ipairs(WARES) do
 			for _, src in ipairs({ { "iron_bar", M.loss_new, "" }, { "scrap_iron", M.loss_scrap, "_scrap" } }) do
 				local ing = { [I .. src[1]] = pieces(w.kg, src[2], I .. src[1]), [C] = n_of(C, w.charcoal_kg) }
@@ -324,7 +326,7 @@ function island_items.metal_hookup()
 					ing[I .. "handle"] = w.handle
 				end
 				add(smith({ id = w.id .. src[3], zh = w.zh, also = w.also, product = I .. w.id, count = 1,
-					ingredients = ing, mins = w.mins }))
+					ingredients = ing, mins = w.mins, ground = true }))
 			end
 		end
 		-- 重打：要補多少鐵看那一件磨掉多少（island_items.reforge_need）

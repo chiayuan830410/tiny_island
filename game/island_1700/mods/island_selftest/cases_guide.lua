@@ -69,11 +69,14 @@ case("通則：條目不重複、每一條裡沒有重複的句子", function()
 	end
 	for _, r in ipairs(island_items.RECIPES) do
 		for name in pairs(r.ingredients) do
+			-- 裝著水的容器每一格水量的條目不在全文裡（SPEC 附錄 G，併進容器那一條），用 entry() 拿
+			local m = island_guide.entry(name)
+			T.check(m, "材料有條目：" .. name)
 			local ok = false
-			for _, line in ipairs(lines_of(e[name])) do
+			for _, line in ipairs(lines_of(m)) do
 				ok = ok or (line:find("可以拿來做", 1, true) and line:find(r.zh, 1, true)) ~= nil
 			end
-			T.check(ok, "「" .. e[name].zh .. "」講得出能拿來做" .. r.zh .. "：" .. island_guide.full(e[name]))
+			T.check(ok, "「" .. m.zh .. "」講得出能拿來做" .. r.zh .. "：" .. island_guide.full(m))
 		end
 	end
 end)
@@ -118,23 +121,30 @@ case("通則：每條配方的工時、材料跟配方表一致（不四捨五�
 		-- 裝著水的容器每一格水量的條目不列在全文裡（併進容器那一條），用 entry() 拿
 		local entry = island_guide.entry(r.product or r.under)
 		T.check(entry, "配方的成品有條目：" .. (r.product or r.under))
-		local line
-		for _, m in ipairs(entry.more) do
-			if m:find("對象寫「" .. r.zh .. "」", 1, true) then
-				line = m
-			end
-		end
-		T.check(line, entry.zh .. " 有「" .. r.zh .. "」的做法")
-		T.eq(parse_mins(line), r.mins, entry.zh .. " 的工時（" .. line .. "）")
+		-- 這條配方的材料在一行裡該怎麼寫
+		local want = {}
 		for name, n in pairs(r.ingredients) do
 			local w = island_items.WATER_ITEM[name]
-			if w then
-				T.check(line:find(("裝著 %s 公升%s的%s×%d"):format(island_items.fmt_l(w.l),
-					w.boiled and "燒開過的水" or "水", w.c.zh, n), 1, true), "材料講明鍋裡裝著多少水：" .. line)
-			else
-				T.check(line:find(item_zh_bare(name) .. "×" .. n, 1, true), "材料「" .. name .. "×" .. n .. "」：" .. line)
+			want[#want + 1] = w and ("裝著 %s 公升%s的%s×%d"):format(island_items.fmt_l(w.l),
+				w.boiled and "燒開過的水" or "水", w.c.zh, n) or (item_zh_bare(name) .. "×" .. n)
+		end
+		-- 同一個名稱可以有好幾條配方（醃魚用鹽或粗鹽、刮皮分獸皮大小、燒炭分木頭，SPEC 附錄 G）：
+		-- 找「做法（craft，對象寫「名稱」…」開頭、材料跟這一條一樣的那一行。
+		-- 只看做法那幾行：「會用壞」那一行也會提到換柄的對象，不是做法
+		local line, same_name = nil, {}
+		for _, m in ipairs(entry.more) do
+			if m:find("做法（craft，對象寫「" .. r.zh .. "」", 1, true) == 1 then
+				same_name[#same_name + 1] = m
+				local all = true
+				for _, s in ipairs(want) do
+					all = all and m:find(s, 1, true) ~= nil
+				end
+				line = line or (all and m or nil)
 			end
 		end
+		T.check(line, entry.zh .. " 有「" .. r.zh .. "」的做法，材料是 " .. table.concat(want, "、") .. "（"
+			.. table.concat(same_name, "｜") .. "）")
+		T.eq(parse_mins(line), r.mins, entry.zh .. " 的工時（" .. line .. "）")
 	end
 end)
 
@@ -163,11 +173,10 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	local chicken = island_guide.full(e["animal:chicken"])
 	T.check(not chicken:find("懷", 1, true) and chicken:find("孵 21 天", 1, true), "雞講孵不講懷：" .. chicken)
 	T.check(island_guide.full(e["animal:deer"]):find("9 月到 11 月是交配季", 1, true), "鹿的交配季：" .. island_guide.full(e["animal:deer"]))
-	-- 石鎬：敲礦、敲石頭地用（SPEC §3.5.4）；做法只一行
-	T.eq(e["island_items:stone_pick"].brief, island_items.USE["island_items:stone_pick"], "石鎬的一句話")
-	-- 世界只有打野獸（attack 先只獵動物）：沒有「傷人」
+	-- 石鎬：敲礦、敲石頭地用（SPEC §3.5.4）；會用壞的工具一句話後面自動加「用久了會壞」（附錄 G）
+	T.eq(e["island_items:stone_pick"].brief, island_items.USE["island_items:stone_pick"] .. "；用久了會壞", "石鎬的一句話")
+	-- （原本這裡查「通則沒寫傷人」：那時 attack 只獵動物。D43 起人可以打人、D45 黑熊會傷人，這條前提不在了）
 	local text = island_guide.text()
-	T.check(not text:find("傷人", 1, true), "通則沒寫世界沒做的「傷人」")
 	-- 括號裡的動作名都是真的有的動作（brain/character_system.txt 的動作清單）
 	local ACTIONS = {}
 	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire write add_fuel put_out bellows lead cook_rice craft place open close "
