@@ -744,7 +744,7 @@
 
 ```bash
 mkdir -p /tmp/island-empty && cd /tmp/island-empty
-env -u ANTHROPIC_API_KEY \
+env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 \
   CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
@@ -766,17 +766,18 @@ env -u ANTHROPIC_API_KEY \
 
 原則（不隨查證改變）：
 
-- 走訂閱額度：移除 `ANTHROPIC_API_KEY`；不用 `--bare`。只供 Ken 本人、本機實驗；對外開放前改 API key 並重查條款。
+- 走訂閱額度：移除 `ANTHROPIC_API_KEY` 與 `ANTHROPIC_AUTH_TOKEN`（認證優先序排在訂閱前面的兩個，任一個在就不走訂閱，附錄 F；`apiKeyHelper` 是設定檔裡的項目，`--setting-sources ""` 已經不載入）；不用 `--bare`。只供 Ken 本人、本機實驗；對外開放前改 API key 並重查條款。
 - 在專案外空資料夾執行；整個替換預設 system prompt；關閉**所有**工具（含 web、檔案、指令、MCP）。
 - **`claude` 自己會加的東西，能關的都關（2027-01-01 Ken 定，實測見附錄 F）**：`CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` 關掉「顧問」工具——不關的話，`--tools ""` 之下模型手上除了 `StructuredOutput` 還有一個能去問另一個模型（Opus）的 `advisor` 工具；`CLAUDE_CODE_DISABLE_ATTACHMENTS=1` 關掉「剩餘 token 數」的提示，並且讓快照文字裡的 `@路徑` 不會被當成檔案展開。**關不掉、角色仍看得到的**（沒有找到不影響訂閱登入的辦法，待 Ken 決定怎麼處理）：登入帳號的電子郵件、執行資料夾路徑與作業系統、模型名稱與知識截止日、今天的真實日期、系統提示詞最前面一句「You are a Claude agent, built on Anthropic's Claude Agent SDK.」。
 - **隔離測試**：寫自動化測試證明角色呼叫①載入不到本專案任何檔案與記憶、②叫不到任何工具。每次呼叫記錄；一旦出現 `StructuredOutput` 以外的工具呼叫 → 該局停止並標無效（`StructuredOutput` 是 `--json-schema` 的實作機制，不算違規，見附錄 F）。
 - 每次呼叫記錄模型、token、耗時。先看 `is_error` 再讀結果；限流＝存檔暫停。
 - Ken 可設每日呼叫上限（與 Ken 日常使用同帳號共存）。
 - **上限與儀表板在大腦服務（D35）**：
-  - 每日上限兩道，任一道到了就拒絕新的呼叫（世界隨之暫停，§9）：**每日呼叫次數**與**每日等值金額**（`claude -p` 回報的 `total_cost_usd`；走訂閱時不會真的扣這筆錢，只當用量的尺）。「一天」以本機時間午夜為界。預設 **5,000 次／10 美元**【建議：先保守，Ken 看過第一次試跑再調】。設定存 `brain/config.json`，儀表板上可以直接改、立刻生效。
+  - 每日上限兩道，任一道到了就拒絕新的呼叫（世界隨之暫停，§9）：**每日呼叫次數**與**每日等值金額**（`claude -p` 回報的 `total_cost_usd`；走訂閱時不會真的扣這筆錢，只當用量的尺）。**次數算到「已經放行、還在等回覆」的呼叫**：檢查與佔名額在同一把鎖裡做完，幾個人同時在想也不會一起溜過最後一個名額（2027-01-01 改：原本只數已經回來的，同時放行的幾次會一起超出上限）；等不到回覆的（限流、逾時）把名額還回去，不算次數。**金額**要等回覆才知道，所以到了上限之後，當時已經在等回覆的那幾次還是會記進來，金額可能略超過上限（最多超出那幾次的金額）。「一天」以本機時間午夜為界。預設 **20,000 次／20 美元**（【決定】2027-01-01 Ken；原本 5,000 次／10 美元）。設定存 `brain/config.json`，儀表板上可以直接改、立刻生效。
   - 儀表板：瀏覽器開 `http://127.0.0.1:17777/dashboard`——今天用了幾次、等值多少錢、離上限多遠、各模型與各船各用多少、每小時次數、平均每次幾秒、最近的呼叫（誰、想做什麼、為什麼）、最近的錯誤。每 10 秒自己更新。
   - **記的是「這一輪」的金額**：延續的對話（`--resume`）裡，`total_cost_usd` 回報的是整段對話累計到現在的金額，前面各輪都算在內（官方文件與實測，附錄 F），JSON 輸出裡沒有只算這一輪的金額欄位。所以大腦服務在對話表（`brain/sessions.json`）裡連同對話代號記著「上一次回報的累計金額」，這一輪的金額＝這次的累計－上次的累計；紀錄（`calls.jsonl`）的 `cost` 與每日金額上限用的都是這個差值，累計值另記在 `cost_total`。對話重開（新代號）從 0 算起；服務重開後從對話表接著算，不會把前面的再算一次。累計值比上次小（不該發生；發生了就當成它重新起算）＝這一輪的金額就是這次回報的值。
   - 出發前決策走同一個服務的另一個入口，同樣計入上限與紀錄。
+  - **`/status`（世界暫停後每 30 秒來探的那一個，§9）**：到了上限、或**最近 300 秒內叫不到模型**（限流、逾時、`claude` 指令失敗，都是回 503 的那幾種）＝回「還不行」並附原因；之後有一次叫得到就立刻算恢復。300 秒是【假設】（限流多久解除查不到，取分鐘級）。為什麼：原本 `/status` 只看每日上限，被限流時它說沒事，世界接續、下一個人又撞到、又暫停，每 30 秒反覆一次（2027-01-01 改）。
   - **只聽本機位址（127.0.0.1）**：這台機器直接掛著公網 IP，聽全部介面等於把訂閱額度與上限開關放到網際網路上。容器裡的遊戲伺服器經 `host.docker.internal` 照樣連得到。
 - 開發期四族先用最便宜模型；之後換四個不同 Claude 模型（ID 見附錄 F），「呼叫模型」做成可替換介面（§6），日後可換別家模型。
 - **對照組**：四族同一模型跑多局，分離「模型個性差異」與「地圖與運氣」。
@@ -1051,7 +1052,7 @@ env -u ANTHROPIC_API_KEY \
 - `--tools ""`：存在，關閉所有工具。`--disallowedTools`、`--strict-mcp-config`、`--disable-slash-commands`、`--no-session-persistence`（僅 `-p`）：均存在。✓
 - `--output-format json`：存在，欄位含 `result`、`session_id`、`total_cost_usd`、`is_error`、`subtype`，含 token 用量與耗時中繼資料。✓
 - **`total_cost_usd` 在延續的對話裡是累計值**（來源：headless「the run reports the conversation's whole total, earlier runs' spend included」、agent-sdk/cost-tracking；2027-01-01 實測三組對話都吻合）：同一個對話三輪回報 0.000437 → 0.000787 → 0.002964，相鄰兩次的差值正好等於那一輪 `usage` 的 token 照 Haiku 5.5 牌價算出來的金額（輸入 $0.10、輸出 $0.50、快取讀取 $0.01、一小時快取寫入 $0.20，每百萬 token）。`modelUsage` 裡的 token 數與 `costUSD` 同樣是累計；只有 `usage` 是這一輪的。沒有直接給單輪金額的欄位，所以用差值（§11）。這些金額是 `claude` 在本機照內建價目表估的，不是帳單。
-- 認證優先序：`ANTHROPIC_API_KEY` > `ANTHROPIC_AUTH_TOKEN` > `apiKeyHelper` > OAuth 訂閱。**設了 `ANTHROPIC_API_KEY` 就走 API 計費**，所以用 `env -u` 移除。✓
+- 認證優先序：`ANTHROPIC_API_KEY` > `ANTHROPIC_AUTH_TOKEN` > `apiKeyHelper` > OAuth 訂閱。**設了 `ANTHROPIC_API_KEY`（或 `ANTHROPIC_AUTH_TOKEN`）就不走訂閱**，所以兩個都用 `env -u` 移除（2027-01-01 補上 `ANTHROPIC_AUTH_TOKEN`：原本只移除前者）。✓
 - `--bare`：存在，**不使用訂閱登入**（依賴 API key），故不用。✓
 - `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`、`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`：均存在。✓
 - **記憶檔（`CLAUDE.md`）載入行為，2027-01-01 實測**（`claude` 2.1.352、`claude-haiku-5-5`、`--system-prompt` 整個替換、`--tools ""`）：
