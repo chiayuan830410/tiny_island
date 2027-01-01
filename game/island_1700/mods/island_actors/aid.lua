@@ -154,7 +154,7 @@ function island_actors.do_stop_bleeding(st, intent, pos)
 	end
 	local how = cloth and "cloth" or "hand"
 	b.press = { by = st.id, how = how }
-	st.act = { kind = "busy", left = island_body.INJURY.press[how].min * 60, hand = cloth, pose = "press",
+	st.act = { kind = "busy", effort = island_actors.EFFORT.stop_bleeding, left = island_body.INJURY.press[how].min * 60, hand = cloth, pose = "press",
 		press_id = victim.id, press_label = victim ~= st and victim or nil, state = "stand",
 		done = function(st2)
 			finish(st2, victim, how, cloth, label)

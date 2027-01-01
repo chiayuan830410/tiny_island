@@ -107,6 +107,62 @@ function island_actors.despawn(st)
 	island_actors.forget(st.id)
 end
 
+-- 每個動作的勞動強度（SPEC §4.3 動作表「強度」欄）。值是 island_body.EFFORT 的級別，
+-- 每一級燒多少、累多少、出處都在那邊（SPEC §4.1「勞動強度」表）。
+-- 動作開始時把級別寫進 st.act.effort；身體結算只看這個，不看動作叫什麼。
+local EFFORT = {
+	think = "still",      -- 等大腦回覆：站在原地想事情（SPEC §5 模型回覆為非同步）
+	wait = "still",       -- 站著等：手上的事剛做完、重複嘗試多耗的時間、等引擎載好身邊的地、等大腦服務重試
+	observe = "still",
+	speak = "still",
+	eat = "still",        -- FAO 2004 表 5.1「吃飯」1.4–1.5，跟站著同一級
+	drink = "still",
+	rest = "rest",
+	sleep = "sleep",
+	walk = "moderate",
+	swim = "heavy",       -- 慢慢划水（陸上半速）；Vaz 2005 正常游速蛙式 9.2、仰式 9.6，重活 6.0 是偏低的取法【假設】
+	pick_up = "light",
+	hand_over = "light",  -- 給、放下、放進貨箱
+	door = "light",
+	start_fire = "light",
+	stop_bleeding = "light", -- 站著或蹲著按住傷口【假設】
+	cook_rice = "light",
+	craft = "light",      -- 配方表可以各自寫 effort（island_items/crafts.lua），沒寫的是這一級
+	place = "moderate",
+	dismantle = "moderate",
+	gather = "moderate",
+	sow = "moderate",
+	harvest = "moderate",
+	fish = "moderate",    -- Vaz 2005 釣線 1.8、持矛刺魚 2.3、徒手抓魚 3.9，撒網查無；取中等是偏高的取法【假設】
+	chop_tree = "heavy",
+	hunt = "heavy",       -- 追逐獵物是用跑的
+	dig = "heavy",
+	till = "heavy",
+	well = "heavy",
+}
+island_actors.EFFORT = EFFORT
+-- 動作上沒寫 effort 的狀態（狀態本身就說明了在做什麼）
+local KIND_EFFORT = {
+	idle = EFFORT.wait, sleep = EFFORT.sleep, walk = EFFORT.walk, chop = EFFORT.chop_tree,
+	hunt = EFFORT.hunt, pickup = EFFORT.pick_up, drinkarrive = EFFORT.drink,
+	down = EFFORT.rest, -- 倒在地上不省人事（受傷分支）：照躺著歇算
+}
+-- 泡在水裡時換成這一級的狀態：在水裡「走」＝划水
+local KIND_EFFORT_IN_WATER = { walk = EFFORT.swim }
+
+-- 此刻這個人的勞動強度（island_body.EFFORT 的級別）
+function island_actors.effort_of(st)
+	local a = st.act
+	local level = a.effort or (st.in_water and KIND_EFFORT_IN_WATER[a.kind]) or KIND_EFFORT[a.kind]
+	if not level then
+		-- 新的 busy／work 動作忘了寫 effort（純計算測試會逐一檢查原始碼抓這個）；
+		-- 不能讓身體時鐘炸掉整個伺服器，記下來、先照站著算
+		core.log("error", "[island_actors] 動作沒有寫勞動強度：" .. tostring(a.kind))
+		level = EFFORT.wait
+	end
+	return level
+end
+
 -- 身體時鐘：世界每過 BODY_TICK_S 模擬秒結算一次
 local acc = 0
 island_clock.on_tick(function(dt)
@@ -119,11 +175,7 @@ island_clock.on_tick(function(dt)
 	for id, st in pairs(island_actors.all()) do
 		if st.body and not st.dead and st.obj:get_pos() then
 			local k = st.act.kind
-			local activity = (k == "sleep") and "sleep"
-				or (k == "idle" or k == "rest" or k == "observe" or k == "down") and "rest"
-				or (k == "chop" or k == "hunt") and "heavy"
-				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
-				or (k == "walk") and "light" or "work"
+			local activity = island_actors.effort_of(st)
 			local env
 			if island_weather then
 				env = island_weather.env_at(st.obj:get_pos())
@@ -809,7 +861,7 @@ function island_actors.do_eat(st, target)
 	end
 	local f = food_of[pick]
 	if f then
-		st.act = { kind = "busy", left = EAT_S, hand = f.name, done = function(st2)
+		st.act = { kind = "busy", effort = island_actors.EFFORT.eat, left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
 				island_body.eat(st2.body, f.kcal, f.pathogen)
 				if f.water_l then
@@ -865,7 +917,7 @@ function island_actors.do_speak(st, text, to_name, claimed)
 		end
 	end
 	-- 說話本身花時間（D12）：依字數
-	st.act = { kind = "busy", left = math.max(SPEAK_MIN_S, utf8_len(text) * SPEAK_S_PER_CHAR), done_wake = "話說完了",
+	st.act = { kind = "busy", effort = island_actors.EFFORT.speak, left = math.max(SPEAK_MIN_S, utf8_len(text) * SPEAK_S_PER_CHAR), done_wake = "話說完了",
 		state = "stand" }
 	return n, who
 end
@@ -934,7 +986,7 @@ function island_actors.do_start_fire(st, target)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = FIRE_START_S, hand = "island_items:flint_steel", done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = FIRE_START_S, hand = "island_items:flint_steel", done = function(st2)
 		local pos = st2.obj:get_pos()
 		-- 身邊有還沒生火的灶：火生在灶裡；沒有才在旁邊的空地上生一堆
 		local at = core.find_node_near(pos, HEARTH_REACH_M, { "group:hearth" })
@@ -980,7 +1032,7 @@ local function go_to_fire(st, pos, redo)
 	if not fire then
 		return false
 	end
-	island_actors.go_beside(st, pos, fire, FIRE, "火", { kind = "busy", left = 0, done = redo })
+	island_actors.go_beside(st, pos, fire, FIRE, "火", { kind = "busy", effort = island_actors.EFFORT.wait, left = 0, done = redo })
 	return true
 end
 
@@ -1020,7 +1072,7 @@ function island_actors.do_cook(st, target)
 		end
 		return
 	end
-	st.act = { kind = "busy", left = COOK_S, hand = pot.empty, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.cook_rice, left = COOK_S, hand = pot.empty, done = function(st2)
 		-- 煮的這段時間裡鍋可能被放下、水可能灑了：做完那一刻再看一次
 		local _, now_name = island_actors.held_water(st2, nil, is_pot)
 		local w = now_name and island_items.WATER_ITEM[now_name]
@@ -1233,7 +1285,7 @@ function island_actors.do_craft(st, target, reason)
 	end
 	if not recipe then
 		-- 試做：世界不解釋，只給外觀級結果（探索的成本是時間）
-		st.act = { kind = "busy", left = CRAFT_FAIL_S, done_wake = "弄了半天，不成個樣子" }
+		st.act = { kind = "busy", effort = island_actors.EFFORT.craft, left = CRAFT_FAIL_S, done_wake = "弄了半天，不成個樣子" }
 		return
 	end
 	-- 同名的配方（燒開水：鍋裡有幾公升各一條）：挑身上材料湊得齊的那一條
@@ -1303,7 +1355,7 @@ function island_actors.do_craft(st, target, reason)
 			return
 		end
 	end
-	st.act = { kind = "busy", left = recipe.mins * 60,
+	st.act = { kind = "busy", effort = recipe.effort or island_actors.EFFORT.craft, left = recipe.mins * 60,
 		hand = recipe.tool or next(recipe.ingredients), done = function(st2)
 		if cell then
 			-- 做的這段時間裡，那一格被占了、材料被人拿走了：沒做成，材料不扣
@@ -1500,7 +1552,7 @@ function island_actors.do_place(st, target_text, reason_text)
 	end
 	local node_name = (part == "island_items:dirt_pile") and "island_nodes:dirt" or part
 	local zh = island_actors.item_zh(part)
-	st.act = { kind = "busy", left = PLACE_S, hand = part, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.place, left = PLACE_S, hand = part, done = function(st2)
 		if core.get_node(target).name ~= "air" then
 			st2.wake = "那裡已經有東西了，擺不下"
 			return
@@ -1557,7 +1609,7 @@ function island_actors.do_door(st, want_open)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", left = DOOR_S, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.door, left = DOOR_S, done = function(st2)
 		local def = def_at(door)
 		if not (def and def.groups.door == from) then
 			st2.wake = "門已經不是剛才那個樣子了"
@@ -1594,7 +1646,7 @@ function island_actors.do_dig(st, target_text, reason_text)
 	cand[#cand + 1] = vector.offset(pos, 0, -1, 0) -- 腳邊
 	for _, tp in ipairs(cand) do
 		if DIGGABLE[core.get_node(tp).name] then
-			st.act = { kind = "busy", left = DIG_S, done = function(st2)
+			st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = DIG_S, done = function(st2)
 				local got = DIGGABLE[core.get_node(tp).name]
 				if got then
 					core.remove_node(tp)
@@ -1707,7 +1759,7 @@ function island_actors.do_till(st, target_text, reason_text)
 	local per = sim_min(island_farm.TILL_MIN_PER_M2) * (has_hoe and 1 or island_farm.TILL_NO_HOE_FACTOR)
 	local cell_min = has_hoe and island_farm.TILL_MIN_PER_M2 -- 鋤頭每整一格磨損這麼多分鐘的工
 	st.act = {
-		kind = "work", zh = "在翻土整地", todo = todo, i = 1, per = per, left = per, n = 0,
+		kind = "work", effort = island_actors.EFFORT.till, zh = "在翻土整地", todo = todo, i = 1, per = per, left = per, n = 0,
 		hand = has_hoe and "island_items:hoe" or nil,
 		each = function(st2, p, a)
 			if island_farm.till(p) then
@@ -1770,7 +1822,7 @@ function island_actors.do_sow(st, target_text, reason_text)
 	island_actors.take_from_held(st, crop.seed, 1)
 	local per = sim_min(island_farm.SOW_MIN_PER_M2)
 	st.act = {
-		kind = "work", zh = "在田裡下種", todo = todo, i = 1, per = per, left = per, n = 0,
+		kind = "work", effort = island_actors.EFFORT.sow, zh = "在田裡下種", todo = todo, i = 1, per = per, left = per, n = 0,
 		hand = crop.seed,
 		each = function(_, p, a)
 			if island_farm.sow(p, crop_id) then
@@ -1824,7 +1876,7 @@ function island_actors.do_harvest(st, target)
 	local per = sim_min(crop and crop.harvest_min_per_m2 or 1)
 	st.harvest_frac = st.harvest_frac or {}
 	st.act = {
-		kind = "work", zh = "在田裡收成", todo = todo, i = 1, per = per, left = per, n = 0, got = 0,
+		kind = "work", effort = island_actors.EFFORT.harvest, zh = "在田裡收成", todo = todo, i = 1, per = per, left = per, n = 0, got = 0,
 		each = function(st2, p, a)
 			local id, amount = island_farm.harvest(p)
 			if id then
@@ -1885,7 +1937,7 @@ function island_actors.do_fish(st)
 	local per = sim_min(FISH_CAST_MIN)
 	st.fish_frac = st.fish_frac or 0
 	st.act = {
-		kind = "work", todo = todo, i = 1, per = per, left = per, got = 0, hand = hand,
+		kind = "work", effort = island_actors.EFFORT.fish, todo = todo, i = 1, per = per, left = per, got = 0, hand = hand,
 		zh = method == "net" and "在水邊撒網" or method == "spear" and "拿著尖竹竿在水邊刺魚" or "在水裡徒手摸魚",
 		each = function(st2, _, a)
 			local school = island_animals.school_near(st2.obj:get_pos(), FISH_REACH)
@@ -1960,7 +2012,7 @@ function island_actors.do_dig_well(st, target_text, reason_text)
 	end
 	local per = sim_min(cfg.tick_min)
 	st.act = {
-		kind = "work", zh = "在挖井", todo = todo, i = 1, per = per, left = per,
+		kind = "work", effort = island_actors.EFFORT.well, zh = "在挖井", todo = todo, i = 1, per = per, left = per,
 		each = function(st2, _, a)
 			local name = core.get_node(cell).name
 			if DIGGABLE[name] then

@@ -8,6 +8,8 @@
 -- salvage＝構件拆下來每種材料得回幾成（0～1，單位：比例；沒寫的材料＝0，收不回來）。
 -- 得回個數＝用量 × 比例，無條件捨去。每一種構件都必須寫；出處在 SPEC §4.5「拆除得回」表。
 -- 常用的兩種理由：綁的繩拆的時候割斷（收不回來）；竹竿、石塊、沒燒過的土拆了還能再用。
+-- effort＝做的時候的勞動強度（island_body.EFFORT 的級別，SPEC §4.1「勞動強度」表）；
+-- 沒寫＝輕活（坐著、站著做手工），出處在 SPEC §4.3 動作表「強度」欄。
 
 island_items.RECIPES = {
 	{
@@ -175,6 +177,7 @@ for _, r in ipairs({
 	-- 這個數本身也是【假設】：文獻查不到台灣的工時，茅草頂只有英國造價反推的 0.6–1.75 人日/m²（可信度低）
 	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, mins = 240,
+		effort = "moderate", -- 爬上去鋪頂（Vaz 2005「蓋屋頂」2.9）
 		salvage = { ["island_items:bamboo_pole"] = 1 } }, -- 鋪過的茅草拆下來就散了、繩割斷了
 	{ id = "bamboo_fence", zh = "竹籬", also = { "籬笆", "圍籬", "竹籬笆" }, product = "island_nodes:bamboo_fence", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 2 }, mins = 36, -- 【假設：工時查無】
@@ -186,18 +189,22 @@ for _, r in ipairs({
 	-- 三塊石支鍋、縫用泥糊（「泥以上或用石甃」）【假設：工時查無】
 	{ id = "stove", zh = "灶", also = { "爐灶", "石灶", "土灶", "爐子" }, product = "island_nodes:stove", count = 1,
 		ingredients = { ["island_items:stone"] = 3, ["island_items:dirt_pile"] = 1 }, mins = 72, in_place = true,
+		effort = "moderate", -- 搬石、和泥、砌（Vaz 2005「鏟泥搬泥」5.3、「站著糊泥牆」1.6 之間）
 		salvage = { ["island_items:stone"] = 1 } }, -- 糊縫的泥被火燒過變質、碎了跟灰混在一起，不算一擔土
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
 		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, mins = 240, in_place = true,
+		effort = "moderate", -- 同灶
 		salvage = { ["island_items:dirt_pile"] = 1 } }, -- 泥敲碎了能再和；和進去的草挑不回成捆的茅草
 	-- 夯土：手工 4 人組一天 12–15 m² 牆面（約 3.5 m²/人日）；一人日算 8 小時【假設】→ 一格約 137 模擬分鐘。
 	-- 用土比土牆多：鬆土夯實後體積縮小【假設：3 擔】
 	{ id = "rammed_earth_wall", zh = "夯土牆", also = { "版築", "夯土" }, product = "island_nodes:rammed_earth_wall", count = 1,
 		ingredients = { ["island_items:dirt_pile"] = 3 }, tool_group = "rammer", mins = 137, in_place = true,
+		effort = "heavy", -- 舉杵夯土（Vaz 2005「舂」5.0，比中等的 3.5 更接近重活的 6.0）
 		salvage = { ["island_items:dirt_pile"] = 1 } }, -- 沒加石灰的夯土拆了土可以再用
 	-- 石塊乾砌：工時查無，用 0.5 人日/m²【假設】→ 一格 240 模擬分鐘；用幾塊石也是【假設】
 	{ id = "stone_wall", zh = "石砌牆", also = { "石牆", "石垣", "砌石" }, product = "island_nodes:stone_wall", count = 1,
 		ingredients = { ["island_items:stone"] = 8 }, mins = 240, in_place = true,
+		effort = "moderate", -- 搬石塊乾砌【假設：查不到砌石的數字，比照灶】
 		salvage = { ["island_items:stone"] = 1 } }, -- 乾砌沒有灰漿，石頭拆不壞
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, mins = 36,

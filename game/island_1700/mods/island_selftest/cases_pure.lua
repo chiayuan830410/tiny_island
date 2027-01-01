@@ -781,3 +781,107 @@ case("飯與粥：一斤米照鍋裡的水量煮成飯、稠粥、粥；總熱�
 	T.check(math.abs(island_items.kg("island_items:congee_thick") - 0.6) < 1e-9, "稠粥一碗 0.6 公斤")
 	T.check(math.abs(island_items.kg("island_items:congee") - 0.575) < 1e-9, "粥一碗 0.575 公斤")
 end)
+
+-- 勞動強度（SPEC §4.1「勞動強度」表、§4.3 動作表「強度」欄）。
+-- 2027-01-01 實局：歇著、張望、等大腦回覆都被當成勞動算（動作狀態是 busy 就一律算「勞動」），
+-- 倖存者一直「肚子餓、非常疲倦」
+case("勞動強度：歇著恢復疲勞、比睡覺慢；站著等、張望不算勞動；每一級燒的熱量照代謝倍數", function()
+	local E = island_body.EFFORT
+	local function hour(level, fatigue, pressure)
+		local b = island_body.new(60, 30)
+		b.fatigue, b.sleep_pressure = fatigue, pressure
+		local r0 = b.reserve
+		island_body.tick(b, level, 1)
+		return r0 - b.reserve, b.fatigue - fatigue, b
+	end
+	local bmr_h = island_body.CFG.bmr_kcal_per_kg * 60 / 24
+	for level, e in pairs(E) do
+		local kcal = hour(level, 0.5, 0.3)
+		T.check(math.abs(kcal - bmr_h * e.par) < 1e-6, level .. "：一小時燒基礎代謝 × " .. e.par .. "（" .. kcal .. "）")
+	end
+	T.check(E.sleep.par < E.rest.par and E.rest.par < E.still.par and E.still.par < E.light.par
+		and E.light.par < E.moderate.par and E.moderate.par < E.heavy.par, "代謝倍數照級別由低到高")
+	-- 做了一陣活（疲勞 0.6，其中睡眠壓力 0.3）之後歇一小時：疲勞下降，但比睡一小時降得少
+	local _, d_rest = hour("rest", 0.6, 0.3)
+	local _, d_sleep = hour("sleep", 0.6, 0.3)
+	local _, d_still = hour("still", 0.6, 0.3)
+	local _, d_work = hour("moderate", 0.6, 0.3)
+	T.check(d_rest < 0, "歇著疲勞下降（" .. d_rest .. "）")
+	T.check(d_sleep < d_rest, "睡覺降得比歇著多（睡 " .. d_sleep .. "、歇 " .. d_rest .. "）")
+	T.check(d_still > 0 and d_still < d_work, "站著不做事只漲睡眠壓力，比勞動少（" .. d_still .. "、" .. d_work .. "）")
+	-- 歇著降到睡眠壓力為止，不會更低；只剩睡眠壓力的人歇著跟站著一樣慢慢漲
+	local _, _, b = hour("rest", 0.32, 0.3)
+	T.check(math.abs(b.fatigue - b.sleep_pressure) < 1e-9 and b.fatigue > 0.3, "歇著降不到睡眠壓力以下（" .. b.fatigue .. "）")
+	local _, d_floor = hour("rest", 0.3, 0.3)
+	T.check(math.abs(d_floor - d_still) < 1e-9, "只剩睡眠壓力：歇著跟站著漲得一樣（" .. d_floor .. "）")
+end)
+
+case("勞動強度：只歇著不睡，照樣越來越睏（每個人都需要睡）；睡一覺才消得掉", function()
+	local b = island_body.new(60, 30)
+	for _ = 1, 48 do
+		island_body.tick(b, "rest", 1)
+		b.water_deficit, b.reserve = 0, b.cap * 0.8
+	end
+	T.check(b.fatigue > 0.9, "兩天只歇不睡：睏得快睜不開眼（" .. b.fatigue .. "）")
+	for _ = 1, 10 do
+		island_body.tick(b, "sleep", 1)
+	end
+	T.check(b.fatigue < 0.1 and b.sleep_pressure <= b.fatigue, "睡十小時全黑：睡飽了（" .. b.fatigue .. "）")
+	-- 這一欄之前的存檔沒有睡眠壓力：照樣算得下去
+	local old = island_body.new(60, 30)
+	old.sleep_pressure = nil
+	island_body.tick(old, "rest", 1)
+	T.check(old.sleep_pressure and old.fatigue >= old.sleep_pressure, "舊存檔沒有睡眠壓力也算得下去")
+end)
+
+case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦回覆不是勞動", function()
+	local E = island_actors.EFFORT
+	for act, level in pairs(E) do
+		T.check(island_body.EFFORT[level], "動作 " .. act .. " 的強度 " .. tostring(level) .. " 是身體認得的級別")
+	end
+	T.eq(E.rest, "rest", "歇一會＝坐著歇")
+	T.eq(E.observe, "still", "張望＝站著")
+	T.eq(E.think, "still", "等大腦回覆＝站著想事情")
+	T.eq(E.speak, "still", "說話＝站著")
+	T.eq(E.sleep, "sleep", "睡覺")
+	for _, r in ipairs(island_items.RECIPES) do
+		T.check(r.effort == nil or island_body.EFFORT[r.effort], "配方 " .. r.id .. " 的強度是身體認得的級別")
+	end
+	-- 沒在動作上寫強度的狀態照狀態本身；在水裡走＝划水
+	local function of(act, in_water)
+		return island_actors.effort_of({ act = act, in_water = in_water })
+	end
+	T.eq(of({ kind = "idle" }), "still", "手上的事剛做完、等下一步：站著")
+	T.eq(of({ kind = "walk" }), E.walk, "走路")
+	T.eq(of({ kind = "walk" }, true), E.swim, "在水裡走＝划水")
+	T.eq(of({ kind = "work", effort = E.sow }, true), E.sow, "站在水裡做的活照那件活，不當成划水")
+	T.eq(of({ kind = "chop" }), E.chop_tree, "砍樹")
+	T.eq(of({ kind = "hunt" }), E.hunt, "追獵")
+	T.eq(of({ kind = "sleep" }), "sleep", "睡著")
+	T.eq(of({ kind = "busy", effort = E.rest }), "rest", "寫在動作上的強度優先")
+	-- 原始碼裡每一個「做一段時間」的動作（busy、work）都要寫強度：漏寫的會被照站著算，
+	-- 以前就是這樣把歇著、等大腦回覆全算成勞動
+	local files = { "island_actors/actions.lua", "island_actors/perceive.lua", "island_actors/gather.lua",
+		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_brain/init.lua" }
+	local found, marks = 0, {}
+	for _, f in ipairs(files) do
+		local mod, rel = f:match("^([^/]+)/(.+)$")
+		local fh = assert(io.open(core.get_modpath(mod) .. "/" .. rel, "r"))
+		local n = 0
+		for line in fh:lines() do
+			n = n + 1
+			if line:find('kind = "busy"', 1, true) or line:find('kind = "work"', 1, true) then
+				found = found + 1
+				T.check(line:find("effort = ", 1, true), f .. ":" .. n .. " 做一段時間的動作沒寫強度")
+			end
+			for key in line:gmatch("EFFORT%.([%w_]+)") do
+				marks[key] = true
+			end
+		end
+		fh:close()
+	end
+	T.check(found >= 30, "找得到這些動作（" .. found .. " 處）")
+	for _, key in ipairs({ "rest", "observe", "think", "speak", "eat", "wait" }) do
+		T.check(marks[key], "有動作用到 EFFORT." .. key)
+	end
+end)

@@ -21,7 +21,6 @@ local CFG = {
 	lct_wet_c = 28,              -- 衣服濕透＝保暖幾乎歸零，等同裸身（Pugh 1966）
 	wind_c_per_ms = 0.5,         -- 每 1 m/s 風把下臨界溫度墊高幾度【假設】
 	wind_c_max = 6,              -- 風的影響上限（°C）【假設】
-	act_heat_c = { sleep = -1, rest = 0, light = 3, work = 6, heavy = 9 }, -- 活動產熱抵掉幾度【假設】
 	shiver_bmr_per_c = 0.25,     -- 每冷 1°C 要多燒幾倍基礎代謝來發抖【假設】
 	shiver_max_bmr = 2.5,        -- 發抖可持續的上限：基礎代謝的 2.5–3.5 倍（Haman）
 	chill_c_per_h_per_c = 0.15,  -- 超過發抖能補的部分，每 1°C 每小時讓核心體溫掉幾度【假設】
@@ -40,6 +39,7 @@ function island_body.new(weight_kg, age_years)
 		cap = cap,
 		pathogen = 0,
 		fatigue = 0.3,            -- 0..1
+		sleep_pressure = 0.3,     -- 疲勞裡只有睡覺消得掉的那一部分（≤ fatigue）
 		wet = 0,                  -- 0..1，身上有多濕
 		chill = 0,                -- 核心體溫比 37°C 低幾度
 		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
@@ -53,10 +53,39 @@ local function immunity(b)
 	return food_f * rest_f
 end
 
--- activity: "sleep" | "rest" | "light" | "work" | "heavy"
-local ACT_KCAL = { sleep = 1.0, rest = 1.3, light = 1.7, work = 2.3, heavy = 2.9 }
--- 醒著一律累積睡眠壓力（每個人都需要睡，SPEC §4.1）；
--- 16h 普通活動約 +0.45、一夜 8h 睡約 -0.8 → 正常作息可持平，熬夜必然垮
+-- 勞動強度（SPEC §4.1「勞動強度」表）：每個動作是哪一級寫在動作那邊的資料（island_actors.EFFORT），
+-- 這裡只認級別，不看是什麼動作。
+--   par＝代謝倍數（基礎代謝的幾倍；FAO/WHO/UNU 2004 與 Vaz et al. 2005 用的就是這個單位 PAR，
+--        跟 bmr_kcal_per_kg 直接相乘，不必換算 MET）
+--   fatigue_h＝疲勞每模擬小時的變化（0..1 的量沒有文獻單位，全部【假設】）
+--   heat_c＝活動產熱把下臨界溫度抵掉幾度（°C）【假設】
+--   sweat_l_day＝出汗多要的水（公升／日，60 kg；做這一級的時候照比例算）【假設，沿用 Rust 版】
+--   asleep＝睡著了：睡眠壓力跟著消、越亮消得越慢
+local EFFORT = {
+	-- 睡覺：PAR 1.0（FAO/WHO/UNU 2004 表 5.1；Garby 1987 量到 0.94–0.97）
+	sleep = { par = 1.0, fatigue_h = -0.10, heat_c = -1, sweat_l_day = 0, asleep = true },
+	-- 坐著歇：PAR 1.2（Vaz 2005 各研究「坐著休息／靜坐」1.05–1.46，取 Dufour 1984 的 1.2）
+	-- 會消掉勞動累出來的疲勞，但消不掉睡眠壓力（見 tick），所以不能拿歇著代替睡
+	rest = { par = 1.2, fatigue_h = -0.05, heat_c = 0, sweat_l_day = 0 },
+	-- 站著不做事（張望、說話、等大腦回覆想事情）：PAR 1.4（Vaz 2005「站著」1.23–1.74；
+	-- FAO 2004 表 5.1「輕度休閒：看電視、聊天」1.4）
+	still = { par = 1.4, fatigue_h = 0.02, heat_c = 0, sweat_l_day = 0 },
+	-- 輕活（煮飯、生火、坐著做手工、拿東西遞東西）：PAR 2.1（FAO 2004 表 5.1「煮飯」2.1；
+	-- 「站著、拿輕的東西」2.2）
+	light = { par = 2.1, fatigue_h = 0.025, heat_c = 3, sweat_l_day = 0 },
+	-- 中等（走路、播種、收成、採集、捕魚、建造）：PAR 3.5（FAO 2004 表 5.1「不負重走路」3.2、
+	-- 「非機械化農活：播種、除草、採集」4.1；Vaz 2005 播種 2.6–4.3、收成 2.8–4.4）
+	moderate = { par = 3.5, fatigue_h = 0.05, heat_c = 6, sweat_l_day = 1.0 },
+	-- 重活（砍樹、挖土、翻土、追獵、游泳）：PAR 6.0（Vaz 2005 挖土 5.7–6.25、劈柴 4.9–6.45、
+	-- 伐大樹 7.3–8.0、鋤地 4.6–4.8；游泳的文獻值更高，見 island_actors.EFFORT.swim）
+	heavy = { par = 6.0, fatigue_h = 0.08, heat_c = 9, sweat_l_day = 1.0 },
+}
+island_body.EFFORT = EFFORT
+-- 醒著一律累積睡眠壓力（每個人都需要睡，SPEC §4.1）：不管做什麼都照「站著不做事」的速率漲，
+-- 只有睡覺消得掉（Borbély 1982 雙歷程模型的 Process S：醒著就漲、睡著才降）。
+-- 疲勞＝睡眠壓力＋勞動累出來的；歇著只消後者，降到睡眠壓力為止。
+-- 16h 站著不做事約 +0.32、一夜 8h 全黑睡約 -0.8 → 正常作息可持平，熬夜必然垮
+local SLEEP_PRESSURE_H = EFFORT.still.fatigue_h
 -- 越暗越好睡（SPEC §4.1）；light＝人躺的地方的亮度 0..1
 local SLEEP_LIGHT_SLOW = 0.3  -- 全亮時睏意消得慢幾成【假設】
 local SLEEP_WAKE_BRIGHT = 0.5 -- 全亮時睏意剩多少就醒（全黑＝0，睡到飽）【假設】
@@ -65,8 +94,6 @@ local SLEEP_WAKE_BRIGHT = 0.5 -- 全亮時睏意剩多少就醒（全黑＝0，�
 function island_body.sleep_wake_at(light)
 	return SLEEP_WAKE_BRIGHT * light
 end
-
-local ACT_FATIGUE = { sleep = -0.10, rest = 0.008, light = 0.025, work = 0.05, heavy = 0.08 }
 
 -- 寒冷：濕＋風＋低溫把「下臨界溫度」墊高；比它冷就得發抖（燒熱量），
 -- 發抖補不上的部分讓核心體溫往下掉。env＝{temp, rain, wind, fire, in_water}
@@ -79,7 +106,7 @@ local function cold_step(b, activity, h, env)
 	end
 	local lct = CFG.lct_dry_c + (CFG.lct_wet_c - CFG.lct_dry_c) * b.wet
 		+ math.min(CFG.wind_c_max, (env.wind or 0) * CFG.wind_c_per_ms)
-		- (CFG.act_heat_c[activity] or 0)
+		- EFFORT[activity].heat_c
 	b.cold = env.fire and 0 or math.max(0, lct - env.temp)
 	local shiver = math.min(CFG.shiver_max_bmr, b.cold * CFG.shiver_bmr_per_c)
 	local beyond = b.cold - CFG.shiver_max_bmr / CFG.shiver_bmr_per_c
@@ -91,25 +118,25 @@ local function cold_step(b, activity, h, env)
 	return shiver
 end
 
--- 推進 sim_hours 模擬小時；env＝身邊的環境（沒給＝不算寒冷）；回傳死因或 nil
+-- 推進 sim_hours 模擬小時；activity＝勞動強度的級別（EFFORT 的鍵）；
+-- env＝身邊的環境（沒給＝不算寒冷）；回傳死因或 nil
 function island_body.tick(b, activity, sim_hours, env)
 	if not b.alive then
 		return nil
 	end
+	local eff = EFFORT[activity] or error("沒有這一級勞動強度：" .. tostring(activity))
 	local h = sim_hours
 	local size = b.weight / 60
 	local shiver = env and cold_step(b, activity, h, env) or 0
 
 	local need_l = CFG.water_l_day * size
-	if activity == "work" or activity == "heavy" then
-		need_l = need_l + 1.0 * size
-	end
+	need_l = need_l + eff.sweat_l_day * size
 	if b.pathogen > 1.0 then
 		need_l = need_l + 2.0 * size -- 病中失水
 	end
 	b.water_deficit = b.water_deficit + need_l * h / 24
 
-	local burn = CFG.bmr_kcal_per_kg * b.weight * ((ACT_KCAL[activity] or 1.3) + shiver)
+	local burn = CFG.bmr_kcal_per_kg * b.weight * (eff.par + shiver)
 	if b.pathogen > 1.0 then
 		burn = burn * 1.15 -- 發熱
 	end
@@ -121,11 +148,26 @@ function island_body.tick(b, activity, sim_hours, env)
 		b.pathogen = math.max(0, b.pathogen + (grow - clear) * h / 24)
 	end
 
-	local df = ACT_FATIGUE[activity] or 0
-	if activity == "sleep" and env and env.light then
-		df = df * (1 - SLEEP_LIGHT_SLOW * env.light) -- 越亮睡得越淺（SPEC §4.1）
+	-- 這一欄之前的存檔沒有：當作累的全是睡眠壓力（歇著消不掉，睡一覺就對上了）。
+	-- 睡眠壓力是疲勞的一部分，不會比疲勞大
+	b.sleep_pressure = math.min(b.sleep_pressure or b.fatigue, b.fatigue)
+	local df = eff.fatigue_h
+	if eff.asleep then
+		if env and env.light then
+			df = df * (1 - SLEEP_LIGHT_SLOW * env.light) -- 越亮睡得越淺（SPEC §4.1）
+		end
+		b.fatigue = math.max(0, b.fatigue + df * h)
+	else
+		b.sleep_pressure = b.sleep_pressure + SLEEP_PRESSURE_H * h
+		if df < 0 then
+			-- 歇著：勞動累出來的消得掉，消到只剩睡眠壓力為止（那一部分照樣在漲）
+			b.fatigue = math.max(b.sleep_pressure, b.fatigue + df * h)
+		else
+			b.fatigue = b.fatigue + df * h
+		end
 	end
-	b.fatigue = math.min(1, math.max(0, b.fatigue + df * h))
+	b.fatigue = math.min(1, b.fatigue)
+	b.sleep_pressure = math.min(b.sleep_pressure, b.fatigue)
 
 	if b.water_deficit > b.weight * CFG.dehydration_death_frac then
 		b.alive = false

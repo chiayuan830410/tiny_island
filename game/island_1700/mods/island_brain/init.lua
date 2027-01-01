@@ -97,7 +97,7 @@ local function ask(st)
 	-- 不是「在忙著做事」——視覺上他本來就只是站著。
 	local wake = st.wake
 	-- knows_hit：這一問是挨打之後才問的（「剛剛」已經寫著），再挨打不用作廢它（fight.lua struck）
-	st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true, knows_hit = st.hit_fresh }
+	st.act = { kind = "busy", effort = island_actors.EFFORT.think, left = 999, done_wake = nil, thinking = true, knows_hit = st.hit_fresh }
 	st.hit_fresh = nil
 	local snap = island_actors.snapshot(st)
 	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
@@ -128,7 +128,7 @@ local function ask(st)
 		if kind == "retry" or not (resp.intent and resp.intent.action) then
 			core.log("warning", "[island_brain] " .. st.name .. " 這次沒有可用的回覆："
 				.. tostring(res.data):sub(1, 200))
-			st.act = { kind = "busy", left = RETRY_BAD_OUTPUT, done_wake = wake, real = true }
+			st.act = { kind = "busy", effort = island_actors.EFFORT.wait, left = RETRY_BAD_OUTPUT, done_wake = wake, real = true }
 			return
 		end
 		island_brain.calls = island_brain.calls + 1
