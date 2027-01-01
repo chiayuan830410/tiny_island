@@ -373,6 +373,32 @@ function island_actors.snapshot(st)
 		end
 	end
 
+	-- 遺體（SPEC §4.2 遺體）：跟看人同一套距離；認不認得出是誰看認識關係與遺體的階段
+	local remains_in_view = {}
+	for _, r in ipairs(island_remains.near(pos, PERSON_SEE_M)) do
+		local rec = r.rec
+		if rec.id ~= st.id and not island_remains.under_water(r.pos) and sees_person(pos, r.pos, vf) then
+			local identified = st.dead_seen and st.dead_seen[rec.id] ~= nil
+			local name, note, recognized = island_remains.describe(rec, r.stage, st.known[rec.id], identified)
+			local d = vector.distance(pos, r.pos)
+			if recognized then
+				remains_in_view[rec.id] = true
+				if not identified then
+					-- 第一次認出來：記住這件事；他不再是「最後在哪裡看到」的活人
+					island_actors.remember(st, "看到了" .. name)
+				end
+				st.dead_seen = st.dead_seen or {}
+				st.dead_seen[rec.id] = { x = r.pos.x, y = r.pos.y, z = r.pos.z }
+				if st.seen then
+					st.seen[rec.id] = nil
+				end
+			end
+			sight["remains:" .. rec.id] = name
+			seen[#seen + 1] = { d, name .. "（" .. dir_word(r.pos.x - pos.x, r.pos.z - pos.z)
+				.. "，" .. dist_word(d) .. "）" .. (note and ("，" .. note) or "") }
+		end
+	end
+
 	-- 看在眼裡、拿在身上的東西，通則各附一句（SPEC §0 常識、附錄 G）
 	local gkeys = {}
 	for _, it in ipairs(st.held) do
@@ -530,7 +556,7 @@ function island_actors.snapshot(st)
 	-- 最後看到的人：認得、現在不在視線裡的，講他親眼看到的最後位置
 	local gone = {}
 	for id, rec in pairs(st.seen or {}) do
-		if not in_view[id] and st.known[id] then
+		if not in_view[id] and st.known[id] and not (st.dead_seen and st.dead_seen[id]) then
 			gone[#gone + 1] = { id = id, rec = rec }
 		end
 	end
@@ -544,6 +570,21 @@ function island_actors.snapshot(st)
 			.. (d < 6 and "這附近" or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)))
 			.. (rec.going and ("，那時他正往" .. rec.going .. "走") or "")
 			.. (rec.looks and ("，那時他看起來" .. rec.looks) or "")
+	end
+	-- 看過的遺體（認得出是誰的）：現在不在視線裡的，講它在哪
+	local bodies = {}
+	for id, rec in pairs(st.dead_seen or {}) do
+		if not remains_in_view[id] and st.known[id] then
+			bodies[#bodies + 1] = { vector.distance(pos, rec), st.known[id] .. "的遺體在"
+				.. (vector.distance(pos, rec) < 6 and "這附近"
+					or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(vector.distance(pos, rec)))) }
+		end
+	end
+	table.sort(bodies, function(a, b)
+		return a[1] < b[1]
+	end)
+	for i = 1, math.min(SEEN_MAX, #bodies) do
+		places[#places + 1] = bodies[i][2]
 	end
 	-- 最後看到的動物：一種記最近那一次，過了一天就不講了
 	local beasts = {}
@@ -943,7 +984,18 @@ dispatch = function(st, intent)
 		end
 		-- 認得的人：看得到就走向他，看不到就走向最後看到他的地方（SPEC §4.3 移動）
 		local person = find_person(st, target)
-		if person then
+		-- 對象寫了已經看過遺體的那個人的稱呼：走回那具遺體那裡（做法在下面 walk_known）。
+		-- 對象先清掉，不然名字裡的字會被後面當成別的意思（「林阿水」的「水」＝去溪邊）
+		local walk_again = target -- 還沒走到、接下一段時要重下的對象（原文）
+		local body_at, body_zh
+		for id, rec in pairs(st.dead_seen or {}) do
+			if st.known[id] and target:find(st.known[id], 1, true) then
+				body_at, body_zh = rec, st.known[id] .. "的遺體那裡"
+				target = ""
+				break
+			end
+		end
+		if person and not body_at then
 			local how = approach(st, pos, person, intent, 1.6)
 			local label = st.known[person.id]
 			if how == "here" then
@@ -1079,7 +1131,7 @@ dispatch = function(st, intent)
 							st2.wake = st2.wake or ("往" .. known_zh .. "走了一段，前面不好走，還沒到")
 							return
 						end
-						island_actors.apply_intent(st2, { action = "walk", target = target, after_speaking = true })
+						island_actors.apply_intent(st2, { action = "walk", target = walk_again, after_speaking = true })
 					end
 				end
 			end
@@ -1089,6 +1141,25 @@ dispatch = function(st, intent)
 			or target:find("船", 1, true) or target:find("海", 1, true) or target:find("岸", 1, true)) then
 			walk_known(known, to_crate and "貨箱" or "上岸的地方")
 			return
+		end
+		if body_at then
+			walk_known(body_at, body_zh)
+			return
+		end
+		-- 沒指名是誰的：看得到的裡面最近那一具
+		if target:find("遺體", 1, true) or target:find("骨骸", 1, true) then
+			local near, nd
+			for _, r in ipairs(island_remains.near(pos, PERSON_SEE_M)) do
+				local d = vector.distance(pos, r.pos)
+				if not island_remains.under_water(r.pos) and sees_person(pos, r.pos, vision_factor())
+					and (not nd or d < nd) then
+					near, nd = r.pos, d
+				end
+			end
+			if near then
+				walk_known(near, "遺體那裡")
+				return
+			end
 		end
 		-- 看過的流水（現在看不到了）：照記得的位置走回去；走近了上面那段「看得到水」會接手停在水邊
 		if st.stream and (target:find("溪") or target:find("水")) then

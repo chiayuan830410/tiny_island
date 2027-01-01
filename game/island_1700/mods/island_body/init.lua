@@ -210,25 +210,24 @@ function island_body.feelings(b)
 end
 
 -- 別人看得出來的樣子：到了外表看得出來的程度才有（SPEC §4.2 最後看到的人）
-function island_body.looks(b)
+-- 每一項：到了看得出來的程度沒有、活人看起來怎樣、遺體上看得出什麼（nil＝人死了就看不出來）。
+-- 遺體那一欄只寫留在身體上的樣子（SPEC §4.1 死後），不是死因
+local LOOKS = {
+	{ function(b) return b.water_deficit / (b.weight * 0.02) > 1.2 end, "很渴", "嘴唇乾裂、眼窩凹陷" },
+	{ function(b) return 1 - b.reserve / b.cap > 0.7 end, "餓得沒力", "瘦得皮包骨" },
+	{ function(b) return b.fatigue > 0.75 end, "很疲倦", nil },
+	{ function(b) return b.pathogen > 1.0 end, "生病了", nil },
+	{ function(b) return b.wet > 0.5 end, "全身濕透", "全身濕透" },
+	{ function(b) return b.chill > 2 or b.cold > 8 end, "冷得發抖", nil },
+}
+-- dead＝true：問的是這個人死後遺體上看得出來的樣子
+function island_body.looks(b, dead)
 	local out = {}
-	if b.water_deficit / (b.weight * 0.02) > 1.2 then
-		out[#out + 1] = "很渴"
-	end
-	if 1 - b.reserve / b.cap > 0.7 then
-		out[#out + 1] = "餓得沒力"
-	end
-	if b.fatigue > 0.75 then
-		out[#out + 1] = "很疲倦"
-	end
-	if b.pathogen > 1.0 then
-		out[#out + 1] = "生病了"
-	end
-	if b.wet > 0.5 then
-		out[#out + 1] = "全身濕透"
-	end
-	if b.chill > 2 or b.cold > 8 then
-		out[#out + 1] = "冷得發抖"
+	for _, look in ipairs(LOOKS) do
+		local word = look[dead and 3 or 2]
+		if word and look[1](b) then
+			out[#out + 1] = word
+		end
 	end
 	return #out > 0 and table.concat(out, "、") or nil
 end

@@ -62,7 +62,7 @@ function island_actors.remember(st, text)
 	end
 end
 
--- 死亡：東西掉落原地、實體移除、記錄（SPEC §4.1）
+-- 死亡：原地留下遺體、身上的東西散落在旁邊的地上、實體移除、記錄（SPEC §4.1 死後）
 local function die(st, cause)
 	island_actors.log_event(st, "死了（" .. cause .. "）")
 	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, age = st.age })
@@ -74,6 +74,7 @@ local function die(st, cause)
 	for _, it in ipairs(st.held) do
 		core.add_item(pos, it.name .. " " .. (it.count or 1))
 	end
+	island_remains.place(pos, st, cause)
 	island_actors.release_loaded(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
 		st.hand_ent:remove()

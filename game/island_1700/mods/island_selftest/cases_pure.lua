@@ -109,3 +109,38 @@ case("試跑人數：每船三個人時不核對男女名額，其餘照舊", fu
 	T.check(ok, tostring(err))
 	T.check(not island_opening.validate({ people = {}, cargo = {} }), "改回十人後照十人核對")
 end)
+
+case("遺體：階段照死後天數；叫法照認不認識與階段；身體的樣子只有新鮮時看得出來", function()
+	local function id(days)
+		return island_remains.stage_at(days).id
+	end
+	T.eq(id(0), "fresh", "剛死")
+	T.eq(id(1.9), "fresh", "不到兩天")
+	T.eq(id(2), "decay", "第二天起")
+	T.eq(id(39.9), "decay", "四十天內")
+	T.eq(id(40), "bones", "第四十天起")
+	T.eq(id(4000), "bones", "之後一直是白骨")
+	local fresh, decay, bones = island_remains.stage_at(0), island_remains.stage_at(5), island_remains.stage_at(50)
+	local rec = { sex = "男", age = 27, looks = "瘦得皮包骨" }
+	local function d(...)
+		local name, note, recognized = island_remains.describe(...)
+		return name .. "｜" .. tostring(note) .. "｜" .. tostring(recognized)
+	end
+	T.eq(d(rec, fresh, "陳石", false), "陳石的遺體｜瘦得皮包骨｜true", "新鮮、認識")
+	T.eq(d(rec, fresh, nil, false), "一具男人的遺體｜年約 30 歲，瘦得皮包骨｜false", "新鮮、不認識")
+	T.eq(d(rec, decay, "陳石", false), "陳石的遺體｜已經腐爛｜true", "腐爛、認識")
+	T.eq(d(rec, decay, nil, false), "一具大人的遺體｜已經腐爛，面目認不出來｜false", "腐爛、不認識")
+	T.eq(d(rec, bones, "陳石", false), "一具大人的骨骸｜nil｜false", "白骨、認識但沒看過")
+	T.eq(d(rec, bones, "陳石", true), "陳石的骨骸｜nil｜true", "白骨、之前認出來過")
+	T.eq(d({ sex = "女", age = 9 }, fresh, nil, false), "一具女孩的遺體｜nil｜false", "孩子")
+	T.eq(d({ sex = "女", age = 9 }, bones, nil, false), "一具孩子的骨骸｜nil｜false", "孩子的骨骸")
+	T.eq(d({}, fresh, nil, false), "一具遺體｜nil｜false", "什麼都不知道的")
+	-- 身體的樣子：活人與遺體用同一組門檻，講法不同
+	local b = island_body.new(60, 30)
+	T.eq(island_body.looks(b, true), nil, "沒事的身體看不出什麼")
+	b.water_deficit = 60 * 0.02 * 1.5
+	b.reserve = b.cap * 0.1
+	b.fatigue = 0.9
+	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
+	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
