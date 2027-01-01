@@ -96,7 +96,7 @@ local function ask(st)
 	local snap = island_actors.snapshot(st)
 	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
 		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
-		guide_index = island_guide and island_guide.index() or nil }, function(res)
+		guide = island_guide and island_guide.text() or nil }, function(res)
 		st.awaiting = false
 		if st.dead or not st.obj:get_pos() then
 			-- 實體暫時不在：這次的決定作廢，但不能讓他卡在「想事情」（放回原地後要能再問）

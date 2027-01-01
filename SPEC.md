@@ -343,7 +343,7 @@
 #### 4.3.1 加工的裁定：查表，做法公開【決定 D30，2027-01-01 修訂】
 
 - **配方＝無序材料組合＋工具＋工作場所**。沒有排列格子（AI 沒有滑鼠），只看三個硬條件：材料在手上、需要的工具在手上、在對的場所（例如火邊）。裁定＝查封閉配方表，模型永遠不參與裁定（第二原則）。
-- **做法全部公開**：每一條配方都在通則裡（附錄 G），角色用 `consult` 查得到材料、工具、場所。沒有「要試做才會」的配方、沒有個人的「會了」清單。
+- **做法全部公開**：每一條配方都在通則裡（附錄 G），材料、工具、場所在角色提示詞最後的通則全文裡就看得到（用 `consult` 也查得到同一條）。沒有「要試做才會」的配方、沒有個人的「會了」清單。
 - **叫法**：加工的對象寫配方名稱或平常的叫法都認（「竹牆」＝「竹牆片」、「熟鹿肉」＝「烤鹿肉」）；對不上任何配方＝花時間試了一陣，回報「弄了半天，不成個樣子」。
 - 缺材料、缺工具、不在對的場所各有回報（「材料不夠，缺X」「沒有趁手的工具，做不了」「這裡做不了——附近要有燒著的火」）。
 
@@ -545,7 +545,7 @@ env -u ANTHROPIC_API_KEY \
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 \
   claude -p \
     --model claude-haiku-5-5 \
-    --system-prompt-file /path/to/character.txt \
+    --system-prompt "$SYSTEM" \          # 角色提示詞＋通則全文（附錄 G）；出發前的決定只有它自己的提示詞
     --tools "" --disallowedTools "mcp__*" --strict-mcp-config \
     --setting-sources "" --disable-slash-commands \
     --session-id "$UUID" \        # 這個角色的第一輪；之後每一輪改成 --resume "$UUID"（D36）
@@ -555,6 +555,8 @@ env -u ANTHROPIC_API_KEY \
 ```
 
 **對話怎麼接（D36）**：遊戲每次問大腦時帶一個鍵（這個世界的代號＋角色編號）。大腦服務存一張表「鍵 → 對話代號」（`brain/sessions.json`）：表裡沒有＝產生新代號、用 `--session-id` 開對話；有＝用 `--resume` 接下去。`claude` 回報找不到那個對話（檔案被清掉）＝當成新對話重開一次，世界不因此卡住。沒帶鍵的呼叫（出發前的決定、自動測試）照舊不留對話（`--no-session-persistence`）。換一個新世界＝鍵不同＝全新的對話。
+
+**通則全文接在系統提示詞最後（2027-01-01 Ken 定，附錄 G）**：遊戲每次問 `/decide` 都帶著通則全文（`island_guide.text()`，從遊戲資料產生），大腦服務把它接在角色提示詞後面送出去，自己不存——服務重開不必等誰補送。不用「在執行資料夾放一份 `CLAUDE.md` 讓 `claude` 自己載入」的做法：那要放寬隔離（拿掉 `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`、開 `--setting-sources project`），而且執行資料夾上層任何一個資料夾裡的 `CLAUDE.md` 也會跟著進來（實測見附錄 F）。隔離用的環境變數與旗標一個都不動，執行資料夾照舊是空的。延續的對話裡，`claude` 在第一輪把系統提示詞記下來、之後每一輪原樣重送，直到對話被換成摘要為止（附錄 F）——所以同一個角色每一輪的提示詞一字不變、吃得到快取；遊戲資料改了通則，已經開始的對話要到下一次換摘要才會看到新的，新開的對話立刻就是新的。出發前的決定（`/prepare`）不帶通則。
 
 原則（不隨查證改變）：
 
@@ -792,6 +794,15 @@ env -u ANTHROPIC_API_KEY \
 - 認證優先序：`ANTHROPIC_API_KEY` > `ANTHROPIC_AUTH_TOKEN` > `apiKeyHelper` > OAuth 訂閱。**設了 `ANTHROPIC_API_KEY` 就走 API 計費**，所以用 `env -u` 移除。✓
 - `--bare`：存在，**不使用訂閱登入**（依賴 API key），故不用。✓
 - `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`、`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`：均存在。✓
+- **記憶檔（`CLAUDE.md`）載入行為，2027-01-01 實測**（`claude` 2.1.352、`claude-haiku-5-5`、`--system-prompt` 整個替換、`--tools ""`）：
+  - 現行設定（`CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` ＋ `--setting-sources ""`）：使用者全域的 `~/.claude/CLAUDE.md` 與執行資料夾的 `CLAUDE.md` **都不載入**（模型看不到；整個請求約 1,100 token）。✓
+  - 只拿掉 `CLAUDE_CODE_DISABLE_CLAUDE_MDS`、仍是 `--setting-sources ""`：一樣都不載入。
+  - `--setting-sources project`：載入執行資料夾的 `CLAUDE.md`，**連同它上層資料夾的 `CLAUDE.md`**（在上一層放一份測試檔，模型讀得到）；不載入使用者全域那一份、不載入 `CLAUDE.local.md`。`--setting-sources user,project`：使用者全域那一份也進來（請求多約 2,200 token，模型說得出它的標題）。
+  - `CLAUDE.md` 的內容不是系統提示詞的一部分，是包在 `<system-reminder>` 裡的第一則使用者訊息，前面有一句英文「Codebase and user instructions are shown below…」和檔案的完整路徑；走提示詞快取；`--resume` 的輪次仍看得到，檔案改了之後下一次 `--resume` 模型看到的是新內容。
+  - 放在 Claude Code 自己的暫存資料夾（路徑長得像 `claude/s/<12 位數字>/scratchpad`）裡的 `CLAUDE.md` 一律不載入——在那種資料夾做實驗會誤以為「不會載入」。
+  - 結論：要角色每一輪看得到通則全文，接在 `--system-prompt` 後面就好，隔離設定不必動（§11）。
+- **延續對話裡的系統提示詞**（來源：cli-reference「System prompt flags in resumed conversations」）：第一輪送出的系統提示詞會記在對話裡，之後每一輪（含 `--resume`）原樣重送，後來的 `--system-prompt` 換了字也不生效，直到對話被換成摘要或開新對話。
+- **【待 Ken 決定】`claude -p` 自己附加、角色看得到的東西（2027-01-01 實測，現行設定下就有，與通則無關）**：即使整個替換系統提示詞，每次呼叫仍附上①系統提示詞最前面一句「You are a Claude agent, built on Anthropic's Claude Agent SDK.」②`# Environment`：執行資料夾路徑、作業系統、shell ③模型名稱與知識截止日 ④今天的真實日期 ⑤`# userEmail`：登入帳號的電子郵件 ⑥剩餘 token 數。這些不是專案檔案或記憶，但不符合「角色只知道快照裡的事」。怎麼關掉尚未查證。
 - 訂閱帳號程式化呼叫的量化條款（頻率上限等）：**官方文件查無明確數字**，標【待確認】；維持「僅本人本機實驗、設每日上限」的保守用法，對外開放前改 API key 並查 https://www.anthropic.com/legal/commercial-terms。
 - 替代方案備註：Agent SDK（TypeScript/Python）對「大量短呼叫＋關工具＋自訂 prompt＋結構化輸出」比 `claude -p` 省進程啟動開銷、並發效率更高，**且同樣遵循上述認證優先序**。第三階段實測 `claude -p` 的每呼叫秒數後，若啟動開銷占比過高，提案改用 Agent SDK（介面層不變，屬 §6 大腦介面的實作細節）。
 
@@ -800,7 +811,8 @@ env -u ANTHROPIC_API_KEY \
 **通則＝這個世界裡人人都知道的事**：每樣物品怎麼用、怎麼做，動物和作物的習性，地上水裡各是什麼。全文在專案根目錄的 **`GUIDE.md`**。
 
 - **唯一來源是遊戲資料**：物品表與用法（`island_items`）、配方表（`crafts.lua`）、食物表、作物表（`island_farm.CROPS`）、物種表（`island_animals.SPECIES`）、世界元素表（`island_guide`）。`island_guide` 開機時從這些資料組出每一條；`GUIDE.md` 是它輸出的，**不手改**（跑 `tools/selftest.sh` 會重新產生）。新增一樣東西只要在資料裡寫好，通則自動多一條。
-- **角色的三個入口**：①快照的「通則」欄：看到、拿到的東西各一句（§4.2）；②提示詞最後的**通則目錄**（只有條目名稱，照類別分；遊戲每次呼叫帶給大腦服務，大腦服務不另存一份）；③`consult` 動作查全文（§4.3）。
+- **角色的三個入口**：①**提示詞最後的通則全文**（2027-01-01 Ken 定）：每一類、每一條的全文，角色每一輪都直接看得到，不必先查。遊戲每次呼叫 `/decide` 帶給大腦服務（`island_guide.text()`），大腦服務接在角色提示詞後面、不另存一份（§11）；出發前的決定不帶。原本這個位置放的是只有條目名稱的**通則目錄**，全文要用 `consult` 查——全文既然都在，目錄就拿掉了。②快照的「通則」欄：看到、拿到的東西各一句（§4.2）。③`consult` 動作查一條的全文（§4.3）：全文已經在提示詞裡，這個動作和快照的「查到的通則」欄目前**原樣保留**，要不要拿掉等 Ken 決定。
+- `GUIDE.md`＝開頭一段給開發者看的說明＋角色提示詞裡的那一份全文（同一個函式產生，不會兩邊不一樣）；給開發者看的那一段不會送給角色。
 - **寫法規則**見 §0：只講是什麼、做了會怎樣，不講該不該做；每一句對得上世界裡真的有的規則。數字（幾天熟、幾步內會逃）直接從資料印出來，所以不會跟規則不一致。
 - 沒有任何規則用到的東西照實寫「目前沒有派得上用場的地方」。
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # 主機側大腦服務：包 claude -p。為什麼跑主機：訂閱憑證在 macOS Keychain，
 # 容器拿不到（SPEC §12）。隔離參數照 SPEC §11；每次呼叫記 calls.jsonl。
+# /decide 的系統提示詞＝角色提示詞＋遊戲帶來的通則全文（SPEC 附錄 G）。
 #
 # 入口：
 #   POST /decide     一個角色的一次決定（感知快照 → 意圖）
@@ -164,7 +165,7 @@ def session_args(key, fresh=False):
     return ['--session-id', sid, '--autocompact', str(AUTOCOMPACT_TOKENS)], sid
 
 
-def call_model(kind, name, text, model, ship=None, system_extra=None, guide_index=None, session=None):
+def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None, session=None):
     if any(bad in model.lower() for bad in FORBIDDEN_MODELS):
         raise Refused(400, 'forbidden_model', '模擬角色不能用這個模型（D21）：' + model)
     with lock:
@@ -177,8 +178,10 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide_inde
     env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
     env['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] = '1'
     system = SYSTEM[kind].replace('{NAME}', name)
-    if guide_index:  # 通則的目錄（SPEC 附錄 G）：由遊戲從資料產生後帶過來，這裡不存第二份
-        system += '\n\n通則目錄（要看全文用 consult，對象寫條目名稱）：\n' + guide_index
+    if guide and kind == 'decide':
+        # 通則全文（SPEC 附錄 G）：由遊戲從資料產生、每次帶過來，這裡不存第二份——
+        # 服務重開不必等誰補送，遊戲資料改了也不會留著舊的。出發前的決定不帶通則
+        system += '\n\n通則：\n\n' + guide
     if system_extra:  # 測試場景用的附加提示（正式局不帶）
         system += '\n\n' + system_extra
     t0 = time.time()
@@ -308,7 +311,7 @@ class H(BaseHTTPRequestHandler):
             name = req.get('name') or '？'
             result, dur, cost = call_model(kind, name, req['input'], req.get('model') or DEFAULT_MODEL,
                                            req.get('ship'), req.get('system_extra'),
-                                           req.get('guide_index'), req.get('session'))
+                                           req.get('guide'), req.get('session'))
             key = 'intent' if kind == 'decide' else 'plan'
             self.send(200, {key: result, 'duration_ms': dur, 'cost_usd': cost})
         except Refused as e:

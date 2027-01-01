@@ -1,10 +1,11 @@
 -- island_guide：通則（SPEC §0 常識、附錄 G）。
 -- 這個世界裡人人都知道的事：每樣物品怎麼用、怎麼做，動物植物的習性，地上水裡各是什麼。
 -- 內容一律從遊戲資料產生（物品表、配方表、食物表、作物表、物種表），資料改了通則就跟著改，
--- 不另外手寫一份。三個出口：
+-- 不另外手寫一份。四個出口：
 --   brief(key)   一句話，快照看到／拿到那樣東西時附上
---   lookup(text) 全文，角色用 consult 動作查
---   export_md()  整份 GUIDE.md（給人看；也是角色查得到的全部）
+--   lookup(text) 一條的全文，角色用 consult 動作查
+--   text()       全部條目的全文，接在角色提示詞最後（附錄 G）
+--   export_md()  整份 GUIDE.md（給人看：text() 前面加一段給開發者的說明）
 
 island_guide = {}
 
@@ -247,29 +248,10 @@ function island_guide.lookup(text)
 	return best and island_guide.full(best)
 end
 
--- 目錄（放進提示詞）：只有條目名稱，照類別分
-function island_guide.index()
-	local cats, order = {}, {}
-	for _, e in ipairs(entries) do
-		if not cats[e.cat] then
-			cats[e.cat] = {}
-			order[#order + 1] = e.cat
-		end
-		table.insert(cats[e.cat], e.zh)
-	end
-	local lines = {}
-	for _, c in ipairs(order) do
-		lines[#lines + 1] = c .. "：" .. table.concat(cats[c], "、")
-	end
-	return table.concat(lines, "\n")
-end
-
-function island_guide.export_md()
-	local out = { "# 通則", "",
-		"這個世界裡人人都知道的事。**這份檔案是從遊戲資料自動產生的，不要手改**",
-		"（改物品表、配方表、作物表、物種表或 `island_guide` 的世界元素表，再跑 `tools/selftest.sh`）。", "",
-		"角色怎麼看到：拿在身上、看在眼裡的東西，快照的「通則」欄會附上那一句；",
-		"要看全文就用 `consult` 動作，對象寫條目名稱。", "" }
+-- 全部條目的全文，照類別分。角色提示詞最後接的就是這一份（附錄 G），
+-- 所以這裡不能有給開發者看的話；同一份資料每次產生的字要一模一樣（提示詞不變才吃得到快取）
+function island_guide.text()
+	local out = {}
 	local cat
 	for _, e in ipairs(entries) do
 		if e.cat ~= cat then
@@ -286,6 +268,15 @@ function island_guide.export_md()
 		out[#out + 1] = ""
 	end
 	return table.concat(out, "\n")
+end
+
+function island_guide.export_md()
+	return table.concat({ "# 通則", "",
+		"這個世界裡人人都知道的事。**這份檔案是從遊戲資料自動產生的，不要手改**",
+		"（改物品表、配方表、作物表、物種表或 `island_guide` 的世界元素表，再跑 `tools/selftest.sh`）。", "",
+		"角色怎麼看到：下面各節的全文每一輪都接在角色提示詞的最後；",
+		"拿在身上、看在眼裡的東西，快照的「通則」欄另外附上那一條的第一句。", "", "" }, "\n")
+		.. island_guide.text()
 end
 
 function island_guide.entries()

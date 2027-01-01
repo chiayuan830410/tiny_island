@@ -425,10 +425,17 @@ case("通則：拿著、看到的東西各附一句；查得到全文；查不�
 	for _, r in ipairs(island_items.RECIPES) do
 		T.check(island_guide.lookup(r.zh), "查得到：" .. r.zh)
 	end
-	local idx = island_guide.index()
-	T.check(idx:find("物品：", 1, true) and idx:find("動物：", 1, true) and idx:find("作物：", 1, true)
-		and idx:find("梅花鹿", 1, true) and idx:find("稻子", 1, true), "目錄有分類：" .. idx)
-	T.check(island_guide.export_md():find("### 梅花鹿", 1, true), "輸出的 md 有梅花鹿")
+	-- 接在角色提示詞最後的全文：每一類、每一條都在，沒有給開發者看的話，兩次產生一模一樣
+	local text = island_guide.text()
+	T.check(text:find("## 物品", 1, true) and text:find("## 動物", 1, true) and text:find("## 作物", 1, true)
+		and text:find("### 梅花鹿", 1, true) and text:find("### 稻子", 1, true), "全文有分類和條目")
+	for _, e in ipairs(island_guide.entries()) do
+		T.check(text:find("### " .. e.zh .. "\n\n- " .. e.brief, 1, true), "全文有這一條：" .. e.zh)
+	end
+	T.check(not text:find("selftest", 1, true) and not text:find("自動產生", 1, true), "全文沒有給開發者看的話")
+	T.check(text == island_guide.text(), "全文每次產生都一樣")
+	local md = island_guide.export_md()
+	T.check(md:sub(1, 8) == "# 通則" and md:sub(-#text) == text, "GUIDE.md＝給人看的說明＋同一份全文")
 	-- 平常的叫法也做得出來（以前「竹牆」對不上配方名「竹牆片」）
 	local maker = T.actor(vector.offset(g, -4, 0, 0),
 		{ { name = "island_items:bamboo_pole", count = 4 }, { name = "island_items:rope", count = 1 } })

@@ -11,6 +11,7 @@ import json, os, sys
 d = os.environ['ISLAND_BRAIN_DIR']
 json.dump({'argv': sys.argv[1:], 'cwd': os.getcwd(), 'has_key': 'ANTHROPIC_API_KEY' in os.environ,
            'no_memory': os.environ.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'),
+           'no_claude_mds': os.environ.get('CLAUDE_CODE_DISABLE_CLAUDE_MDS'),
            'stdin': sys.stdin.read()}, open(os.path.join(d, 'last_call.json'), 'w'), ensure_ascii=False)
 mode = open(os.path.join(d, 'fake_mode')).read().strip()
 if mode == 'lost' and '--resume' in sys.argv:
@@ -80,6 +81,10 @@ class BrainServerTest(unittest.TestCase):
         argv = seen['argv']
         self.assertFalse(seen['has_key'], '訂閱額度：ANTHROPIC_API_KEY 必須拿掉')
         self.assertEqual(seen['no_memory'], '1')
+        self.assertEqual(seen['no_claude_mds'], '1', '任何 CLAUDE.md 都不載入（含使用者全域那一份）')
+        self.assertEqual(argv[argv.index('--setting-sources') + 1], '', '使用者、專案、本機設定都不載入')
+        self.assertIn('--disable-slash-commands', argv)
+        self.assertEqual(os.listdir(seen['cwd']), [], '執行資料夾是空的')
         self.assertEqual(os.path.realpath(seen['cwd']), os.path.realpath(os.path.join(self.dir, 'empty')))
         self.assertEqual(argv[argv.index('--tools') + 1], '', '所有工具都要關掉')
         self.assertIn('--strict-mcp-config', argv)
@@ -125,6 +130,44 @@ class BrainServerTest(unittest.TestCase):
         self.call('/prepare', {'name': 'east', 'ship': 'east', 'input': '{}', 'model': 'claude-haiku-5-5',
                                'session': 'w1:7'})
         self.assertIn('--no-session-persistence', self.last()['argv'])
+
+    def test_guide_full_text_is_in_decide_prompt_only(self):
+        # 通則全文由遊戲帶來，接在角色提示詞最後；大腦服務不另存一份
+        guide = '## 作物\n\n### 地瓜\n\n- 種子是地瓜，約 150 天熟\n'
+        self.assertEqual(self.decide(guide=guide, system_extra='（測試附加）')[0], 200)
+        seen = self.last()
+        argv = seen['argv']
+        system = argv[argv.index('--system-prompt') + 1]
+        self.assertTrue(system.startswith('你是林阿水'))
+        self.assertIn('通則的全文就在這份說明的最後', system)
+        self.assertTrue(system.endswith('通則：\n\n' + guide + '\n\n（測試附加）'), system[-80:])
+        self.assertNotIn('通則目錄', system)
+        # 隔離照舊：全文是放在系統提示詞裡，不是靠 claude 自己去載入什麼檔案
+        self.assertEqual(seen['no_claude_mds'], '1')
+        self.assertEqual(seen['no_memory'], '1')
+        self.assertEqual(argv[argv.index('--setting-sources') + 1], '')
+        self.assertEqual(argv[argv.index('--tools') + 1], '')
+        self.assertEqual(os.listdir(seen['cwd']), [])
+        # 同一個角色下一輪帶同一份通則，系統提示詞一個字都不變（延續對話才吃得到快取）
+        self.decide(guide=guide, system_extra='（測試附加）')
+        argv = self.last()['argv']
+        self.assertEqual(argv[argv.index('--system-prompt') + 1], system)
+        # 沒帶通則（自動測試）照樣能問，只是提示詞後面沒有那一段
+        self.decide()
+        argv = self.last()['argv']
+        self.assertNotIn('通則：\n', argv[argv.index('--system-prompt') + 1])
+        # 出發前的決定不帶通則：就算請求裡有也不接，隔離一樣
+        self.mode('plan')
+        code, _ = self.call('/prepare', {'name': 'east', 'ship': 'east', 'input': '{}',
+                                         'model': 'claude-haiku-5-5', 'guide': guide})
+        self.assertEqual(code, 200)
+        seen = self.last()
+        argv = seen['argv']
+        self.assertEqual(argv[argv.index('--system-prompt') + 1],
+                         self.srv_mod.SYSTEM['prepare'].replace('{NAME}', 'east'))
+        self.assertNotIn('地瓜', argv[argv.index('--system-prompt') + 1])
+        self.assertEqual(seen['no_claude_mds'], '1')
+        self.assertEqual(argv[argv.index('--setting-sources') + 1], '')
 
     def test_fable_models_are_refused_without_calling(self):
         for model in ('claude-fable-5-2', 'claude-mythos-5-2', 'Claude-FABLE-9'):
