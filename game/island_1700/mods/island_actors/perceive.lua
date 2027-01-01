@@ -1563,7 +1563,8 @@ dispatch = function(st, intent)
 			base = bases[1]
 		else
 			-- 指名了樹種就找那一種（SPEC §4.3「對象怎麼認」）；指名的樹種附近沒有＝照實說；
-			-- 對象講的是在場、但不是樹的東西＝照實講，不拿最近的樹來砍（identify.lua）；都沒有＝最近的樹
+			-- 對象講的是在場、但不是樹的東西、或認不出是哪一棵＝照實講，不拿最近的樹來砍（identify.lua）；
+			-- 沒寫（或只順帶講到身上的東西）＝最近的樹
 			local bases = island_actors.tree_bases_near(pos, 20)
 			local kinds = {}
 			for i, b in ipairs(bases) do
@@ -1571,7 +1572,7 @@ dispatch = function(st, intent)
 			end
 			local i, named = island_actors.pick_named(target, island_actors.tree_entries(), kinds,
 				{ extra = island_actors.item_vocab() })
-			local said = not i and island_actors.report(st, act, target, named and ("附近沒看到" .. named) or nil)
+			local said = not i and island_actors.unresolved(st, act, target, named and ("附近沒看到" .. named) or nil)
 			if said then
 				st.wake = said
 				st.act = { kind = "idle" }
@@ -1665,7 +1666,9 @@ dispatch = function(st, intent)
 			return
 		end
 		local crate_d = st.crate and vector.distance(pos, st.crate)
-		if target ~= "" and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
+		-- 對象寫的是東西的名字才走回貨箱找；在場但不是擺著的東西（月桃）、認不出的字，就地照實講
+		local _, item_named = island_actors.pick_named(target, island_actors.item_entries(), {})
+		if item_named and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
 			-- 先走回貨箱邊，到了再拿一次（at_crate：只走這一趟，到了還是沒有就照實回報）
 			island_actors.walk_to(st, crate_side(pos, st.crate), { kind = "busy", left = AT_ONCE, done = function(st2)
 				-- 數量要一起帶過去（target 這時只剩名字，不帶數量會整堆拿走）
@@ -1717,7 +1720,7 @@ dispatch = function(st, intent)
 			island_actors.do_put_down(st, best, n)
 			return
 		end
-		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or "身上沒有那樣東西")
+		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1740,7 +1743,7 @@ dispatch = function(st, intent)
 			best = st.held[1] and st.held[1].name
 		end
 		if not best then
-			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or "身上沒有那樣東西")
+			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
 			st.act = { kind = "idle" }
 			return
 		end
@@ -1764,6 +1767,10 @@ dispatch = function(st, intent)
 		-- 對象指名了哪一種容器：就喝那個容器裡的（SPEC §4.3「對象怎麼認」）
 		if island_actors.container_named(target) then
 			island_actors.do_drink(st, target)
+			return
+		end
+		-- 寫了、卻不是水也不是哪一種容器（月桃、認不出的字）：照實講，不替他喝身上或身邊的水
+		if not island_actors.container_mentioned(target) and island_actors.refused(st, act, target) then
 			return
 		end
 		-- 身邊有淡水（溪水、井水）喝淡水；身上有裝著水的容器就地喝；否則才走向遠處的水（淡水優先）
@@ -1791,6 +1798,10 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "fill_waterskin" then
+		-- 寫了、卻不是哪一種容器（月桃、認不出的字）：照實講，不替他裝身上第一個容器、也不走去水邊
+		if not island_actors.container_mentioned(target) and island_actors.refused(st, act, target) then
+			return
+		end
 		-- 看得到淡水（溪水、井水）、不在身邊：先走到水邊再裝（SPEC §4.3 喝水／裝水；以前只回「身邊沒有水」）。
 		-- 身上有裝著水的鍋時不走：那是「從鍋裡倒」（SPEC §3.5.1），端著鍋走水也會灑光
 		if island_actors.held_fillable(st, target)
@@ -1906,9 +1917,9 @@ dispatch = function(st, intent)
 			st.act = { kind = "idle" }
 			return
 		end
-		-- 對象欄寫了東西、但不是哪一種動物：先看它是不是在場的別的東西（灌叢、樹、身上的東西），
-		-- 是就照實講，不拿最近的動物來打（跟砍樹同一個做法，identify.lua）
-		local said = not i and target ~= "" and island_actors.report(st, act, target, nil)
+		-- 對象欄寫了東西、但不是哪一種動物：在場的別的東西（灌叢、樹、身上的東西）照實講它在哪，
+		-- 認不出的字也照實講，不拿最近的動物來打（跟砍樹同一個做法，identify.lua）；沒寫才打最近的
+		local said = not i and island_actors.unresolved(st, act, target, nil)
 		if said then
 			st.wake = said
 			st.act = { kind = "idle" }

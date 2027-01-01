@@ -8,6 +8,8 @@ local SEE_M = 20  -- 樹、灌叢、動物、水、火這麼近算在場（公�
 local ITEM_M = 16 -- 地上的東西、貨箱這麼近算在場（公尺；跟拿取會自己走過去的距離一樣）
 local FIELD_M = 14 -- 田這麼近算在場（公尺；跟快照看田的距離一樣）
 
+local FRESH_NAMES = { "溪水", "流水", "淡水", "溪" } -- 對象欄怎麼叫流水、大海（也是喝水、裝水「不算指名」的字）
+local SEA_NAMES = { "海水", "大海", "海" }
 local RANK = { held = 1, ground = 2, crate = 3 } -- 同一個名字對到好幾樣：身上的先，其次地上、貨箱，再來才是長在地上的
 
 local function bare(itemname)
@@ -125,11 +127,11 @@ function island_actors.identify(st, text)
 	end
 	local fw = island_actors.water_near(pos, SEE_M, island_actors.FRESH)
 	if fw then
-		add({ "溪水", "流水", "淡水", "溪" }, { kind = "water", label = "流水", where = at(pos, fw) }, fw)
+		add(FRESH_NAMES, { kind = "water", label = "流水", where = at(pos, fw) }, fw)
 	end
 	local sw = island_actors.water_near(pos, SEE_M, island_actors.SEAW)
 	if sw then
-		add({ "海水", "大海", "海" }, { kind = "sea", label = "大海", where = at(pos, sw) }, sw)
+		add(SEA_NAMES, { kind = "sea", label = "大海", where = at(pos, sw) }, sw)
 	end
 	local fire = core.find_node_near(pos, SEE_M, { "group:fire" }) -- 營火、灶裡的火
 	if fire then
@@ -163,6 +165,9 @@ end
 --   empty＝用得上的東西在場、可是這個動作照樣沒有結果時，講它現在的樣子（只有採集）
 --   skip＝這幾類不拿來講（拿取：身上已經有的，照原本的回報；砍樹：物品）
 --   also＝講完之後，原本那句回報也照講
+--   unknown＝對象欄寫了、可是在場的東西一樣也對不上時的回報（SPEC §4.3 表「認不出時」）
+--   plain＝不算指名的字（順帶講到的場所、工具、這個動作的統稱；表「不算指名」）：只有這些字＝當成沒寫；
+--     plain_items＝物品的名字也不算指名（砍樹）
 -- ------------------------------------------------------------------
 local function item_of(t)
 	return (t.kind == "held" or t.kind == "ground" or t.kind == "crate") and t.item or nil
@@ -211,46 +216,72 @@ local function is_container(itemname)
 	return false
 end
 local PLANT = { tree = true, bamboo = true, bush = true }
+local HELD_NONE, SEEN_NONE = "身上沒有那樣東西", "附近沒看到那樣東西"
+local WATER_PLAIN = { "水", "井水", "井" }
+for _, n in ipairs(FRESH_NAMES) do
+	WATER_PLAIN[#WATER_PLAIN + 1] = n
+end
+for _, n in ipairs(SEA_NAMES) do
+	WATER_PLAIN[#WATER_PLAIN + 1] = n
+end
+local FIRE_PLAIN = { "火", "火堆", "營火", "灶" }
+local function with(list, more)
+	local out = table.copy(list)
+	for _, n in ipairs(more) do
+		out[#out + 1] = n
+	end
+	return out
+end
+local FLINT = "island_items:flint_steel" -- 生火用的工具：對象欄寫到它是講用什麼生火，不是拿它當柴
+local COOKED_RICE = "island_items:cooked_rice" -- 煮飯煮出來的東西：對象欄寫到它是講要煮什麼
+island_actors.COOK_USES = { "island_items:rice", "island_items:iron_pot" } -- 煮飯用得上的（SPEC §4.3 表）
 
 island_actors.ACTS_ON = {
-	harvest = { on = "田裡種的作物", none = "沒有東西可收",
+	harvest = { on = "田裡種的作物", none = "沒有東西可收", unknown = SEEN_NONE, plain = { "田", "作物" },
 		fits = function(t) return t.kind == "crop" or (t.kind == "field" and "ctx") end },
 	gather = { on = "長著的草木或碎石地", none = "沒有東西可採", empty = "上面現在沒有採得到的東西",
 		fits = function(t) return PLANT[t.kind] or false end },
 	-- 砍樹的對象欄常順帶講到身上的東西（「砍樹生火要枝柴」），物品不拿來講
 	chop_tree = { on = "樹或竹子", none = "沒砍", skip = { held = true, ground = true, crate = true },
+		unknown = SEEN_NONE, plain_items = true,
 		fits = function(t) return t.kind == "tree" or t.kind == "bamboo" end },
-	attack = { on = "動物", none = "沒動手",
+	attack = { on = "動物", none = "沒動手", unknown = SEEN_NONE,
 		fits = function(t) return t.kind == "animal" end },
 	pick_up = { on = "擺在地上或貨箱裡的東西", none = "沒拿到", skip = { held = true },
 		fits = function(t) return item_of(t) end },
-	eat = { on = "能直接吃的東西", none = "沒吃",
+	eat = { on = "能直接吃的東西", none = "沒吃", unknown = HELD_NONE,
 		fits = function(t)
 			local it = item_of(t) or t.fruit
 			return it and is_food(it) and it or nil
 		end },
 	-- 裝水的容器認容器表（SPEC §3.5.1），不比名字
-	drink = { on = "水或裝著水的容器", none = "沒喝到", also = true,
+	drink = { on = "水或裝著水的容器", none = "沒喝到", also = true, unknown = "身上和附近都沒有那樣東西",
+		plain = WATER_PLAIN,
 		fits = function(t)
 			return t.kind == "water" or t.kind == "sea" or (item_of(t) and island_items.WATER_ITEM[t.item] and t.item)
 		end },
-	fill_waterskin = { on = "裝水的容器", none = "沒裝水",
+	fill_waterskin = { on = "裝水的容器", none = "沒裝水", unknown = HELD_NONE, plain = WATER_PLAIN,
 		fits = function(t)
 			return ((t.kind == "water" or t.kind == "sea") and "ctx") or (item_of(t) and is_container(t.item) and t.item)
 		end },
-	start_fire = { on = "柴（枝柴或竹竿）", none = "沒生火",
-		fits = function(t) return item_of(t) and is_fuel(t.item) and t.item end },
-	cook_rice = { on = "米", none = "沒煮",
+	start_fire = { on = "柴（枝柴或竹竿）", none = "沒生火", unknown = HELD_NONE, plain = with(FIRE_PLAIN, { "火石" }),
 		fits = function(t)
-			return (t.kind == "fire" and "ctx") or (item_of(t) and one_of({ "island_items:rice", "island_items:iron_pot" }, t.item))
+			return (item_of(t) == FLINT and "ctx") or (item_of(t) and is_fuel(t.item) and t.item)
 		end },
-	sow = { on = "能種進田裡的種子", none = "沒種",
+	cook_rice = { on = "米", none = "沒煮", unknown = HELD_NONE, plain = with(FIRE_PLAIN, { "飯", "熟飯" }),
+		fits = function(t)
+			if t.kind == "fire" or item_of(t) == COOKED_RICE then
+				return "ctx"
+			end
+			return item_of(t) and one_of(island_actors.COOK_USES, t.item)
+		end },
+	sow = { on = "能種進田裡的種子", none = "沒種", unknown = HELD_NONE, plain = { "田", "空田", "地" },
 		fits = function(t) return (t.kind == "field" and "ctx") or (item_of(t) and is_seed(t.item) and t.item) end },
-	place = { on = "能搭起來的構件或土堆", none = "沒擺",
+	place = { on = "能搭起來的構件或土堆", none = "沒擺", unknown = "手上沒有能擺出來的那樣東西",
 		fits = function(t) return item_of(t) and island_actors.placeable(t.item) and t.item end },
-	give = { on = "身上帶著的東西", none = "東西沒給出去",
+	give = { on = "身上帶著的東西", none = "東西沒給出去", unknown = HELD_NONE,
 		fits = function(t) return item_of(t) end },
-	put_down = { on = "身上帶著的東西", none = "沒放下",
+	put_down = { on = "身上帶著的東西", none = "沒放下", unknown = HELD_NONE,
 		fits = function(t) return item_of(t) end },
 }
 
@@ -288,4 +319,28 @@ function island_actors.report(st, act, text, fallback)
 		said = said .. "；" .. fallback
 	end
 	return said
+end
+
+-- 對象欄寫了、這個動作卻認不出要用哪一樣時（SPEC §4.3「只有沒寫才走預設」）：回傳要回報的那句；
+-- nil＝當成沒寫，照預設做（對象欄空白，或只有不算指名的字）。
+-- 在場、但不是這一類＝report 那句；指名了卻哪裡都沒有＝fallback；一樣也認不出＝這個動作的 unknown。
+-- 呼叫的地方先用自己的認法找過（認得、用得上的已經拿去做了），到這裡的都不拿別的東西頂替
+function island_actors.unresolved(st, act, text, fallback)
+	text = text or ""
+	if text == "" then
+		return nil
+	end
+	local spec = island_actors.ACTS_ON[act]
+	local said = island_actors.report(st, act, text, fallback)
+	if said then
+		return said
+	end
+	local vocab = island_actors.item_vocab()
+	if spec.plain and next(island_actors.mentions(text, { { key = 1, names = spec.plain } }, vocab)) then
+		return nil
+	end
+	if spec.plain_items and next(island_actors.mentions(text, island_actors.item_entries())) then
+		return nil
+	end
+	return spec.unknown
 end
