@@ -234,9 +234,30 @@ end
 -- ------------------------------------------------------------------
 -- 上岸
 -- ------------------------------------------------------------------
+local BEACH_LOAD_M = 32        -- 上岸前把登陸點四周這麼大的範圍讀進記憶體（公尺）
+local BEACH_Y = { -16, 60 }    -- 沙灘要讀的高度範圍（公尺）；找地面只在這裡面找
+local GROUND_SCAN_Y = { 60, -4 } -- 找地面從多高找到多低（公尺）
+
+local function beach_box(ship)
+	return { x = ship.x - BEACH_LOAD_M, y = BEACH_Y[1], z = ship.z - BEACH_LOAD_M },
+		{ x = ship.x + BEACH_LOAD_M, y = BEACH_Y[2], z = ship.z + BEACH_LOAD_M }
+end
+
+-- 把一個登陸點四周已經生成過的地同步讀回記憶體。沒人在的區塊閒置 29 秒就被卸掉（SPEC §7）：
+-- 生成完到真的放人之間隔著問四族的那幾分鐘，所以每次要讀沙灘之前都先讀回來，不靠「剛剛才生成過」
+local function load_beach(ship)
+	core.load_area(beach_box(ship))
+end
+
+-- (x,z) 這一柱的地面上方那一格的 y。
+-- 第二個回傳值 true＝這一柱有還沒讀進記憶體的格（ignore）：那是「讀不到」，不是「這裡沒有地」，兩件事不能混
 local function ground_y(x, z)
-	for y = 60, -4, -1 do
-		local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
+	for y = GROUND_SCAN_Y[1], GROUND_SCAN_Y[2], -1 do
+		local name = core.get_node({ x = x, y = y, z = z }).name
+		if name == "ignore" then
+			return nil, true
+		end
+		local def = core.registered_nodes[name]
 		-- 貨箱不算地面：同一個沙灘再放一次時，新箱子要取代舊的，不是疊在上面
 		if def and def.walkable and not (def.groups.leaves or def.groups.tree or def.groups.crate) then
 			return y + 1
@@ -264,18 +285,40 @@ function island_opening.layout(ship)
 end
 island_opening.ground_y = ground_y
 
--- 把一船人和貨放上沙灘。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）
+-- 把一船人和貨放上沙灘。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）。
+-- 那塊沙灘要已經生成過（開局流程用 island_core.emerge 等過）；讀進記憶體這裡自己做。
+-- 放不上去＝回傳 nil 與原因，而且一個人、一件貨都還沒放（先把每一格都找好才開始放）
 function island_opening.land(ship, plan, model)
+	load_beach(ship)
 	local crate_at, people_at = island_opening.layout(ship)
+	local unread
 	local function spot(c)
-		local y = c and ground_y(c.x, c.z)
+		local y, ignore = ground_y(c.x, c.z)
+		unread = unread or (ignore and c)
 		return y and { x = c.x, y = y, z = c.z }
+	end
+	local function fail(what)
+		if unread then
+			-- 讀不到不是沙灘的問題，是程式沒等地形：記成錯誤，訊息講明是哪一格
+			local p = { x = unread.x, y = 0, z = unread.z }
+			core.log("error", ("[island_opening] %s 的沙灘讀不到：(%d,%d) 那一柱沒有讀進記憶體（區塊 loaded=%s）")
+				:format(ship.zh, unread.x, unread.z, tostring(core.compare_block_status(p, "loaded"))))
+			return nil, ship.zh .. " 的沙灘讀不到（那塊地還沒生成，或讀不進記憶體）"
+		end
+		return nil, ship.zh .. " 的" .. what .. "放不上沙灘"
 	end
 
 	-- 貨箱：船上帶來的東西全部裝在裡面（SPEC §8.3）
 	local crate_pos = spot(crate_at)
 	if not crate_pos then
-		return nil, ship.zh .. " 的貨箱放不上沙灘"
+		return fail("貨箱")
+	end
+	local people_pos = {}
+	for i, p in ipairs(plan.people) do
+		people_pos[i] = people_at[i] and spot(people_at[i])
+		if not people_pos[i] then
+			return fail(" " .. p.name .. " ")
+		end
 	end
 	-- 貨物和活的牲口分開記：牲口不在箱子裡（SPEC §8.3）
 	local items, known, stock = {}, {}, {}
@@ -298,10 +341,10 @@ function island_opening.land(ship, plan, model)
 
 	local landed = {}
 	for i, p in ipairs(plan.people) do
-		local pos = spot(people_at[i])
-		local st = pos and island_actors.spawn(p.name, pos, ship.skin)
+		local pos = people_pos[i]
+		local st = island_actors.spawn(p.name, pos, ship.skin)
 		if not st then
-			return nil, ship.zh .. " 的 " .. p.name .. " 放不上沙灘"
+			return fail(" " .. p.name .. " ")
 		end
 		island_actors.attach_body(st, BODY_KG[p.sex], p.age)
 		st.sex, st.age, st.relation, st.ship = p.sex, p.age, p.relation, ship.id
@@ -380,13 +423,10 @@ local function ask_ship(ship, model, done)
 	attempt(1, nil)
 end
 
-local BEACH_LOAD_M = 32 -- 上岸前把登陸點四周這麼大的範圍讀進記憶體（公尺）
-
 -- 這艘船的人和貨要站的地方現在讀不讀得到。
 -- 生成全島之後沒人在的區塊會被卸掉，所以先同步讀回來再看
 function island_opening.beach_ready(ship)
-	core.load_area({ x = ship.x - BEACH_LOAD_M, y = -16, z = ship.z - BEACH_LOAD_M },
-		{ x = ship.x + BEACH_LOAD_M, y = 60, z = ship.z + BEACH_LOAD_M })
+	load_beach(ship)
 	local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
 	for inward = 0, 12, 2 do
 		for along = -4, 4, 2 do
@@ -461,37 +501,42 @@ function island_opening.start()
 		end
 	end
 
-	-- 角色看不到還沒生成的地方，所以先把整座島生成好（SPEC §8.3）。
-	-- island_opening_pregen = false 時只生成四個沙灘（自動測試用，省時間）
-	local minp = { x = -ISLAND_RADIUS, y = ISLAND_Y[1], z = -ISLAND_RADIUS }
-	local maxp = { x = ISLAND_RADIUS, y = ISLAND_Y[2], z = ISLAND_RADIUS }
-	local boxes = { { minp, maxp } }
-	if not core.settings:get_bool("island_opening_pregen", true) then
-		boxes = {}
-		for i, ship in ipairs(SHIPS) do
-			boxes[i] = { { x = ship.x - 32, y = -16, z = ship.z - 32 }, { x = ship.x + 32, y = 48, z = ship.z + 32 } }
-		end
-	else
-		announce("開局第一步：生成全島")
-	end
-	local pending = #boxes
-	for _, box in ipairs(boxes) do
-		local total, last_pct = nil, 0
-		core.emerge_area(box[1], box[2], function(_, _, remaining)
-			total = total or (remaining + 1)
-			local pct = math.floor((1 - remaining / total) * 10) * 10
-			if #boxes == 1 and pct > last_pct and remaining > 0 then
-				last_pct = pct
-				announce("生成全島 " .. pct .. "%")
-			end
-			if remaining == 0 then
+	-- 四個沙灘一定要真的生成完才往下走：引擎回報「全部完成」時，被別的要求搶先生成的區塊
+	-- 可能還是空的（SPEC §7「等地形生成完再讀」）；沙灘是空的，上岸前的檢查就會把整個開局中止
+	local function beaches_then_ask()
+		local pending = #SHIPS
+		for _, ship in ipairs(SHIPS) do
+			local minp, maxp = beach_box(ship)
+			island_core.emerge(minp, maxp, function()
 				pending = pending - 1
 				if pending == 0 then
 					ask_all()
 				end
+			end)
+		end
+	end
+
+	-- 角色看不到還沒生成的地方，所以先把整座島生成好（SPEC §8.3）。
+	-- island_opening_pregen = false 時只生成四個沙灘（自動測試用，省時間）
+	if not core.settings:get_bool("island_opening_pregen", true) then
+		beaches_then_ask()
+		return true, "開局開始"
+	end
+	announce("開局第一步：生成全島")
+	-- 全島只生成、不讀，直接用引擎的回報（整座島一次同步讀回記憶體太大）；要讀的沙灘接著另外等
+	local total, last_pct = nil, 0
+	core.emerge_area({ x = -ISLAND_RADIUS, y = ISLAND_Y[1], z = -ISLAND_RADIUS },
+		{ x = ISLAND_RADIUS, y = ISLAND_Y[2], z = ISLAND_RADIUS }, function(_, _, remaining)
+			total = total or (remaining + 1)
+			local pct = math.floor((1 - remaining / total) * 10) * 10
+			if pct > last_pct and remaining > 0 then
+				last_pct = pct
+				announce("生成全島 " .. pct .. "%")
+			end
+			if remaining == 0 then
+				beaches_then_ask()
 			end
 		end)
-	end
 	return true, "開局開始"
 end
 
