@@ -278,3 +278,66 @@ function island_actors.entries_of(keys)
 	return out
 end
 
+
+-- 樹的代號（「看到」欄的「樹#172,180」）：只看井號後面的座標，前面那個字怎麼寫都認
+-- （模型偶爾寫成簡體「树#…」）。回傳 x, z, 代號在對象欄裡的那一段字；沒有代號＝nil
+function island_actors.tree_ref(text)
+	local code = (text or ""):match("#%s*%-?%d+%s*,%s*%-?%d+")
+	if not code then
+		return nil
+	end
+	local x, z = code:match("(%-?%d+)%s*,%s*(%-?%d+)")
+	return tonumber(x), tonumber(z), code
+end
+
+-- 叫得出名字的一切：物品、樹、灌叢、動物、作物、構件（動物、作物的表不在時不算：不開遊戲的純計算測試）。
+-- key 前面加上是哪一類，各表的 key 才不會撞在一起
+local all_entry_list
+function island_actors.all_entries()
+	if all_entry_list then
+		return all_entry_list
+	end
+	local list = {}
+	local function take(kind, entries)
+		for _, e in ipairs(entries) do
+			list[#list + 1] = { key = kind .. ":" .. e.key, names = e.names, loose = e.loose }
+		end
+	end
+	take("item", island_actors.item_entries())
+	take("tree", island_actors.tree_entries())
+	local bushes = {}
+	for _, id in ipairs(sorted_keys(island_items.BUSH_SPECIES)) do
+		local b = island_items.BUSH_SPECIES[id]
+		bushes[#bushes + 1] = { key = id, names = { b.zh }, loose = b.loose }
+	end
+	take("bush", bushes)
+	if island_animals then
+		take("animal", island_actors.animal_entries())
+	end
+	if island_farm then
+		take("crop", island_actors.crop_entries())
+	end
+	local parts = {}
+	for _, name in ipairs(sorted_keys(core.registered_nodes)) do
+		local def = core.registered_nodes[name]
+		if def.groups and (def.groups.buildpart or 0) > 0 and def.description and def.description ~= "" then
+			parts[#parts + 1] = { key = name, names = { def.description } }
+		end
+	end
+	take("part", parts)
+	all_entry_list = list
+	return list
+end
+
+-- 對象欄裡認得的名字（哪一類都算）；一個也認不出＝nil。回報「附近沒看到 X」用（SPEC §4.3「指名了卻沒有」）
+function island_actors.name_in(text)
+	local fit = island_actors.mentions(text or "", island_actors.all_entries())
+	local best
+	for _, e in ipairs(island_actors.all_entries()) do -- 照表的順序看：同分時挑哪一個要固定
+		local f = fit[e.key]
+		if f and (not best or better(f, best)) then
+			best = f
+		end
+	end
+	return best and best.name
+end

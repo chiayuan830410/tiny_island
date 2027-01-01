@@ -75,8 +75,9 @@ function island_actors.identify(st, text)
 				{ kind = "crate", item = it.name, label = island_actors.item_zh(it.name), where = "在貨箱裡" }, cpos)
 		end
 	end
+	local rx, rz, ref = island_actors.tree_ref(text) -- 樹的代號只看座標（「树#…」也認）
 	for _, base in ipairs(island_actors.tree_bases_near(pos, SEE_M)) do
-		local code = ("樹#%d,%d"):format(base.x, base.z)
+		local code = (rx == base.x and rz == base.z) and ref or ""
 		if core.get_node(base).name == "island_nodes:bamboo" then
 			add({ code, "竹子", "竹叢" }, { kind = "bamboo", label = "竹子", where = at(pos, base) }, base)
 		else
@@ -165,7 +166,8 @@ end
 --   empty＝用得上的東西在場、可是這個動作照樣沒有結果時，講它現在的樣子（只有採集）
 --   skip＝這幾類不拿來講（拿取：身上已經有的，照原本的回報；砍樹：物品）
 --   also＝講完之後，原本那句回報也照講
---   unknown＝對象欄寫了、可是在場的東西一樣也對不上時的回報（SPEC §4.3 表「認不出時」）
+--   absent＝對象欄寫了、可是在場的東西一樣也對不上時的回報（SPEC §4.3 表「不在場、認不出時」）：
+--     %s＝對象欄裡認得的名字，一個也認不出＝他寫的字加「」；unknown＝一個也認不出時改用這一句（放構件）
 --   plain＝不算指名的字（順帶講到的場所、工具、這個動作的統稱；表「不算指名」）：只有這些字＝當成沒寫；
 --     plain_items＝物品的名字也不算指名（砍樹）
 -- ------------------------------------------------------------------
@@ -216,7 +218,7 @@ local function is_container(itemname)
 	return false
 end
 local PLANT = { tree = true, bamboo = true, bush = true }
-local HELD_NONE, SEEN_NONE = "身上沒有那樣東西", "附近沒看到那樣東西"
+local HELD_NONE, SEEN_NONE = "身上沒有%s", "附近沒看到%s"
 local WATER_PLAIN = { "水", "井水", "井" }
 for _, n in ipairs(FRESH_NAMES) do
 	WATER_PLAIN[#WATER_PLAIN + 1] = n
@@ -237,51 +239,53 @@ local COOKED_RICE = "island_items:cooked_rice" -- 煮飯煮出來的東西：對
 island_actors.COOK_USES = { "island_items:rice", "island_items:iron_pot" } -- 煮飯用得上的（SPEC §4.3 表）
 
 island_actors.ACTS_ON = {
-	harvest = { on = "田裡種的作物", none = "沒有東西可收", unknown = SEEN_NONE, plain = { "田", "作物" },
+	harvest = { on = "田裡種的作物", none = "沒有東西可收", absent = SEEN_NONE, plain = { "田", "作物" },
 		fits = function(t) return t.kind == "crop" or (t.kind == "field" and "ctx") end },
 	gather = { on = "長著的草木或碎石地", none = "沒有東西可採", empty = "上面現在沒有採得到的東西",
+		absent = "這附近沒有採得到的%s",
 		fits = function(t) return PLANT[t.kind] or false end },
 	-- 砍樹的對象欄常順帶講到身上的東西（「砍樹生火要枝柴」），物品不拿來講
 	chop_tree = { on = "樹或竹子", none = "沒砍", skip = { held = true, ground = true, crate = true },
-		unknown = SEEN_NONE, plain_items = true,
+		absent = SEEN_NONE, plain_items = true,
 		fits = function(t) return t.kind == "tree" or t.kind == "bamboo" end },
-	attack = { on = "動物", none = "沒動手", unknown = SEEN_NONE,
+	-- 統稱（「獵物」「那隻動物」）＝沒寫是哪一種，打最近的動物
+	attack = { on = "動物", none = "沒動手", absent = SEEN_NONE, plain = { "獵物", "動物" },
 		fits = function(t) return t.kind == "animal" end },
-	pick_up = { on = "擺在地上或貨箱裡的東西", none = "沒拿到", skip = { held = true },
+	pick_up = { on = "擺在地上或貨箱裡的東西", none = "沒拿到", skip = { held = true }, absent = "這附近沒看到%s",
 		fits = function(t) return item_of(t) end },
-	eat = { on = "能直接吃的東西", none = "沒吃", unknown = HELD_NONE,
+	eat = { on = "能直接吃的東西", none = "沒吃", absent = HELD_NONE,
 		fits = function(t)
 			local it = item_of(t) or t.fruit
 			return it and is_food(it) and it or nil
 		end },
 	-- 裝水的容器認容器表（SPEC §3.5.1），不比名字
-	drink = { on = "水或裝著水的容器", none = "沒喝到", also = true, unknown = "身上和附近都沒有那樣東西",
+	drink = { on = "水或裝著水的容器", none = "沒喝到", also = true, absent = "身上和附近都沒有%s",
 		plain = WATER_PLAIN,
 		fits = function(t)
 			return t.kind == "water" or t.kind == "sea" or (item_of(t) and island_items.WATER_ITEM[t.item] and t.item)
 		end },
-	fill_waterskin = { on = "裝水的容器", none = "沒裝水", unknown = HELD_NONE, plain = WATER_PLAIN,
+	fill_waterskin = { on = "裝水的容器", none = "沒裝水", absent = HELD_NONE, plain = WATER_PLAIN,
 		fits = function(t)
 			return ((t.kind == "water" or t.kind == "sea") and "ctx") or (item_of(t) and is_container(t.item) and t.item)
 		end },
-	start_fire = { on = "柴（枝柴或竹竿）", none = "沒生火", unknown = HELD_NONE, plain = with(FIRE_PLAIN, { "火石" }),
+	start_fire = { on = "柴（枝柴或竹竿）", none = "沒生火", absent = HELD_NONE, plain = with(FIRE_PLAIN, { "火石" }),
 		fits = function(t)
 			return (item_of(t) == FLINT and "ctx") or (item_of(t) and is_fuel(t.item) and t.item)
 		end },
-	cook_rice = { on = "米", none = "沒煮", unknown = HELD_NONE, plain = with(FIRE_PLAIN, { "飯", "熟飯" }),
+	cook_rice = { on = "米", none = "沒煮", absent = HELD_NONE, plain = with(FIRE_PLAIN, { "飯", "熟飯" }),
 		fits = function(t)
 			if t.kind == "fire" or item_of(t) == COOKED_RICE then
 				return "ctx"
 			end
 			return item_of(t) and one_of(island_actors.COOK_USES, t.item)
 		end },
-	sow = { on = "能種進田裡的種子", none = "沒種", unknown = HELD_NONE, plain = { "田", "空田", "地" },
+	sow = { on = "能種進田裡的種子", none = "沒種", absent = HELD_NONE, plain = { "田", "空田", "地" },
 		fits = function(t) return (t.kind == "field" and "ctx") or (item_of(t) and is_seed(t.item) and t.item) end },
-	place = { on = "能搭起來的構件或土堆", none = "沒擺", unknown = "手上沒有能擺出來的那樣東西",
+	place = { on = "能搭起來的構件或土堆", none = "沒擺", absent = "手上沒有%s", unknown = "手上沒有能擺出來的那樣東西",
 		fits = function(t) return item_of(t) and island_actors.placeable(t.item) and t.item end },
-	give = { on = "身上帶著的東西", none = "東西沒給出去", unknown = HELD_NONE,
+	give = { on = "身上帶著的東西", none = "東西沒給出去", absent = HELD_NONE,
 		fits = function(t) return item_of(t) end },
-	put_down = { on = "身上帶著的東西", none = "沒放下", unknown = HELD_NONE,
+	put_down = { on = "身上帶著的東西", none = "沒放下", absent = HELD_NONE,
 		fits = function(t) return item_of(t) end },
 }
 
@@ -323,7 +327,7 @@ end
 
 -- 對象欄寫了、這個動作卻認不出要用哪一樣時（SPEC §4.3「只有沒寫才走預設」）：回傳要回報的那句；
 -- nil＝當成沒寫，照預設做（對象欄空白，或只有不算指名的字）。
--- 在場、但不是這一類＝report 那句；指名了卻哪裡都沒有＝fallback；一樣也認不出＝這個動作的 unknown。
+-- 在場、但不是這一類＝report 那句；指名了卻哪裡都沒有＝fallback；其餘＝absent 那句。
 -- 呼叫的地方先用自己的認法找過（認得、用得上的已經拿去做了），到這裡的都不拿別的東西頂替
 function island_actors.unresolved(st, act, text, fallback)
 	text = text or ""
@@ -342,5 +346,18 @@ function island_actors.unresolved(st, act, text, fallback)
 	if spec.plain_items and next(island_actors.mentions(text, island_actors.item_entries())) then
 		return nil
 	end
-	return spec.unknown
+	return island_actors.absent(act, text)
+end
+
+-- 對象欄寫的東西不在場、也不是這一類時的那句（SPEC §4.3 表「不在場、認不出時」）
+function island_actors.absent(act, text)
+	local spec = island_actors.ACTS_ON[act]
+	local name = island_actors.name_in(text)
+	if (text or "") == "" then
+		name = "那樣東西" -- 沒寫卻走到這裡（身上什麼都沒有時放下）：沒有字可以帶回去
+	end
+	if not name and spec.unknown then
+		return spec.unknown
+	end
+	return spec.absent:format(name or ("「" .. text .. "」"))
 end

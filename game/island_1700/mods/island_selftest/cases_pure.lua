@@ -339,9 +339,10 @@ case("對象指名：指名吃野果、身上沒有，不會改成喝水囊", fu
 	island_actors.do_eat(st, "九芎上的野果")
 	T.eq(st.wake, "身上沒有野果", "照實回報沒有")
 	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
-	-- 沒指名：照舊，沒有吃的就喝水囊
+	-- 沒指名、身上沒有吃的：照實講，也不喝水囊（2027-01-01 Ken 決定）
 	island_actors.do_eat(st, "")
-	T.eq(st.wake, "喝光了水囊裡的水，口不渴了；水囊空了", "沒指名的預設行為保留")
+	T.eq(st.wake, "身上沒有能直接吃的東西", "沒得吃就說沒得吃")
+	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
 end)
 
 case("對象指名：要做的東西沒有做法，不會把提到的材料當成品", function()

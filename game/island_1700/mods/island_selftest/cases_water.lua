@@ -302,7 +302,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	T.check(vector.distance(st.obj:get_pos(), cpos) < 3, "說一次就走到箱邊（還差 "
 		.. vector.distance(st.obj:get_pos(), cpos) .. "，剛剛：" .. tostring(st.wake) .. "）")
 	-- 箱裡沒有的東西：講清楚是箱裡和地上都沒有
-	T.eq(T.intent(st, { action = "pick_up", target = "神像" }, 30), "貨箱裡和附近的地上都沒有神像", "箱裡沒有那樣東西")
+	T.eq(T.intent(st, { action = "pick_up", target = "神像" }, 30), "貨箱裡和附近的地上都沒有「神像」", "箱裡沒有那樣東西：認不出的字原樣帶回去")
 	T.remove(st)
 	T.remove(other)
 end)
@@ -599,9 +599,10 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
 	end
 	T.check(math.abs(island_items.kg("island_items:waterskin_full") - 2.1) < 1e-9, "水囊滿的還是 2.1 公斤")
-	-- 沒東西吃時，吃＝喝身上的水（跟喝同一套）
-	st.body.water_deficit = 0
-	T.eq(T.intent(st, { action = "eat" }, 20), "喝光了水囊裡的水，口不渴了；水囊空了", "沒得吃就喝水囊")
+	-- 沒東西吃：照實講，不替他喝身上的水（2027-01-01 Ken 決定；原本沒得吃就把水囊喝了）
+	local skins = T.count(st, "island_items:waterskin_full")
+	T.eq(T.intent(st, { action = "eat" }, 20), "身上沒有能直接吃的東西", "沒得吃就說沒得吃")
+	T.eq(T.count(st, "island_items:waterskin_full"), skins, "水囊沒被喝掉")
 
 	-- 缺材料、缺工具、沒有空容器
 	local a = T.actor(vector.offset(g, 0, 0, 4), { { name = "island_items:knife", count = 1 } })
@@ -750,6 +751,17 @@ case("裝水、喝水：看得到流水在幾步外，會先走過去再做", fu
 	end
 	st.held = { { name = "island_items:waterskin_empty", count = 1 } }
 	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身邊沒有水", "沒有水就說沒有")
+	-- 只看得到海水在幾步外：不專程走過去喝海水（2027-01-01 Ken 決定）
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 6, -1, dz), { name = "island_nodes:sea_water_source" })
+	end
+	st.held = {}
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "drink" }, 20), "附近找不到淡水，身上也沒有水", "只有海水：不走去喝")
+	T.check(vector.distance(st.obj:get_pos(), g) < 1, "人沒有走開")
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 6, -1, dz), { name = "island_nodes:grass" })
+	end
 	T.remove(st)
 end)
 

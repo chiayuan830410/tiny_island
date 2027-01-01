@@ -285,7 +285,7 @@ case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做�
 	T.eq(T.intent(st, { action = "craft", target = "尖石" }, 150), "做好了：打石", "兩塊石頭敲出尖石")
 	T.eq(T.count(st, "island_items:sharp_stone"), 1, "尖石在身上")
 
-	T.eq(T.intent(st, { action = "gather", target = "沒這種東西" }, 30), "這附近沒有採得到的沒這種東西", "採不到的回報")
+	T.eq(T.intent(st, { action = "gather", target = "沒這種東西" }, 30), "這附近沒有採得到的「沒這種東西」", "採不到的回報：認不出的字原樣帶回去")
 	T.remove(st)
 
 	-- 茅草與茅草頂：草地上割、蓋在柱子旁
@@ -360,7 +360,7 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	says({ action = "harvest", target = "月桃" }, "月桃在", "，可是它不是田裡種的作物，沒有東西可收", "收成對著月桃")
 	T.eq(T.intent(st, { action = "harvest" }, 30), "附近沒有能收的作物", "沒指名、附近也沒有作物：照原本的回報")
 	-- 寫了、在場的東西一樣也對不上＝認不出時那句（2027-01-01 改：原本當成沒寫，身邊有熟的作物就全收了）
-	T.eq(T.intent(st, { action = "harvest", target = "黃藤" }, 30), "附近沒看到那樣東西", "指名的東西不在場：認不出")
+	T.eq(T.intent(st, { action = "harvest", target = "黃藤" }, 30), "附近沒看到黃藤", "指名的東西不在場：講出名字")
 	-- 裝水：拿不是容器的東西裝（當時的實局是拿鐵鍋裝、回「沒有空水囊」；鐵鍋後來成了裝水的容器，這裡改拿布）
 	local kept = st.held
 	st.held = { { name = "island_items:cloth", count = 1 } }
@@ -376,7 +376,7 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	-- 採集：不結果的季節、剛摘過，都承認樹在那裡；不是草木的東西照實講
 	says({ action = "gather", target = "欖仁樹" }, "欖仁樹在", "，上面現在沒有採得到的東西", "四月的欖仁樹")
 	T.eq(T.intent(st, { action = "gather", target = "鐵鍋" }, 30), "鐵鍋在身上，可是它不是長著的草木或碎石地，沒有東西可採", "採身上的鍋")
-	T.eq(T.intent(st, { action = "gather", target = "沒這種東西" }, 30), "這附近沒有採得到的沒這種東西", "不在場：照原本的回報")
+	T.eq(T.intent(st, { action = "gather", target = "沒這種東西" }, 30), "這附近沒有採得到的「沒這種東西」", "認不出的字原樣帶回去")
 	-- 砍樹：指名月桃不拿最近的樹來砍；寫樹名砍的是那一種
 	says({ action = "chop_tree", target = "月桃" }, "月桃在", "，可是它不是樹或竹子，沒砍", "砍月桃")
 	island_actors.add_raw(st, "island_items:axe", 1)
@@ -502,24 +502,51 @@ case("對象欄寫了在場但不是這一類、或認不出的東西：照實�
 	refused("cook_rice", "月桃", "月桃在", NOT .. "米，沒煮")
 	refused("harvest", "月桃", "月桃在", NOT .. "田裡種的作物，沒有東西可收")
 	refused("pick_up", "月桃", "月桃在", NOT .. "擺在地上或貨箱裡的東西，沒拿到")
-	-- ④ 一樣叫得出名字的東西也沒有
-	refused("eat", "早餐", "身上沒有那樣東西", "")
-	refused("start_fire", "早餐", "身上沒有那樣東西", "")
-	refused("sow", "早餐", "身上沒有那樣東西", "")
-	refused("drink", "早餐", "身上和附近都沒有那樣東西", "")
-	refused("fill_waterskin", "早餐", "身上沒有那樣東西", "")
-	refused("cook_rice", "早餐", "身上沒有那樣東西", "")
-	refused("harvest", "早餐", "附近沒看到那樣東西", "")
-	refused("chop_tree", "早餐", "附近沒看到那樣東西", "")
-	refused("attack", "早餐", "附近沒看到那樣東西", "")
-	refused("pick_up", "早餐", "這附近沒看到早餐", "")
+	-- ④ 一個名字也認不出：他寫的字原樣加「」帶回去
+	refused("eat", "早餐", "身上沒有「早餐」", "")
+	refused("start_fire", "早餐", "身上沒有「早餐」", "")
+	refused("sow", "早餐", "身上沒有「早餐」", "")
+	refused("drink", "早餐", "身上和附近都沒有「早餐」", "")
+	refused("fill_waterskin", "早餐", "身上沒有「早餐」", "")
+	refused("cook_rice", "早餐", "身上沒有「早餐」", "")
+	refused("harvest", "早餐", "附近沒看到「早餐」", "")
+	refused("chop_tree", "早餐", "附近沒看到「早餐」", "")
+	refused("attack", "早餐", "附近沒看到「早餐」", "")
+	refused("pick_up", "早餐", "這附近沒看到「早餐」", "")
+	refused("put_down", "早餐", "身上沒有「早餐」", "")
+	-- 認得的名字、只是不在場（別類的也算：灌叢、動物、構件）：講出名字
+	refused("eat", "水牛", "身上沒有水牛", "")
+	refused("attack", "梅花鹿", "附近沒看到梅花鹿", "")
+	refused("harvest", "竹牆", "附近沒看到竹牆", "")
 	T.check(#bad == 0, table.concat(bad, "｜"))
 
-	-- ① 沒寫、或只寫了順帶的場所（「流水」「田」）、喝水的「水」：照預設
+	-- 樹的代號只看座標：簡體「树#」也認得是那一棵
+	local code = ("树#%d,%d"):format(tree.x, tree.z)
+	island_actors.apply_intent(st, { action = "chop_tree", target = code })
+	local q = (st.queue and st.queue.kind == "chop") and st.queue or st.act
+	T.check(q.kind == "chop" and vector.equals(q.base, tree), "「" .. code .. "」＝那一棵樹（" .. tostring(st.wake) .. "）")
+	st.act, st.queue = { kind = "idle" }, nil
+	st.obj:set_pos(start)
+	-- 攻擊寫統稱＝沒寫是哪一種，打最近的動物
+	for _, word in ipairs({ "獵物", "那隻動物" }) do
+		island_actors.apply_intent(st, { action = "attack", target = word })
+		T.check(st.act.kind == "hunt", "攻擊「" .. word .. "」：追最近的動物（" .. tostring(st.wake) .. "）")
+		st.act = { kind = "idle" }
+		st.obj:set_pos(start)
+	end
+	-- 拿取沒寫、地上沒東西、身邊有構件：不拆
+	local wall = vector.round(vector.offset(start, 2, 0, 0))
+	core.set_node(wall, { name = "island_nodes:bamboo_wall" })
 	st.crate = nil
+	T.eq(T.intent(st, { action = "pick_up", target = "" }, 30), "這附近地上沒有東西可以撿", "沒寫不拆構件")
+	T.eq(core.get_node(wall).name, "island_nodes:bamboo_wall", "竹牆還在")
+	core.remove_node(wall)
+	st.held = table.copy(held)
+
+	-- ① 沒寫、或只寫了順帶的場所（「流水」「田」）、喝水的「水」：照預設
 	T.eq(T.intent(st, { action = "eat", target = "" }, 60), "吃了一餐飯", "沒寫：熟的先")
 	T.check(T.intent(st, { action = "drink", target = "水" }, 30):find("喝", 1, true), "喝水的「水」不算指名")
-	T.check(T.intent(st, { action = "fill_waterskin", target = "流水" }, 30) ~= "身上沒有那樣東西", "裝水寫「流水」＝順帶講到的場所")
+	T.check(T.intent(st, { action = "fill_waterskin", target = "流水" }, 30) ~= "身上沒有「流水」", "裝水寫「流水」＝順帶講到的場所")
 	T.remove(st)
 	island_animals.remove(crab)
 	core.remove_node(ripe)

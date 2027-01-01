@@ -944,12 +944,7 @@ end
 -- ------------------------------------------------------------------
 -- 意圖 → 動作（模型輸出永遠是資料；做不做得到由這裡裁定）
 -- ------------------------------------------------------------------
-local function parse_tree_ref(s)
-	local x, z = s:match("樹#(-?%d+),(-?%d+)")
-	if x then
-		return tonumber(x), tonumber(z)
-	end
-end
+local parse_tree_ref = island_actors.tree_ref -- 只看井號後面的座標（names.lua）
 
 -- 對象欄拆成「東西的名字」和「幾個」：「米 20」「20斤米」「原木×2」「漁網」
 local function parse_item_ref(text)
@@ -1641,12 +1636,13 @@ dispatch = function(st, intent)
 		table.sort(parts, function(a, b)
 			return vector.distance(pos, a) < vector.distance(pos, b)
 		end)
-		-- 指名的構件照 SPEC §4.3「對象怎麼認」對名字（「夯土牆」不會拆到旁邊的「土牆」）；一樣的取最近的；沒指名＝最近的
+		-- 指名的構件照 SPEC §4.3「對象怎麼認」對名字（「夯土牆」不會拆到旁邊的「土牆」）；一樣的取最近的。
+		-- 沒指名不拆（SPEC §4.3 拿取，2027-01-01 Ken 決定：原本地上沒東西就把最近的構件拆了）
 		local part_names = {}
 		for i, p in ipairs(parts) do
 			part_names[i] = core.get_node(p).name
 		end
-		local hi = target == "" and (parts[1] and 1) or island_actors.pick_named(target, part_entries(), part_names)
+		local hi = target ~= "" and island_actors.pick_named(target, part_entries(), part_names)
 		local hit = hi and parts[hi]
 		if hit then
 			local p = hit
@@ -1677,8 +1673,10 @@ dispatch = function(st, intent)
 			end })
 			return
 		end
-		st.wake = target ~= "" and ((island_crate.near(pos, CRATE_REACH_M) and "貨箱裡和附近的地上都沒有" or "這附近沒看到")
-			.. target) or "這附近地上沒有東西可以撿"
+		-- 講出他寫的名字；一個也認不出就把原字加「」帶回去（SPEC §4.3「指名了卻沒有」）
+		local said_name = target ~= "" and (island_actors.name_in(target) or ("「" .. target .. "」"))
+		st.wake = said_name and ((island_crate.near(pos, CRATE_REACH_M) and "貨箱裡和附近的地上都沒有" or "這附近沒看到")
+			.. said_name) or "這附近地上沒有東西可以撿"
 		-- 指名的東西在場、只是不是擺著的東西（長在樹上的果、灌叢、動物）：照實講，不說成沒看到
 		local said = island_actors.report(st, act, target, nil)
 		if said then
@@ -1720,7 +1718,7 @@ dispatch = function(st, intent)
 			island_actors.do_put_down(st, best, n)
 			return
 		end
-		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
+		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.absent(act, want))
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1743,7 +1741,7 @@ dispatch = function(st, intent)
 			best = st.held[1] and st.held[1].name
 		end
 		if not best then
-			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
+			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.absent(act, want))
 			st.act = { kind = "idle" }
 			return
 		end
@@ -1781,7 +1779,8 @@ dispatch = function(st, intent)
 			island_actors.do_drink(st, target)
 		else
 			local kinds, zh, far
-			for _, k in ipairs({ { island_actors.FRESH, "水" }, { island_actors.WELL, "井" }, { island_actors.SEAW, "水" } }) do
+			-- 只走去淡水（溪水、井）；只看得到海水不專程走過去喝（SPEC §4.3 喝水，2027-01-01 Ken 決定）
+			for _, k in ipairs({ { island_actors.FRESH, "水" }, { island_actors.WELL, "井" } }) do
 				kinds, zh = k[1], k[2]
 				far = island_actors.water_near(pos, island_actors.WATER_FIND_M, kinds)
 				if far then
@@ -1791,7 +1790,9 @@ dispatch = function(st, intent)
 			if far then
 				go_beside(st, pos, far, kinds, zh, { kind = "drinkarrive" })
 			else
-				st.wake = island_actors.report(st, act, target, "附近找不到水，身上也沒有水")
+				local sea = island_actors.water_near(pos, island_actors.WATER_FIND_M, island_actors.SEAW)
+				st.wake = island_actors.report(st, act, target,
+					sea and "附近找不到淡水，身上也沒有水" or "附近找不到水，身上也沒有水")
 				st.act = { kind = "idle" }
 			end
 		end
