@@ -1,6 +1,6 @@
 -- 動物生態（SPEC §3.6／D34）：草、鹿的一生、存檔。
 
-local case, T = island_selftest.day_case, island_selftest.T
+local case, T = island_selftest.case, island_selftest.T
 local DAY = 86400
 
 local function deer_list()

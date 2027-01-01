@@ -2,15 +2,7 @@
 
 local T = island_selftest.T
 
--- 這一組的案例一律從正午開始：看多遠照引擎的時刻算（SPEC §4.2），而引擎的時刻接著上一個案例走——
--- 不固定的話，幾公尺外的月桃、地上的竹竿看不看得到，就看前面的案例跑了多久（整組跑時天黑了、單獨跑時沒事）。
--- 要夜裡的案例自己再撥
-local function case(name, fn)
-	island_selftest.case(name, function(...)
-		core.set_timeofday(0.5)
-		return fn(...)
-	end)
-end
+local case = island_selftest.case
 
 local DAY = 86400
 

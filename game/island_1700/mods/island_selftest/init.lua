@@ -18,16 +18,11 @@ function island_selftest.case(name, fn)
 	island_selftest.cases[#island_selftest.cases + 1] = { name = name, fn = fn }
 end
 
--- 從早上開始的案例。引擎的時辰照真實時間一直往前走（四分鐘一天；island_clock 撥的模擬時鐘不會動到它），
--- 所以輪到一個案例的時候是白天還是夜裡，要看前面的案例花了多久——看得到多遠、動物醒不醒著都跟著變，
--- 同一份程式這次過、下次不過。跟時辰有關的案例用這個登記；要夜裡的那一段自己撥 core.set_timeofday
+-- 每個案例都從早上開始（下面跑案例的地方撥）。引擎的時辰照真實時間一直往前走（四分鐘一天；island_clock 撥的
+-- 模擬時鐘不會動到它），不撥的話輪到一個案例時是白天還是夜裡，要看前面的案例花了多久——看得到多遠、
+-- 動物醒不醒著都跟著變，同一份程式這次過、下次不過。要夜裡的案例自己撥 core.set_timeofday；
+-- 做得久、做到天黑的案例，中途要靠眼睛找東西之前自己再撥回白天
 local MORNING = 0.3 -- 早上七點多：離傍晚（視覺的 dusk_h）還有一百秒真實時間
-function island_selftest.day_case(name, fn)
-	island_selftest.case(name, function()
-		core.set_timeofday(MORNING)
-		fn()
-	end)
-end
 
 function T.check(cond, what)
 	if cond then
@@ -324,6 +319,7 @@ core.register_globalstep(function()
 			return
 		end
 		T.speed() -- 上一個案例換過檔的話，換回來
+		core.set_timeofday(MORNING)
 		T.far_land(true)
 		co = coroutine.create(current.fn)
 		lost_before = island_actors.lost

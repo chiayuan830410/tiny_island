@@ -1,6 +1,6 @@
 -- 工具磨損（SPEC §4.6）：每一種耗損路徑、用壞、壞了留下什麼、換柄、同種兩件各自磨損、磨損跟著東西走、十分制。
 
-local case, T = island_selftest.day_case, island_selftest.T
+local case, T = island_selftest.case, island_selftest.T
 
 local W = island_items.WEAR
 local RATE_MIN = island_clock.RATE / 60 -- 動作計時的一秒＝幾模擬分鐘
