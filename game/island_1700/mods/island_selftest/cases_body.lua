@@ -35,6 +35,8 @@ case("身體被收走：當場接回去，走到一半的路、後面排的事�
 	T.speed()
 
 	-- 睡著的人接回來還是躺著
+	-- 要真的睏：不睏的人身體下一次結算就醒了（5 倍檔時伺服器每一步都結算一次，SPEC §5）
+	st.body.fatigue = 1
 	st.act = { kind = "sleep" }
 	island_actors.pose(st, true)
 	coroutine.yield()
