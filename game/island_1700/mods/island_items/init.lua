@@ -15,18 +15,19 @@ end
 -- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）；
 -- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）；
 -- groups.carve＝削得動木頭和竹（刀、尖石；木柄、削尖的竹竿、火鑽）；
--- groups.steel＝鐵器，敲石英迸得出點得著火絨的火星（取火表 IGNITERS 的 with_group）
-item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1, steel = 1 })
-item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
+-- groups.steel＝鐵器，敲石英迸得出點得著火絨的火星（取火表 IGNITERS 的 with_group）；
+-- groups.cut＝有割得開皮肉的刃口，能拿來解體動物的屍體（butcher；SPEC §4.3 解體）
+item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1, steel = 1, cut = 1 })
+item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1, cut = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
-item("stone_sword", "石劍", "stone_sword") -- 打起來怎樣由屬性算（strike.lua）
+item("stone_sword", "石劍", "stone_sword", 1, { cut = 1 }) -- 打起來怎樣由屬性算（strike.lua）
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
 -- 島上自己燒的陶器、玻璃瓶（SPEC §4.5「黏土、陶與燒製」；怎麼來的在 firing.lua）。裝水、能不能放火上煮的屬性在下面的容器表
 item("clay_pot", "陶鍋", "pot")
 item("clay_jar", "陶罐", "pot")
 item("glass_bottle", "玻璃瓶", "skin_empty", 10)
-item("knife", "刀", "knife", 1, { blade = 1, carve = 1, steel = 1 })
+item("knife", "刀", "knife", 1, { blade = 1, carve = 1, steel = 1, cut = 1 })
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -99,7 +100,7 @@ item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- �
 item("bamboo_tube_empty", "竹筒（空）", "bamboo", 10)
 item("bamboo_tube_full", "竹筒（滿）", "bamboo", 10)
 item("handle", "木柄", "handle", 10)
-item("sharp_stone", "尖石", "sharp_stone", 10, { carve = 1 })
+item("sharp_stone", "尖石", "sharp_stone", 10, { carve = 1, cut = 1 }) -- 打出來的石刃：削得動木頭，也割得開皮肉
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
 item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 60)
 item("dirt_pile", "土堆", "dirt_pile", 30)
@@ -591,6 +592,58 @@ for _, m in ipairs(island_items.MEATS) do
 	island_items.FOOD[#island_items.FOOD + 1] = { name = raw, kcal = kcal, ill_p = 0.25,
 		done = "生吞了一塊生" .. m.zh .. "，腥味很重" }
 end
+-- 放到發臭的生肉（SPEC §3.6 屍體：死後過了半天才割下來的肉）。一種生肉一樣，熱量跟那種生肉一樣；
+-- 吃一塊發病的機率＝SPOILED_ILL_P【假設：發臭的肉十次有九次吃出病；原本照病原量算「一塊就病、三塊致死」，
+-- 生病改成機率之後（SPEC §4.1）一次病就是一次病，沒有「多吃幾塊更重」】。
+-- island_items.SPOILED[生肉的物品名]＝發臭的那一樣；食物表上記 spoiled＝已經壞了（通則照這一欄講）
+local SPOILED_ILL_P = 0.9
+island_items.SPOILED = {}
+do
+	local raws = { { item = "island_items:venison_raw", id = "venison", zh = "鹿肉" } }
+	for _, m in ipairs(island_items.MEATS) do
+		raws[#raws + 1] = { item = "island_items:" .. m.id .. "_raw", id = m.id, zh = m.zh }
+	end
+	for _, r in ipairs(raws) do
+		local name = "island_items:" .. r.id .. "_spoiled"
+		local kcal
+		for _, f in ipairs(island_items.FOOD) do
+			kcal = f.name == r.item and f.kcal or kcal
+		end
+		item(r.id .. "_spoiled", "發臭的生" .. r.zh .. "（一塊）", "venison_raw", 60)
+		island_items.KG[name] = island_items.KG[r.item]
+		island_items.SPOILED[r.item] = name
+		island_items.FOOD[#island_items.FOOD + 1] = { name = name, kcal = kcal, ill_p = SPOILED_ILL_P, spoiled = true,
+			done = "吃了一塊發臭的生" .. r.zh .. "，又酸又臭" }
+	end
+end
+
+-- 獸皮（SPEC §3.6 屍體）：解體時整張剝下來的生皮，一頭一張，大小照那頭動物死的時候多重分三級。
+-- 名字不用括號寫大小：回報裡括號會被當成份量去掉（「生鹿肉（一塊）」→「生鹿肉」），大小要留著。
+--   from_body_kg 體重到這個數以上算這一級（公斤）；比最小那一級還輕的（雞、剛出生的小豬）剝不成一張
+--   kg           這一級一張算多重（公斤；皮約佔活體重 7%，取這一級裡常見體重的數）
+--   area_m2      一張大約多大（平方公尺）【假設】——留給以後鞣皮、做風箱時算用料，現在沒有規則用到
+-- 出處見 SPEC 附錄 C「屍體、解體與獸皮」
+island_items.HIDES = {
+	{ id = "hide_small", zh = "小張獸皮", from_body_kg = 3, kg = 0.6, area_m2 = 0.3 },
+	{ id = "hide_medium", zh = "中張獸皮", from_body_kg = 20, kg = 4, area_m2 = 1.0 },
+	{ id = "hide_large", zh = "大張獸皮", from_body_kg = 150, kg = 25, area_m2 = 4.0 },
+}
+for _, h in ipairs(island_items.HIDES) do
+	h.item = "island_items:" .. h.id
+	item(h.id, h.zh, "cloth", 10, { hide = 1 })
+	island_items.KG[h.item] = h.kg
+end
+-- 體重 body_kg 的動物剝得下哪一級的皮（太小＝nil）
+function island_items.hide_for(body_kg)
+	local best
+	for _, h in ipairs(island_items.HIDES) do
+		if body_kg >= h.from_body_kg then
+			best = h
+		end
+	end
+	return best
+end
+
 -- 雞蛋：母雞下的。一顆 40 克、約 46 大卡（土雞蛋 129 kcal/100 g，扣殼）
 item("egg", "雞蛋", "fruit", 60)
 island_items.KG["island_items:egg"] = 0.04
@@ -609,7 +662,7 @@ island_items.USE = {
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）",
 	["island_items:clay_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水，跟鐵鍋一樣用",
-	["island_items:knife"] = "削竹竿、削木柄、削火鑽的工具",
+	["island_items:knife"] = "削竹竿、削木柄、削火鑽的工具；割得開皮肉（butcher）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉" .. island_items.fuel_zh() .. "；往燒著的火裡添柴（add_fuel）不用它",
 	["island_items:axe_head"] = "斧頭的木柄斷了剩下的鐵頭；裝上木柄又是一把斧頭",
 	["island_items:hoe_head"] = "鋤頭的木柄斷了剩下的鐵頭；裝上木柄又是一把鋤頭",
@@ -644,7 +697,7 @@ island_items.USE = {
 	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆；能當火絨",
 	["island_items:stone"] = "在碎石地、溪床撿來（gather），或用鎬從石頭地敲下來（dig）；敲成尖石",
 	["island_items:stone_pick"] = "敲礦、敲石頭地用（dig）",
-	["island_items:sharp_stone"] = ("石塊敲出來、有刃口的石片；能削木頭和竹，要花刀 %s 倍的時間"):format(STONE_WORK_X),
+	["island_items:sharp_stone"] = ("石塊敲出來、有刃口的石片；能削木頭和竹，要花刀 %s 倍的時間；割得開皮肉（butcher）"):format(STONE_WORK_X),
 	["island_items:coconut"] = "從椰子樹摘來（gather）；吃的時候連椰子水一起喝，解一點渴",
 	["island_items:terminalia_nut"] = "夏秋從欖仁樹摘來（gather）",
 	["island_items:pandanus_fruit"] = "五六月從林投摘來（gather）",
@@ -726,6 +779,13 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 			island_items.USE[name] = s
 		end
 	end
+end
+
+for _, spoiled in pairs(island_items.SPOILED) do
+	island_items.USE[spoiled] = "從已經發臭的屍體上割下來的肉（butcher）"
+end
+for _, h in ipairs(island_items.HIDES) do
+	island_items.USE[h.item] = "解體動物的屍體時整張剝下來的皮（butcher）；還沒有處理過"
 end
 
 function island_items.kg(name)

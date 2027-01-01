@@ -333,8 +333,9 @@ local function build()
 		local made_line = #made > 0 and ("可以拿來做：" .. table.concat(made, "、")) or nil
 		local f = food[name]
 		local food_line = f and ("能直接吃（eat），一份約頂 " .. string.format("%.1f", f.kcal / MEAL_KCAL):gsub("%.0$", "")
-			.. " 餐飯" .. (f.ill_p >= 0.1 and "；生吃容易鬧肚子，鬧得厲害會死" or ""))
-		local drop_line = dropped_by[name] and ("打倒" .. table.concat(dropped_by[name], "、") .. "得到（attack）")
+			.. " 餐飯" .. (f.spoiled and "；已經壞了，吃了多半會生病，病得厲害會死"
+				or f.ill_p >= 0.1 and "；生吃容易鬧肚子，鬧得厲害會死" or ""))
+		local drop_line = dropped_by[name] and ("從" .. table.concat(dropped_by[name], "、") .. "的屍體上割下來（butcher）")
 		-- 一句話＝寫好的用法；沒寫的依序拿打獵得到、能吃、能做什麼頂上，都沒有就照實講（附錄 G）。
 		-- 拿來頂的那一句不再重複列在全文裡（以前熟飯「能直接吃（eat）」兩行、石鎬做法兩行）
 		local brief = island_items.USE[name] or drop_line or food_line or made_line or "目前沒有派得上用場的地方"
@@ -395,7 +396,8 @@ local function build()
 		local brief = ACTIVE_ZH[sp.active]
 			.. ((sp.flee_dist or 0) > 0 and ("；人走到 " .. sp.flee_dist .. " 步內就逃") or "；不躲人")
 			.. (sp.school and "；在水邊可以捕（fish）" or
-				(#drops > 0 and ("；打倒了（attack）有" .. table.concat(drops, "、")) or "；打倒了沒有東西可拿"))
+				(#drops > 0 and ("；死了留下屍體，解體（butcher）得到" .. table.concat(drops, "、") .. (sp.hide and "和獸皮" or ""))
+					or "；死了留下屍體，上面沒有成塊的肉可取"))
 			.. (sp.guide and ("；" .. sp.guide) or "")
 		local more = {}
 		local lf = sp.life
@@ -555,6 +557,30 @@ local function build()
 	end
 	local F = island_nodes.FUMAROLE
 	add("ore:" .. F.id, "地方與東西", F.zh, F.look .. "；" .. F.where_zh .. "；挖不動", {}, {})
+
+	-- 動物的屍體與解體：數字從屍體的資料印（island_animals/carcass.lua）
+	local cc, stages = island_carcass.CFG, {}
+	for _, s in ipairs(island_carcass.STAGES) do
+		stages[s.id] = s
+	end
+	local edges = {}
+	for name, def in pairs(core.registered_items) do
+		if def.groups and (def.groups.cut or 0) > 0 then
+			edges[#edges + 1] = item_zh(name)
+		end
+	end
+	table.sort(edges)
+	add("carcass", "地方與東西", "動物的屍體",
+		"動物死了，身體留在原地；肉和皮要解體（butcher，對象寫是哪一種動物的屍體）才拿得到；要有割得開皮肉的利器（"
+			.. table.concat(edges, "、") .. "），" .. cc.hand_max_kg .. " 公斤以下的小動物（雞那麼大）徒手也解得開",
+		{
+			("解體的工照體重算：每公斤約 %d 分鐘，最少 %d 分鐘；幾個人解同一具，工是加在一起算的"):format(cc.min_per_kg, cc.min_floor),
+			("一次做約 %d 分鐘就停下來；沒解完的留著，再下一次 butcher 就接著做；先開膛剝皮，皮整張下來之後才一塊一塊割下肉；太小的動物剝不成一張皮")
+				:format(cc.round_min),
+			("死後約 %d 個小時起發臭，這時割下來的是發臭的肉；約 %d 天起整具腐爛，肉和皮都取不了；約 %d 天後只剩骨頭")
+				:format(stages.stale.from_day * 24, stages.decay.from_day, stages.bones.from_day),
+			"拿得動的屍體可以整具扛走（pick_up，對象寫「某某的屍體」），重量算在身上，一次只能扛一具；放下用 put_down，對象寫「屍體」",
+		}, { "屍體", "骨骸", "解體", "死掉的動物" })
 
 	table.sort(entries, function(a, b)
 		if a.cat ~= b.cat then

@@ -1186,7 +1186,7 @@ case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦�
 	-- 原始碼裡每一個「做一段時間」的動作（busy、work）都要寫強度：漏寫的會被照站著算，
 	-- 以前就是這樣把歇著、等大腦回覆全算成勞動
 	local files = { "island_actors/actions.lua", "island_actors/perceive.lua", "island_actors/gather.lua",
-		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_brain/init.lua" }
+		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_brain/init.lua" }
 	local found, marks = 0, {}
 	for _, f in ipairs(files) do
 		local mod, rel = f:match("^([^/]+)/(.+)$")
@@ -2743,4 +2743,202 @@ case("貨架上的新牲口（SPEC §8.2）：黃牛、馬、狗、貓買得到�
 	T.eq(by.dog.unit, "隻", "狗論隻")
 	T.eq(by.horse.unit, "匹", "馬論匹")
 	T.check(by.horse.price > by.buffalo.price, "馬比牛貴（《裨海紀遊》：內地馬艱於渡海）")
+end)
+
+-- ------------------------------------------------------------------
+-- 動物的屍體與解體（SPEC §3.6 屍體、§4.3 解體）：算數的部分
+-- ------------------------------------------------------------------
+local function carcass(sp, zh, kg, meat_item, meat, has_hide)
+	return island_carcass.new(sp, zh, kg, meat_item, meat, has_hide, "測試", 0, 1)
+end
+
+case("屍體的時間線：半天起發臭、兩天起腐爛、四十天起只剩骨頭；腐爛與白骨的天數跟人的遺體是同一組", function()
+	local function id(days)
+		return island_carcass.stage_at(days).id
+	end
+	T.eq(id(0), "fresh", "剛死")
+	T.eq(id(0.49), "fresh", "不到半天")
+	T.eq(id(0.5), "stale", "半天起發臭")
+	T.eq(id(1.9), "stale", "不到兩天")
+	T.eq(id(2), "decay", "第二天起腐爛")
+	T.eq(id(39.9), "decay", "四十天內")
+	T.eq(id(40), "bones", "第四十天起")
+	for _, days in ipairs({ 0, 1.9, 2, 39.9, 40, 400 }) do
+		local human = island_remains.stage_at(days).id
+		local animal = id(days)
+		T.eq(animal == "stale" and "fresh" or animal, human, "第 " .. days .. " 天：人和動物在同一個階段")
+	end
+	local rec = carcass("deer", "梅花鹿", 50, "island_items:venison_raw", 50, true)
+	local function d(stage_days)
+		local name, note = island_carcass.describe(rec, island_carcass.stage_at(stage_days))
+		return name .. "｜" .. tostring(note)
+	end
+	T.eq(d(0), "梅花鹿的屍體｜還新鮮", "新鮮")
+	T.eq(d(1), "梅花鹿的屍體｜已經發臭", "發臭")
+	T.eq(d(5), "梅花鹿的屍體｜已經腐爛", "腐爛")
+	T.eq(d(50), "梅花鹿的骨骸｜nil", "白骨")
+	T.check(not island_carcass.anything_left(rec, island_carcass.stage_at(5)), "腐爛了：肉和皮都取不了")
+	T.check(not island_carcass.anything_left(rec, island_carcass.stage_at(50)), "白骨：沒有東西可取")
+end)
+
+case("解體的算數：工時照體重、先剝皮再割肉、肉的總量不多不少、幾個人的工加在一起、做到一半剩多少記著", function()
+	local cfg = island_carcass.CFG
+	local fresh = island_carcass.stage_at(0)
+	local rec = carcass("deer", "梅花鹿", 50, "island_items:venison_raw", 50, true)
+	T.eq(island_carcass.total_min(rec), 50 * cfg.min_per_kg, "一頭 50 公斤的鹿要 100 分鐘的工")
+	T.check(not island_carcass.by_hand(rec), "鹿徒手解不開")
+	T.eq(rec.hide, "island_items:hide_medium", "鹿皮是中張")
+	-- 皮還沒剝下來之前割不到肉
+	local meat, hides, ticks = 0, 0, 0
+	local skin_ticks = math.ceil(island_carcass.total_min(rec) * cfg.skin_frac / cfg.tick_min)
+	for _ = 1, skin_ticks - 1 do
+		local out = island_carcass.work(rec, cfg.tick_min, fresh)
+		T.check(not out.hide and out.meat == 0, "剝皮的工還沒做滿：什麼都還沒到手")
+		ticks = ticks + 1
+	end
+	local out = island_carcass.work(rec, cfg.tick_min, fresh)
+	ticks = ticks + 1
+	T.eq(out.hide, "island_items:hide_medium", "剝皮的工做滿：皮整張下來")
+	T.check(rec.skinned and rec.hide == nil, "屍體上記著皮已經剝掉")
+	meat = meat + out.meat
+	-- 做到一半停下來：剩多少記在屍體上
+	for _ = 1, 4 do
+		meat = meat + island_carcass.work(rec, cfg.tick_min, fresh).meat
+		ticks = ticks + 1
+	end
+	T.check(meat > 0 and meat < 50, "割了一部分（" .. meat .. " 塊）")
+	T.eq(rec.meat_left, 50 - meat, "還剩多少肉記著")
+	local name, note = island_carcass.describe(rec, fresh)
+	T.eq(note, "還新鮮，皮已經剝掉，肉割走了一部分", "外觀看得出來：" .. tostring(note))
+	T.check(island_carcass.kg_now(rec) < 50, "割走的不算在屍體的重量裡")
+	-- 換另一個人接著做：工是加在同一個數上
+	while island_carcass.anything_left(rec, fresh) do
+		local o = island_carcass.work(rec, cfg.tick_min, fresh)
+		T.check(not o.hide, "皮只有一張")
+		meat = meat + o.meat
+		ticks = ticks + 1
+		T.check(ticks <= 1000, "做得完")
+	end
+	T.eq(meat, 50, "肉的總量跟原本打倒就掉的一樣：50 塊")
+	T.eq(ticks * cfg.tick_min, 100, "總共 100 分鐘的工，不管分幾次、幾個人")
+	T.eq(select(2, island_carcass.describe(rec, fresh)), "還新鮮，皮已經剝掉，肉已經割光", "解完的樣子")
+	T.eq(island_carcass.work(rec, cfg.tick_min, fresh).meat, 0, "解完了再做也沒有東西")
+	-- 各種份量都不多不少
+	for _, n in ipairs({ 1, 2, 10, 25, 60, 105, 257 }) do
+		local r = carcass("x", "某獸", n * 0.9, "island_items:pork_raw", n, true)
+		local sum, guard = 0, 0
+		while island_carcass.anything_left(r, fresh) and guard < 5000 do
+			sum = sum + island_carcass.work(r, cfg.tick_min, fresh).meat
+			guard = guard + 1
+		end
+		T.eq(sum, n, n .. " 塊肉的屍體解完得到 " .. n .. " 塊")
+	end
+end)
+
+case("小動物與獸皮的大小：雞徒手解得開、沒有皮；皮照體重分小中大張；發臭的屍體割下來的是發臭的肉", function()
+	local cfg = island_carcass.CFG
+	local fresh, stale = island_carcass.stage_at(0), island_carcass.stage_at(1)
+	local hen = carcass("chicken", "雞", 1.5, "island_items:chicken_meat_raw", 2, false)
+	T.check(island_carcass.by_hand(hen), "雞徒手解得開")
+	T.eq(hen.hide, nil, "雞沒有皮可剝")
+	T.eq(island_carcass.total_min(hen), cfg.min_floor, "再小也要最少的工")
+	local sum = 0
+	for _ = 1, cfg.min_floor / cfg.tick_min do
+		local out = island_carcass.work(hen, cfg.tick_min, fresh)
+		T.check(not out.hide, "沒有皮")
+		sum = sum + out.meat
+	end
+	T.eq(sum, 2, "一隻雞兩塊肉")
+	-- 皮的大小照死的時候多重
+	T.eq(island_items.hide_for(0.9), nil, "剛出生的小豬剝不成一張")
+	T.eq(island_items.hide_for(8).id, "hide_small", "山羌：小張")
+	T.eq(island_items.hide_for(28).id, "hide_medium", "山羊：中張")
+	T.eq(island_items.hide_for(95).id, "hide_medium", "豬：中張")
+	T.eq(island_items.hide_for(350).id, "hide_large", "水牛：大張")
+	for _, h in ipairs(island_items.HIDES) do
+		T.check(core.registered_items[h.item], "有這樣物品：" .. h.item)
+		T.eq(island_items.kg(h.item), h.kg, "重量寫在資料上")
+		T.check(h.area_m2 > 0, "留了面積給以後鞣皮、做風箱用")
+		T.check(island_items.USE[h.item], "有用法")
+	end
+	T.check(not carcass("deer", "梅花鹿", 50, "island_items:venison_raw", 50, false).hide, "物種沒有皮的資料就沒有皮")
+	-- 老鼠那一類：沒有肉的資料，屍體上沒有東西可取
+	local rat = carcass("rat", "老鼠", 0.2, nil, 0, false)
+	T.check(not island_carcass.anything_left(rat, fresh), "老鼠的屍體上沒有成塊的肉")
+	-- 發臭：肉換成發臭的那一樣，皮還剝得下來；每一種生肉都有發臭的那一樣
+	local deer = carcass("deer", "梅花鹿", 50, "island_items:venison_raw", 50, true)
+	local got_hide, item
+	while island_carcass.anything_left(deer, stale) do
+		local out = island_carcass.work(deer, cfg.tick_min, stale)
+		got_hide = got_hide or out.hide
+		item = item or out.meat_item
+	end
+	T.eq(item, "island_items:venison_spoiled", "發臭的屍體割下來的是發臭的生鹿肉")
+	T.eq(got_hide, "island_items:hide_medium", "發臭了皮還剝得下來")
+	local n = 0
+	for raw, spoiled in pairs(island_items.SPOILED) do
+		n = n + 1
+		T.check(core.registered_items[raw] and core.registered_items[spoiled], raw .. " 和發臭的那一樣都是物品")
+		T.eq(island_items.kg(spoiled), island_items.kg(raw), "一塊一樣重")
+		T.check(island_items.USE[spoiled], "有用法")
+	end
+	T.eq(n, #island_items.MEATS + 1, "鹿肉加上肉表的每一種")
+	-- 物種表裡每一種會掉肉的動物，肉都有發臭的那一樣
+	for id, sp in pairs(island_animals.SPECIES) do
+		for iname in pairs(sp.drops or {}) do
+			T.check(island_items.SPOILED[iname], sp.zh .. "的肉有發臭的那一樣")
+		end
+		T.check(sp.school or sp.life or sp.kg, sp.zh .. "：留得下屍體的都有體重")
+	end
+end)
+
+case("吃腐肉：一塊多半就染上病（跟生水生病同一套機率），新鮮的生肉少得多；利器是物品資料上的屬性", function()
+	local function food(name)
+		for _, f in ipairs(island_items.FOOD) do
+			if f.name == name then
+				return f
+			end
+		end
+	end
+	local raw, spoiled = food("island_items:venison_raw"), food("island_items:venison_spoiled")
+	T.check(raw and spoiled, "兩樣都吃得下去")
+	T.eq(spoiled.kcal, raw.kcal, "熱量一樣")
+	-- 生病是機率（SPEC §4.1）：一人吃一塊，數多少人染上——發臭的十個有九個，新鮮的生肉約四個有一個
+	local function rate(f)
+		local hit = 0
+		for i = 1, 2000 do
+			local b = island_body.new(60, 30, i)
+			island_body.eat(b, f.kcal, f.ill_p)
+			hit = hit + (b.incubate_h > 0 and 1 or 0)
+		end
+		return hit / 2000
+	end
+	T.check(spoiled.spoiled and spoiled.ill_p > raw.ill_p, "發臭的比新鮮的生肉容易吃出病")
+	T.check(math.abs(rate(spoiled) - spoiled.ill_p) < 0.03, ("吃一塊發臭的：染上的頻率 %.3f ≈ %.2f"):format(rate(spoiled), spoiled.ill_p))
+	T.check(math.abs(rate(raw) - raw.ill_p) < 0.04, ("吃一塊新鮮的生鹿肉：%.3f ≈ %.2f"):format(rate(raw), raw.ill_p))
+	-- 沒指名要吃什麼時，發臭的排在最後才拿
+	local last_fresh, first_spoiled
+	for i, f in ipairs(island_items.FOOD) do
+		local is_spoiled = false
+		for _, s in pairs(island_items.SPOILED) do
+			is_spoiled = is_spoiled or s == f.name
+		end
+		if is_spoiled then
+			first_spoiled = first_spoiled or i
+		else
+			last_fresh = i
+		end
+	end
+	T.check(first_spoiled > last_fresh, "發臭的肉排在所有別的食物後面")
+	-- 利器
+	local function cuts(name)
+		return ((core.registered_items[name].groups or {}).cut or 0) > 0
+	end
+	for _, name in ipairs({ "island_items:knife", "island_items:sharp_stone", "island_items:stone_sword",
+		"island_items:axe", "island_items:stone_axe" }) do
+		T.check(cuts(name), name .. " 割得開皮肉")
+	end
+	for _, name in ipairs({ "island_items:hoe", "island_items:sharp_bamboo", "island_items:stone", "island_items:handle" }) do
+		T.check(not cuts(name), name .. " 不是利器")
+	end
 end)

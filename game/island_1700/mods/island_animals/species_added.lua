@@ -34,6 +34,7 @@ return {
 		medium = "ground", active = "day", -- 白天活動的比例 54–57%（Hwang & Garshelis 2006）；晨昏與夜間的活動沒做
 		body_h = 0.75,
 		wander = 1.0, flee_dist = 15, flee_speed = 6.0, sprint = 20, -- 都是【假設】
+		hide = true, -- 有皮可剝（大小看死的時候多重，island_items.HIDES；太輕的剝不成一張）【假設：有毛皮的獸都算，沒有逐種查】
 		drops = { ["island_items:bear_meat_raw"] = 62 }, -- 70 公斤 × 可食 40%【假設】÷ 0.45
 		life = {
 			feed = "none",                -- 食性：植物 53%、動物 40%（蜂巢最多），秋冬靠殼斗科堅果（黃美秀 2010）——世界裡還沒有
@@ -67,6 +68,7 @@ return {
 		medium = "ground", active = "night", -- 主要夜間和晨昏
 		body_h = 0.4,
 		wander = 1.0, flee_dist = 15, flee_speed = 5.0, sprint = 8, -- 都是【假設】
+		hide = true, -- 有皮可剝（大小看死的時候多重，island_items.HIDES；太輕的剝不成一張）【假設：有毛皮的獸都算，沒有逐種查】
 		life = {
 			feed = "none",                -- 食性：鼠約四成、其他小獸近兩成、鳥近三成——只做了抓鼠和雞（下面 hunt）
 			adult_kg = { f = 3.5, m = 4.5 }, -- 3–6 公斤、沒分公母 → 分成 3.5／4.5【假設】
@@ -115,6 +117,7 @@ return {
 		medium = "ground", active = "night", -- 夜行，傍晚到清晨覓食
 		body_h = 0.25,
 		wander = 1.0, flee_dist = 12, flee_speed = 6.0, sprint = 8, -- 都是【假設】
+		hide = true, -- 有皮可剝（大小看死的時候多重，island_items.HIDES；太輕的剝不成一張）【假設：有毛皮的獸都算，沒有逐種查】
 		drops = { ["island_items:hare_meat_raw"] = 2 }, -- 1.5 公斤 × 可食 50%【假設】÷ 0.45
 		life = {
 			adult_kg = { f = 1.5, m = 1.5 }, -- 1.03–1.94 公斤
@@ -156,6 +159,7 @@ return {
 		medium = "ground", active = "always", -- 【假設：看守不分日夜】
 		body_h = 0.7,
 		wander = 1.0, flee_dist = 0, flee_speed = 0,
+		hide = true, -- 有皮可剝（大小看死的時候多重，island_items.HIDES；太輕的剝不成一張）【假設：有毛皮的獸都算，沒有逐種查】
 		life = {
 			feed = "none",                -- 靠人餵、撿剩食——還沒做
 			adult_kg = { f = 14, m = 16 }, -- 母 12–16、公 14–18 公斤
@@ -181,6 +185,7 @@ return {
 		medium = "ground", active = "always", -- ADW 寫夜行【假設：日夜都活動】
 		body_h = 0.35,
 		wander = 0.8, flee_dist = 0, flee_speed = 0,
+		hide = true, -- 有皮可剝（大小看死的時候多重，island_items.HIDES；太輕的剝不成一張）【假設：有毛皮的獸都算，沒有逐種查】
 		life = {
 			feed = "none",                -- 只做了抓鼠（下面 hunt）；抓不到也不會餓
 			adult_kg = { f = 4, m = 5 },  -- 4.1–5.4 公斤、公的較大
@@ -204,6 +209,7 @@ return {
 		medium = "ground", active = "day",
 		body_h = 1.65,
 		wander = 0.8, flee_dist = 0, flee_speed = 0,
+		hide = true, -- 有皮可剝（大小看死的時候多重，island_items.HIDES；太輕的剝不成一張）【假設：有毛皮的獸都算，沒有逐種查】
 		drops = { ["island_items:horse_meat_raw"] = 200 }, -- 250 公斤 × 可食 36%【假設】÷ 0.45
 		life = {
 			adult_kg = { f = 250, m = 270 }, -- 蒙古馬約 227–272 公斤（英文維基）
@@ -225,6 +231,7 @@ return {
 		medium = "ground", active = "day",
 		body_h = 1.2,
 		wander = 0.6, flee_dist = 0, flee_speed = 0,
+		hide = true, -- 有皮可剝（大小看死的時候多重，island_items.HIDES；太輕的剝不成一張）【假設：有毛皮的獸都算，沒有逐種查】
 		drops = { ["island_items:beef_raw"] = 205 }, -- 280 公斤 × 可食 33%【假設，同水牛】÷ 0.45
 		life = {
 			adult_kg = { f = 280, m = 400 }, -- 【假設：我記得的數字，沒查到出處】

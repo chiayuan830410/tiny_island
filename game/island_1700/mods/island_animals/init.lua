@@ -8,6 +8,7 @@ island_animals = {}
 local MP = core.get_modpath("island_animals")
 dofile(MP .. "/grass.lua")
 dofile(MP .. "/life.lua")
+dofile(MP .. "/carcass.lua")
 
 -- kg：沒有一生（life）的外觀級動物的體重（公斤；受傷模型用）【假設：概略值，沒有逐一查】；有一生的照年紀、性別算。
 -- 單位：速度 公尺／模擬秒、時間 模擬秒、警戒距離 m（SPEC §5：世界只有一個時鐘）。active：day／night／always。
@@ -25,6 +26,8 @@ local SPECIES = {
 		medium = "ground", active = "day", step = 2.3, -- step：跨得過多高（公尺）；沒寫＝STEP_LOW
 		wander = 1.3, flee_dist = 10, flee_speed = 4.2,
 		sprint = 6, -- 衝刺體力（秒）：鹿快但沒耐力，人可以把牠追垮（持續狩獵）
+		hide = true, -- 有皮可剝（解體時整張剝下來；大小看死的時候多重，island_items.HIDES）
+		-- drops＝屍體上的肉（解體才拿得到，SPEC §4.3）
 		drops = { ["island_items:venison_raw"] = 50 }, -- 一頭成年母鹿：50 公斤 × 可食 45% ÷ 一塊 0.45 公斤；依體重與肥瘦增減
 		-- 一生的參數（SPEC 附錄 C；【假設】＝查無文獻）
 		life = {
@@ -48,7 +51,7 @@ local SPECIES = {
 	boar = { zh = "山豬", guide = "吃草，也吃田裡的作物",
 		look = { f = "boar_f", m = "boar_m", young = "boar_piglet", young_days = 90 }, -- 小豬的縱條紋約三個月消退（TaiEOL）
 		medium = "ground", active = "always",
-		wander = 1.1, flee_dist = 10, flee_speed = 4.0, sprint = 9,
+		wander = 1.1, flee_dist = 10, flee_speed = 4.0, sprint = 9, hide = true,
 		drops = { ["island_items:pork_raw"] = 60 }, -- 60 公斤 × 可食 45%【假設】÷ 0.45
 		life = {
 			adult_kg = { f = 60, m = 90 }, fawn_kg = 0.9, intake_frac = 0.025,
@@ -60,7 +63,7 @@ local SPECIES = {
 	muntjac = { zh = "山羌", guide = "吃草；個子小，很會躲",
 		look = { f = "muntjac_doe", m = "muntjac_buck", young = "muntjac_fawn", young_days = 45 }, -- 初生的斑點約 45 天消失（臺北動物園）
 		medium = "ground", active = "night",
-		wander = 1.2, flee_dist = 12, flee_speed = 4.0, sprint = 6,
+		wander = 1.2, flee_dist = 12, flee_speed = 4.0, sprint = 6, hide = true,
 		drops = { ["island_items:muntjac_meat_raw"] = 9 }, -- 去內臟重 6.8 公斤 × 0.6 ÷ 0.45＝9.07（四捨五入）
 		life = {
 			adult_kg = { f = 8, m = 10 }, fawn_kg = 0.6, intake_frac = 0.035,
@@ -87,7 +90,7 @@ local SPECIES = {
 	pig = { zh = "豬", guide = "吃草，也吃田裡的作物",
 		look = { f = "pig" }, -- 公母外形差不多，共用
 		medium = "ground", active = "day",
-		wander = 0.7, flee_dist = 0, flee_speed = 0,
+		wander = 0.7, flee_dist = 0, flee_speed = 0, hide = true,
 		drops = { ["island_items:pork_raw"] = 106 }, -- 95 公斤 × 可食 50% ÷ 0.45＝105.6（四捨五入，跟其他物種同一種取整）
 		life = {
 			adult_kg = { f = 95, m = 110 }, fawn_kg = 0.9, intake_frac = 0.025,
@@ -99,7 +102,7 @@ local SPECIES = {
 	goat = { zh = "山羊", guide = "吃草，也吃田裡的作物",
 		look = { f = "goat_nanny", m = "goat_billy", young = "goat_kid" }, -- 小羊沒有角和鬚【假設：長到成年才換】
 		medium = "ground", active = "day",
-		wander = 0.9, flee_dist = 0, flee_speed = 0,
+		wander = 0.9, flee_dist = 0, flee_speed = 0, hide = true,
 		drops = { ["island_items:goat_meat_raw"] = 25 }, -- 28 公斤 × 可食 40% ÷ 0.45
 		life = {
 			adult_kg = { f = 28, m = 35 }, fawn_kg = 1.8, intake_frac = 0.03,
@@ -111,7 +114,7 @@ local SPECIES = {
 	buffalo = { zh = "水牛", guide = "吃草，吃得多，也吃田裡的作物",
 		look = { f = "buffalo", young = "buffalo_calf", young_days = 365 }, -- 公母體型無顯著差異，共用；小牛沒有角【假設：滿一歲換】
 		medium = "ground", active = "day",
-		wander = 0.6, flee_dist = 0, flee_speed = 0,
+		wander = 0.6, flee_dist = 0, flee_speed = 0, hide = true,
 		drops = { ["island_items:beef_raw"] = 375 }, -- 512 公斤 × 可食 33% ÷ 0.45
 		life = {
 			adult_kg = { f = 512, m = 607 }, fawn_kg = 30, intake_frac = 0.022, -- 成熟體重：農業知識入口網（臺灣水牛）
@@ -210,6 +213,7 @@ island_animals.SPECIES = SPECIES -- 通則（island_guide）從這份資料產�
 local MIN_BOX_H = 0.1    -- 點選框最矮多高（公尺）：蜥蜴、蛇貼地只有幾公分，再矮準星點不到
 local RESIZE_STEP = 0.03 -- 體型變了超過這個比例才重送外觀（省得每小時都送）
 island_animals.MODEL_SIZES = SIZES
+island_carcass.register(SPECIES, SIZES)
 
 -- 這種動物、這個性別、這個日齡，用哪個模型；第二個回傳值＝那個模型是照成年公還是成年母的大小畫的
 -- （tools/animal_models/shapes.py 的約定：只有 m 專用的模型照成年公畫，其餘都照成年母）
@@ -536,16 +540,28 @@ core.register_globalstep(function(dtime)
 	end
 end)
 
--- 死亡：留下肉（依體重與肥瘦）、從世界移除
+-- 這一隻現在多重（公斤）、身上有哪一種肉、幾塊（依體重與肥瘦；沒有肉的資料＝nil, 0）
+function island_animals.carcass_of(le, def)
+	local kg, factor = def.kg or 1, 1
+	if def.life then
+		kg = island_animals.weight_of(def.life, le, island_clock.now() / 86400)
+		factor = kg / def.life.adult_kg.f * (0.5 + 0.5 * math.max(0, le._cond))
+	end
+	local meat_item, meat = nil, 0
+	for iname, cnt in pairs(def.drops or {}) do
+		meat_item, meat = iname, math.max(1, math.floor(cnt * factor + 0.5))
+	end
+	return kg, meat_item, meat
+end
+
+-- 死亡：不論怎麼死（被獵、餓死、老死……都走這裡），原地留下屍體、從世界移除（SPEC §3.6 屍體）。
+-- 肉和皮都還在屍體上，要解體才拿得到。魚群是一群、不是一具身體，不留屍體
 function island_animals.die(le, def, cause)
 	local p = le.object:get_pos()
-	local factor = 1
-	if def.life then
-		local w = island_animals.weight_of(def.life, le, island_clock.now() / 86400)
-		factor = w / def.life.adult_kg.f * (0.5 + 0.5 * math.max(0, le._cond))
-	end
-	for iname, cnt in pairs(def.drops or {}) do
-		core.add_item(p, iname .. " " .. math.max(1, math.floor(cnt * factor + 0.5)))
+	if not def.school then
+		local kg, meat_item, meat = island_animals.carcass_of(le, def)
+		island_carcass.place(p, island_carcass.new(le._sp, def.zh, kg, meat_item, meat, def.hide, cause,
+			island_clock.now(), le._id))
 	end
 	island_core.release_loaded(le)
 	if le._id then
@@ -603,7 +619,7 @@ end
 island_animals.body_of = body_of
 
 -- 受擊（狩獵／攻擊的世界端）：跟人同一套受傷模型（SPEC §4.1）。props＝手上東西的屬性（nil＝徒手）；
--- r1–r3＝固定種子亂數；by＝誰打的。傷重當場死＝屍體化為肉等掉落物；沒死必逃（倒下的動不了）。
+-- r1–r3＝固定種子亂數；by＝誰打的。傷重當場死＝原地留下屍體（island_animals.die）；沒死必逃（倒下的動不了）。
 -- 回傳：死了沒、叫什麼、這個傷口
 function island_animals.hurt(objref, props, r1, r2, r3, by)
 	local le = objref and objref:get_luaentity()

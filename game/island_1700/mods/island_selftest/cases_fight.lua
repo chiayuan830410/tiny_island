@@ -92,7 +92,7 @@ case("打：對象沒寫就不動手；動物的統稱只會落到動物身上�
 	T.eq(T.intent(a, { action = "attack", target = "陌生人" }, 30), "附近沒看到陌生人，沒動手", "在場的都是認識的人")
 	-- 統稱「獵物」：人比雞近，打的還是雞
 	local said = T.intent(a, { action = "attack", target = "獵物", times = "打到倒下" }, 90)
-	T.check(said:find("^徒手打了雞 %d+ 下，打中.+，牠倒下了，東西散落在地上$"), "打倒了雞：" .. tostring(said))
+	T.check(said:find("^徒手打了雞 %d+ 下，打中.+，牠倒下了，屍體留在原地$"), "打倒了雞：" .. tostring(said))
 	T.eq(#wounds(b), 0, "寫獵物不會打到人")
 	T.check(not hen.object:get_pos(), "雞倒了")
 	T.eq(T.intent(a, { action = "attack", target = "獵物" }, 30), "附近沒看到能下手的獵物", "沒有動物了，也不會改打人")
@@ -270,7 +270,7 @@ case("傷跟著存檔走：人讀檔回來傷還在；受傷的動物的紀錄�
 	T.check(arec.inj and #arec.inj.wounds == 1 and arec.inj.wounds[1].major, "紀錄帶著傷")
 	T.wait(function() return not goat.object:get_pos() end, 120, "山羊失血而死")
 	T.sleep(1)
-	T.check(txt(island_actors.snapshot(a)["看到"]):find("地上有生羊肉", 1, true), "留下了肉")
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("一具山羊的屍體", 1, true), "留下了屍體：" .. txt(island_actors.snapshot(a)["看到"]))
 	T.remove(a)
 	T.remove(back)
 end)

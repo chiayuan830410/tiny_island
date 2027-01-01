@@ -283,7 +283,7 @@ function island_actors.fight_step(st, a, dt, pos)
 		end
 	elseif dead then
 		island_actors.log_event(st, "獵倒了一隻" .. a.label)
-		stop(st, a, "牠倒下了，東西散落在地上")
+		stop(st, a, "牠倒下了，屍體留在原地")
 		return
 	end
 	-- 被打的人剛剛可能把他也打停了（兩邊互打）：那就已經回報過了

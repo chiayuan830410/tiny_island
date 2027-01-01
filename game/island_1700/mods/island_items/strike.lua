@@ -70,6 +70,10 @@ for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "f
 	"dirt_pile", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true
 end
+-- 獸皮是軟的（整張生皮）
+for _, h in ipairs(island_items.HIDES) do
+	island_items.SOFT[h.item] = true
+end
 -- 吃的東西都是軟的（椰子例外，已經在上面）
 for _, f in ipairs(island_items.FOOD) do
 	if not island_items.STRIKE[f.name] then

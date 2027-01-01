@@ -930,6 +930,7 @@ dofile(core.get_modpath("island_actors") .. "/perceive.lua")
 dofile(core.get_modpath("island_actors") .. "/identify.lua")
 dofile(core.get_modpath("island_actors") .. "/fight.lua")
 dofile(core.get_modpath("island_actors") .. "/aid.lua")
+dofile(core.get_modpath("island_actors") .. "/butcher.lua")
 
 -- ------------------------------------------------------------------
 -- 存檔與接續（SPEC §9）：每個活人的狀態存進世界資料夾，重開機放回原地。

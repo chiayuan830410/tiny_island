@@ -508,6 +508,18 @@ local function remains_look(pos, rpos, cond)
 		contrast = contrast_at(rpos, SIGHT.lying_h_m) }, cond or sight_cond(), vector.offset(rpos, 0, REMAINS_LOOK_UP_M, 0))
 end
 
+-- 動物的屍體看到什麼程度（c＝island_carcass.near 的一筆）：大小照牠倒在地上的身長與身寬（island_carcass.size_m），
+-- 看的是那一格中心上方（跟遺體一樣，淺坑的邊才不會擋住）。認得出是哪一種動物的屍體才算看到（SPEC §4.2 屍體）
+local function carcass_look(pos, c, cond)
+	local size, low = island_carcass.size_m(c.rec)
+	return look(pos, c.pos, { size = size, contrast = contrast_at(c.pos, low) }, cond or sight_cond(),
+		vector.offset(c.pos, 0, REMAINS_LOOK_UP_M, 0))
+end
+function island_actors.carcass_seen(pos, c, cond)
+	return carcass_look(pos, c, cond) >= Sg.IDENTIFY
+end
+island_actors.CARCASS_SCAN_M = SIGHT.objects_m -- 屍體最遠掃到哪裡（公尺；跟活的動物、地上的東西同一個掃描範圍）
+
 -- 「看到」欄的遠近詞：25 公尺內跟 dist_word 同一套，再遠用步數的量級
 local function sight_dist(d)
 	if d < 25 then return dist_word(d)
@@ -985,6 +997,20 @@ function island_actors.snapshot(st)
 		gkeys[#gkeys + 1] = "wound" -- 身上有傷：附「傷」那一條
 	end
 
+	-- 動物的屍體（SPEC §4.2 屍體）：什麼動物、現在什麼樣子（新鮮、發臭、腐爛、只剩骨頭；皮和肉被取走多少）。
+	-- 看不看得到跟活的動物同一套（carcass_seen）；水面下的看不到
+	for _, c in ipairs(island_actors.carcasses_near(pos, nil, cond)) do
+		local name, note = island_carcass.describe(c.rec, c.stage)
+		gkeys[#gkeys + 1] = "carcass"
+		sight["carcass:" .. c.rec.sp] = name
+		saw(c.d, "一具" .. name .. "（" .. dir_word(c.pos.x - pos.x, c.pos.z - pos.z)
+			.. "，" .. sight_dist(c.d) .. "）" .. (note and ("，" .. note) or ""), c.pos,
+			{ name, c.rec.zh .. "的屍體", c.stage.word, "屍體" }, name)
+	end
+	if st.carcass then
+		gkeys[#gkeys + 1] = "carcass"
+	end
+
 	-- 樹（最近幾棵，含座標代號供指認）。看得出是樹就列；樹種、結了什麼要看得清楚果葉才講
 	local listed = 0
 	for _, p in ipairs(tree_bases_near(pos, SIGHT.trees_m)) do
@@ -1402,6 +1428,7 @@ function island_actors.snapshot(st)
 
 	-- 工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
 	local held = island_items.list_zh(st.held)
+	held[#held + 1] = island_actors.carried_carcass_zh(st) -- 扛著的屍體（SPEC §3.6）
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）
 	local function or_none(list)
@@ -1512,7 +1539,8 @@ local function split_crate(text)
 end
 
 -- 走到一樣東西旁邊要站的位置（離它 standoff 公尺）；已經在旁邊回 nil
-local function side_of(pos, at, standoff)
+local side_of
+function island_actors.side_of(pos, at, standoff)
 	local dx, dz = pos.x - at.x, pos.z - at.z
 	local d = math.sqrt(dx * dx + dz * dz)
 	if d <= standoff + 0.3 then
@@ -1520,6 +1548,7 @@ local function side_of(pos, at, standoff)
 	end
 	return { x = at.x + dx / d * standoff, y = pos.y, z = at.z + dz / d * standoff }
 end
+side_of = island_actors.side_of
 -- 貨箱已經「就在旁邊」（NEAR_M，跟快照同一把尺）＝不用走，回 nil
 local function crate_side(pos, cpos)
 	if vector.distance(pos, cpos) < NEAR_M then
@@ -2311,6 +2340,14 @@ dispatch = function(st, intent)
 				return
 			end
 		end
+		-- 地上、貨箱裡都沒有那樣東西，而對象講的是屍體、或寫了附近某一具屍體是哪一種動物：整具扛起來（SPEC §3.6）
+		if not where then
+			local hit, _, picked = island_actors.carcass_named(pos, want, CRATE_REACH_M)
+			if hit and (picked or island_actors.says_carcass(want)) then
+				island_actors.do_lift_carcass(st, hit)
+				return
+			end
+		end
 		if where then
 			if island_actors.fits(st, iname) < 1 then
 				st.wake = "身上的東西已經重得拿不動了"
@@ -2415,6 +2452,14 @@ dispatch = function(st, intent)
 		local best, named = island_actors.pick_held(st, want)
 		if want == "" then
 			best = st.held[1] and st.held[1].name
+		end
+		-- 扛著的屍體：對象講的是屍體、寫了牠是哪一種動物，或沒寫對象而身上沒有別的東西＝放在腳邊
+		if st.carcass and not best and (want == "" or island_actors.says_carcass(want)
+			or island_actors.pick_named(want, island_actors.animal_entries(), { st.carcass.sp },
+				{ extra = island_actors.item_vocab() })) then
+			st.wake = island_actors.drop_carcass(st)
+			st.act = { kind = "idle" }
+			return
 		end
 		-- 放進窯、柴堆、灶裡；沒燒過的坯放下＝擺在地上晾（SPEC §4.5「黏土、陶與燒製」）
 		if best and not into_crate and island_firing.put_down(st, best, n, site) then
@@ -2627,6 +2672,10 @@ dispatch = function(st, intent)
 	end
 	if act == "put_out" then
 		island_actors.do_put_out(st, target)
+		return
+	end
+	if act == "butcher" then
+		island_actors.do_butcher(st, target)
 		return
 	end
 	if act == "open" or act == "close" then

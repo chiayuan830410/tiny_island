@@ -12,6 +12,7 @@ dofile(MP .. "/pace.lua")
 dofile(MP .. "/fires.lua")
 dofile(MP .. "/structures.lua")
 dofile(MP .. "/sight.lua")
+dofile(MP .. "/corpse.lua")
 
 
 local http = core.request_http_api()

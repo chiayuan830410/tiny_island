@@ -115,6 +115,10 @@ function island_actors.identify(st, text)
 			add({ sp.zh }, { kind = "animal", label = sp.zh, where = at(pos, op), pron = "牠", school = sp.school ~= nil }, op)
 		end
 	end
+	for _, c in ipairs(island_actors.carcasses_near(pos, SEE_M, cond)) do
+		local name = island_carcass.describe(c.rec, c.stage)
+		add({ name, "屍體", "骨骸" }, { kind = "carcass", label = name, where = at(pos, c.pos), pron = "牠" }, c.pos)
+	end
 	if island_farm then
 		local near = {}
 		local fr = island_actors.sight_r("field", cond)
@@ -291,6 +295,9 @@ island_actors.ACTS_ON = {
 	-- 打的對象：人由稱呼認（fight.lua），這裡只管「寫的是在場的別的東西」；魚群不是一隻一隻打的
 	attack = { on = "打得到的人或動物", none = "沒動手", unknown = "認不出要打的是誰、是什麼，沒動手",
 		fits = function(t) return t.kind == "animal" and not t.school end },
+	-- 解體：對象是動物的屍體（「屍體」「骨骸」兩個字本身不算指名哪一具）
+	butcher = { on = "動物的屍體", none = "沒動手", unknown = SEEN_NONE, plain = { "屍體", "骨骸" },
+		fits = function(t) return t.kind == "carcass" end },
 	-- 用什麼打（attack 的 with 欄）：身上帶著的任何一樣東西
 	attack_with = { on = "身上帶著的東西", none = "沒動手", unknown = HELD_NONE,
 		fits = function(t) return item_of(t) end },

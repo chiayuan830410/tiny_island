@@ -181,10 +181,19 @@ case("鹿的生育：交配季有公鹿就懷孕、懷滿 225 天生下小鹿、
 	T.eq(island_animals.deaths["餓死"], nil, "草正常的時候沒有鹿餓死")
 end)
 
-case("鹿的生死：沒草吃會變瘦、四十天餓死、留下的肉比壯的少", function()
+case("鹿的生死：沒草吃會變瘦、四十天餓死、每一頭都留下屍體、屍體上的肉比壯的少", function()
 	T.set_day(900)
 	local deer = T.wait(function() return deer_list()[1] end, 60, "有鹿")
 	local n0 = #deer_list()
+	-- 鹿散在全島，死的地方之後會卸載；在放屍體的那一刻記下來
+	local placed, place = {}, island_carcass.place
+	island_carcass.place = function(pos, rec)
+		local at = place(pos, rec)
+		if rec.sp == "deer" then -- 沒草的時候別種動物也在死，這裡只看鹿
+			placed[#placed + 1] = { at = at, rec = rec }
+		end
+		return at
+	end
 	for _, le in ipairs(deer_list()) do
 		le._cond, le._life_h = 1, island_clock.now() / 3600
 	end
@@ -193,12 +202,20 @@ case("鹿的生死：沒草吃會變瘦、四十天餓死、留下的肉比壯�
 	T.check(deer.object:get_pos(), "二十天沒吃：還活著")
 	T.check(deer._cond < 0.6 and deer._cond > 0.3, "瘦了一半（" .. deer._cond .. "）")
 	T.pass_days(25)
+	island_carcass.place = place
 	T.eq(#deer_list(), 0, "四十五天沒吃：全餓死")
 	island_grass.barren = false
+	T.check(#placed >= n0, "死掉的每一頭鹿都留下屍體（" .. #placed .. " 具，開始時 " .. n0 .. " 隻）")
+	for _, c in ipairs(placed) do
+		T.check(c.at, "屍體放在世界裡了")
+		T.check(c.rec.cause == "餓死" or c.rec.cause == "老死", "死因記在屍體上：" .. tostring(c.rec.cause))
+		T.check(c.rec.meat_total >= 1 and c.rec.meat_total <= 38, "餓死的鹿肉少（" .. c.rec.meat_total .. " 塊；壯的母鹿 50 塊）")
+		T.eq(c.rec.meat_left, c.rec.meat_total, "肉都還在屍體上")
+	end
 	core.log("action", ("[selftest] 　全島沒草 45 天：%d 隻鹿全數餓死"):format(n0))
 end)
 
-case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬打倒有豬肉、通則查得到", function()
+case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬死了肉在屍體上不掉在地上、通則查得到", function()
 	local g = T.flat(-300, 200, 16)
 	T.set_day(1)
 	-- 船貨裡的牲口：一母一公
@@ -222,20 +239,21 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	end
 	T.check(eggs >= 1 and eggs <= 20, "六十天下了幾顆蛋（" .. eggs .. " 顆；一年四十顆的話約六七顆）")
 
-	-- 山豬：打倒了掉豬肉，數量跟體重有關
+	-- 山豬：死了肉不會自己掉出來，都在屍體上；數量跟體重有關（跟原本打倒就掉的算法一樣）
 	local boar = island_animals.spawn_at("boar", vector.offset(g, 6, 0.5, 6), 1)
 	T.check(boar, "山豬放得上去")
 	local bp = boar.object:get_pos()
 	island_animals.die(boar, island_animals.SPECIES.boar, "被獵")
 	T.sleep(1)
-	local pork = 0
 	for _, o in ipairs(core.get_objects_inside_radius(bp, 4)) do
 		local le = o:get_luaentity()
-		if le and le.name == "__builtin:item" and le.itemstring:find("pork_raw", 1, true) then
-			pork = pork + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
-		end
+		T.check(not (le and le.name == "__builtin:item" and le.itemstring:find("pork_raw", 1, true)), "地上沒有掉出來的豬肉")
 	end
+	local body = island_carcass.near(bp, 4)[1]
+	T.check(body and body.rec.sp == "boar", "原地留下山豬的屍體")
+	local pork = body.rec.meat_total
 	T.check(pork >= 20 and pork <= 70, "一頭山豬的肉（" .. pork .. " 塊，一塊約 0.45 公斤）")
+	T.eq(body.rec.meat_item, "island_items:pork_raw", "是豬肉")
 
 	-- 山羌：成年母的、身體狀況滿，肉＝去內臟重 6.8 公斤 × 0.6 ÷ 0.45 ≈ 9 塊（SPEC 附錄 C）
 	local mj = island_animals.spawn_at("muntjac", vector.offset(g, -6, 0.5, 6), 1)
@@ -269,7 +287,106 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	T.remove(st)
 	for _, a in ipairs({ hen, cock }) do
 		if a.object:get_pos() then
-			island_animals.die(a, def, "測試結束")
+			island_animals.remove(a)
+		end
+	end
+end)
+
+case("屍體：被打死、餓死、老死都在原地留下屍體，肉不掉在地上；老鼠也留；魚群不留；掉進深水沉底；資料跟著那一格存著", function()
+	local g = T.flat(-340, 140, 14)
+	T.set_day(30)
+	local function bodies(sp)
+		local list = {}
+		for _, c in ipairs(island_carcass.near(g, 14)) do
+			if c.rec.sp == sp then
+				list[#list + 1] = c
+			end
+		end
+		return list
+	end
+	local function one(sp, cause)
+		local list = T.wait(function()
+			local l = bodies(sp)
+			return #l > 0 and l
+		end, 30, sp .. " 的屍體")
+		T.eq(#list, 1, sp .. "：一具")
+		T.eq(list[1].rec.cause, cause, sp .. " 的死因記在屍體上")
+		T.eq(list[1].stage.id, "fresh", "剛死是新鮮的")
+		return list[1]
+	end
+	-- 被打死：真的走受擊那條路
+	local goat = island_animals.spawn_at("goat", vector.offset(g, 4, 0.5, 0), 1)
+	local kg, item, meat = island_animals.carcass_of(goat, island_animals.SPECIES.goat)
+	-- 受傷模型（SPEC §4.1）：拿斧頭一下一下砍到當場死為止（打中哪裡用固定的數輪著給）
+	local AXE = island_items.strike_props("island_items:axe")
+	local function strike_dead(le)
+		for i = 1, 60 do
+			if island_animals.hurt(le.object, AXE, (i * 0.37) % 1, (i * 0.61) % 1, (i * 0.13) % 1) then
+				return true
+			end
+		end
+		return false
+	end
+	local dead = strike_dead(goat)
+	T.check(dead, "山羊被打倒了")
+	local c = one("goat", "被獵殺")
+	T.check(vector.distance(c.pos, vector.offset(g, 4, 0, 0)) < 3, "就在牠倒下的地方")
+	T.eq(c.rec.meat_total, meat, "肉的塊數跟原本打倒就掉的算法一樣（" .. meat .. " 塊）")
+	T.eq(c.rec.meat_item, item, "是羊肉")
+	T.check(math.abs(c.rec.kg - kg) < 1e-6, "體重記著")
+	T.eq(c.rec.hide, "island_items:hide_medium", "皮還在身上")
+	-- 老死：真的走一生的結算
+	local pig = island_animals.spawn_at("pig", vector.offset(g, -4, 0.5, 0), 1)
+	pig._born = island_clock.now() / 86400 - island_animals.SPECIES.pig.life.max_age_days - 1
+	pig._life_h = island_clock.now() / 3600 - 1.01
+	one("pig", "老死")
+	-- 餓死
+	local muntjac = island_animals.spawn_at("muntjac", vector.offset(g, 0, 0.5, 4), 1)
+	local mdef = island_animals.SPECIES.muntjac
+	muntjac._cond = 1
+	local _, _, fat = island_animals.carcass_of(muntjac, mdef)
+	muntjac._cond = 1e-6
+	local _, _, lean = island_animals.carcass_of(muntjac, mdef)
+	island_grass.barren = true
+	muntjac._life_h = island_clock.now() / 3600 - 1.01
+	local starved = one("muntjac", "餓死")
+	island_grass.barren = false
+	T.eq(starved.rec.meat_total, lean, "餓死的山羌屍體上的肉照瘦的算（" .. lean .. " 塊）")
+	T.check(lean < fat, "比壯的少（壯的 " .. fat .. " 塊）")
+	-- 外觀級的小動物：一樣留下屍體，上面沒有成塊的肉
+	local rat = island_animals.spawn_at("rat", vector.offset(g, 0, 0.5, -4), 1)
+	T.check(strike_dead(rat), "老鼠打死了")
+	local r = one("rat", "被獵殺")
+	T.eq(r.rec.meat_total, 0, "老鼠沒有肉的資料")
+	T.eq(r.rec.hide, nil, "也沒有皮")
+	-- 地上沒有任何掉出來的肉
+	T.sleep(1)
+	for _, o in ipairs(core.get_objects_inside_radius(g, 14)) do
+		local le = o:get_luaentity()
+		T.check(not (le and le.name == "__builtin:item" and le.itemstring:find("_raw", 1, true)),
+			"地上沒有掉出來的肉：" .. tostring(le and le.itemstring))
+	end
+	-- 魚群是一群，不是一具身體
+	local school = island_animals.spawn_at("fish", vector.offset(g, 6, 0.5, 6), 1)
+	island_animals.die(school, island_animals.SPECIES.fish, "測試")
+	T.sleep(1)
+	T.eq(#bodies("fish"), 0, "魚群不留屍體")
+	-- 資料在那一格上（跟著世界存檔）：序列化再讀回來一樣
+	local raw = core.get_meta(c.pos):get_string(island_carcass.GROUP)
+	T.check(raw ~= "", "屍體的資料存在節點上")
+	local back = core.deserialize(raw)
+	T.check(back.sp == "goat" and back.meat_left == meat and back.t == c.rec.t, "讀回來是同一具")
+	-- 掉進深水沉到水底，岸上看不到
+	for dy = -3, -1 do
+		core.set_node(vector.offset(g, -8, dy, -8), { name = "island_nodes:water_source" })
+	end
+	local sunk = island_carcass.place(vector.offset(g, -8, -0.5, -8),
+		island_carcass.new("deer", "梅花鹿", 50, "island_items:venison_raw", 50, true, "測試", island_clock.now()))
+	T.eq(sunk.y, g.y - 3, "沉到水底")
+	T.check(island_carcass.under_water(sunk), "上面有水蓋著")
+	for _, list in ipairs({ island_actors.carcasses_near(g, 14) }) do
+		for _, x in ipairs(list) do
+			T.check(x.rec.sp ~= "deer", "水面下的不算看得到的屍體")
 		end
 	end
 end)

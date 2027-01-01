@@ -150,10 +150,10 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	end
 	-- 鍋：煮飯鍋裡要有水（水少是飯、水多是粥，SPEC §4.3 煮飯）
 	T.check(e["island_items:iron_pot"].brief:find("鍋裡要有水", 1, true), "鐵鍋講到煮飯鍋裡要有水")
-	-- 生肉：每一種都寫 attack（以前生鹿肉少了）
+	-- 生肉：每一種都寫得出怎麼得到（從屍體上割下來，butcher；以前生鹿肉少了）
 	for _, f in ipairs(island_items.FOOD) do
 		if f.name:find("_raw$") and f.name ~= "island_items:fish_raw" then
-			T.check(e[f.name].brief:find("（attack）", 1, true), "生肉寫得出怎麼得到：" .. e[f.name].brief)
+			T.check(e[f.name].brief:find("（butcher）", 1, true), "生肉寫得出怎麼得到：" .. e[f.name].brief)
 		end
 	end
 	-- 雞是孵蛋，不是懷胎；鹿的交配季照月曆（244–334 天＝9–11 月）
@@ -168,7 +168,7 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	-- 括號裡的動作名都是真的有的動作（brain/character_system.txt 的動作清單）
 	local ACTIONS = {}
 	for a in ("walk chop_tree pick_up put_down drink fill_waterskin eat start_fire add_fuel put_out cook_rice craft place open close "
-		.. "dig till sow harvest fish attack stop_bleeding speak sleep rest observe gather give"):gmatch("%S+") do
+		.. "dig till sow harvest fish attack butcher stop_bleeding speak sleep rest observe gather give"):gmatch("%S+") do
 		ACTIONS[a] = true
 	end
 	for a in text:gmatch("（(%l[%l_]*)") do
