@@ -108,25 +108,76 @@ for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut 
 	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6 }) do
 	island_items.KG["island_items:" .. name] = kg
 end
--- 裝得了淡水的容器（SPEC §3.5.1）：空的、滿的各是一樣物品；water_l＝裝滿時裡面的水（公升）；
--- empty_kg＝空的重量（公斤），滿的＝空的＋水（1 公升 1 公斤）。順序＝沒指名時先用哪一種。
--- 水囊沿用 L3 的數字【假設】；竹筒取刺竹中段一節（附錄 C：徑 10、壁 1.5、節間 30 cm → 約 1.1 L，取 1.0）
+-- 裝得了淡水的容器（SPEC §3.5.1）。一種容器一筆，順序＝沒指名時先用哪一種：
+--   water_l   裝滿時裡面的水（公升）；empty_kg 空的重量（公斤），裝著水＝空的＋水（1 公升 1 公斤）
+--   step_l    一格幾公升（一次喝一格；沒寫＝整個容器一格）
+--   open_top  開口的容器：拿著走動水會灑光、倒得進別的容器
+--   on_fire   放在火上燒得開
+--   short     回報裡的簡稱（沒寫＝zh）
+--   raw[n] / boiled[n]  裝著 n 格生水／燒開過的水的那一樣物品（n＝格數，最大一格就是滿的）
+-- 水囊沿用 L3 的數字【假設】；竹筒取刺竹中段一節（附錄 C：徑 10、壁 1.5、節間 30 cm → 約 1.1 L，取 1.0）；
+-- 鐵鍋 5 kg 對應現代口徑約 36 cm 的生鐵鍋、標示 4–5.8 L，燒水不裝到滿口取 4 L【假設，附錄 E】
 local WATER_KG_PER_L = 1
 island_items.WATER_CONTAINERS = {
 	{ zh = "水囊", empty = "island_items:waterskin_empty", full = "island_items:waterskin_full",
+		boiled_one = "island_items:waterskin_boiled", tex = "skin_full",
 		water_l = 1.8, empty_kg = 0.3 },
 	{ zh = "竹筒", empty = "island_items:bamboo_tube_empty", full = "island_items:bamboo_tube_full",
+		boiled_one = "island_items:bamboo_tube_boiled", tex = "bamboo", stack = 10,
 		water_l = 1.0, empty_kg = 0.9 }, -- 30 cm 一截，竹竿 1 m 3 kg 的三成【假設】
+	{ zh = "鐵鍋", short = "鍋", empty = "island_items:iron_pot", tex = "pot", -- short：回報裡的講法（「鍋裡還有 3 公升」）
+		water_l = 4, step_l = 1, empty_kg = 5.0, open_top = true, on_fire = true },
 }
-for _, c in ipairs(island_items.WATER_CONTAINERS) do
-	island_items.KG[c.empty] = c.empty_kg
-	island_items.KG[c.full] = c.empty_kg + c.water_l * WATER_KG_PER_L
+-- 每一樣裝著水的物品 → { c＝哪一種容器, n＝幾格, l＝幾公升, boiled＝燒開過沒有 }
+island_items.WATER_ITEM = {}
+local function fmt_l(l)
+	return (string.format("%.1f", l):gsub("%.0$", ""))
 end
--- 所有裝水容器的名字連成一串（「水囊、竹筒」）：回報與通則用，容器多了一種這裡自動跟著變
-function island_items.water_container_names(sep)
+island_items.fmt_l = fmt_l
+for _, c in ipairs(island_items.WATER_CONTAINERS) do
+	local steps = c.step_l and math.floor(c.water_l / c.step_l + 1e-9) or 1
+	c.steps = steps
+	c.raw, c.boiled = {}, {}
+	for n = 1, steps do
+		local l = c.step_l and n * c.step_l or c.water_l
+		if steps == 1 then
+			c.raw[1], c.boiled[1] = c.full, c.boiled_one
+		else
+			c.raw[n] = c.empty .. "_water_" .. n
+			c.boiled[n] = c.empty .. "_boiled_" .. n
+		end
+		local names = {
+			[c.raw[n]] = steps == 1 and (c.zh .. "（滿）") or ("%s（裝著 %s 公升水）"):format(c.zh, fmt_l(l)),
+			[c.boiled[n]] = steps == 1 and (c.zh .. "（滿，燒開過的水）")
+				or ("%s（裝著 %s 公升燒開過的水）"):format(c.zh, fmt_l(l)),
+		}
+		for name, desc in pairs(names) do
+			if not core.registered_items[name] then
+				item((name:gsub("^island_items:", "")), desc, c.tex, c.stack)
+			end
+			island_items.KG[name] = c.empty_kg + l * WATER_KG_PER_L
+		end
+		island_items.WATER_ITEM[c.raw[n]] = { c = c, n = n, l = l, boiled = false }
+		island_items.WATER_ITEM[c.boiled[n]] = { c = c, n = n, l = l, boiled = true }
+	end
+	c.full = c.raw[steps]
+	island_items.KG[c.empty] = c.empty_kg
+end
+-- 容器的第 n 格（0＝空的）
+function island_items.water_item(c, n, boiled)
+	if n <= 0 then
+		return c.empty
+	end
+	return (boiled and c.boiled or c.raw)[n]
+end
+-- 裝水容器的名字連成一串（「水囊、竹筒、鐵鍋」）：回報與通則用，容器多了一種這裡自動跟著變。
+-- keep＝只留哪些（例如倒得進去的＝不是開口的）
+function island_items.water_container_names(sep, keep)
 	local out = {}
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		out[#out + 1] = c.zh
+		if not keep or keep(c) then
+			out[#out + 1] = c.zh
+		end
 	end
 	return table.concat(out, sep or "、")
 end
@@ -251,11 +302,38 @@ island_items.USE = {
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
 }
 
--- 裝水的容器：用法從容器表產生，每一種講法一樣、數字照表
+-- 裝水的容器：用法從容器表產生，每一種講法一樣、數字照表；每一句都對得上 §3.5.1 的規則
+local function closed(c)
+	return not c.open_top
+end
+island_items.closed_container = closed
 for _, c in ipairs(island_items.WATER_CONTAINERS) do
-	local l = string.format("%.1f", c.water_l):gsub("%.0$", "")
-	island_items.USE[c.full] = "裡面有 " .. l .. " 公升淡水，可以喝（drink），一次喝完，喝完變成空" .. c.zh
-	island_items.USE[c.empty] = "站在淡水邊可以裝滿（fill_waterskin），裝得下 " .. l .. " 公升"
+	local cap = fmt_l(c.water_l)
+	local fill = "站在淡水邊可以裝滿（fill_waterskin），裝得下 " .. cap .. " 公升"
+	if c.on_fire then
+		fill = fill .. "；裝了水、在燒著的火邊可以把水燒開（craft，對象寫「燒開水」）"
+	end
+	island_items.USE[c.empty] = island_items.USE[c.empty] and (island_items.USE[c.empty] .. "；" .. fill) or fill
+	for n = 1, c.steps do
+		for _, boiled in ipairs({ false, true }) do
+			local name = island_items.water_item(c, n, boiled)
+			local w = island_items.WATER_ITEM[name]
+			local s = "裡面有 " .. fmt_l(w.l) .. " 公升" .. (boiled and "燒開過的淡水" or "淡水") .. "，可以喝（drink），"
+			if c.steps == 1 then
+				s = s .. "一次喝完，喝完變成空" .. c.zh
+			else
+				s = s .. "一次喝 " .. fmt_l(c.step_l) .. " 公升"
+			end
+			if c.open_top then
+				s = s .. "；可以倒進空的" .. island_items.water_container_names("、", closed) .. "（fill_waterskin，對象寫要裝的那一樣）"
+					.. "；" .. (c.short or c.zh) .. "口是開的，拿著走動水就灑光"
+			end
+			if c.on_fire and not boiled then
+				s = s .. "；在燒著的火邊可以燒開（craft，對象寫「燒開水」）"
+			end
+			island_items.USE[name] = s
+		end
+	end
 end
 
 for _, m in ipairs(island_items.MEATS) do

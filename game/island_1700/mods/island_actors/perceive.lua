@@ -1353,7 +1353,7 @@ dispatch = function(st, intent)
 	if act == "drink" then
 		-- 身邊有淡水喝淡水；身上有裝滿的容器就地喝；否則才走向遠處的水
 		if island_actors.water_near(pos, 2.5, island_actors.FRESH)
-			or island_actors.held_container(st, "full")
+			or island_actors.held_water(st)
 			or island_actors.water_near(pos, 2.5, island_actors.SEAW) then
 			island_actors.do_drink(st, target)
 		else

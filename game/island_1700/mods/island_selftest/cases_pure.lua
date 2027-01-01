@@ -113,12 +113,12 @@ end)
 case("裝水的容器是資料：每一種都有空的、滿的、用法，滿的＝空的＋水；竹筒用刀或斧都做得出來", function()
 	T.check(#island_items.WATER_CONTAINERS >= 2, "至少有水囊和竹筒")
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		T.check(core.registered_items[c.empty] and core.registered_items[c.full], "兩態都是物品：" .. c.zh)
-		T.check(island_items.USE[c.empty] and island_items.USE[c.full], "兩態都有用法：" .. c.zh)
+		T.check(core.registered_items[c.empty] and core.registered_items[c.full], "空的、滿的都是物品：" .. c.zh)
+		T.check(island_items.USE[c.empty] and island_items.USE[c.full], "空的、滿的都有用法：" .. c.zh)
 		T.check(c.water_l > 0, "裝得了水：" .. c.zh)
 		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
 	end
-	T.eq(island_items.water_container_names("或"), "水囊或竹筒", "名字照表的順序")
+	T.eq(island_items.water_container_names("、"), "水囊、竹筒、鐵鍋", "名字照表的順序")
 	local tube
 	for _, r in ipairs(island_items.RECIPES) do
 		if r.product == "island_items:bamboo_tube_empty" then
@@ -129,4 +129,91 @@ case("裝水的容器是資料：每一種都有空的、滿的、用法，滿�
 	for _, tool in ipairs({ "island_items:knife", "island_items:axe", "island_items:stone_axe" }) do
 		T.check((core.registered_items[tool].groups[tube.tool_group] or 0) > 0, "這樣工具做得了竹筒：" .. tool)
 	end
+end)
+
+case("鐵鍋也是裝水的容器：4 公升、一格 1 公升、開口、放得上火；每一格生水、燒開過的水都是物品、有用法、重量＝鍋＋水；每一格都有燒開水的配方", function()
+	local pot
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if c.empty == "island_items:iron_pot" then
+			pot = c
+		end
+		-- 每一種容器、每一格，生水和燒開過的水各是一樣物品
+		for n = 1, c.steps do
+			for _, boiled in ipairs({ false, true }) do
+				local name = island_items.water_item(c, n, boiled)
+				local w = island_items.WATER_ITEM[name]
+				T.check(core.registered_items[name] and island_items.USE[name], "是物品、有用法：" .. tostring(name))
+				T.check(w and w.c == c and w.n == n and w.boiled == boiled, "查得回是哪一種容器第幾格：" .. tostring(name))
+				T.check(math.abs(island_items.kg(name) - c.empty_kg - w.l) < 1e-9, "重量＝空的＋水：" .. tostring(name))
+				T.check(island_items.USE[name]:find(boiled and "燒開過的淡水" or "公升淡水", 1, true), "用法講得出是不是燒開過：" .. island_items.USE[name])
+			end
+		end
+	end
+	T.check(pot, "鐵鍋在容器表裡（認資料，不比名字）")
+	T.eq(pot.water_l, 4, "鐵鍋裝 4 公升")
+	T.eq(pot.steps, 4, "一格 1 公升，共 4 格")
+	T.check(pot.open_top and pot.on_fire, "鐵鍋開口、放得上火")
+	T.eq(pot.full, "island_items:iron_pot_water_4", "滿的＝4 格生水")
+	T.eq(island_items.kg(pot.full), 9, "滿的鍋 9 公斤")
+	T.eq(core.registered_items["island_items:iron_pot_boiled_3"].description, "鐵鍋（裝著 3 公升燒開過的水）", "名字講得出幾公升、燒開過")
+	T.check(island_items.USE["island_items:iron_pot"]:find("煮飯用（cook_rice）", 1, true)
+		and island_items.USE["island_items:iron_pot"]:find("裝得下 4 公升", 1, true), "空鍋的用法：煮飯＋裝水都講到")
+	T.check(island_items.USE[pot.full]:find("拿著走動水就灑光", 1, true)
+		and island_items.USE[pot.full]:find("倒進空的水囊、竹筒", 1, true), "滿鍋的用法講到會灑、倒得進水囊竹筒")
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if not c.open_top then
+			T.check(not island_items.USE[c.full]:find("灑", 1, true), "閉口的容器不會灑：" .. c.zh)
+		end
+	end
+	-- 燒開水：每一格一條，火邊、時間跟水量成正比、生水變燒開過的同一格
+	local n_boil = 0
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.zh == "燒開水" then
+			n_boil = n_boil + 1
+			local raw = next(r.ingredients)
+			local w = island_items.WATER_ITEM[raw]
+			T.check(w and not w.boiled and w.c.on_fire, "材料是放得上火的容器裡的生水")
+			T.eq(r.product, island_items.water_item(w.c, w.n, true), "做出來＝同一格燒開過的水")
+			T.eq(r.near_node, "island_nodes:campfire", "要在火邊")
+			T.eq(r.secs, 5 * w.l, "每公升 5 真實秒（約 6 模擬分鐘）")
+		end
+	end
+	T.eq(n_boil, 4, "鍋裡 1–4 公升各一條")
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if not c.on_fire then
+			for _, r in ipairs(island_items.RECIPES) do
+				T.check(not r.ingredients[c.full], "放不上火的容器沒有燒開水的配方：" .. c.zh)
+			end
+		end
+	end
+end)
+
+case("生水與燒開過的水（SPEC §4.1）：燒開過的不帶病原；吃得飽的人光喝生水不會病；餓到虛弱的人光喝生水會病倒，喝燒開過的不會", function()
+	local b = island_body.new(60, 30)
+	island_body.drink(b, 1, false)
+	T.check(math.abs(b.pathogen - 0.02) < 1e-12, "生水一公升帶 0.02")
+	island_body.drink(b, 1, false, true)
+	T.check(math.abs(b.pathogen - 0.02) < 1e-12, "燒開過的不帶")
+	-- 60 天，每 8 小時喝 1 公升；吃的與睏意固定在某個程度（免疫＝吃飽程度 × 休息程度）
+	local function run(reserve_frac, boiled)
+		local body = island_body.new(60, 30)
+		local top = 0
+		for h = 0, 60 * 24 - 1 do
+			body.reserve, body.fatigue, body.water_deficit = body.cap * reserve_frac, 0, 0
+			if h % 8 == 0 then
+				island_body.drink(body, 1, false, boiled)
+			end
+			if island_body.tick(body, "rest", 1) then
+				return body.pathogen, true
+			end
+			top = math.max(top, body.pathogen)
+		end
+		return top, false
+	end
+	local fed = run(0.8, false)
+	T.check(fed < 0.1, "吃得飽：光喝生水，病原一直很低（最高 " .. fed .. "）")
+	local weak, died = run(0.1, false)
+	T.check(weak > 1 and died, "餓到虛弱（免疫 0.2）：光喝生水會病倒、病死（" .. weak .. "）")
+	local weak_boiled = run(0.1, true)
+	T.eq(weak_boiled, 0, "同樣虛弱、喝燒開過的水：不會病")
 end)

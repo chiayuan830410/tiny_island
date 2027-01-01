@@ -345,6 +345,7 @@ function island_actors.step(st, lua, dtime)
 	local pos = obj:get_pos()
 	keep_loaded(st, pos)
 	st.last_pos = pos -- 實體萬一不見了，從這裡放回來
+	island_actors.spill_if_moved(st, pos) -- 端著裝水的鍋走動會灑（SPEC §3.5.1）
 
 	-- 水的物理（SPEC §4.1）：浮力、划水、憋氣與溺水
 	local function is_liquid(dy)
