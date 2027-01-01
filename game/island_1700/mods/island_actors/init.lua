@@ -899,6 +899,7 @@ dofile(core.get_modpath("island_actors") .. "/names.lua")
 dofile(core.get_modpath("island_actors") .. "/remains.lua")
 dofile(core.get_modpath("island_actors") .. "/actions.lua")
 dofile(core.get_modpath("island_actors") .. "/gather.lua")
+dofile(core.get_modpath("island_actors") .. "/mine.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
 dofile(core.get_modpath("island_actors") .. "/identify.lua")
 

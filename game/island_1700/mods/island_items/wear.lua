@@ -23,6 +23,9 @@ island_items.WEAR = {
 	-- 打製石器：每砍 15–30 分鐘要重新打出刃口（Putz 等 2023）；打幾次石頭就太小【假設：20–30 次】
 	["island_items:stone_axe"] = { per = "min", life = STONE_AXE_LIFE, hit_min = STONE_AXE_LIFE / STONE_EDGE_HITS,
 		broken = "石斧的石刃碎了，不能用了" },
+	-- 石鎬：敲礦、敲石頭地照做了多久耗（SPEC §3.5.4）。用得了多久查無【假設：跟石斧一樣】
+	["island_items:stone_pick"] = { per = "min", life = STONE_AXE_LIFE,
+		broken = "石鎬的石尖碎了，不能用了" },
 	["island_items:stone_sword"] = { per = "use", life = STONE_EDGE_HITS,
 		broken = "石劍的石刃碎了，不能用了" },
 	-- 薄壁生鐵鍋「很容易裂」，用幾年查無【假設：天天煮兩鍋、用五年】

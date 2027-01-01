@@ -96,6 +96,11 @@ function island_actors.identify(st, text)
 	for _, b in ipairs(island_actors.named_bushes(pos, SEE_M)) do
 		add({ b.zh, bare(b.sp.gives) }, { kind = "bush", label = b.zh, where = at(pos, b.pos) }, b.pos)
 	end
+	-- 礦點、噴氣孔（看得到的最近那一處；叫法照礦表）
+	for _, o in ipairs(island_actors.ores_seen(pos, SEE_M)) do
+		local m = island_actors.minable_at(o.pos)
+		add(m and m.names or { o.zh }, { kind = "ore", label = o.zh, where = at(pos, o.pos) }, o.pos)
+	end
 	for _, o in ipairs(core.get_objects_inside_radius(pos, SEE_M)) do
 		local le = o:get_luaentity()
 		local sp = le and le._sp and island_animals and island_animals.SPECIES[le._sp]

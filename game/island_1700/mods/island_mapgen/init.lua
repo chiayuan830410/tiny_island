@@ -230,6 +230,50 @@ end
 island_mapgen.zone_at = zone_at
 island_mapgen.ZONES = ZONES
 
+-- ------------------------------------------------------------------
+-- 礦點與岩洞（SPEC §3.1、§3.5.4）：位置是純幾何（ore_sites.lua），這裡只負責把它們放進地形。
+-- 每一格礦就是一份儲量：挖掉就沒有了，跟著地圖存檔，不另外記帳。
+-- ------------------------------------------------------------------
+local ORE = dofile(core.get_modpath("island_mapgen") .. "/ore_sites.lua")
+island_mapgen.ORE = ORE
+island_mapgen.ore_plan = ORE.plan
+
+-- 那一格礦放在哪個高度：地表那一格；岩洞裡的照洞底（＝洞口那一格的地面高度）
+function island_mapgen.ore_y(p)
+	if p.in_cave then
+		local cave = ORE.caves()[p.k + 1]
+		return (height(cave.mouth.x, cave.mouth.z))
+	end
+	return (height(p.x, p.z))
+end
+
+-- 礦點、噴氣孔、岩洞和洞口那幾格不長樹和灌叢。只在生成時略過：
+-- plan() 照舊列出這幾棵（全島最多幾棵），釘住的植被數量不因為加了礦點而變（SPEC §3.5.3 已知的偏差④）
+function island_mapgen.off_ores(plants)
+	local out = {}
+	for _, p in ipairs(plants) do
+		if not ORE.footprint(p.x, p.z) then
+			out[#out + 1] = p
+		end
+	end
+	return out
+end
+
+-- 各種礦全島共幾格、東南西北各幾格（軸線上的照軸、對角線上的照對角）、總共挖得出多少
+function island_mapgen.ore_reserves()
+	local out = {}
+	for _, p in ipairs(ORE.plan()) do
+		local o = p.ore and island_nodes.ORE_BY_ID[p.ore]
+		if o then
+			local r = out[o.id] or { nodes = 0, by_k = { [0] = 0, 0, 0, 0 }, units = 0, kg = 0 }
+			r.nodes, r.units, r.kg = r.nodes + 1, r.units + o.n, r.kg + o.n * o.item_kg
+			r.by_k[p.k] = r.by_k[p.k] + 1
+			out[o.id] = r
+		end
+	end
+	return out
+end
+
 core.register_on_generated(function(minp, maxp, blockseed)
 	if minp.y > PEAK + 20 or maxp.y < -60 then
 		return
@@ -298,7 +342,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 		t[name] = core.get_content_id(name)
 		return t[name]
 	end })
-	for _, p in ipairs(plants_in(minp, maxp)) do
+	for _, p in ipairs(island_mapgen.off_ores(plants_in(minp, maxp))) do
 		if p.kind == "bamboo" then
 			for dy = 1, p.ht do
 				data[area:index(p.x, p.h + dy, p.z)] = cid[island_nodes.bamboo_at(dy, p.ht)]
@@ -312,6 +356,30 @@ core.register_on_generated(function(minp, maxp, blockseed)
 			end
 		else
 			data[area:index(p.x, p.h + 1, p.z)] = cid["island_nodes:" .. island_nodes.BUSHES[p.species].node]
+		end
+	end
+
+	-- 第三輪：岩洞與礦點（位置見 ore_sites.lua）。只寫這個區塊自己的格子；
+	-- 每一格在哪、多高都只由座標決定，所以跨區塊的岩洞兩邊接得起來
+	local function mine_here(x, z)
+		return x >= minp.x and x <= maxp.x and z >= minp.z and z <= maxp.z
+	end
+	for _, cave in ipairs(ORE.caves()) do
+		local floor = height(cave.mouth.x, cave.mouth.z)
+		for _, c in ipairs(cave.cells) do
+			if mine_here(c.x, c.z) then
+				for y = max(floor + 1, minp.y), min(floor + ORE.CAVE.room, maxp.y) do
+					data[area:index(c.x, y, c.z)] = core.CONTENT_AIR
+				end
+			end
+		end
+	end
+	for _, p in ipairs(ORE.plan()) do
+		if mine_here(p.x, p.z) then
+			local y = island_mapgen.ore_y(p)
+			if y >= minp.y and y <= maxp.y then
+				data[area:index(p.x, y, p.z)] = cid[p.node]
+			end
 		end
 	end
 

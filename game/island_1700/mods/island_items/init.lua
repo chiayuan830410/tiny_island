@@ -116,6 +116,11 @@ for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut 
 	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6 }) do
 	island_items.KG["island_items:" .. name] = kg
 end
+-- 礦石（SPEC §3.5.4）：每一種礦挖下來的東西。名字、一份多重都照 island_nodes 的礦表，不另外寫一份
+for _, o in ipairs(island_nodes.ORES) do
+	item(o.id, o.item_zh, o.base == "stone" and "sharp_stone" or "salt", o.stack)
+	island_items.KG[o.item] = o.item_kg
+end
 -- 裝得了淡水的容器（SPEC §3.5.1）。一種容器一筆，順序＝沒指名時先用哪一種：
 --   water_l   裝滿時裡面的水（公升）；empty_kg 空的重量（公斤），裝著水＝空的＋水（1 公升 1 公斤）
 --   step_l    一格幾公升（一次喝一格；沒寫＝整個容器一格）
@@ -305,7 +310,8 @@ island_items.USE = {
 	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子",
 	["island_items:rattan"] = "從黃藤採來（gather）；可以當繩子用",
 	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆",
-	["island_items:stone"] = "在碎石地、溪床撿來（gather）；敲成尖石",
+	["island_items:stone"] = "在碎石地、溪床撿來（gather），或用鎬從石頭地敲下來（dig）；敲成尖石",
+	["island_items:stone_pick"] = "敲礦、敲石頭地用（dig）",
 	["island_items:sharp_stone"] = "石塊敲出來的；綁上木柄就是石斧、石劍",
 	["island_items:coconut"] = "從椰子樹摘來（gather）；吃的時候連椰子水一起喝，解一點渴",
 	["island_items:terminalia_nut"] = "夏秋從欖仁樹摘來（gather）",
@@ -325,6 +331,11 @@ island_items.USE = {
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
 }
+
+-- 礦石：從哪裡來照礦表講（拿它能做什麼由配方自動補）
+for _, o in ipairs(island_nodes.ORES) do
+	island_items.USE[o.item] = "從" .. o.site_zh .. "挖來（dig）"
+end
 
 -- 裝水的容器：用法從容器表產生，每一種講法一樣、數字照表；每一句都對得上 §3.5.1 的規則
 local function closed(c)

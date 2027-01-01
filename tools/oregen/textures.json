@@ -1,0 +1,10 @@
+{
+  "_說明": "每一種礦點方塊的貼圖怎麼畫。base＝疊在哪張地面貼圖上（island_nodes/textures 裡現成的）；kind＝畫法；其餘是顏色與疏密。外觀的依據見 SPEC 附錄 B「島的地質設定」。",
+  "ore_iron_ore": { "base": "stone", "kind": "earthy", "colors": ["#8a5a2b", "#a9742f", "#6b3f1d", "#b8862f"], "cover": 0.85, "specks": "#d8a93a", "speck_n": 10 },
+  "ore_copper_ore": { "base": "stone", "kind": "patches", "colors": ["#2e8b57", "#3cb371", "#1f6e52"], "patch_n": 5, "patch_r": [1, 3], "specks": "#b5651d", "speck_n": 9 },
+  "ore_quartz": { "base": "stone", "kind": "vein", "colors": ["#f2f0ea", "#dcd8cf", "#ffffff"], "width": [3, 5], "specks": "#c9c4b8", "speck_n": 6 },
+  "ore_jade": { "base": "stone", "kind": "vein", "colors": ["#3f6f4f", "#5f8f6a", "#2d553c", "#86a86f"], "width": [5, 8], "specks": "#a9c48a", "speck_n": 5, "darken": 0.25 },
+  "ore_sulfur": { "base": "gravel", "kind": "crust", "wash": "#cfccc0", "wash_a": 0.55, "colors": ["#e8d44d", "#f3e67a", "#d4b92f"], "cover": 0.5 },
+  "ore_niter_earth": { "base": "dirt", "kind": "crust", "wash": "#c9b08a", "wash_a": 0.6, "colors": ["#f4f1e6", "#e6dfcc"], "cover": 0.14 },
+  "ore_gold_ore": { "base": "gravel", "kind": "specks", "specks": "#f5c518", "speck_n": 9, "specks2": "#ffe36b", "speck2_n": 3 }
+}

@@ -608,6 +608,14 @@ function island_actors.snapshot(st)
 		seen[#seen + 1] = { d, "一叢" .. b.zh .. "（" .. dir_word(b.pos.x - pos.x, b.pos.z - pos.z) .. "，" .. dist_word(d) .. "）" }
 	end
 
+	-- 礦點、噴氣孔（SPEC §3.5.4）：每一種講看得到的最近那一處；距離跟看樹一樣
+	for _, o in ipairs(island_actors.ores_seen(pos, math.max(6, math.floor(20 * vf)))) do
+		gkeys[#gkeys + 1] = o.key
+		sight[o.key] = o.zh
+		seen[#seen + 1] = { o.d, o.seen .. "（" .. dir_word(o.pos.x - pos.x, o.pos.z - pos.z) .. "，" .. dist_word(o.d) .. "）"
+			.. (o.tail or "") }
+	end
+
 	-- 動物（外觀級：角色看到的是「一隻鹿」，不是物種資料）
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 20)) do
 		local le = o:get_luaentity()
@@ -1289,6 +1297,18 @@ dispatch = function(st, intent)
 				island_actors.walk_to(st, item_at, nil)
 			else
 				st.wake = "那樣東西就在腳邊"
+				st.act = { kind = "idle" }
+			end
+			return
+		end
+		-- 看得到的礦點、石頭地、噴氣孔：走到它旁邊
+		local ore_at = target ~= "" and island_actors.ore_named(pos, target)
+		if ore_at then
+			if vector.distance(pos, ore_at) > 2 then
+				local dir = vector.direction(ore_at, { x = pos.x, y = ore_at.y, z = pos.z })
+				island_actors.walk_to(st, { x = ore_at.x + dir.x * 1.2, y = ore_at.y + 1, z = ore_at.z + dir.z * 1.2 }, nil)
+			else
+				st.wake = "就在它旁邊"
 				st.act = { kind = "idle" }
 			end
 			return

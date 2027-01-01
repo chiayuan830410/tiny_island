@@ -211,7 +211,7 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "plants" }) do
+for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "plants", "mining" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
