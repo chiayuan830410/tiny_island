@@ -6,8 +6,8 @@
     "repeat_min_count_單位": "次：同一人連續做同一個動作＋同一個對象，做到第幾次起算「重複」",
     "repeat_exempt_actions": ["speak", "sleep"],
     "repeat_exempt_actions_說明": "這些動作連續做是正常的（一來一往的對話、還沒睡飽再睡），不算重複；它們各自的問題由別的類別抓",
-    "repeat_even_if_ok_actions": ["observe", "consult"],
-    "repeat_even_if_ok_actions_說明": "重複時，其他動作要「結果不是成了／有進展」才算（一路往東走、每段都到了是在趕路，不是打轉）；這些動作就算成了也算（連看三次四周、連查三次通則，得到的東西不會變）",
+    "repeat_even_if_ok_actions": ["observe"],
+    "repeat_even_if_ok_actions_說明": "重複時，其他動作要「結果不是成了／有進展」才算（一路往東走、每段都到了是在趕路，不是打轉）；這些動作就算成了也算（連看三次四周，得到的東西不會變）",
     "severe_body": ["很渴", "渴得頭昏", "餓得發慌", "餓得沒力"],
     "severe_body_說明": "「身體」欄出現這些字樣＝渴或餓到嚴重；這時選 sleep 算「渴餓嚴重時去睡」",
     "thirst_levels": ["有點渴", "很渴", "渴得頭昏"],
@@ -24,9 +24,9 @@
   "ships": { "east": "東", "west": "西", "south": "南", "north": "北" },
 
   "action_groups": {
-    "說明": "每個動作的身體狀態：walk＝走路，work＝做事，stand＝站著（說話／觀察／休息／查通則），sleep＝睡。沒列到的動作算 work",
+    "說明": "每個動作的身體狀態：walk＝走路，work＝做事，stand＝站著（說話／觀察／休息），sleep＝睡。沒列到的動作算 work",
     "walk": ["walk"],
-    "stand": ["speak", "observe", "rest", "consult"],
+    "stand": ["speak", "observe", "rest"],
     "sleep": ["sleep"]
   },
 

@@ -786,7 +786,7 @@ env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
 
 | 部位 | 選擇 | 說明 |
 |------|------|------|
-| 世界引擎＋畫面 | **Luanti 5.18+**（開源，LGPL，前 Minetest） | 渲染、方塊世界、物理、多人、存檔、A* 尋路、日夜全部內建；跑在 Docker（官方映像或自建 Dockerfile，D22 照守） |
+| 世界引擎＋畫面 | **Luanti 5.18+**（開源，LGPL，前 Minetest） | 渲染、方塊世界、物理、多人、存檔、A* 尋路、日夜全部內建；跑在 Docker（官方映像或自建 Dockerfile，D22 照守）。**映像固定版本 `ghcr.io/luanti-org/luanti:5.18.1`**（伺服器、自動測試、純計算測試三處同一個；2027-01-01 起，原本是 `latest`）：§7 實體何時被收走是對照 5.18.1 查的，跟著 `latest` 升版可能悄悄改掉區塊卸載的行為；要升版先在自動測試上跑過再改這個數 |
 | 遊戲內容 | **`island_1700` 遊戲包＋mod（Lua，全自製）** | 世界裡存在什麼 100% 出自本 SPEC；引擎生態內容 mod 零採用（D26） |
 | mod 清單 | `island_mapgen`（5km 對稱火山島）、`island_items`（1700 物品表）、`island_body`（身體與死亡）、`island_actors`（AI 角色實體、動作執行、感知組裝、喚醒規則）、`island_brain_bridge`（HTTP 出口）、`island_observer`（隱形旁觀） | 參數外部化承襲原則：speed、密度等進設定檔 |
 | 大腦服務 | **主機上的 HTTP 服務**（沿用既有 Rust claude -p 編排改造） | Luanti mod 以 `core.request_http_api`（白名單）非同步呼叫；服務在主機跑因為訂閱憑證在 macOS Keychain（容器拿不到）；隔離參數、呼叫記錄照 §11 |
