@@ -31,7 +31,8 @@ item("god_statue", "神像", "statue")
 item("rice", "米（一斤裝）", "rice", 99)
 item("cooked_rice", "熟飯（一餐）", "cooked_rice", 20)
 item("log", "原木", "log", 10)
-item("branches", "枝柴", "branches", 30)
+-- beater 群組＝拿在手上拍得了貼地的火（SPEC §4.3 撲滅）：帶葉的枝條、布
+item("branches", "枝柴", "branches", 30, { beater = 1 })
 item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
 -- 能當柴燒的東西（SPEC §3.5.1 火堆）。frac＝燒得了「一根完好枝柴燒到熄」的幾分之幾；
 -- 順序＝生火沒指名用哪一種時先拿哪一種。
@@ -44,7 +45,7 @@ island_items.FUEL = {
 item("bamboo_pole", "竹竿", "bamboo", 20)
 item("fruit", "野果", "fruit", 30)
 item("salt", "鹽（一斤裝）", "salt", 99)
-item("cloth", "布", "cloth", 20)
+item("cloth", "布", "cloth", 20, { beater = 1 })
 item("rope", "繩子", "rope", 20)
 
 -- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
@@ -115,6 +116,15 @@ item("peanut", "花生（一斤裝）", "paddy", 99)
 for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut = 1.5, terminalia_nut = 0.1,
 	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6 }) do
 	island_items.KG["island_items:" .. name] = kg
+end
+-- 會燒的東西（SPEC §3.5.4）：掉在地上、裝在貨箱裡時，火燒到就沒了。木、竹、草、纖維、布、穀子；
+-- 沒列的（鐵器、石器、鍋、鹽、生的肉和塊根…）燒不掉【簡化：不做烤焦、燒裂】。
+-- 搭起來的構件會不會燒看它的節點資料（_fuel），不在這張表
+island_items.FLAMMABLE = {}
+for _, name in ipairs({ "log", "branches", "charred_wood", "bamboo_pole", "sharp_bamboo", "bamboo_tube_empty",
+	"handle", "mortar", "rammer", "thatch", "fiber", "rattan", "rope", "cloth", "fishing_net",
+	"rice", "paddy", "peanut" }) do
+	island_items.FLAMMABLE["island_items:" .. name] = true
 end
 -- 裝得了淡水的容器（SPEC §3.5.1）。一種容器一筆，順序＝沒指名時先用哪一種：
 --   water_l   裝滿時裡面的水（公升）；empty_kg 空的重量（公斤），裝著水＝空的＋水（1 公升 1 公斤）

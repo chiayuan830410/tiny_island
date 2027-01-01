@@ -211,7 +211,8 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear" }) do
+for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear",
+	"fire" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
@@ -264,6 +265,10 @@ local function begin(waited)
 	core.log("action", ("[selftest] 開始：%d 個案例（等地形載好 %d 秒）"):format(#queue, waited))
 	-- 測試一律在 5 倍這一檔跑（世界的上限，最快）；要看「做到一半」的案例自己用 T.speed 換慢速檔
 	island_speed.set(island_selftest.TIER.mult)
+	-- 營火的火星關掉（island_fire.sparks 的說明）；延燒本身照常，火的案例自己點
+	if island_fire then
+		island_fire.sparks = false
+	end
 end
 
 local function wait_settled(waited)

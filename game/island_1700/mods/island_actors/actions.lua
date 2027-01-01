@@ -125,6 +125,8 @@ island_clock.on_tick(function(dt)
 				env = island_weather.env_at(st.obj:get_pos())
 				env.in_water = st.in_water
 				env.light = island_actors.light_at(st.obj:get_pos())
+				-- 延燒的火焰有多近（SPEC §4.1 燒傷）
+				env.heat = island_fire and island_fire.heat_at(st.obj:get_pos()) or nil
 			end
 			local woke_before = st.wake
 			local cause = island_body.tick(st.body, activity, step / 3600, env)
@@ -160,6 +162,21 @@ island_clock.on_tick(function(dt)
 					st.wake = st.wake or "冷得直發抖"
 				elseif st.body.cold < 4 then
 					st.cold_alerted = false
+				end
+				-- 火燒到身邊（SPEC §4.1 燒傷）：手上的事停下來（被火燙到的人不會照樣把地鋤完），睡著的也醒；
+				-- 從「在旁邊」變成「燒到身上」再響一次
+				local heat = st.body.heat
+				if heat and st.heat_alerted ~= heat then
+					st.heat_alerted = heat
+					st.wake = heat == "flame" and "火燒到身上了" or "火燒到身邊了，熱得皮膚發痛"
+					if k ~= "idle" then
+						st.act = { kind = "idle" }
+						st.obj:set_properties({ nametag = island_actors.label(st) })
+						island_actors.act_end(st, st.wake)
+						k = "idle"
+					end
+				elseif not heat then
+					st.heat_alerted = nil
 				end
 				-- 露天睡覺被雨淋醒（SPEC §4.3 休息/睡：露天睡受天氣影響）
 				local function wake_up(why)
@@ -806,6 +823,107 @@ function island_actors.do_start_fire(st, target)
 	end }
 end
 
+-- ------------------------------------------------------------------
+-- 撲滅（SPEC §4.3）：身上有水就潑水，沒有水就拿枝柴或布拍打。數字的單位寫在旁邊
+-- ------------------------------------------------------------------
+local PUT_OUT = {
+	reach_m = NEAR_M,  -- 搆得到多遠的火（公尺；跟「就在旁邊」同一把尺）
+	splash_s = 5,      -- 潑一次水多久（模擬秒）【假設】
+	cells_per_l = 1,   -- 一公升水澆熄幾格延燒的火（一格＝一平方公尺）【假設】
+	campfire_l = 1,    -- 澆熄一堆營火、灶裡的火至少要幾公升【假設】
+	beat_s = 10,       -- 拍熄一格多久（模擬秒）【假設】
+	beat_max = 6,      -- 一次最多拍幾格（約一分鐘），之後停下來重新看【假設】
+}
+island_actors.PUT_OUT = PUT_OUT
+
+local function flames_at_hand(pos)
+	return island_fire and island_fire.near(vector.offset(pos, 0, 0.8, 0), PUT_OUT.reach_m) or {}
+end
+
+local function fire_left(pos)
+	return (#flames_at_hand(pos) > 0 or at_hand(pos, FIRE)) and "旁邊還有火在燒" or "身邊的火都熄了"
+end
+
+function island_actors.do_put_out(st, target)
+	local pos = st.obj:get_pos()
+	local flames = flames_at_hand(pos)
+	if #flames == 0 and not at_hand(pos, FIRE) then
+		st.wake = "身邊沒有燒著的火"
+		st.act = { kind = "idle" }
+		return
+	end
+	if island_actors.held_water(st, target) then
+		st.act = { kind = "busy", left = PUT_OUT.splash_s, done = function(st2)
+			local c, name = island_actors.held_water(st2, target)
+			if not c then
+				st2.wake = "身上沒有水了"
+				return
+			end
+			local w = island_items.WATER_ITEM[name]
+			local l = c.step_l or c.water_l
+			swap_held(st2, name, island_items.water_item(c, w.n - 1, w.boiled))
+			local p2 = st2.obj:get_pos()
+			local n, want = 0, math.max(1, math.floor(l * PUT_OUT.cells_per_l + 0.5))
+			for _, hit in ipairs(flames_at_hand(p2)) do
+				if n < want and island_fire.put_out(hit.cell) then
+					n = n + 1
+				end
+			end
+			local short = c.short or c.zh
+			local rest = w.n - 1 > 0 and (short .. "裡還有 " .. island_items.fmt_l((w.n - 1) * c.step_l) .. " 公升")
+				or (short .. "空了")
+			local camp = n == 0 and at_hand(p2, FIRE)
+			if camp and l >= PUT_OUT.campfire_l then
+				-- 一堆顧著的火（營火、灶裡的火）：跟被雨澆熄一樣，沒燒完的柴留在原地
+				island_nodes.fire_out(camp, true)
+				st2.wake = ("把%s裡的水潑在火上，火熄了；%s；%s"):format(short, fire_left(p2), rest)
+			elseif n > 0 then
+				st2.wake = ("把%s裡的水潑在火上，澆熄了 %d 處；%s；%s"):format(short, n, fire_left(p2), rest)
+			else
+				st2.wake = ("把%s裡的水潑了出去，沒潑到火；%s"):format(short, rest)
+			end
+		end }
+		return
+	end
+	local tool = island_actors.entry_by_group(st, "beater")
+	if not tool then
+		st.wake = "身上沒有水，也沒有能拿來拍火的東西（枝柴、布）"
+		st.act = { kind = "idle" }
+		return
+	end
+	if #flames == 0 then
+		st.wake = "身上沒有水；一堆燒著的柴拍不熄"
+		st.act = { kind = "idle" }
+		return
+	end
+	local rounds = math.min(PUT_OUT.beat_max, #flames)
+	st.act = { kind = "busy", left = PUT_OUT.beat_s * rounds, hand = tool.name, done = function(st2)
+		local p2 = st2.obj:get_pos()
+		local F, ros_max = island_fire.model.FUELS, island_fire.model.CFG.beat_ros_max
+		local n, fierce, other = 0, 0, nil
+		for _, hit in ipairs(flames_at_hand(p2)) do
+			local f = F[hit.cell.f]
+			if not f.beat then
+				other = other or f.zh
+			elseif hit.cell.ros > ros_max then
+				fierce = fierce + 1
+			elseif n < rounds and island_fire.put_out(hit.cell) then
+				n = n + 1
+			end
+		end
+		local tool_zh = island_actors.item_zh(tool.name)
+		if n > 0 then
+			st2.wake = ("用%s拍熄了 %d 處火；%s"):format(tool_zh, n, fire_left(p2))
+		elseif fierce > 0 then
+			st2.wake = "火燒得太猛，火焰比人高，用" .. tool_zh .. "拍不熄"
+		elseif other then
+			st2.wake = "燒著的是" .. other .. "，用" .. tool_zh .. "拍不熄"
+		else
+			st2.wake = "身邊的火已經熄了"
+		end
+	end }
+end
+
 -- 火不在身邊：看得到火就先走到火邊，到了再做 redo（SPEC §4.3 生火/添柴）。看不到火回傳 false
 local function go_to_fire(st, pos, redo)
 	local fire = island_actors.fire_seen(pos)
@@ -1380,6 +1498,8 @@ local DIGGABLE = {
 	["island_nodes:dirt"] = "island_items:dirt_pile",
 	["island_nodes:grass"] = "island_items:dirt_pile",
 	["island_nodes:grass_dark"] = "island_items:dirt_pile",
+	["island_nodes:scorched"] = "island_items:dirt_pile",
+	["island_nodes:scorched_dark"] = "island_items:dirt_pile",
 	["island_nodes:sand"] = "island_items:dirt_pile",
 	["island_nodes:gravel"] = "island_items:dirt_pile",
 }

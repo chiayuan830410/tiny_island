@@ -10,9 +10,10 @@ local CELL = 16 -- 一格的邊長（公尺）
 local K_PER_M2 = { ["island_nodes:grass"] = 0.34, ["island_nodes:grass_dark"] = 0.25 }
 local GROWTH_PER_DAY = 0.04 -- logistic 內稟日生長率：水分充足時年產約 9 t/公頃（斯里蘭卡山地草原）【推導】
 local START_FRAC = 0.7      -- 開局每格草量＝容量的幾成【假設】
-local FLOOR_FRAC = 0.02     -- 啃不到的草根；從這裡長回來【假設】
-local MOIST_DAYS = 30       -- 草的水分＝最近幾天的雨量 ÷ 蒸發散量
-local MOIST_MIN = 0.1       -- 再乾也有這點生長【假設】
+local FLOOR_FRAC = 0.02     -- 啃不到、燒不掉的草根；從這裡長回來【假設】
+-- 火燒過的草地（SPEC §3.5.4）：焦地上的草長回多少、至少過幾天，地表才又是草地
+local REGROW_FRAC = 0.15    -- 那一格的草量回到容量的幾成【假設】
+local REGROW_MIN_DAYS = 14  -- 至少幾天（白茅火後一兩週冒新芽，附錄 C）
 island_grass.CELL = CELL
 
 local storage = core.get_mod_storage()
@@ -22,23 +23,8 @@ local function key(x, z)
 	return math.floor(x / CELL) .. "," .. math.floor(z / CELL)
 end
 
--- 某一天草的水分係數（0.1–1）：最近 30 天的雨 ÷ 最近 30 天的蒸發散量
-local moist_cache = {}
-local function moist_of(day)
-	local m = moist_cache[day]
-	if m then
-		return m
-	end
-	local rain, et = 0, 0
-	for d = day - MOIST_DAYS + 1, day do
-		local info = island_weather.day_info(d)
-		rain = rain + info.rain
-		et = et + info.et0
-	end
-	m = math.max(MOIST_MIN, math.min(1, rain / et))
-	moist_cache[day] = m
-	return m
-end
+-- 某一天草的水分係數（0.1–1）：最近 30 天的雨 ÷ 蒸發散量。跟火的延燒看的是同一個數（island_weather.moist）
+local moist_of = island_weather.moist
 
 -- 一格裡取樣五個點，看地表實際是什麼（草地才有草；沙、石、田、水都沒有）。
 -- 回傳這一格長滿時的草量（公斤）；有取樣點還沒載入就回 nil（晚點再問）
@@ -55,6 +41,8 @@ local function capacity_of(x, z, y)
 				return nil
 			end
 			local def = core.registered_nodes[name]
+			-- 燒過的焦地：草根還在，容量照它原本是哪一種草地算（節點資料 _was）
+			name = def and def._was or name
 			if K_PER_M2[name] then
 				sum = sum + K_PER_M2[name]
 				found = true
@@ -121,6 +109,28 @@ end
 function island_grass.kg(x, z, y)
 	local c = not island_grass.barren and cell_at(x, z, y)
 	return c and math.max(0, c.b - c.k * FLOOR_FRAC) or 0
+end
+
+-- (x,z) 這一平方公尺的草被火燒掉了（SPEC §3.5.4）。ground＝燒之前地表是哪一種草地。
+-- 扣掉的是「這一平方公尺上的草」：今天第一把火燒到這一格時草有幾成，之後每燒一平方公尺都照那個成數扣
+-- （整格 256 平方公尺燒完，剛好扣光到草根）
+function island_grass.burn(x, z, y, ground)
+	local c = cell_at(x, z, y)
+	if not c or c.k <= 0 then
+		return
+	end
+	local today = island_clock.day()
+	if c.burnt ~= today then
+		c.burnt, c.burn_frac = today, c.b / c.k
+	end
+	c.b = math.max(c.k * FLOOR_FRAC, c.b - (K_PER_M2[ground] or 0) * c.burn_frac)
+end
+
+-- 焦地上的草長回來了沒（island_fire 拿這個決定焦地什麼時候變回草地）
+function island_grass.regrown(x, z, y)
+	local c = cell_at(x, z, y)
+	return c ~= nil and c.k > 0 and island_clock.day() - (c.burnt or -REGROW_MIN_DAYS) >= REGROW_MIN_DAYS
+		and c.b / c.k >= REGROW_FRAC
 end
 
 -- 自動測試用

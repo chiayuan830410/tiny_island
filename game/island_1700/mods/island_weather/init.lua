@@ -17,7 +17,16 @@ local CLIMATE = {
 	wind_ms = { 4.3, 3.9, 3.6, 3.1, 2.6, 2.4, 2.6, 2.4, 2.9, 4.2, 4.8, 5.0 }, -- 月均風速 m/s
 	-- 參考蒸發散量 mm/日【假設：恆春逐月 ET0 查無文獻，附錄 A】
 	et0_mm_day = { 3.0, 3.5, 4.5, 5.0, 5.5, 5.5, 6.0, 5.5, 5.0, 4.5, 3.5, 3.0 },
+	-- 盛行風向：風「從」哪個方位吹來（度；0＝北、90＝東，順時針）。10–4 月東北季風（恆春的落山風），
+	-- 6–8 月西南季風【假設：只照季風的盛行風向取值，逐月的測站風花圖沒有查；5、9 月是換季，取中間】
+	wind_from_deg = { 40, 40, 45, 60, 120, 200, 220, 220, 70, 40, 40, 40 },
 }
+local WIND_SWING_DEG = 30 -- 每天的風向在盛行風向左右擺多少（度）【假設】
+-- 燃料與草的乾濕（SPEC §3.3「乾濕」）：最近 MOIST_DAYS 天的雨量 ÷ 同一段的蒸發散量
+local MOIST_DAYS = 30
+local MOIST_MIN = 0.1      -- 再乾也算這麼多【假設】
+local WET_RAIN_MM = 1      -- 一天下這麼多才算「下過雨」（mm；dry_days 用的同一條線）
+local DRY_LOOKBACK_DAYS = 60 -- 往回找上一場雨最多找幾天
 local TYPHOON = {
 	per_year = 1.65,        -- 年均個數（侵台 3.3 × 影響本島比例 0.5【假設】）
 	doy = { 182, 273 },     -- 7–9 月
@@ -87,7 +96,8 @@ function island_weather.day_info(day)
 	local m = island_clock.month_of(day)
 	local doy = island_clock.doy_of(day)
 	local info = { month = m, rain = 0, wind = CLIMATE.wind_ms[m], typhoon = false,
-		temp = CLIMATE.temp_c[m], range = CLIMATE.range_c[m], et0 = CLIMATE.et0_mm_day[m] }
+		temp = CLIMATE.temp_c[m], range = CLIMATE.range_c[m], et0 = CLIMATE.et0_mm_day[m],
+		wind_from = (CLIMATE.wind_from_deg[m] + (rand(day, 5) * 2 - 1) * WIND_SWING_DEG) % 360 }
 	-- 一般降雨：雨日機率＝月雨日/月天數；雨量取指數分布，平均＝月雨量/月雨日
 	if rand(day, 1) < CLIMATE.rain_days[m] / island_clock.MONTH_DAYS[m] then
 		local mean = CLIMATE.rain_mm[m] / CLIMATE.rain_days[m]
@@ -99,6 +109,7 @@ function island_weather.day_info(day)
 			info.typhoon = true
 			info.rain = math.max(info.rain, ty.rain)
 			info.wind = ty.wind
+			info.wind_from = rand(day, 6) * 360 -- 颱風的風向看它從哪邊過，哪一邊都有可能
 		end
 	end
 	-- 一天的雨集中成一個時段
@@ -111,16 +122,25 @@ function island_weather.day_info(day)
 	return info
 end
 
--- 自動測試用的覆寫：{ rate=mm/h, temp=°C, wind=m/s }（nil＝照天氣產生器）
+-- 自動測試用的覆寫：{ rate=mm/h, temp=°C, wind=m/s, wind_from=度, dry_h=上一場雨停了幾小時, moist=乾濕 0..1 }
+-- （nil＝照天氣產生器）
 island_weather.force = nil
 
--- 現在的降雨強度（mm/小時；0＝沒下雨）
-function island_weather.rain_rate()
+-- 某個時刻（世界時鐘的模擬秒；不給＝現在）是第幾天、幾點。
+-- 天氣是時刻的函數，所以「那時候有沒有下雨、吹什麼風」事後也算得出來——
+-- 延燒落後世界時鐘時，照火燒到那一格的時刻算，不照伺服器算到它的時刻（SPEC §3.5.4）
+local function day_hour(t)
+	t = t or island_clock.now()
+	return math.floor(t / 86400), (t % 86400) / 3600
+end
+
+-- 降雨強度（mm/小時；0＝沒下雨）
+function island_weather.rain_rate(t)
 	if island_weather.force and island_weather.force.rate then
 		return island_weather.force.rate
 	end
-	local info = island_weather.day_info(island_clock.day())
-	local h = island_clock.hour()
+	local day, h = day_hour(t)
+	local info = island_weather.day_info(day)
 	if info.rain > 0 and h >= info.start and h < info.start + info.dur then
 		return info.rate
 	end
@@ -136,22 +156,74 @@ function island_weather.temp()
 	return info.temp + info.range / 2 * math.cos((island_clock.hour() - 14) / 24 * 2 * math.pi)
 end
 
-function island_weather.wind()
+function island_weather.wind(t)
 	if island_weather.force and island_weather.force.wind then
 		return island_weather.force.wind
 	end
-	return island_weather.day_info(island_clock.day()).wind
+	return island_weather.day_info((day_hour(t))).wind
+end
+
+-- 風往哪邊吹：回傳水平單位向量 (x, z)（x＝東、z＝北）與「從哪個方位吹來」的度數
+function island_weather.wind_dir(t)
+	local from = island_weather.force and island_weather.force.wind_from
+		or island_weather.day_info((day_hour(t))).wind_from
+	local r = math.rad(from)
+	return -math.sin(r), -math.cos(r), from
+end
+
+-- 上一場雨停了幾小時（正在下＝0；很久沒下＝DRY_LOOKBACK_DAYS 天）
+function island_weather.hours_since_rain(t)
+	local f = island_weather.force
+	if f and f.dry_h then
+		return f.dry_h
+	end
+	if island_weather.rain_rate(t) > 0 then
+		return 0
+	end
+	local day, h = day_hour(t)
+	for back = 0, DRY_LOOKBACK_DAYS do
+		local info = island_weather.day_info(day - back)
+		if info.rain >= WET_RAIN_MM then
+			local since = back * 24 + h - (info.start + info.dur)
+			if since >= 0 then
+				return since
+			end
+		end
+	end
+	return DRY_LOOKBACK_DAYS * 24
+end
+
+-- 某一天的乾濕（MOIST_MIN–1）：最近 30 天的雨 ÷ 最近 30 天的蒸發散量。
+-- 草長得快不快（island_animals/grass.lua）、草枯黃了幾成、活的枝葉燒不燒得起來（island_fire）用同一個數
+local moist_cache = {}
+function island_weather.moist(day)
+	if island_weather.force and island_weather.force.moist then
+		return island_weather.force.moist
+	end
+	local m = moist_cache[day]
+	if m then
+		return m
+	end
+	local rain, et = 0, 0
+	for d = day - MOIST_DAYS + 1, day do
+		local info = island_weather.day_info(d)
+		rain = rain + info.rain
+		et = et + info.et0
+	end
+	m = math.max(MOIST_MIN, math.min(1, rain / et))
+	moist_cache[day] = m
+	return m
 end
 
 -- 已經連續幾天沒下雨（今天有雨＝0）
 function island_weather.dry_days()
 	local d = island_clock.day()
-	for back = 0, 60 do
-		if island_weather.day_info(d - back).rain >= 1 then
+	for back = 0, DRY_LOOKBACK_DAYS do
+		if island_weather.day_info(d - back).rain >= WET_RAIN_MM then
 			return back
 		end
 	end
-	return 60
+	return DRY_LOOKBACK_DAYS
 end
 
 -- 頭上有沒有東西遮著（樹葉不算：久雨照樣淋透）

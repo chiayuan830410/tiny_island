@@ -416,8 +416,9 @@ function island_animals.birth(mother, def)
 	return le
 end
 
--- 受擊（狩獵／攻擊的世界端）：扣血、必逃；倒下＝屍體化為肉等掉落物
-function island_animals.hurt(objref, dmg)
+-- 受擊（狩獵／攻擊的世界端）、被火燒：扣血、必逃；倒下＝屍體化為肉等掉落物。
+-- cause＝死因（沒給＝被獵殺）
+function island_animals.hurt(objref, dmg, cause)
 	local le = objref and objref:get_luaentity()
 	local def = le and SPECIES[le._sp or ""]
 	if not def then
@@ -426,7 +427,7 @@ function island_animals.hurt(objref, dmg)
 	le._hp = (le._hp or def.hp or 1.5) - dmg
 	le._flee = HURT_FLEE_S
 	if le._hp <= 0 then
-		island_animals.die(le, def, "被獵殺")
+		island_animals.die(le, def, cause or "被獵殺")
 		return true, def.zh
 	end
 	return false, def.zh
@@ -456,6 +457,15 @@ local function nearest_threat(pos, range)
 		consider(p)
 	end
 	return best
+end
+
+-- 動物怕火（SPEC §3.5.4）：延燒中的火焰在這麼近以內就往反方向走。查的是火的登記表，沒有火的時候不花力氣
+local FIRE_FLEE_M = 12   -- 公尺【假設】
+local FIRE_BURN_M = 0.9  -- 火焰這麼近＝燒到身上（公尺；跟人同一個距離，island_fire.HEAT_FLAME_M）
+local FIRE_HP_PER_S = 0.5 -- 燒到身上每模擬秒扣多少血【假設：鹿 6 滴血，在火裡十幾秒就死】
+local function nearest_flame(pos, range)
+	local fire = rawget(_G, "island_fire")
+	return fire and fire.near(pos, range)[1]
 end
 
 -- 往 dir 的方向挪 dist 公尺（依介質）。回傳 false＝被擋住、一步都沒動
@@ -533,20 +543,31 @@ local function animal_step(self, dt, first)
 		return
 	end
 
-	-- 警戒
-	if def.flee_dist > 0 then
-		local threat = nearest_threat(pos, def.flee_dist)
-		if threat then
-			local away = vector.direction(threat, pos)
-			away.y = (def.medium == "air") and 0.5 or 0
-			away = vector.normalize(away)
-			-- 衝刺體力：用完只能小跑（被追垮的那一刻）
-			self._wind = math.max(0, (self._wind or def.sprint or 6) - dt)
-			local spd = self._wind > 0 and def.flee_speed or def.flee_speed * SPENT_FACTOR
-			move(self, def, pos, away, spd * dt)
-			self._flee = FLEE_HOLD_S
+	-- 警戒：怕人的躲人；火是每一種都躲（水裡的除外），不怕人的用平常走動的速度離開
+	local threat = def.flee_dist > 0 and nearest_threat(pos, def.flee_dist)
+	-- 最近的火焰在哪，伺服器一步只找一次（火場大的時候一小步一小步找太貴）
+	if first then
+		self._fire = def.medium ~= "water" and nearest_flame(pos, FIRE_FLEE_M) or nil
+	end
+	local fire = self._fire
+	if fire and vector.distance(pos, fire.cell) <= FIRE_BURN_M then
+		-- 火燒到身上（SPEC §3.5.4）：扣血，撐不住就死
+		if island_animals.hurt(obj, FIRE_HP_PER_S * dt, "被火燒死") then
 			return
 		end
+	end
+	threat = threat or (fire and fire.cell)
+	if threat then
+		local away = vector.direction(threat, pos)
+		away.y = (def.medium == "air") and 0.5 or 0
+		away = vector.normalize(away)
+		-- 衝刺體力：用完只能小跑（被追垮的那一刻）
+		self._wind = math.max(0, (self._wind or def.sprint or 6) - dt)
+		local fast = def.flee_speed > 0 and def.flee_speed or def.wander
+		local spd = self._wind > 0 and fast or fast * SPENT_FACTOR
+		move(self, def, pos, away, spd * dt)
+		self._flee = FLEE_HOLD_S
+		return
 	end
 	-- 沒在逃就回氣
 	self._wind = math.min(def.sprint or 6, (self._wind or def.sprint or 6) + WIND_BACK_PER_S * dt)

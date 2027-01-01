@@ -452,3 +452,341 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
 end)
+
+-- ------------------------------------------------------------------
+-- 火的延燒（SPEC §3.5.4）：規則（island_fire/model.lua）與推進（sim.lua）都不碰地圖，
+-- 這裡拿一張表當地圖來跑。真的地圖上的案例在 cases_fire.lua
+-- ------------------------------------------------------------------
+local FM = island_fire.model
+
+-- 一塊平地：fuel(x, z)＝那一格地面上是什麼燃料（nil＝沙、土、石）。
+-- opts：wind, from＝風速與風從哪個方位來（度）；dry＝每一格有多好燒（0..1）；slope＝往東每走一格高多少
+local function fire_world(fuel, opts)
+	opts = opts or {}
+	local r = math.rad(opts.from or 0)
+	local wx, wz = -math.sin(r), -math.cos(r)
+	local w = { burnt = {}, n_burnt = 0, hold = opts.hold }
+	local function ground(x, z)
+		return opts.slope and math.floor(x * opts.slope + 0.5) or 0
+	end
+	function w.fuel_at(x, y, z)
+		if w.hold and w.hold(x, z) then
+			return "wait"
+		end
+		if y ~= ground(x, z) + 1 or w.burnt[x * 4096 + z] then
+			return nil
+		end
+		return fuel(x, z)
+	end
+	function w.dryness()
+		return opts.dry or 1
+	end
+	function w.wind()
+		return opts.wind or 0, wx, wz
+	end
+	w.rand = island_clock.rand
+	function w.on_ignite() end
+	function w.on_out(cell)
+		w.burnt[cell.x * 4096 + cell.z] = true
+		w.n_burnt = w.n_burnt + 1
+	end
+	w.ground = ground
+	return w, island_fire.Sim.new(w)
+end
+local function all_grass()
+	return "grass"
+end
+-- 把排著的事全部處理完（或處理到時刻 t）
+local function burn_until(sim, t, per_step)
+	local steps = 0
+	while sim.heap[1] and sim.heap[1].t <= t and sim:run(t, per_step or 1e9) > 0 do
+		steps = steps + 1
+	end
+	return steps
+end
+
+case("延燒的規則：草枯黃才燒、雨後要等乾、下雨不燒、順風快逆風慢、上坡快下坡慢、速度有上限", function()
+	local G = FM.FUELS.grass
+	T.check(FM.cure_factor(50) < 0.05 and FM.cure_factor(75) > 0.2 and FM.cure_factor(100) > 0.95,
+		"草枯黃五成幾乎不燒、全枯最好燒")
+	local dry = { since_rain_h = 1000, moist = 0.1 }
+	T.check(FM.dryness(G, dry) > 0.7, "久旱的枯草：好燒")
+	T.eq(FM.dryness(G, { raining = true, moist = 0.1 }), 0, "正淋著雨：燒不起來")
+	T.check(FM.dryness(G, { since_rain_h = 2, moist = 0.1 }) < 0.05, "雨停兩小時：還濕，幾乎燒不起來")
+	T.check(FM.dryness(G, { since_rain_h = 1000, moist = 1 }) < 0.01, "雨季的青草：燒不起來")
+	T.check(FM.dryness(G, { since_rain_h = 1000, moist = 0.1, load = 0.03 }) < 0.15, "被啃禿的草地：火接不下去")
+	T.eq(FM.dryness(FM.FUELS.thatch, { raining = true, sheltered = true }), 1, "有頂遮著的構件：不算淋雨")
+	T.check(FM.dryness(FM.FUELS.leaves, dry) > 0.9 and FM.dryness(FM.FUELS.leaves, { since_rain_h = 1000, moist = 0.7 }) == 0,
+		"活的枝葉：久旱才燒")
+	-- 風往東吹 5 m/s
+	local _, down = FM.link(G, 1, 0, 0, 1, 0, 5, 1)
+	local _, up = FM.link(G, -1, 0, 0, 1, 0, 5, 1)
+	local _, side = FM.link(G, 0, 0, 1, 1, 0, 5, 1)
+	T.check(down < side and side <= up, ("順風 %.1f 秒＜側翼 %.1f 秒≤逆風 %.1f 秒"):format(down, side, up))
+	-- 風小一點（2 m/s）側翼和逆風才分得開；風大時兩邊都落到「沒有風時往外燒」的速度
+	local _, side2 = FM.link(G, 0, 0, 1, 1, 0, 2, 1)
+	local _, up2 = FM.link(G, -1, 0, 0, 1, 0, 2, 1)
+	T.check(side2 < up2, ("風 2 m/s：側翼 %.1f 秒＜逆風 %.1f 秒"):format(side2, up2))
+	local _, flat = FM.link(G, 1, 0, 0, 1, 0, 0, 1)
+	local _, uphill = FM.link(G, 1, 1, 0, 1, 0, 0, 1)
+	local _, downhill = FM.link(G, 1, -1, 0, 1, 0, 0, 1)
+	T.check(uphill / 1.414 < flat and downhill / 1.414 > flat, "上坡比平地快、下坡比平地慢（同樣一公尺）")
+	T.check(downhill / 1.414 < flat * 2.01, "下坡再慢也不會慢過平地的一半")
+	local _, _, ros = FM.link(G, 1, 0, 0, 1, 0, 60, 1)
+	T.eq(ros, FM.CFG.ros_max, "颱風天：火頭速度壓在上限")
+	T.eq((FM.link(G, 1, 0, 0, 1, 0, 5, 0)), 0, "燒不起來的格子：機率 0")
+	-- 每一種燃料的欄位齊全
+	for key, F in pairs(FM.FUELS) do
+		for _, field in ipairs({ "zh", "k_wind", "ros0", "burn_s", "ignite", "dry_h" }) do
+			T.check(F[field] ~= nil, key .. " 缺 " .. field)
+		end
+	end
+	-- 節點資料上寫的燃料都在表裡；沙、土、石、樹幹、土牆、石牆不是燃料
+	local n = 0
+	for name, def in pairs(core.registered_nodes) do
+		for _, field in ipairs({ "_fuel", "_surface_fuel" }) do
+			if def[field] then
+				n = n + 1
+				T.check(FM.FUELS[def[field]], name .. " 的燃料不在表裡")
+			end
+		end
+	end
+	T.check(n >= 12, "會燒的節點有十幾種（" .. n .. "）")
+	for _, name in ipairs({ "sand", "dirt", "stone", "gravel", "tree", "earth_wall", "stone_wall", "stove", "scorched" }) do
+		local def = core.registered_nodes["island_nodes:" .. name]
+		T.check(def and not def._fuel and not def._surface_fuel, name .. " 不會燒")
+	end
+end)
+
+case("火星：沙地上的營火永遠不延燒；乾草地上的會；剛下過雨的草地不會", function()
+	local spark = { p = 0.01 }
+	local function rounds_until_escape(fuel, dry)
+		local _, sim = fire_world(fuel, { wind = 4, dry = dry })
+		for round = 1, 400 do
+			sim:spread({ x = 0, y = 1, z = 0, n = round, strength = spark.p, offsets = FM.NEAR }, round * 600)
+			if sim.heap[1] then
+				return round
+			end
+		end
+	end
+	T.eq(rounds_until_escape(function() return nil end, 1), nil, "沙地：四百輪（將近三天）都沒點著旁邊")
+	local r = rounds_until_escape(all_grass, 1)
+	T.check(r and r <= 100, "乾草地：一百輪內點著了旁邊（第 " .. tostring(r) .. " 輪）")
+	T.eq(rounds_until_escape(all_grass, 0), nil, "濕的草地：點不著")
+	-- 火堆旁邊清出一圈（半徑 1 格）沙土：火星搆不到草
+	T.eq(rounds_until_escape(function(x, z) return (math.abs(x) > 1 or math.abs(z) > 1) and "grass" or nil end, 1), nil,
+		"四周清出一格寬：點不著")
+end)
+
+case("延燒：順著風燒得遠、逆風燒得近；光禿的地帶擋得住；結果跟一步處理幾件無關", function()
+	-- 風從西邊來（往東吹）4 m/s，平地全是草，從原點點火，燒兩分鐘
+	local function run(per_step, opts)
+		local w, sim = fire_world(opts.fuel or all_grass, { wind = opts.wind or 4, from = 270, dry = 1, hold = opts.hold })
+		sim:schedule(0, 1, 0, 0, 0)
+		local steps = burn_until(sim, opts.t or 120, per_step)
+		return w, sim, steps
+	end
+	local w, sim = run(nil, {})
+	local east, west = 0, 0
+	for x = -200, 200 do
+		if w.burnt[x * 4096] then
+			east, west = math.max(east, x), math.min(west, x)
+		end
+	end
+	T.check(east > 20 and east > -west * 3, ("兩分鐘：往東（順風）燒了 %d 格、往西（逆風）%d 格"):format(east, -west))
+	-- 每一步只准處理 20 件：要跑很多步（落後世界時鐘），但燒出來的一模一樣
+	local w2, _, steps = run(20, {})
+	T.check(steps > 5, "有上限時分很多步才處理完（" .. steps .. " 步）")
+	T.eq(w2.n_burnt, w.n_burnt, "燒掉的格數一樣")
+	for k in pairs(w.burnt) do
+		T.check(w2.burnt[k], "燒掉的是同樣那些格")
+	end
+	-- 東邊 x=10..12 是三格寬的沙：火過不去
+	local w3 = run(nil, { fuel = function(x) return (x < 10 or x > 12) and "grass" or nil end, t = 3600 })
+	local crossed = false
+	for k in pairs(w3.burnt) do
+		crossed = crossed or math.floor(k / 4096 + 0.5) > 12
+	end
+	T.check(not crossed and w3.n_burnt > 100, "三格寬的沙帶擋住了火")
+	-- 風不大（3 m/s）時一格寬就擋得住；風大（6 m/s）時火焰被壓向下風，一格寬擋不住
+	local function one_wide(wind)
+		local wb = run(nil, { fuel = function(x) return x ~= 10 and "grass" or nil end, t = 3600, wind = wind })
+		for k in pairs(wb.burnt) do
+			if math.floor(k / 4096 + 0.5) > 10 then
+				return true
+			end
+		end
+		return false
+	end
+	T.check(not one_wide(3), "風小：一格寬的光地擋得住")
+	T.check(one_wide(6), "風大：一格寬的光地擋不住")
+end)
+
+case("延燒到還沒載入的地方：火的時鐘停在那一刻，地圖好了接著燒，結果跟沒等過一模一樣", function()
+	local function run(hold_east)
+		local holding = hold_east
+		local w, sim = fire_world(all_grass, { wind = 4, from = 270, dry = 1,
+			hold = function(x) return holding and x > 8 end })
+		sim:schedule(0, 1, 0, 0, 0)
+		burn_until(sim, 120)
+		if hold_east then
+			T.check(#sim.waiting > 0, "東邊沒載入：有事在等")
+			T.check(sim.heap[1] and sim.heap[1].t <= 120 and sim:run(120, 1e9) == 0, "有事在等的時候，比它晚的事不處理")
+			for k in pairs(w.burnt) do
+				T.check(math.floor(k / 4096 + 0.5) <= 8, "沒載入的地方一格都沒燒")
+			end
+			holding = false
+			T.check(sim:retry_waiting() > 0, "地圖好了：等著的事排回去")
+			burn_until(sim, 120)
+		end
+		return w, sim
+	end
+	local a, sa = run(false)
+	local b, sb = run(true)
+	T.eq(b.n_burnt, a.n_burnt, "等過地圖跟沒等過，燒掉的格數一樣")
+	for k in pairs(a.burnt) do
+		T.check(b.burnt[k], "燒掉的是同樣那些格")
+	end
+	T.eq(sb.count, sa.count, "還在燒的格數也一樣")
+	-- 一直等不到：放棄，那幾格當作沒東西可燒
+	local _, sim = fire_world(all_grass, { wind = 4, from = 270, dry = 1, hold = function(x) return x > 2 end })
+	sim:schedule(0, 1, 0, 0, 0)
+	burn_until(sim, 600)
+	T.check(sim:drop_waiting() > 0 and sim.wait_t == nil, "放棄等著的事")
+	burn_until(sim, 600)
+end)
+
+case("弄熄：被澆熄的格子不再燒；火線全弄熄了就不再延燒", function()
+	local w, sim = fire_world(all_grass, { wind = 0, dry = 1 })
+	sim:schedule(0, 1, 0, 0, 0)
+	sim:run(0, 1e9)
+	T.eq(sim.count, 1, "點著了一格")
+	T.check(sim:douse(0, 1, 0), "澆熄那一格")
+	T.eq(sim.count, 0, "沒有在燒的了")
+	T.check(not sim:douse(0, 1, 0), "本來沒在燒的格子：澆了也沒事")
+	T.eq(#sim:near({ x = 0, y = 1, z = 0 }, 5), 0, "身邊沒有火焰")
+	T.eq(#sim:blazes(), 0, "沒有哪一帶有火")
+end)
+
+case("量測：乾季一把火每模擬小時燒多大、整座島最壞要燒多久、每件事花多少時間", function()
+	-- 乾季的天氣照天氣產生器取：登島後第 275–305 天約是一月（東北季風）
+	local wind, moist = 0, 0
+	for d = 275, 304 do
+		wind = wind + island_weather.day_info(d).wind / 30
+		moist = moist + island_weather.moist(d) / 30
+	end
+	local G = FM.FUELS.grass
+	local dry = FM.dryness(G, { since_rain_h = 1000, moist = moist })
+	core.log("action", ("[selftest] 　一月：平均風速 %.1f m/s、乾濕 %.2f → 草有 %.0f%% 好燒、平地火頭 %.2f m/s（%.1f km/h）")
+		:format(wind, moist, dry * 100, FM.head_ros(G, wind, dry), FM.head_ros(G, wind, dry) * 3.6))
+	local R = 500 -- 島的半徑（公尺）
+	local function island(x, z)
+		return x * x + z * z <= R * R and "grass" or nil
+	end
+	-- 一、島中央一把火，一個模擬小時
+	local w, sim = fire_world(island, { wind = wind, from = 40, dry = dry })
+	sim:schedule(0, 1, 0, 0, 0)
+	burn_until(sim, 3600)
+	core.log("action", ("[selftest] 　一月、全是草的平地、從中央點火：一模擬小時燒掉 %d 平方公尺（%.2f 公頃），那時 %d 格正在燒")
+		:format(w.n_burnt, w.n_burnt / 1e4, sim.count))
+	T.check(w.n_burnt > 100, "乾季的草地一小時燒了一片")
+	-- 二、最壞情況：整座島全是枯透的草（好燒程度 1）、風 8 m/s，從上風的岸邊點火，燒到沒得燒
+	local w2, sim2 = fire_world(island, { wind = 8, from = 40, dry = 1 })
+	local r = math.rad(40)
+	sim2:schedule(math.floor(math.sin(r) * (R - 5)), 1, math.floor(math.cos(r) * (R - 5)), 0, 0)
+	local t0 = os.clock()
+	local last_t, peak = 0, 0
+	while sim2.heap[1] do
+		last_t = sim2.heap[1].t
+		sim2:run(last_t + 60, 1e9)
+		peak = math.max(peak, sim2.count)
+	end
+	local secs = os.clock() - t0
+	local events = sim2.stats.events
+	local total = math.floor(math.pi * R * R)
+	core.log("action", ("[selftest] 　最壞情況（全島枯草、風 8 m/s、上風岸邊點火）：燒掉 %d 平方公尺（全島的 %.0f%%），花 %.1f 模擬小時；"
+		.. "同時最多 %d 格在燒；共 %d 件事，純計算每件 %.1f 微秒")
+		:format(w2.n_burnt, w2.n_burnt / total * 100, last_t / 3600, peak, events, secs / events * 1e6))
+	-- 照每步上限換成真實時間：伺服器一步 0.1 秒、一步最多 events_per_step 件
+	local real_min = events / FM.CFG.events_per_step * 0.1 / 60
+	core.log("action", ("[selftest] 　照每步最多 %d 件算，伺服器至少要 %.0f 真實分鐘才處理得完這場火（5 倍速下世界過了 %.1f 模擬小時）")
+		:format(FM.CFG.events_per_step, real_min, real_min * 60 * island_clock.RATE * 5 / 3600))
+	T.check(w2.n_burnt > total * 0.9, "最壞情況幾乎燒光")
+	T.check(secs / events < 200e-6, "純計算每件事不到 200 微秒")
+end)
+
+case("燒傷（SPEC §4.1）：在火裡幾十秒就死、在火邊慢得多；離開後慢慢好；大片燒傷多失水；感覺與外表講得出來", function()
+	local function body()
+		local b = island_body.new(60, 30)
+		return b
+	end
+	local b = body()
+	local cause
+	local secs = 0
+	while not cause and secs < 600 do
+		cause = island_body.tick(b, "rest", 1 / 3600, { temp = 27, rain = 0, wind = 0, heat = "flame" })
+		secs = secs + 1
+	end
+	T.eq(cause, "燒傷", "一直待在火裡：死因是燒傷")
+	T.check(secs >= 10 and secs <= 60, "在火裡 " .. secs .. " 秒")
+	local n = body()
+	for _ = 1, 60 do
+		island_body.tick(n, "rest", 1 / 3600, { temp = 27, rain = 0, wind = 0, heat = "near" })
+	end
+	T.check(n.burn > 0.01 and n.burn < 0.1, "在火邊一分鐘：有燙傷、不致命（" .. n.burn .. "）")
+	T.check(table.concat(island_body.feelings(n), "｜"):find("火就在旁邊", 1, true), "感覺：火就在旁邊")
+	T.check(table.concat(island_body.feelings(n), "｜"):find("燙傷", 1, true), "感覺：身上有燙傷")
+	local before = n.burn
+	n.water_deficit, n.reserve = -1000, n.cap
+	island_body.tick(n, "rest", 24, { temp = 27, rain = 0, wind = 0 })
+	T.check(n.burn < before and not n.heat, "離開火一天：好了一點，也不再覺得燙")
+	T.check(not table.concat(island_body.feelings(body()), "｜"):find("傷", 1, true), "沒燒到的人：沒有這些感覺")
+	-- 三成燒傷：一天多失好幾公升水
+	local a, c = body(), body()
+	c.burn = 0.3
+	island_body.tick(a, "rest", 1, { temp = 27, rain = 0, wind = 0 })
+	island_body.tick(c, "rest", 1, { temp = 27, rain = 0, wind = 0 })
+	T.check((c.water_deficit - a.water_deficit) * 24 > 5, "三成燒傷一天多失水 5 公升以上")
+	T.eq(island_body.looks(c), "身上有燒傷", "別人看得出來")
+	T.check(island_body.looks(c, true):find("大片燒傷", 1, true), "遺體上看得出來")
+	-- 舊存檔的身體沒有 burn 這一欄：照樣算得下去
+	local old = body()
+	old.burn = nil
+	T.eq(island_body.tick(old, "rest", 1), nil, "舊存檔的身體不會出錯")
+end)
+
+case("風向與乾濕（SPEC §3.3）：冬天吹東北風、夏天西南風；雨停了幾小時、某個時刻有沒有下雨，事後算得出來", function()
+	-- 第 275 天約一月、第 95 天約七月（登島日是一年第 100 天）
+	local jan, jul = island_weather.day_info(275), island_weather.day_info(95)
+	T.check(jan.wind_from >= 10 and jan.wind_from <= 75, "一月的風從東北來（" .. jan.wind_from .. "°）")
+	if not jul.typhoon then
+		T.check(jul.wind_from >= 190 and jul.wind_from <= 250, "七月的風從西南來（" .. jul.wind_from .. "°）")
+	end
+	local wx, wz = island_weather.wind_dir(275 * 86400)
+	T.check(math.abs(wx * wx + wz * wz - 1) < 1e-9 and wx < 0 and wz < 0, "東北風往西南吹（單位向量）")
+	T.check(island_weather.moist(275) < 0.5 and island_weather.moist(95) > 0.9, "一月乾、七月濕")
+	-- 找一個雨天：雨正下著＝0 小時；雨停後一小時＝1；同一個時刻問兩次一樣
+	local day
+	for d = 60, 200 do
+		local info = island_weather.day_info(d)
+		if info.rain >= 5 and info.start + info.dur < 22 then
+			day = d
+			break
+		end
+	end
+	T.check(day, "雨季找得到雨天")
+	local info = island_weather.day_info(day)
+	local mid = day * 86400 + (info.start + info.dur / 2) * 3600
+	local after = day * 86400 + (info.start + info.dur + 1) * 3600
+	T.check(island_weather.rain_rate(mid) > 0, "那個時刻正在下雨")
+	T.eq(island_weather.hours_since_rain(mid), 0, "雨正下著：0 小時")
+	T.eq(island_weather.rain_rate(after), 0, "雨停後一小時：沒在下")
+	T.check(math.abs(island_weather.hours_since_rain(after) - 1) < 1e-6, "雨停後一小時：1 小時")
+	-- 測試用的覆寫
+	island_weather.force = { rate = 0, dry_h = 7, wind_from = 270, moist = 0.3 }
+	T.eq(island_weather.hours_since_rain(mid), 7, "覆寫：雨停了幾小時")
+	T.eq(island_weather.moist(95), 0.3, "覆寫：乾濕")
+	local fx, fz = island_weather.wind_dir()
+	T.check(math.abs(fx - 1) < 1e-9 and math.abs(fz) < 1e-9, "覆寫：西風往東吹")
+	island_weather.force = nil
+end)
