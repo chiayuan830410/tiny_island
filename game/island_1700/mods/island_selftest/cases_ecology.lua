@@ -833,8 +833,8 @@ case("餵牲口：草料表每一列都對得上物種的食性；沒草的時�
 		T.check(f.dm_kg > 0 and f.kind, name .. " 有乾物量和類別")
 	end
 	local buffalo, chicken = island_animals.SPECIES.buffalo.life, island_animals.SPECIES.chicken.life
-	T.check(buffalo.feed.roughage and not chicken.feed.roughage, "牛吃粗料、雞不吃")
-	T.check(chicken.feed.grain, "雞吃穀")
+	T.check(buffalo.fodder.roughage and not chicken.fodder.roughage, "牛吃粗料、雞不吃")
+	T.check(chicken.fodder.grain, "雞吃穀")
 
 	local g = T.flat(-320, 240, 12)
 	T.set_day(40)
