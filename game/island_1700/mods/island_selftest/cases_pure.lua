@@ -3888,3 +3888,187 @@ case("通則建得起來：每一樣東西、每一條做法都講得成話（�
 		end
 	end
 end)
+
+-- 角色怎麼看到通則（SPEC 附錄 G「角色怎麼看到」，Ken 2027-01-01 裁示）：固定的那一份、每一份快照附的、查的
+local function guide_items()
+	local items, others = {}, {}
+	for _, e in ipairs(island_guide.entries()) do
+		table.insert(e.cat == "物品" and items or others, e)
+	end
+	return items, others
+end
+
+case("通則固定的那一份：物品只列名字、一樣不漏，其餘各類是全文；每次產生一字不差；給人看的那一份每一條都有全文", function()
+	island_guide.build()
+	local text, full = island_guide.text(), island_guide.full_text()
+	local items, others = guide_items()
+	T.check(#items > 100 and #others > 50, "物品 " .. #items .. " 條、其餘 " .. #others .. " 條")
+	-- 名字那一行：「## 物品」那一節最後一個非空行
+	local names, n_names = {}, 0
+	local list = (text:match("## 物品\n\n[^\n]+\n\n([^\n]+)") or "") .. "｜"
+	local at = 1
+	while true do
+		local a, b = list:find("｜", at, true)
+		if not a then
+			break
+		end
+		names[list:sub(at, a - 1)] = true
+		n_names = n_names + 1
+		at = b + 1
+	end
+	T.eq(n_names, #items, "清單上的名字數＝物品的條數（名字裡沒有分隔用的「｜」）")
+	for _, e in ipairs(items) do
+		local title = e.title or e.zh
+		T.check(names[title], "物品的名字在清單裡：" .. title)
+		T.check(not text:find("### " .. title .. "\n", 1, true), "固定的那一份沒有物品的條目：" .. title)
+		T.check(not text:find(e.brief, 1, true), "固定的那一份沒有物品的內容：" .. title)
+		T.check(full:find("### " .. title .. "\n\n- " .. e.brief, 1, true), "給人看的那一份有這一條：" .. title)
+	end
+	for _, e in ipairs(others) do
+		local sec = "### " .. (e.title or e.zh) .. "\n\n- " .. e.brief
+		T.check(text:find(sec, 1, true) and full:find(sec, 1, true), "物品以外的條目是全文：" .. e.zh)
+		for _, m in ipairs(e.more) do
+			T.check(text:find("- " .. m, 1, true), e.zh .. " 的每一句都在")
+		end
+	end
+	T.check(#text < #full / 2, ("固定的那一份（%d 位元組）比全部的全文（%d）短得多"):format(#text, #full))
+	T.eq(island_guide.text(), text, "固定的那一份每次產生都一樣（提示詞不變才吃得到快取）")
+	-- 物品那一節開頭講的數字是設定的那幾個；只講條目在哪裡看得到，不講該不該查
+	local C = island_guide.CFG
+	local intro = text:match("## 物品\n\n([^\n]+)")
+	T.check(intro:find("一次最多 " .. C.entry_max .. " 條", 1, true) and intro:find("接下來 " .. C.resend_turns .. " 次輸入不再附", 1, true)
+		and intro:find("留最近查的 " .. C.consult_keep .. " 條", 1, true) and intro:find("（consult，", 1, true), intro)
+	for _, word in ipairs({ "應該", "最好", "記得要", "建議", "先查" }) do
+		T.check(not intro:find(word, 1, true), "不暗示行為：" .. word)
+	end
+	local md = island_guide.export_md()
+	T.check(md:sub(1, 8) == "# 通則" and md:sub(-#full) == full, "GUIDE.md＝給人看的說明＋每一條的全文")
+	T.check(not text:find("selftest", 1, true) and not text:find("自動產生", 1, true), "固定的那一份沒有給開發者看的話")
+end)
+
+case("快照的通則欄：身上的、眼前的物品附整條，材料都在場的做法做出來的成品也附（只一層）；身上的先、近的先；一次最多幾條、附過的隔一陣子才再附；物品以外的只附一句", function()
+	island_guide.build()
+	local C = island_guide.CFG
+	local POLE, ROPE, WALL = "island_items:bamboo_pole", "island_items:rope", "island_nodes:bamboo_wall"
+	local function line_of(key)
+		local e = island_guide.entry(key)
+		return e.zh .. "：" .. island_guide.full(e):gsub("^【.-】", "")
+	end
+	local function has(lines, want)
+		for i, l in ipairs(lines or {}) do
+			if l == want then
+				return i
+			end
+		end
+	end
+	T.eq(island_guide.turn({}), nil, "什麼都沒有就沒有這一欄")
+	-- 身上有竹竿：附竹竿的整條；竹牆片要竹竿和繩子，繩子不在場就不附
+	local lines, keys = island_guide.turn({ POLE }, { held = { [POLE] = true } })
+	T.eq(has(lines, line_of(POLE)), 1, "竹竿的整條排第一")
+	T.check(line_of(POLE):find("可以拿來做", 1, true), "整條不只第一句：" .. line_of(POLE))
+	T.check(not has(lines, line_of(WALL)), "材料沒到齊的做法不附（竹牆片還要繩子）")
+	-- 每一條只要竹竿就做得出來的做法，成品都排進去了（超過上限的算在「還有幾條」裡）
+	local solo = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		local only = next(r.ingredients) ~= nil -- 沒有材料的做法（開爐）不算
+		for name in pairs(r.ingredients) do
+			only = only and name == POLE
+		end
+		if only then
+			solo[r.product or r.under] = true
+		end
+	end
+	local n_solo = 0
+	for key in pairs(solo) do
+		n_solo = n_solo + 1
+		T.check(has(lines, line_of(key)) or n_solo + 1 > C.entry_max, "只要竹竿就做得出來的有附：" .. island_guide.entry(key).zh)
+	end
+	T.check(n_solo > 0, "竹竿自己就做得出東西")
+	-- 繩子也在眼前（地上，3 公尺外）：竹牆片的整條附上了，裡面有做法
+	lines, keys = island_guide.turn({ ROPE, POLE }, { held = { [POLE] = true }, dist = { [ROPE] = 3, [POLE] = 0 } })
+	T.check(has(lines, line_of(POLE)) < has(lines, line_of(ROPE)), "身上的排在眼前的前面（不照看到的先後）")
+	T.check(has(lines, line_of(WALL)) and line_of(WALL):find("竹竿×4、繩子×1", 1, true), "竹牆片的做法附上了")
+	T.check(has(lines, line_of(ROPE)) < has(lines, line_of(WALL)), "成品排在身上的、眼前的後面")
+	-- 只往外一層：要用竹牆片當材料的東西不附（竹牆片不在場）
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.ingredients[WALL] then
+			T.check(not has(lines, line_of(r.product or r.under)), "成品的成品不附：" .. r.zh)
+		end
+	end
+	-- 近的先
+	local AXE, KNIFE = "island_items:axe", "island_items:knife"
+	lines = island_guide.turn({ AXE, KNIFE }, { dist = { [AXE] = 9, [KNIFE] = 2 } })
+	T.check(has(lines, line_of(KNIFE)) < has(lines, line_of(AXE)), "眼前的東西近的先")
+	-- 物品以外的（流水、梅花鹿）：全文在提示詞裡，這裡只附一句，而且不佔物品的名額
+	lines = island_guide.turn({ "stream", "animal:deer", POLE })
+	T.check(has(lines, island_guide.brief("stream")) and has(lines, island_guide.brief("animal:deer")), "物品以外的附一句")
+	T.check(has(lines, line_of(POLE)) < has(lines, island_guide.brief("stream")), "物品的整條在前")
+	-- 一次最多 entry_max 條，沒附上的講還有幾條；附過的記下來，下一份接著附還沒附過的
+	local many = {}
+	local items = guide_items()
+	for i = 1, C.entry_max + 7 do
+		many[i] = items[i].key
+	end
+	local first, sent_keys = island_guide.turn(many, { turn = 1 })
+	T.eq(#sent_keys, C.entry_max, "一次最多附幾條")
+	local tail = first[#first]
+	T.check(tail:find("^還有 %d+ 條這一次沒附上$"), "沒附上的講還有幾條：" .. tail)
+	local sent = {}
+	for _, k in ipairs(sent_keys) do
+		sent[k] = 1
+	end
+	local second, second_keys = island_guide.turn(many, { turn = 2, sent = sent })
+	for _, k in ipairs(second_keys) do
+		T.check(not sent[k], "附過的下一份不再附：" .. k)
+	end
+	T.check(has(second, line_of(many[C.entry_max + 1])), "下一份接著附上一次沒附上的")
+	-- 隔了 resend_turns 份之後再附
+	local again = island_guide.turn({ POLE }, { turn = 1 + C.resend_turns, sent = { [POLE] = 1 } })
+	T.check(not has(again, line_of(POLE)), "還在期限內不附")
+	again = island_guide.turn({ POLE }, { turn = 2 + C.resend_turns, sent = { [POLE] = 1 } })
+	T.check(has(again, line_of(POLE)), "過了期限再附")
+	-- 裝著水的鍋：條目不在名字清單裡，拿在手上時照樣附它自己那一條
+	lines = island_guide.turn({ "island_items:iron_pot_water_2" }, { held = { ["island_items:iron_pot_water_2"] = true } })
+	T.check(lines[1]:find("裡面有 2 公升淡水", 1, true), "手上的鍋講裡面有幾公升：" .. lines[1])
+end)
+
+case("查通則的一條：名字對上一條就給全文；沒有這個名字、對到好幾條都照實回報，不挑", function()
+	island_guide.build()
+	local e = island_guide.entry("island_items:bamboo_pole")
+	local full, report = island_guide.consult("竹竿")
+	T.eq(full, island_guide.full(e), "查到的是竹竿那一條的全文")
+	T.eq(report, "查了通則的「竹竿」", "回報查了哪一條")
+	-- 別的叫法對上唯一一條：回報講的是條目的名字
+	local rice = island_guide.entry("island_items:rice")
+	full, report = island_guide.consult("米")
+	T.eq(full, island_guide.full(rice), "「米」查到米那一條")
+	T.eq(report, "查了通則的「" .. rice.zh .. "」", "回報寫條目的名字")
+	-- 物品以外的也查得到；名字中間有空白不影響
+	T.check((island_guide.consult(" 梅花鹿 ")):find("【梅花鹿】", 1, true), "查得到梅花鹿")
+	-- 沒有這個名字
+	full, report = island_guide.consult("飛機")
+	T.eq(full, nil, "沒有的東西查不到")
+	T.eq(report, "通則裡沒有「飛機」這一條", "查不到照實講")
+	-- 沒有這個名字，但有些條目的名字裡有這幾個字：列出來，不挑一條給他
+	full, report = island_guide.consult("鹿")
+	T.eq(full, nil, "「鹿」不是哪一條的名字")
+	T.check(report:find("^通則裡沒有「鹿」這一條，名字裡有「鹿」的是：") and report:find("梅花鹿", 1, true), report)
+	-- 一個名字對到好幾條（燒開水：鐵鍋、陶鍋各有做法）：講對到哪幾條，不挑
+	full, report = island_guide.consult("燒開水")
+	T.eq(full, nil, "對到好幾條不給全文")
+	T.check(report:find("^通則裡叫「燒開水」的有 %d+ 條：") and report:find("鐵鍋", 1, true) and report:find("陶鍋", 1, true)
+		and report:find("沒寫是哪一條，什麼也沒查", 1, true), report)
+	full, report = island_guide.consult("")
+	T.eq(full, nil, "沒寫對象")
+	T.eq(report, "沒寫要查通則的哪一條，什麼也沒查", "沒寫對象的回報")
+	-- 名字清單上的每一個名字都查得到它自己那一條（清單是拿來查的）
+	for _, it in ipairs((guide_items())) do
+		local title = it.title or it.zh
+		local got = island_guide.consult(title)
+		T.eq(got, island_guide.full(it), "清單上的名字查得到：" .. title)
+	end
+	-- 回報只講事實
+	for _, word in ipairs({ "應該", "最好", "建議", "可以試" }) do
+		T.check(not report:find(word, 1, true), "不暗示行為")
+	end
+end)

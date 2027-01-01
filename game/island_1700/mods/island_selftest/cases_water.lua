@@ -474,45 +474,92 @@ case("睡覺：越暗越好睡，不看時鐘；傍晚躺下不會被叫醒；�
 	T.remove(st)
 end)
 
-case("通則：拿著、看到的東西各附一句；查得到全文；查不到會講；目錄有分類", function()
+case("通則：身上的、眼前的物品附整條，附過的隔一陣子才再附；其餘的要查（consult），查不到、對到好幾條照實講；查過的留最近三條", function()
 	local g = T.flat(240, 360, 20)
 	T.set_day(1)
 	core.set_timeofday(0.5)
+	local C = island_guide.CFG
 	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
 	core.add_item(vector.offset(g, 3, 0.5, 0), "island_items:bamboo_pole 4")
 	T.sleep(1)
+	local function column(who)
+		return table.concat(island_actors.snapshot(who or st)["通則"] or {}, "｜")
+	end
 	local snap = island_actors.snapshot(st)
 	local txt = table.concat(snap["通則"], "｜")
-	T.check(txt:find("水囊（空）：裝水（fill_waterskin）一次裝滿", 1, true), "身上的東西有一句：" .. txt)
-	T.check(txt:find("竹竿：", 1, true), "看到的東西也有一句：" .. txt)
-	-- consult 拿掉了（全文每一輪都在提示詞最後）：舊對話的慣性回了它，照實講沒有這個動作，不會出事
-	local wake = T.intent(st, { action = "consult", target = "竹牆" }, 20)
-	T.eq(wake, "沒有「consult」這個動作，什麼也沒做", "回了 consult")
-	T.eq(island_actors.snapshot(st)["查到的通則"], nil, "快照沒有「查到的通則」欄")
-	T.check(island_actors.snapshot(st)["通則"], "「通則」欄還在")
+	T.check(txt:find("水囊（空）：裝水（fill_waterskin）一次裝滿", 1, true) and txt:find("一個約 ", 1, true), "身上的物品附整條：" .. txt)
+	T.check(txt:find("竹竿：", 1, true) and txt:find("可以拿來做：", 1, true), "看到的物品也附整條：" .. txt)
+	T.check(txt:find("水囊（空）：", 1, true) < txt:find("竹竿：", 1, true), "身上的排在眼前的前面")
+	local wall = island_guide.entry("island_nodes:bamboo_wall")
+	T.check(not txt:find(wall.zh .. "：", 1, true), "竹牆片還要繩子，繩子不在場，不附：" .. txt)
+	T.eq(snap["查到的通則"], nil, "沒查就沒有「查到的通則」欄")
+	-- 拿快照不算送出去：再拿一次，附的一樣（觀察者、走路途中都會拿快照）
+	T.eq(column(), txt, "只拿快照不會讓條目變成附過了")
+	-- 這一份送到大腦了：接下來不再附；過了期限再附
+	island_actors.guide_delivered(st, st.guide_pending)
+	T.check(not column():find("水囊（空）：", 1, true) and not column():find("竹竿：", 1, true), "附過的下一份不再附：" .. column())
+	for _ = 1, C.resend_turns - 1 do
+		island_actors.guide_delivered(st, st.guide_pending)
+	end
+	T.check(not column():find("水囊（空）：", 1, true), "期限內都不附")
+	island_actors.guide_delivered(st, st.guide_pending)
+	T.check(column():find("水囊（空）：裝水（fill_waterskin）一次裝滿", 1, true), "過了期限再附：" .. column())
 
-	-- 每一條配方都查得到；每一種動物、作物都有條目
+	-- 查通則的一條：全文出現在「查到的通則」欄
+	local function consulted()
+		return table.concat(island_actors.snapshot(st)["查到的通則"] or {}, "｜")
+	end
+	T.eq(T.intent(st, { action = "consult", target = "竹牆" }, 20), "查了通則的「" .. wall.zh .. "」", "查竹牆")
+	T.check(consulted():find("【" .. wall.zh .. "】", 1, true) and consulted():find("竹竿×4、繩子×1", 1, true), "查得到竹牆怎麼做：" .. consulted())
+	-- 沒有這個名字、一個名字對到好幾條：照實回報，欄裡不多東西
+	T.eq(T.intent(st, { action = "consult", target = "飛機" }, 20), "通則裡沒有「飛機」這一條", "查不到會講")
+	local many = T.intent(st, { action = "consult", target = "燒開水" }, 20)
+	T.check(many:find("^通則裡叫「燒開水」的有 %d+ 條：") and many:find("沒寫是哪一條，什麼也沒查", 1, true), "對到好幾條不挑：" .. many)
+	T.eq(#island_actors.snapshot(st)["查到的通則"], 1, "沒查到的不佔位子")
+	T.check(consulted():find("【" .. wall.zh .. "】", 1, true), "查過的還在：" .. consulted())
+	-- 留最近三條；重查同一條不佔新位子
+	T.intent(st, { action = "consult", target = "火" }, 20)
+	T.check(consulted():find("【火】", 1, true), "物品以外的也查得到：" .. consulted())
+	T.intent(st, { action = "consult", target = "竹竿" }, 20)
+	T.intent(st, { action = "consult", target = "火" }, 20)
+	T.eq(#island_actors.snapshot(st)["查到的通則"], C.consult_keep, "重查同一條不佔新位子")
+	T.intent(st, { action = "consult", target = "枝柴" }, 20)
+	T.check(not consulted():find("【" .. wall.zh .. "】", 1, true) and #island_actors.snapshot(st)["查到的通則"] == C.consult_keep,
+		"只留最近三條：" .. consulted())
+	-- 沒有的動作：照實講沒有這個動作，不會出事
+	T.eq(T.intent(st, { action = "fly", target = "山頂" }, 20), "沒有「fly」這個動作，什麼也沒做", "清單以外的動作")
+
+	-- 每一條配方都找得到條目
 	for _, r in ipairs(island_items.RECIPES) do
 		T.check(island_guide.lookup(r.zh), "查得到：" .. r.zh)
 	end
-	-- 接在角色提示詞最後的全文：每一類、每一條都在，沒有給開發者看的話，兩次產生一模一樣
-	local text = island_guide.text()
+	-- 接在角色提示詞最後的那一份：物品以外每一條都在，物品只有名字；沒有給開發者看的話；兩次產生一模一樣
+	local text, full = island_guide.text(), island_guide.full_text()
 	T.check(text:find("## 物品", 1, true) and text:find("## 動物", 1, true) and text:find("## 作物", 1, true)
-		and text:find("### 梅花鹿", 1, true) and text:find("### 稻子", 1, true), "全文有分類和條目")
+		and text:find("### 梅花鹿", 1, true) and text:find("### 稻子", 1, true), "固定的那一份有分類和條目")
 	for _, e in ipairs(island_guide.entries()) do
-		T.check(text:find("### " .. (e.title or e.zh) .. "\n\n- " .. e.brief, 1, true), "全文有這一條：" .. e.zh)
+		local sec = "### " .. (e.title or e.zh) .. "\n\n- " .. e.brief
+		T.check(full:find(sec, 1, true), "給人看的全文有這一條：" .. e.zh)
+		if e.cat == "物品" then
+			T.check(not text:find(sec, 1, true) and text:find(e.title or e.zh, 1, true), "固定的那一份只有它的名字：" .. e.zh)
+		else
+			T.check(text:find(sec, 1, true), "固定的那一份有這一條：" .. e.zh)
+		end
 	end
-	-- 裝著水的容器一種一條：不照水量各列一條（全文每一輪都送給模型）
-	T.check(not text:find("### [^\n]*（裝著") and not text:find("### [^\n]*（滿"), "全文沒有照水量分開的條目")
+	-- 裝著水的容器一種一條：不照水量各列一條
+	T.check(not full:find("### [^\n]*（裝著") and not full:find("### [^\n]*（滿") and not text:find("（裝著", 1, true),
+		"沒有照水量分開的條目、名字")
 	T.check(island_guide.entry("island_items:iron_pot_water_2").brief:find("裡面有 2 公升淡水", 1, true),
 		"手上那一樣的一句話還是講裡面有幾公升")
-	T.check(not text:find("selftest", 1, true) and not text:find("自動產生", 1, true), "全文沒有給開發者看的話")
-	T.check(text == island_guide.text(), "全文每次產生都一樣")
+	T.check(not text:find("selftest", 1, true) and not text:find("自動產生", 1, true), "固定的那一份沒有給開發者看的話")
+	T.check(text == island_guide.text(), "固定的那一份每次產生都一樣")
 	local md = island_guide.export_md()
-	T.check(md:sub(1, 8) == "# 通則" and md:sub(-#text) == text, "GUIDE.md＝給人看的說明＋同一份全文")
+	T.check(md:sub(1, 8) == "# 通則" and md:sub(-#full) == full, "GUIDE.md＝給人看的說明＋每一條的全文")
 	-- 平常的叫法也做得出來（以前「竹牆」對不上配方名「竹牆片」）
 	local maker = T.actor(vector.offset(g, -4, 0, 0),
 		{ { name = "island_items:bamboo_pole", count = 4 }, { name = "island_items:rope", count = 1 } })
+	T.check(column(maker):find(wall.zh .. "：", 1, true) and column(maker):find("竹竿×4、繩子×1", 1, true),
+		"材料都在身上，成品的條目附上了：" .. column(maker))
 	T.intent(maker, { action = "craft", target = "竹牆" }, 120)
 	T.eq(T.count(maker, "island_nodes:bamboo_wall"), 1, "說「竹牆」做得出竹牆（剛剛：" .. tostring(maker.wake) .. "）")
 	T.remove(st)

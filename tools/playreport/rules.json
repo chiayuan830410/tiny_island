@@ -24,9 +24,9 @@
   "ships": { "east": "東", "west": "西", "south": "南", "north": "北" },
 
   "action_groups": {
-    "說明": "每個動作的身體狀態：walk＝走路，work＝做事，stand＝站著（說話／觀察／休息），sleep＝睡。沒列到的動作算 work",
+    "說明": "每個動作的身體狀態：walk＝走路，work＝做事，stand＝站著（說話／觀察／休息／查通則），sleep＝睡。沒列到的動作算 work",
     "walk": ["walk"],
-    "stand": ["speak", "observe", "rest"],
+    "stand": ["speak", "observe", "rest", "consult"],
     "sleep": ["sleep"]
   },
 
@@ -112,6 +112,8 @@
     { "pattern": "^貨箱不在那裡了", "category": "not_found" },
     { "pattern": "^地上沒撿到什麼", "category": "not_found" },
     { "pattern": "^通則裡沒有「", "category": "not_found" },
+    { "pattern": "^通則裡叫「.+」的有 \\d+ 條：", "category": "not_found" },
+    { "pattern": "^沒寫要查通則的哪一條", "category": "other_fail" },
     { "pattern": "^身邊沒有(煉爐|鍛爐|燒著的煉爐)$", "category": "not_found" },
     { "pattern": "^身邊沒有(門|挖好的炭坑|立著的木牌|立著、拴得住的東西)$", "category": "not_found" },
     { "pattern": "^這附近沒有[^，；]+$", "category": "not_found" },
@@ -324,7 +326,7 @@
     { "pattern": "^話說完了$", "category": "ok" },
     { "pattern": "^四周看了一圈$", "category": "ok" },
     { "pattern": "^歇了一會$", "category": "ok" },
-    { "pattern": "^查了通則$", "category": "ok" },
+    { "pattern": "^查了通則的「.+」$", "category": "ok" },
     { "pattern": "^睡飽了，醒來", "category": "ok" },
     { "pattern": "^四周亮了，醒過來", "category": "ok" },
     { "pattern": "^剛醒來$", "category": "ok" },

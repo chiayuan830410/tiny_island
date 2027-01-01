@@ -101,11 +101,18 @@ local function ask(st)
 	st.act = { kind = "busy", effort = island_actors.EFFORT.think, left = 999, done_wake = nil, thinking = true, knows_hit = st.hit_fresh }
 	st.hit_fresh = nil
 	local snap = island_actors.snapshot(st)
+	local guide_keys = st.guide_pending -- 這一份快照附了哪幾條通則；等回覆期間別處再拿快照會蓋掉，先抄下來
 	post("/decide", { name = island_actors.self_name(st), ship = st.ship, input = core.write_json(snap),
 		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
 		born = st.born_day and true or nil, -- 島上出生的人用另一份開場白（SPEC §11）
 		guide = island_guide and island_guide.text() or nil }, function(res)
 		st.awaiting = false
+		local kind, resp = classify(res)
+		if kind == "ok" or kind == "retry" then
+			-- 模型收到這一份快照了（回的格式不對也算：快照已經在他的對話裡）：
+			-- 記下附了哪幾條通則，接下來一陣子不重複附（SPEC §4.2「通則」欄）
+			island_actors.guide_delivered(st, guide_keys)
+		end
 		if not island_actors.body(st) then
 			-- 死了，或身體放不回去：這次的決定作廢，但不能讓他卡在「想事情」（放回去之後要能再問）
 			if not st.dead then
@@ -120,7 +127,6 @@ local function ask(st)
 			return
 		end
 		st.act = { kind = "idle" }
-		local kind, resp = classify(res)
 		if kind == "pause" then
 			-- 叫不到模型不是他的錯：世界停下來等，他醒來時面對的是同一個「剛剛」
 			st.wake = wake

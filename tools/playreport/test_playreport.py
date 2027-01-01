@@ -37,13 +37,18 @@ class Rules(unittest.TestCase):
         for need in ('blocked', 'not_found', 'unheard', 'repeat', 'sleep_severe', 'other_fail'):
             self.assertIn(need, cats)
 
-    def test_no_removed_actions(self):
-        # 查通則的動作（consult）已經拿掉（D30、附錄 G）：對照表不能再列它，
-        # 動作分類只能用大腦的動作清單裡真的有的動作
-        # 讀檔案原文：載入後的表裡有編好的 regex，不能再轉回 JSON
-        text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules.json'), encoding='utf-8').read()
-        for word in ('consult', '查通則'):
-            self.assertNotIn(word, text)
+    def test_consult_outcomes(self):
+        # 查通則（consult，SPEC 附錄 G）的每一種回報都對得上一類；查通則算站著
+        self.assertIn('consult', R['action_groups']['stand'])
+        cases = {
+            '查了通則的「竹牆片」': 'ok',
+            '通則裡沒有「飛機」這一條': 'not_found',
+            '通則裡沒有「鹿」這一條，名字裡有「鹿」的是：梅花鹿、鹿角（一支）': 'not_found',
+            '通則裡叫「燒開水」的有 2 條：鐵鍋、陶鍋，沒寫是哪一條，什麼也沒查': 'not_found',
+            '沒寫要查通則的哪一條，什麼也沒查': 'other_fail',
+        }
+        for text, want in cases.items():
+            self.assertEqual(P.classify_clause(text, R)[0], want, text)
 
     def test_clauses(self):
         self.assertEqual(P.clauses('話說完了；附近沒有人聽到'), ['話說完了', '附近沒有人聽到'])

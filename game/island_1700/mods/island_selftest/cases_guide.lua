@@ -176,11 +176,12 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	-- 石鎬：敲礦、敲石頭地用（SPEC §3.5.4）；會用壞的工具一句話後面自動加「用久了會壞」（附錄 G）
 	T.eq(e["island_items:stone_pick"].brief, island_items.USE["island_items:stone_pick"] .. "；用久了會壞", "石鎬的一句話")
 	-- （原本這裡查「通則沒寫傷人」：那時 attack 只獵動物。D43 起人可以打人、D45 黑熊會傷人，這條前提不在了）
-	local text = island_guide.text()
+	-- 每一條的全文都看（物品的條目不在固定的那一份裡，附錄 G）
+	local text = island_guide.text() .. island_guide.full_text()
 	-- 括號裡的動作名都是真的有的動作（brain/character_system.txt 的動作清單）
 	local ACTIONS = {}
 	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire write add_fuel put_out bellows lead cook_rice craft place open close "
-		.. "dig till sow harvest fish attack butcher stop_bleeding speak sleep rest observe gather give"):gmatch("%S+") do
+		.. "dig till sow harvest fish attack butcher stop_bleeding speak sleep rest observe consult gather give"):gmatch("%S+") do
 		ACTIONS[a] = true
 	end
 	for a in text:gmatch("（(%l[%l_]*)") do
