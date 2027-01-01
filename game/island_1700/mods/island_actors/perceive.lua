@@ -198,7 +198,7 @@ local function is_ground(x, y, z)
 	local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
 	-- 竹叢、貨箱也不是地形（以前竹叢被講成「地勢陡升，爬不上去」、貨箱被當成一種地面）
 	return def and def.walkable and not (def.groups.tree or def.groups.leaves
-		or def.groups.bamboo or def.groups.crate) or false
+		or def.groups.bamboo or def.groups.crate or def.groups.cart) or false
 end
 -- (x,z) 這一柱的地面高度；從 near_y 附近找起（相鄰兩柱的高度通常差不多）。找不到回 nil
 local function ground_y(x, z, near_y)
@@ -670,6 +670,27 @@ function island_actors.snapshot(st)
 		end
 	end
 
+	-- 牛車（SPEC §3.5.4；跟貨箱一樣是大東西，遠遠看得到；走近才看得到車上有什麼）
+	local cart_inside
+	local kpos, kd = island_cart.near(pos, PILE_RANGE)
+	if kpos and visible(pos, kpos, PILE_RANGE, vf) then
+		gkeys[#gkeys + 1] = island_cart.NODE
+		sight[island_cart.NODE] = "牛車"
+		local puller = island_actors.cart_pulled(kpos)
+		seen[#seen + 1] = { kd, "一輛牛車（" .. dir_word(kpos.x - pos.x, kpos.z - pos.z) .. "，" .. dist_word(kd) .. "）"
+			.. (puller and "，套著牛" .. (puller == st and "，牽在我手上" or "，有人牽著") or "，沒有套牛") }
+		if kd <= CRATE_LOOK_M then
+			local inside = island_crate.contents(kpos)
+			for _, it in ipairs(inside) do
+				gkeys[#gkeys + 1] = it.name
+			end
+			cart_inside = island_items.list_zh(inside, true)
+			if #cart_inside == 0 then
+				cart_inside[1] = "（空的）"
+			end
+		end
+	end
+
 	-- 田（整好的地、作物長到哪了）
 	if island_farm then
 		for _, f in ipairs(island_farm.look(pos, math.max(6, math.floor(14 * vf)))) do
@@ -868,6 +889,8 @@ function island_actors.snapshot(st)
 
 	-- 工具看得出用了多少（「斧頭（用舊了）」；SPEC §4.6）
 	local held = island_items.list_zh(st.held)
+	-- 手上牽著的牛、牛車（SPEC §3.5.4）
+	held[#held + 1] = island_actors.lead_zh(st)
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）
 	local function or_none(list)
@@ -932,6 +955,7 @@ function island_actors.snapshot(st)
 		["看到"] = or_none(seen_txt),
 		["地勢"] = ground_txt,
 		["貨箱裡"] = crate_inside,
+		["牛車上"] = cart_inside,
 		["通則"] = island_guide and island_guide.briefs(gkeys),
 		["方位"] = places,
 		["聽到"] = or_none(st.heard),
@@ -1356,6 +1380,20 @@ dispatch = function(st, intent)
 		end
 		-- 人認得自己從哪裡上岸（SPEC §4.2「方位」欄）。在陸地上說海邊、岸邊而附近看不到海，
 		-- 也是朝那裡走：那是他知道的海邊
+		-- 「牛車」：看得到的就走到車邊（SPEC §3.5.4；手上牽著的那一輛不算，牠本來就跟在後面）
+		local seen_cart = target:find("牛車", 1, true) and island_cart.near(pos, PILE_RANGE, function(p)
+			return island_actors.cart_pulled(p) ~= st and visible(pos, p, PILE_RANGE, vision_factor())
+		end)
+		if seen_cart then
+			local side = crate_side(pos, seen_cart)
+			if side then
+				island_actors.walk_to(st, side, nil)
+			else
+				st.wake = "已經在牛車旁邊了"
+				st.act = { kind = "idle" }
+			end
+			return
+		end
 		-- 「貨箱」：看得到的就走到箱邊；看不到就朝自己船的貨箱走（他知道在哪）
 		local to_crate = target:find("箱", 1, true) ~= nil
 		local seen_crate = to_crate and island_crate.near(pos, CRATE_REACH_M)
@@ -1589,12 +1627,21 @@ dispatch = function(st, intent)
 	end
 
 	if act == "pick_up" then
-		local want, n = parse_item_ref((split_crate(target)))
-		local where, iname = nearest_item_drop(pos, want)
-		-- 地上沒有、附近的貨箱裡有：走到箱邊從箱裡拿
+		-- 對象是牛、牛車：牽起來（SPEC §3.5.4）
+		if island_actors.try_lead(st, pos, target) then
+			return
+		end
+		-- 對象講明是牛車上的（「牛車上的原木」）：只從車上拿
+		local cart_plain, from_cart = island_actors.split_cart(target)
+		local want, n = parse_item_ref((split_crate(cart_plain)))
+		local where, iname
+		if not from_cart then
+			where, iname = nearest_item_drop(pos, want)
+		end
+		-- 地上沒有、附近的貨箱或牛車裡有：走到旁邊從裡面拿（貨箱先）
 		if not where then
 			local cname
-			local cpos = island_crate.near(pos, CRATE_REACH_M, function(p)
+			local function has_it(p)
 				if want == "" then
 					return false
 				end
@@ -1605,7 +1652,9 @@ dispatch = function(st, intent)
 				local i = island_actors.pick_named(want, island_actors.item_entries(), keys)
 				cname = i and keys[i]
 				return cname ~= nil
-			end)
+			end
+			local cpos = not from_cart and island_crate.near(pos, CRATE_REACH_M, has_it)
+				or island_cart.near(pos, CRATE_REACH_M, has_it)
 			if cpos then
 				if island_actors.fits(st, cname) < 1 then
 					st.wake = "身上的東西已經重得拿不動了"
@@ -1689,21 +1738,29 @@ dispatch = function(st, intent)
 	end
 
 	if act == "put_down" then
+		-- 對象是牛、牛車：卸牛、放開（SPEC §3.5.4）
+		if island_actors.try_release(st, target) then
+			return
+		end
 		local plain, into_crate = split_crate(target)
+		local into_cart
+		plain, into_cart = island_actors.split_cart(plain)
 		local want, n = parse_item_ref(plain)
 		local best, named = island_actors.pick_held(st, want)
 		if want == "" then
 			best = st.held[1] and st.held[1].name
 		end
-		if best and into_crate then
-			local cpos = island_crate.near(pos, CRATE_REACH_M)
+		if best and (into_crate or into_cart) then
+			-- 放進貨箱、放上牛車是同一套（牛車多一條載重上限，do_put_in_crate）
+			local store_zh = into_cart and "牛車" or "貨箱"
+			local cpos = into_cart and island_cart.near(pos, CRATE_REACH_M) or island_crate.near(pos, CRATE_REACH_M)
 			if not cpos then
-				st.wake = "這附近沒有貨箱"
+				st.wake = "這附近沒有" .. store_zh
 				st.act = { kind = "idle" }
 				return
 			end
 			local put = { kind = "busy", left = island_actors.HANDOVER_S, done = function(st2)
-				island_actors.do_put_in_crate(st2, cpos, best, n)
+				island_actors.do_put_in_crate(st2, cpos, best, n, store_zh)
 			end }
 			local side = crate_side(pos, cpos)
 			if side then

@@ -5,6 +5,7 @@
 -- 哪些工時有文獻、哪些是【假設】：SPEC §4.5「構件工時」表。
 -- in_place=true＝就地砌的東西：對象要帶方位，做完直接立在那一格（不經過手上），
 -- 腳邊地上的材料也算數（SPEC §4.3.1）。
+-- ground=true＝材料重得一個人拿不齊的配方（車輪要四根原木）：腳邊地上的材料也算數，成品照常入手、拿不動就落在腳邊。
 -- salvage＝構件拆下來每種材料得回幾成（0～1，單位：比例；沒寫的材料＝0，收不回來）。
 -- 得回個數＝用量 × 比例，無條件捨去。每一種構件都必須寫；出處在 SPEC §4.5「拆除得回」表。
 -- 常用的兩種理由：綁的繩拆的時候割斷（收不回來）；竹竿、石塊、沒燒過的土拆了還能再用。
@@ -199,6 +200,16 @@ for _, r in ipairs({
 	{ id = "stone_wall", zh = "石砌牆", also = { "石牆", "石垣", "砌石" }, product = "island_nodes:stone_wall", count = 1,
 		ingredients = { ["island_items:stone"] = 8 }, mins = 240, in_place = true,
 		salvage = { ["island_items:stone"] = 1 } }, -- 乾砌沒有灰漿，石頭拆不壞
+	-- 牛車（SPEC §3.5.4）：清代臺灣的板輪牛車。三步：車輪×2 → 車架 → 就地組裝。
+	-- 用料、工時全部【假設】（文獻只有形制：「輪高五尺許」「編竹為車籠」、麻繩「備車牛之用為索綯」，《諸羅縣志》卷八）。
+	-- 零件都比人背得動的重，材料放腳邊、做好落在腳邊，所以在哪裡做就在哪裡組。
+	{ id = "cart_wheel", zh = "車輪", also = { "板輪", "牛車輪", "輪子" }, product = "island_items:cart_wheel", count = 1,
+		ingredients = { ["island_items:log"] = 4 }, tool_group = "axe", mins = 240, ground = true },
+	{ id = "cart_frame", zh = "車架", also = { "車軸", "車轅", "牛軛" }, product = "island_items:cart_frame", count = 1,
+		ingredients = { ["island_items:log"] = 3, ["island_items:rope"] = 1 }, tool_group = "axe", mins = 240, ground = true },
+	{ id = "ox_cart", zh = "牛車", also = { "板輪牛車", "笨車", "犢車" }, product = "island_nodes:ox_cart", count = 1,
+		ingredients = { ["island_items:cart_wheel"] = 2, ["island_items:cart_frame"] = 1,
+			["island_items:bamboo_pole"] = 4, ["island_items:rope"] = 1 }, mins = 240, in_place = true },
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, mins = 36,
 		near_node = "group:fire", near_zh = "附近要有燒著的火" },

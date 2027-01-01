@@ -361,6 +361,33 @@ core.register_node("island_nodes:stove_lit", {
 	on_timer = fire_timer,
 })
 
+-- 牛車（SPEC §3.5.4）：板輪牛車，世界裡看得到的一輛車。裝得了東西（內容存在方塊的 meta，跟貨箱同一套：
+-- island_items/crate.lua）、挖不掉、不是構件（拆不了）。套上牛、被人牽著走的時候，這個方塊一格一格跟著挪
+--（island_items/cart.lua 的 island_cart.move）。外觀先用方塊拼的：兩片板輪、車斗、前伸的轅。
+core.register_node("island_nodes:ox_cart", {
+	description = "牛車",
+	tiles = { "island_bamboo_wall.png", "island_tree.png", "island_tree.png" },
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = {
+		{ -0.5, -0.5, -0.4, -0.38, 0.5, 0.4 },   -- 左輪（整片木板，沒有輻）
+		{ 0.38, -0.5, -0.4, 0.5, 0.5, 0.4 },     -- 右輪
+		{ -0.38, -0.06, -0.06, 0.38, 0.06, 0.06 }, -- 軸
+		{ -0.36, 0.06, -0.5, 0.36, 0.14, 0.5 },  -- 車底
+		{ -0.36, 0.14, -0.5, -0.3, 0.5, 0.5 },   -- 車籠（編竹）
+		{ 0.3, 0.14, -0.5, 0.36, 0.5, 0.5 },
+		{ -0.36, 0.14, 0.44, 0.36, 0.5, 0.5 },
+	} },
+	selection_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 0.5, 0.5 } },
+	-- 碰撞箱比一格高一點：牛和牽著車的人（最多跨一格）不會踩上別的車；空手的人翻得過去
+	collision_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 0.7, 0.5 } },
+	paramtype = "light",
+	paramtype2 = "facedir",
+	groups = { cart = 1 }, -- 沒有任何可挖的群組：徒手、工具都挖不掉
+	diggable = false,
+	on_blast = function() end,
+	_store_zh = "牛車", _measure = "輛",
+})
+
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")
 core.register_alias("mapgen_water_source", "island_nodes:sea_water_source")

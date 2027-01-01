@@ -12,23 +12,35 @@ core.register_node(NODE, {
 	description = "貨箱",
 	tiles = { "island_crate.png" },
 	groups = { crate = 1 }, -- 沒有任何可挖的群組：徒手、工具都挖不掉
+	_store_zh = "貨箱", -- 裝得了東西的方塊都有這一欄（貨箱、牛車）：回報裡怎麼叫它
 	diggable = false,
 	on_blast = function() end,
 	-- 觀察者對箱子按右鍵：列出裡面的東西（只是看，拿不走）
 	on_rightclick = function(pos, _, clicker)
-		if not (clicker and clicker:is_player()) then
-			return
-		end
-		local rows = {}
-		for _, it in ipairs(core.deserialize(core.get_meta(pos):get_string("items")) or {}) do
-			rows[#rows + 1] = core.formspec_escape(island_items.label(it.name, it.used)) .. "," .. it.count
-		end
-		core.show_formspec(clicker:get_player_name(), "island_crate:view",
-			"formspec_version[6]size[7,8]label[0.4,0.5;貨箱裡的東西（" .. #rows .. " 種）]"
-			.. "tablecolumns[text;text,align=right]"
-			.. "table[0.4,0.9;6.2,6.7;items;" .. (#rows > 0 and table.concat(rows, ",") or "（空的）,") .. ";0]")
+		island_crate.show(pos, clicker)
 	end,
 })
+
+-- 這一格是什麼裝東西的方塊（「貨箱」「牛車」）；不是＝nil。看方塊資料，不比名字
+function island_crate.zh(pos)
+	local def = core.registered_nodes[core.get_node(pos).name]
+	return def and def._store_zh
+end
+
+-- 觀察者看裡面的東西（貨箱、牛車共用）
+function island_crate.show(pos, clicker)
+	if not (clicker and clicker:is_player()) then
+		return
+	end
+	local rows = {}
+	for _, it in ipairs(core.deserialize(core.get_meta(pos):get_string("items")) or {}) do
+		rows[#rows + 1] = core.formspec_escape(island_items.label(it.name, it.used)) .. "," .. it.count
+	end
+	core.show_formspec(clicker:get_player_name(), "island_crate:view",
+		"formspec_version[6]size[7,8]label[0.4,0.5;" .. (island_crate.zh(pos) or "貨箱") .. "裡的東西（" .. #rows .. " 種）]"
+		.. "tablecolumns[text;text,align=right]"
+		.. "table[0.4,0.9;6.2,6.7;items;" .. (#rows > 0 and table.concat(rows, ",") or "（空的）,") .. ";0]")
+end
 
 local function load(pos)
 	return core.deserialize(core.get_meta(pos):get_string("items")) or {}
@@ -39,11 +51,25 @@ local function save(pos, items)
 	meta:set_string("items", core.serialize(items))
 	-- 觀察者把準星對著箱子看得到內容（角色看不到這行，他們走近才知道，SPEC §4.2）
 	local parts = island_items.list_zh(items, true)
-	meta:set_string("infotext", "貨箱：" .. (#parts > 0 and table.concat(parts, "、") or "空的"))
+	meta:set_string("infotext", (island_crate.zh(pos) or "貨箱") .. "：" .. (#parts > 0 and table.concat(parts, "、") or "空的"))
 end
 
 function island_crate.is_crate(pos)
 	return core.get_node(pos).name == NODE
+end
+
+-- 這一格裝不裝得了東西（貨箱或牛車）：拿、放走同一套
+function island_crate.is_store(pos)
+	return island_crate.zh(pos) ~= nil
+end
+
+-- 裡面的東西共幾公斤
+function island_crate.kg(pos)
+	local kg = 0
+	for _, it in ipairs(load(pos)) do
+		kg = kg + island_items.kg(it.name) * it.count
+	end
+	return kg
 end
 
 -- 在 pos 放一個貨箱，裝進 items（{ {name=, count=}, ... }）
@@ -109,11 +135,11 @@ function island_crate.put(pos, name, n, used)
 	save(pos, items)
 end
 
--- r 公尺內最近的貨箱；可以給 want(pos) 只挑符合條件的
-function island_crate.near(pos, r, want)
+-- r 公尺內最近的貨箱；可以給 want(pos) 只挑符合條件的。node＝找哪一種方塊（沒寫＝貨箱；牛車用 island_cart.near）
+function island_crate.near(pos, r, want, node)
 	local best, bd
 	for _, p in ipairs(core.find_nodes_in_area(
-		vector.offset(pos, -r, -8, -r), vector.offset(pos, r, 8, r), { NODE })) do
+		vector.offset(pos, -r, -8, -r), vector.offset(pos, r, 8, r), { node or NODE })) do
 		local d = vector.distance(pos, p)
 		if (not bd or d < bd) and (not want or want(p)) then
 			best, bd = p, d

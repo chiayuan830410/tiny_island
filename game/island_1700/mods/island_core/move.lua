@@ -42,7 +42,7 @@ end
 -- 擋路的是「東西」（樹、竹、灌叢、貨箱、搭起來的構件）還是地形：回報要講對是被什麼擋住
 local function blocker_kind(def)
 	local g = def.groups or {}
-	if g.tree or g.leaves or g.bamboo or g.bush or g.crate or g.buildpart then
+	if g.tree or g.leaves or g.bamboo or g.bush or g.crate or g.cart or g.buildpart then
 		return "obstacle"
 	end
 	return "steep"
@@ -64,8 +64,10 @@ local function body_free(x, z, fy, height)
 end
 
 -- 從腳高 fy 踏進 (x,z) 這一柱，會站在多高。
--- opts：climb＝跨得上去的落差（公尺）、height＝身高（公尺）、float＝浮在水裡時腳在水面下多深（公尺）
--- 回傳 腳的高度；走不進去回傳 nil, 原因（"steep" 地勢太陡／"obstacle" 被東西擋住／"unloaded" 那裡還沒載入）
+-- opts：climb＝跨得上去的落差（公尺）、height＝身高（公尺）、float＝浮在水裡時腳在水面下多深（公尺）、
+--       wade＝水最深到多少還過得去（公尺；沒寫＝不限，會浮著游過去。牛車不會浮，SPEC §3.5.4）
+-- 回傳 腳的高度；走不進去回傳 nil, 原因（"steep" 地勢太陡／"obstacle" 被東西擋住／
+--       "deep" 水比 wade 深／"unloaded" 那裡還沒載入）
 function island_move.stand(x, z, fy, opts)
 	x, z = math.floor(x + 0.5), math.floor(z + 0.5)
 	local free, blocker = body_free(x, z, fy, opts.height)
@@ -90,7 +92,7 @@ function island_move.stand(x, z, fy, opts)
 				surf = y
 			end
 		end
-		local foot
+		local foot, bottom
 		for y = a - 1, a - MAX_DROP, -1 do
 			local d = def_at(x, y, z)
 			if not d then
@@ -98,6 +100,7 @@ function island_move.stand(x, z, fy, opts)
 			end
 			if d.walkable then
 				foot = top_of(d, y)
+				bottom = foot
 				break
 			end
 			if not surf and is_liquid(d) then
@@ -105,6 +108,9 @@ function island_move.stand(x, z, fy, opts)
 			end
 		end
 		if surf then
+			if opts.wade and (not bottom or surf + 0.5 - bottom > opts.wade + 0.01) then
+				return nil, "deep"
+			end
 			foot = math.max(foot or -math.huge, surf + 0.5 - opts.float)
 		end
 		if not foot then
@@ -137,7 +143,8 @@ end
 
 -- 從 pos 朝 (tx,tz) 沿地面走最多 dist 公尺。
 -- 回傳 新位置, 實際走了幾公尺, 狀態：
---   "arrived" 到了；nil 這次的距離用完了還沒到；"steep"／"obstacle"／"unloaded" 停在擋住的那一柱前面
+--   "arrived" 到了；nil 這次的距離用完了還沒到；"steep"／"obstacle"／"deep"／"unloaded" 停在擋住的那一柱前面
+-- opts.wide＝要兩格寬的路才過得去（牛車比人寬）：要踏進去的那一柱，左邊或右邊至少有一柱也站得進去
 function island_move.advance(pos, tx, tz, dist, opts)
 	local x, y, z = pos.x, pos.y, pos.z
 	local cx, cz = math.floor(x + 0.5), math.floor(z + 0.5)
@@ -166,6 +173,15 @@ function island_move.advance(pos, tx, tz, dist, opts)
 			if not ny then
 				status = why
 				break
+			end
+			if opts.wide then
+				-- 走的方向的左右兩柱（方向取整到格子）
+				local sx, sz = math.floor(-dz / left + 0.5), math.floor(dx / left + 0.5)
+				if not island_move.stand(ncx + sx, ncz + sz, ny, opts)
+					and not island_move.stand(ncx - sx, ncz - sz, ny, opts) then
+					status = "obstacle"
+					break
+				end
 			end
 			y, cx, cz = ny, ncx, ncz
 		end

@@ -197,9 +197,10 @@ case("拆除得回的取整：用量 × 比例無條件捨去；每一種構件�
 	-- 比例剛好整除時不因浮點誤差少一個（3 × 1 ＝ 3）
 	got = island_items.salvage_of({ ingredients = { ["island_items:dirt_pile"] = 3 }, salvage = { ["island_items:dirt_pile"] = 1 } })
 	T.eq(got[1][2], 3, "三擔土全回")
-	-- 做成構件（方塊）的配方都寫了 salvage
+	-- 做成構件（方塊）的配方都寫了 salvage。牛車是方塊但不是構件（拆不了，SPEC §3.5.4），看群組不看名字
 	for _, r in ipairs(island_items.RECIPES) do
-		if r.product:find("^island_nodes:") then
+		local ndef = core.registered_nodes[r.product]
+		if ndef and ((ndef.groups or {}).buildpart or 0) > 0 then
 			T.check(r.salvage, r.zh .. " 的配方沒寫拆下來得回幾成")
 		end
 	end
@@ -451,4 +452,56 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+case("牛車：載重、空車重量從資料算；牛拉不拉得動、走多快照體重、載重、坡度算（SPEC §3.5.4）", function()
+	local C = island_cart.CART
+	T.eq(C.capacity_kg, 420, "最多載 700 斤＝420 公斤")
+	-- 空車＝兩個車輪＋車架＋四根竹竿＋一條繩
+	T.eq(C.empty_kg, 2 * 60 + 55 + 4 * 3 + 5, "空車重量是組裝配方的材料加起來")
+	T.eq(island_items.kg(island_cart.NODE), C.empty_kg, "通則印的牛車重量跟空車重量是同一個數")
+	-- 一頭 400 公斤的牛：平地滿載拉得動、全速（文獻：一牛約運六七百斤；牛車時速 3–4 公里）
+	local v = island_cart.pull(C.capacity_kg, 0, 400)
+	T.check(v and math.abs(v - C.ox_mps) < 1e-6, "400 公斤的牛平地滿載全速：" .. tostring(v))
+	T.check(C.ox_mps * 3.6 >= 3 and C.ox_mps * 3.6 <= 4, "平地時速在 3–4 公里")
+	-- 牛小一點（350 公斤）滿載就慢一些，但還拉得動
+	local v350 = island_cart.pull(C.capacity_kg, 0, 350)
+	T.check(v350 and v350 < C.ox_mps and v350 > C.ox_mps * 0.8, "350 公斤的牛滿載慢一點：" .. tostring(v350))
+	-- 上坡：滿載 16 公尺升一格（6.25%）上得去但慢；升兩格（12.5%）上不去；空車上得去
+	local up1 = island_cart.pull(C.capacity_kg, 1 / 16, 400)
+	T.check(up1 and up1 < C.ox_mps * 0.6, "滿載緩上坡慢很多：" .. tostring(up1))
+	local up2, why = island_cart.pull(C.capacity_kg, 2 / 16, 400)
+	T.check(up2 == nil and why == "up", "滿載 12.5% 的坡拉不上去")
+	T.check(island_cart.pull(0, 2 / 16, 400), "空車 12.5% 的坡上得去")
+	T.check(island_cart.pull(0, 0.5, 400) == nil, "空車也上不了 50% 的坡")
+	-- 下坡：牛往後撐。滿載 12.5% 撐得住、25% 撐不住
+	T.check(island_cart.pull(C.capacity_kg, -2 / 16, 400), "滿載 12.5% 的下坡撐得住")
+	local dn, why2 = island_cart.pull(C.capacity_kg, -0.25, 400)
+	T.check(dn == nil and why2 == "down", "滿載 25% 的下坡撐不住")
+	-- 載得越重，上得去的坡越緩
+	T.check(island_cart.max_grade(0, 400) > island_cart.max_grade(200, 400)
+		and island_cart.max_grade(200, 400) > island_cart.max_grade(C.capacity_kg, 400), "越重越上不了坡")
+	T.check(island_cart.max_grade(C.capacity_kg, 400) > 1 / 16 and island_cart.max_grade(C.capacity_kg, 400) < 2 / 16,
+		"滿載上得去的坡在 6.25% 和 12.5% 之間")
+end)
+
+case("牛車：三條配方的材料對得上；車輪、車架的材料放腳邊也算；對象裡的「車輪」不會被當成在講牛車", function()
+	local by = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		by[r.id] = r
+	end
+	T.eq(by.cart_wheel.ingredients["island_items:log"], 4, "車輪用四根原木")
+	T.check(by.cart_wheel.ground and by.cart_frame.ground, "車輪、車架的材料放腳邊也算（四根原木一個人拿不齊）")
+	T.check(by.ox_cart.in_place and by.ox_cart.product == island_cart.NODE, "牛車就地組裝，做出來是牛車那個方塊")
+	T.eq(by.ox_cart.ingredients["island_items:cart_wheel"], 2, "兩個車輪")
+	-- 零件比一個人背得動的重（60 公斤的人最多背 30）
+	T.check(island_items.kg("island_items:cart_wheel") > 30 and island_items.kg("island_items:cart_frame") > 30, "零件背不動")
+	local plain, named = island_actors.split_cart("原木 2 牛車")
+	T.check(named and plain:gsub("%s", "") == "原木2", "「原木 2 牛車」＝把原木放上牛車：" .. plain)
+	plain, named = island_actors.split_cart("牛車上的米")
+	T.check(named and plain == "米", "「牛車上的米」＝車上的米")
+	plain, named = island_actors.split_cart("車輪")
+	T.check(not named and plain == "車輪", "「車輪」是東西的名字")
+	plain, named = island_actors.split_cart("車架 貨箱")
+	T.check(not named, "「車架」是東西的名字")
 end)

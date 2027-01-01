@@ -442,9 +442,16 @@ local function walk_blocked(st, a, pos, why)
 		st.path, st.path_i = {}, 1
 		return true
 	end
+	-- 牽著牛、牛車（SPEC §3.5.4）：牛上不去的坎、比輪軸深的水，照實講是牛或車過不去
+	local lead = island_actors.leading(st)
+	if lead and why == "deep" then
+		stop_walk(st, "前面的水太深，牛車過不去")
+		return false
+	end
 	-- 大障礙交還給人（SPEC §4.3）：前面是爬不上去的陡坡崖壁就立刻停，不左右亂試
 	if why == "steep" and not st.in_water then
-		stop_walk(st, "前面的地勢太陡，爬不上去")
+		stop_walk(st, lead and ("前面的坎太高，" .. (lead.cart and "牛車" or "牛") .. "上不去")
+			or "前面的地勢太陡，爬不上去")
 		return false
 	end
 	-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
@@ -481,6 +488,18 @@ local function walk_some(st, budget)
 	local pos = obj:get_pos()
 	local stam = st.body and island_body.stamina_factor(st.body) or 1
 	local speed = WALK_MPS * (st.in_water and SWIM_FACTOR or 1) * stam
+	-- 牽著牛、牛車（SPEC §3.5.4）：走不快過牛拉車的速度，也只走得到牛和車過得去的地方
+	local opts = BODY
+	local lead = island_actors.leading(st)
+	local wp0 = lead and st.path and st.path[st.path_i]
+	if wp0 then
+		local cap, lopts, stuck = island_actors.lead_move(st, lead, pos, wp0)
+		if not cap then
+			stop_walk(st, stuck)
+			return nil
+		end
+		speed, opts = math.min(speed, cap), lopts
+	end
 	local dist = speed * budget
 	local leftover
 	for _ = 1, 64 do -- 一小步裡最多換幾次目標點（路徑點、繞路）
@@ -503,9 +522,10 @@ local function walk_some(st, budget)
 			end
 			break
 		end
-		local np, moved, status = island_move.advance(pos, wp.x, wp.z, dist, BODY)
+		local np, moved, status = island_move.advance(pos, wp.x, wp.z, dist, opts)
 		if moved > 0 then
 			obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = np.x, y = pos.y, z = np.z }))) -- 面向走的方向
+			island_actors.drag(st, np, obj:get_yaw()) -- 牛和車跟在後面
 		end
 		pos, dist = np, dist - moved
 		if status == "arrived" then
@@ -736,7 +756,8 @@ function island_actors.step(st, dt, real_dt, first)
 			local pos = obj:get_pos()
 			local got, taken, left_behind = {}, 0, false
 			-- 從貨箱拿（a.crate＝箱子的位置）：一樣拿得動多少算多少
-			if a.crate and island_crate.is_crate(a.crate) then
+			local store_zh = a.crate and island_crate.zh(a.crate) or "貨箱" -- 貨箱或牛車，拿法一樣
+			if a.crate and island_crate.is_store(a.crate) then
 				local there = island_crate.count(a.crate, a.want)
 				local wanted = math.min(a.n or there, there)
 				local take = math.min(wanted, island_actors.fits(st, a.want))
@@ -774,13 +795,13 @@ function island_actors.step(st, dt, real_dt, first)
 			if #got > 0 then
 				log_event(st, "撿起：" .. table.concat(got, "、"))
 				local gname, gn = (got[1] or ""):match("^(%S+) (%d+)$")
-				st.wake = a.crate and (left_behind and "從貨箱拿了拿得動的份量"
-						or ("從貨箱拿了%s %s 個"):format(island_actors.item_zh(gname or a.want), gn or "?"))
+				st.wake = a.crate and (left_behind and ("從" .. store_zh .. "拿了拿得動的份量")
+						or ("從%s拿了%s %s 個"):format(store_zh, island_actors.item_zh(gname or a.want), gn or "?"))
 					or left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
 			elseif a.crate then
-				st.wake = "貨箱裡沒有那樣東西了"
+				st.wake = store_zh .. "裡沒有那樣東西了"
 			else
 				st.wake = "地上沒撿到什麼"
 			end
@@ -898,6 +919,7 @@ end)
 dofile(core.get_modpath("island_actors") .. "/names.lua")
 dofile(core.get_modpath("island_actors") .. "/remains.lua")
 dofile(core.get_modpath("island_actors") .. "/actions.lua")
+dofile(core.get_modpath("island_actors") .. "/cart.lua")
 dofile(core.get_modpath("island_actors") .. "/gather.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
 dofile(core.get_modpath("island_actors") .. "/identify.lua")
@@ -914,6 +936,7 @@ local TRANSIENT = {
 	awaiting = true, hand_shown = true, last_pos = true, last_yaw = true, lost = true, embody_fail_at = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 	sight = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
+	lead = true, -- 手上牽著的牛和車（SPEC §3.5.4）：帶著實體，不存；重開機後車停在原地、牛自己過日子
 }
 
 function island_actors.record(st)

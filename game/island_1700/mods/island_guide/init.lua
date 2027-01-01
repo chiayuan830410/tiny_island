@@ -79,6 +79,7 @@ local function recipe_line(r)
 		s = s .. "；" .. r.near_zh
 	end
 	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	s = s .. (r.ground and "；材料放在腳邊的地上也算" or "")
 	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份
 	local mins = r.mins
 	if mins >= 90 then

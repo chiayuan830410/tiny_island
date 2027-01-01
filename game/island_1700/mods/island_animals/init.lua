@@ -98,7 +98,9 @@ local SPECIES = {
 			max_age_days = 12 * 365, starve_days = 40, recover_days = 20, move_below_frac = 0.3,
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
-	buffalo = { zh = "水牛", guide = "不怕人；吃草，吃得多，長得慢",
+	-- draught＝役畜：牽得走、套得上牛車（SPEC §3.5.4；船上帶來的是馴好的役牛）。看這一欄，不比名字
+	buffalo = { zh = "水牛", guide = "不怕人；吃草，吃得多，長得慢；馴好的役牛，牽得走（pick_up 對象寫「水牛」），長成了的套得上牛車拉車",
+		draught = true,
 		mesh = "deer", tex = "buffalo", size = 1.4, medium = "ground", active = "day",
 		cbox = { -0.6, 0, -0.6, 0.6, 1.5, 0.6 },
 		wander = 0.6, flee_dist = 0, flee_speed = 0, hp = 12,
@@ -176,6 +178,23 @@ for sp, def in pairs(SPECIES) do
 	MOVE[sp] = { climb = def.step or STEP_LOW, height = h, float = h * FLOAT_FRAC }
 end
 -- 這種動物跨得過多高（公尺）
+-- 這種動物怎麼走（island_move 的參數）：牽著牛的人只走得到牛走得到的地方
+function island_animals.move_of(sp)
+	return MOVE[sp]
+end
+
+-- 現在幾公斤（有一生的動物；牛拉得動多重看牠的體重，SPEC §3.5.4）
+function island_animals.kg_now(le)
+	local life = SPECIES[le._sp] and SPECIES[le._sp].life
+	return life and island_animals.weight_of(life, le, island_clock.now() / 86400)
+end
+
+-- 長成了沒（套車要長成的牛）
+function island_animals.is_adult(le)
+	local life = SPECIES[le._sp] and SPECIES[le._sp].life
+	return life ~= nil and le._born ~= nil and island_clock.now() / 86400 - le._born >= life.maturity_days
+end
+
 function island_animals.climb_of(sp)
 	return MOVE[sp] and MOVE[sp].climb
 end
@@ -514,6 +533,11 @@ local function animal_step(self, dt, first)
 				obj:move_to(pos, true)
 			end
 		end
+	end
+	-- 被人牽著（SPEC §3.5.4）：不自己閒晃，位置由牽的人帶著走（island_actors/cart.lua）；照常吃草、長大
+	if self._led_by then
+		self._going = nil
+		return
 	end
 	self._timer = (self._timer or 0) - dt
 	self._flee = math.max(0, (self._flee or 0) - dt)
