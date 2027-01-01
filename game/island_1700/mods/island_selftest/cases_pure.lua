@@ -117,3 +117,18 @@ case("大雨日：一年只有幾天（露天的泥牆靠這個數算壽命）",
 	T.check(n / years > 1 and n / years < 10, "大雨日/年 " .. n / years)
 	T.eq(island_weather.heavy_days(100, 100), 0, "空的區間沒有大雨日")
 end)
+
+case("構件工時：土牆、茅草頂一格半個人日，夯土牆照文獻比土牆快", function()
+	local mins = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		mins[r.id] = r.secs * island_clock.RATE / 60 -- 模擬分鐘
+	end
+	local DAY_MIN = 8 * 60 -- 一人日算 8 小時【假設】
+	T.eq(mins.earth_wall, 0.5 * DAY_MIN, "土牆 0.5 人日/m²")
+	T.eq(mins.thatch_roof, 0.5 * DAY_MIN, "茅草頂 0.5 人日/m²")
+	T.eq(mins.stone_wall, 0.5 * DAY_MIN, "石砌牆 0.5 人日/m²")
+	-- 夯土：手工 3–4 m²/人日
+	T.check(mins.rammed_earth_wall >= DAY_MIN / 4 and mins.rammed_earth_wall <= DAY_MIN / 3,
+		"夯土牆一格 " .. mins.rammed_earth_wall .. " 分鐘，要落在 120–160")
+	T.check(mins.rammed_earth_wall < mins.earth_wall, "夯土牆比塗泥的土牆快")
+end)

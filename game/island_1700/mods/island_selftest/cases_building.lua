@@ -158,7 +158,7 @@ case("土牆：土背不動就放腳邊，就地砌在指定那一邊；拆掉�
 	T.eq(T.intent(st, { action = "craft", target = "土牆" }, 40), "要說清楚擺哪邊（北、南、東、西，或上面）", "沒寫方位")
 	T.eq(T.count(st, DIRT), 1, "材料還在")
 	-- 寫了方位：手上一擔＋腳邊一擔＝兩擔，就地砌在北邊
-	T.eq(T.intent(st, { action = "craft", target = "土牆 北邊" }, 60), "做好了：土牆，就立在那裡", "砌土牆")
+	T.eq(T.intent(st, { action = "craft", target = "土牆 北邊" }, 120), "做好了：土牆，就立在那裡", "砌土牆")
 	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, EARTH, "北邊那格是土牆")
 	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 0, "兩擔土都用掉了")
 	T.eq(T.count(st, "island_items:thatch"), 1, "茅草用掉一捆")
@@ -173,6 +173,7 @@ case("土牆：土背不動就放腳邊，就地砌在指定那一邊；拆掉�
 	-- 通則查得到做法，而且講明是就地砌、要加方位
 	local guide = island_guide.lookup("土牆")
 	T.check(guide:find("加方位", 1, true) and guide:find("土堆×2", 1, true), "通則講得出土牆怎麼做：" .. guide)
+	T.check(guide:find("約要 4 個小時", 1, true), "通則講得出土牆要做多久：" .. guide)
 	T.remove(st)
 end)
 

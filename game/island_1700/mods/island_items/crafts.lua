@@ -1,6 +1,8 @@
 -- 配方表（SPEC §4.3.1、D30）：封閉表、查表裁定、模型不參與。
 -- 配方＝無序材料組合＋工具（＋之後的工作場所）。內容取自史實工藝，
 -- 絕不借用任何現成遊戲的配方。known=true＝時代工藝，開局人人會。
+-- secs＝做一個要幾秒（1 倍速的真實秒；× island_clock.RATE ÷ 60＝模擬分鐘，所以 secs＝模擬分鐘 ÷ 1.2）。
+-- 哪些工時有文獻、哪些是【假設】：SPEC §4.5「構件工時」表。
 -- in_place=true＝就地砌的東西：對象要帶方位，做完直接立在那一格（不經過手上），
 -- 腳邊地上的材料也算數（SPEC §4.3.1）。
 
@@ -150,8 +152,10 @@ for _, r in ipairs({
 		ingredients = { ["island_items:rattan"] = 2 }, secs = 30 },
 	{ id = "knap", zh = "打石", also = { "尖石", "敲石", "打製石器" }, product = "island_items:sharp_stone", count = 1,
 		ingredients = { ["island_items:stone"] = 2 }, secs = 90 }, -- 一塊當錘、一塊敲出刃【假設：1–2 小時/件】
+	-- 茅草頂、土牆的工時照研究文件的建議值 0.5 人日/m²（一人日 8 小時【假設】→ 一格 240 模擬分鐘＝200 秒）。
+	-- 這個數本身也是【假設】：文獻查不到台灣的工時，茅草頂只有英國造價反推的 0.6–1.75 人日/m²（可信度低）
 	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,
-		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, secs = 45 },
+		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, secs = 200 },
 	{ id = "bamboo_fence", zh = "竹籬", also = { "籬笆", "圍籬", "竹籬笆" }, product = "island_nodes:bamboo_fence", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 2 }, secs = 30 }, -- 【假設：工時查無】
 	-- 竹框編上茅草的門（「織蓬為門」）【假設：用料、工時查無】
@@ -161,7 +165,7 @@ for _, r in ipairs({
 	{ id = "stove", zh = "灶", also = { "爐灶", "石灶", "土灶", "爐子" }, product = "island_nodes:stove", count = 1,
 		ingredients = { ["island_items:stone"] = 3, ["island_items:dirt_pile"] = 1 }, secs = 60, in_place = true },
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
-		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60, in_place = true },
+		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 200, in_place = true },
 	-- 夯土：手工 4 人組一天 12–15 m² 牆面（約 3.5 m²/人日）；一人日算 8 小時【假設】→ 一格約 137 模擬分鐘。
 	-- 用土比土牆多：鬆土夯實後體積縮小【假設：3 擔】
 	{ id = "rammed_earth_wall", zh = "夯土牆", also = { "版築", "夯土" }, product = "island_nodes:rammed_earth_wall", count = 1,

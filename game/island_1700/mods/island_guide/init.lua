@@ -75,7 +75,15 @@ local function recipe_line(r)
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
 	end
-	return s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份
+	local mins = r.secs * island_clock.RATE / 60
+	if mins >= 90 then
+		s = s .. "；約要 " .. string.format("%.1f", mins / 60):gsub("%.0$", "") .. " 個小時"
+	else
+		s = s .. "；約要 " .. math.floor(mins / 10 + 0.5) * 10 .. " 分鐘"
+	end
+	return s
 end
 
 local function build()
