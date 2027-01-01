@@ -732,22 +732,12 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	end
 	-- 場景：樹、竹、月桃、豬、地上的東西、貨箱、田、竹牆、流水、井、海水、火、認得的人、陌生人
 	local tree = at(6, 0, 6)
-	for dy = 0, 3 do
-		core.set_node(vector.offset(tree, 0, dy, 0), { name = "island_nodes:tree" })
-	end
+	island_nodes.place_tree(vector.offset(tree, 0, -1, 0), "camphor", 4)
 	for dy = 0, 2 do
 		core.set_node(at(-6, dy, -6), { name = "island_nodes:bamboo" })
 	end
-	local bush
-	for dx = -3, 3 do
-		local p = at(dx, 0, -9)
-		if select(2, island_items.bush_species(p)) == "alpinia" then
-			bush = p
-			break
-		end
-	end
-	T.check(bush, "附近有位置算出來是月桃")
-	core.set_node(bush, { name = "island_nodes:bush" })
+	local bush = at(0, 0, -9)
+	core.set_node(bush, { name = "island_nodes:bush_alpinia" })
 	core.add_item(at(3, 0.5, -3), "island_items:log 1")
 	island_crate.place(at(0, 0, 11), {})
 	core.set_node(at(10, -1, -2), { name = "island_farm:field" })

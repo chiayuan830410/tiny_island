@@ -191,7 +191,7 @@ local function channel(cx, cz, depth, tree)
 	end
 	if tree then -- 岸邊正前方長一棵樹
 		for y = g.y, g.y + 3 do
-			core.set_node({ x = g.x + 2, y = y, z = g.z }, { name = "island_nodes:tree" })
+			core.set_node({ x = g.x + 2, y = y, z = g.z }, { name = "island_nodes:trunk_camphor" })
 		end
 	end
 	return g

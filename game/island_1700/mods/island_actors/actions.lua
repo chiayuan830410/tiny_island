@@ -967,7 +967,7 @@ function island_actors.do_eat(st, target)
 	if f then
 		st.act = { kind = "busy", effort = island_actors.EFFORT.eat, left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
-				island_body.eat(st2.body, f.kcal, f.ill_p)
+				island_body.eat(st2.body, f.kcal, f.ill_p, f.toxin_units)
 				if f.water_l then
 					-- 粥裡的水是煮開過的；椰子水封在果殼裡
 					island_body.drink(st2.body, f.water_l, f.water_boiled and "boiled" or "nut")

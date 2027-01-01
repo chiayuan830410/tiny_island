@@ -695,6 +695,7 @@ function island_actors.step(st, dt, real_dt, first)
 		if a.left <= 0 then
 			local tree = island_items.collect_tree(a.base)
 			if tree then
+				island_actors.refresh_tree(tree.base) -- 樹上現在有沒有果先對一次（剛生成的樹還沒輪到），果才會跟著掉
 				island_items.fell_tree(tree)
 				log_event(st, "砍倒了一棵" .. (tree.is_bamboo and "竹" or "樹")
 					.. "（幹高 " .. #tree.trunk .. "）")
@@ -857,7 +858,7 @@ local function run_selftest(origin)
 	-- 找最近的樹幹基部
 	local trees = core.find_nodes_in_area(
 		vector.offset(origin, -25, -8, -25), vector.offset(origin, 25, 8, 25),
-		{ "island_nodes:tree", "island_nodes:bamboo" })
+		island_nodes.TRUNK_GROUPS)
 	if #trees == 0 then
 		return "附近沒有樹"
 	end

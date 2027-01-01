@@ -744,11 +744,15 @@ end
 local placed = {}
 
 -- 植被層：往下找地面時穿過去，不算地表
-local CANOPY = {
-	["island_nodes:leaves"] = true, ["island_nodes:leaves_fruit"] = true,
-	["island_nodes:tree"] = true, ["island_nodes:bamboo"] = true,
-	["island_nodes:bush"] = true,
-}
+local CANOPY_GROUPS = { "leaves", "tree", "bamboo", "bush" }
+local CANOPY = setmetatable({}, { __index = function(t, name)
+	local hit = false
+	for _, g in ipairs(CANOPY_GROUPS) do
+		hit = hit or core.get_item_group(name, g) > 0
+	end
+	t[name] = hit -- 每種方塊只查一次
+	return hit
+end })
 
 local function try_column(name, def, cx, cz, relaxed)
 	for y = 120, -2, -1 do -- 海面在 y=0，要掃到海平面以下

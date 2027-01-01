@@ -142,7 +142,7 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 	local bush, bamboo, trunk = vector.offset(g, -2, 0, 0), vector.offset(g, -2, 0, 2), vector.offset(g, 0, 0, -3)
 	core.set_node(bush, { name = "island_nodes:bush" })
 	core.set_node(bamboo, { name = "island_nodes:bamboo" })
-	core.set_node(trunk, { name = "island_nodes:tree" })
+	core.set_node(trunk, { name = "island_nodes:trunk_camphor" })
 	-- 貨箱：一把斧頭（燒不掉）、枝柴（會燒）
 	local crate = vector.offset(g, 0, 0, 3)
 	island_crate.place(crate, { { name = "island_items:axe", count = 1 }, { name = "island_items:branches", count = 5 } })
@@ -156,7 +156,7 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 	T.eq(name_at(earth_wall), "island_nodes:earth_wall", "土牆還在")
 	T.eq(name_at(bush), "air", "灌叢燒掉了")
 	T.eq(name_at(bamboo), "air", "竹燒掉了")
-	T.eq(name_at(trunk), "island_nodes:tree", "樹幹還在")
+	T.eq(name_at(trunk), "island_nodes:trunk_camphor", "樹幹還在")
 	T.eq(name_at(post), "air", "木柱燒掉了")
 	T.eq(name_at(crate), "air", "貨箱燒掉了")
 	T.check(not loose:get_pos(), "地上的茅草燒掉了")

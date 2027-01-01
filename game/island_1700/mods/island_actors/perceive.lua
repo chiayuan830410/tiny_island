@@ -54,11 +54,10 @@ end
 local function tree_bases_near(pos, r)
 	local trunks = core.find_nodes_in_area(
 		vector.offset(pos, -r, -6, -r), vector.offset(pos, r, 6, r),
-		{ "island_nodes:tree", "island_nodes:bamboo" })
+		island_nodes.TRUNK_GROUPS)
 	local bases = {}
 	for _, p in ipairs(trunks) do
-		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
-		if below ~= "island_nodes:tree" and below ~= "island_nodes:bamboo" then
+		if not island_items.is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) then
 			bases[#bases + 1] = p
 		end
 	end
@@ -998,7 +997,7 @@ function island_actors.snapshot(st)
 			listed = listed + 1
 			local kind, names
 			local code = string.format("樹#%d,%d", p.x, p.z)
-			if core.get_node(p).name == "island_nodes:bamboo" then
+			if core.get_item_group(core.get_node(p).name, "bamboo") > 0 then
 				kind = "一叢竹子"
 				names = { code, "竹子", "竹叢" }
 				gkeys[#gkeys + 1] = "bamboo"
@@ -1028,7 +1027,7 @@ function island_actors.snapshot(st)
 		if level_of({ size = SIGHT.node_m, detail = SIGHT.leaf_m }, d, cond) >= Sg.IDENTIFY then
 			listed = listed + 1
 			gkeys[#gkeys + 1] = "bush:" .. b.zh
-			saw(d, "一叢" .. b.zh .. "（" .. dir_word(b.pos.x - pos.x, b.pos.z - pos.z) .. "，" .. sight_dist(d) .. "）",
+			saw(d, "一叢" .. b.zh .. (b.fruiting and "，結著果" or "") .. "（" .. dir_word(b.pos.x - pos.x, b.pos.z - pos.z) .. "，" .. sight_dist(d) .. "）",
 				b.pos, { b.zh }, "一叢" .. b.zh)
 		end
 	end

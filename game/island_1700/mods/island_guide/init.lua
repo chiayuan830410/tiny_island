@@ -215,10 +215,6 @@ end
 local NODE_ENTRY = {
 	["island_nodes:stone"] = "stone", ["island_nodes:dirt"] = "dirt", ["island_nodes:sand"] = "sand",
 	["island_nodes:gravel"] = "gravel", ["island_nodes:grass"] = "grass", ["island_nodes:grass_dark"] = "grass",
-	["island_nodes:tree"] = "tree", ["island_nodes:leaves"] = "tree", ["island_nodes:leaves_fruit"] = "tree",
-	["island_nodes:bamboo"] = "bamboo",
-	-- 沒名字的灌叢：採不到東西、快照也不提；叫得出名字的月桃、黃藤各有一條（bush:…）
-	["island_nodes:bush"] = false,
 	["island_nodes:water_source"] = "stream", ["island_nodes:water_flowing"] = "stream",
 	["island_nodes:sea_water_source"] = "sea", ["island_nodes:sea_water_flowing"] = "sea",
 	["island_nodes:well_pit"] = "well", ["island_nodes:well"] = "well",
@@ -232,6 +228,14 @@ function island_guide.node_key(name)
 	local g = def.groups or {}
 	if NODE_ENTRY[name] ~= nil then
 		return NODE_ENTRY[name]
+	elseif (g.bamboo or 0) > 0 then
+		return "bamboo"
+	elseif (g.tree or 0) > 0 or (g.leaves or 0) > 0 then
+		return "tree" -- 每一種樹各有自己的樹幹、樹葉方塊（island_nodes/plants.lua），都歸「樹」
+	elseif (g.bush or 0) > 0 then
+		-- 沒名字的灌叢：採不到東西、快照也不提；叫得出名字的各有一條（bush:…）
+		local sp = island_items.BUSH_SPECIES[def._species or ""]
+		return sp and ("bush:" .. sp.zh) or false
 	elseif (g.buildpart or 0) > 0 then
 		return def._same_part or name -- 構件的條目是那一樣物品（開著的門＝竹門、燒著的灶＝灶）
 	elseif (g.crop or 0) > 0 then
@@ -413,7 +417,7 @@ local function build()
 
 	-- 樹種、叫得出名字的灌叢：從資料印
 	local function months(m)
-		return (m[1] == 1 and m[2] == 12) and "整年" or (m[1] .. " 到 " .. m[2] .. " 月")
+		return (m[1] == 1 and m[2] == 12) and "整年" or (m[1] .. (m[1] > m[2] and " 月到隔年 " or " 到 ") .. m[2] .. " 月")
 	end
 	for id, sp in pairs(island_items.TREE_SPECIES) do
 		local parts = { "用斧頭砍倒（chop_tree）得到原木和枝柴" }
@@ -431,8 +435,8 @@ local function build()
 		add("tree:" .. id, "樹木與野生植物", sp.zh, table.concat(parts, "；"), {}, {})
 	end
 	for _, sp in pairs(island_items.BUSH_SPECIES) do
-		add("bush:" .. sp.zh, "樹木與野生植物", sp.zh, ("一叢一叢長在地上；採了（gather）得到%s，一次約 %d，採過要等約 %d 天才再長"):format(
-			bare(sp.gives), sp.n, sp.regrow_days), {}, {})
+		add("bush:" .. sp.zh, "樹木與野生植物", sp.zh, ("一叢一叢長在地上；%s採了（gather）得到%s，一次約 %d，採過要等約 %d 天才再長"):format(
+			sp.months and (months(sp.months) .. "才有；") or "", bare(sp.gives), sp.n, sp.regrow_days), {}, {})
 	end
 
 	for _, w in ipairs(world_elements()) do

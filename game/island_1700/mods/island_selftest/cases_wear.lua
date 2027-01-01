@@ -32,7 +32,7 @@ end
 -- 在 base 立一棵 h 格高的樹（只有幹），回傳給 chop_tree 用的代號
 local function tree(base, h)
 	for i = 0, h - 1 do
-		core.set_node(vector.offset(base, 0, i, 0), { name = "island_nodes:tree" })
+		core.set_node(vector.offset(base, 0, i, 0), { name = "island_nodes:trunk_camphor" })
 	end
 	return ("樹#%d,%d"):format(base.x, base.z)
 end
@@ -70,7 +70,7 @@ case("砍樹磨斧頭：照揮了多久磨損；同種的幾把各磨各的；�
 	T.eq(T.count(st2, sa), 0, "石斧沒了")
 	T.eq(T.count(st2, "island_items:handle"), 1, "石頭碎了，木柄還在")
 	T.check(just(st2):find("剩下木柄", 1, true), "剛剛講了剩下木柄：" .. just(st2))
-	T.eq(core.get_node(base).name, "island_nodes:tree", "樹還站著")
+	T.eq(core.get_node(base).name, "island_nodes:trunk_camphor", "樹還站著")
 	T.eq(T.intent(st2, { action = "chop_tree", target = ref }), "手上沒有斧頭，砍不了樹", "沒斧頭了")
 	T.remove(st2)
 end)
@@ -337,7 +337,7 @@ case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨�
 	T.check(hu >= 2 * H and hu < 2 * H + 20, "鐵頭記著用掉多少（" .. hu .. "）")
 	T.check(held_txt(st):find("斧頭的鐵頭（沒有柄）（", 1, true), "鐵頭看得出新舊：" .. held_txt(st))
 	T.eq(T.intent(st, { action = "chop_tree", target = ref }), "手上沒有斧頭，砍不了樹", "光有鐵頭砍不了樹")
-	T.eq(core.get_node(base).name, "island_nodes:tree", "樹還站著")
+	T.eq(core.get_node(base).name, "island_nodes:trunk_camphor", "樹還站著")
 
 	-- 沒有木柄換不了
 	T.eq(T.intent(st, { action = "craft", target = "斧頭換柄" }), "材料不夠，缺木柄", "缺木柄")

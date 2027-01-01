@@ -85,7 +85,7 @@ function island_items.fuel_def(name)
 	end
 end
 item("bamboo_pole", "竹竿", "bamboo", 20)
-item("fruit", "野果", "fruit", 30)
+item("fruit", "刺莓（一把）", "fruit", 30) -- 物品代號沿用 fruit（原本是泛稱的「野果」，SPEC §3.5.3）
 item("salt", "鹽（一斤裝）", "salt", 99)
 item("cloth", "布", "cloth", 20, { beater = 1 })
 item("rope", "繩子", "rope", 20)
@@ -236,7 +236,8 @@ island_items.FOOD = {
 	{ name = "island_items:venison_cooked", kcal = 600, ill_p = 0.005, done = "吃了一塊烤鹿肉" },
 	{ name = "island_items:fish_cooked", kcal = 330, ill_p = 0.005, done = "吃了一條烤魚" },
 	{ name = "island_items:sweet_potato_cooked", kcal = 516, ill_p = 0.005, done = "吃了一份烤地瓜" },
-	{ name = "island_items:fruit", kcal = 150, ill_p = 0.02, done = "吃了一顆野果" },
+	-- 刺莓：覆盆子類 52 kcal/100 g（USDA）；一把約 100 克【假設】
+	{ name = "island_items:fruit", kcal = 52, ill_p = 0.02, done = "吃了一把刺莓" },
 	{ name = "island_items:sweet_potato", kcal = 516, ill_p = 0.02, done = "啃了一份生地瓜，又硬又澀" },
 	{ name = "island_items:fish_raw", kcal = 330, ill_p = 0.2, done = "生吃了一條魚，腥味很重" },
 	{ name = "island_items:venison_raw", kcal = 550, ill_p = 0.25, done = "生吞了一塊生鹿肉，腥味很重" },
@@ -250,7 +251,7 @@ island_items.KG = {
 	-- 裝水的容器滿的那一樣，重量由下面的 WATER_CONTAINERS 算（空的＋水）
 	["island_items:fishing_net"] = 8.0, ["island_items:god_statue"] = 8.0,
 	["island_items:rice"] = 0.6, ["island_items:cooked_rice"] = 0.5, ["island_items:log"] = 20,
-	["island_items:branches"] = 2, ["island_items:bamboo_pole"] = 3, ["island_items:fruit"] = 0.2,
+	["island_items:branches"] = 2, ["island_items:bamboo_pole"] = 3, ["island_items:fruit"] = 0.1, ["island_items:melia_fruit"] = 0.1,
 	["island_items:salt"] = 0.6, ["island_items:cloth"] = 1.5, ["island_items:rope"] = 5,
 	["island_items:sharp_bamboo"] = 3, ["island_items:handle"] = 0.5, ["island_items:sharp_stone"] = 0.5,
 	["island_items:venison_raw"] = 0.45, ["island_items:venison_cooked"] = 0.35,
@@ -268,6 +269,7 @@ item("stone", "石塊", "sharp_stone", 20)           -- 溪床、碎石地撿的
 item("coconut", "椰子", "fruit", 20)
 item("terminalia_nut", "欖仁果（一把）", "fruit", 60)
 item("pandanus_fruit", "林投果", "fruit", 30)
+item("melia_fruit", "苦楝子（一把）", "fruit", 60)
 item("taro", "芋頭（一斤裝）", "sweet_potato", 99)
 item("taro_cooked", "烤芋頭", "sweet_potato_cooked", 30)
 item("peanut", "花生（一斤裝）", "paddy", 99)
@@ -493,47 +495,55 @@ for _, f in ipairs({
 	{ name = "island_items:peanut", kcal = 2285, ill_p = 0.01, done = "剝了一斤花生吃" },
 	{ name = "island_items:terminalia_nut", kcal = 165, ill_p = 0.01, done = "敲開欖仁果吃了裡面的仁" },
 	{ name = "island_items:pandanus_fruit", kcal = 300, ill_p = 0.02, done = "啃了一顆林投果，纖維很粗" },
+	-- 苦楝子有毒（SPEC §4.1 中毒、附錄 C）：toxin_units＝這一份是幾顆（一把 10 顆【假設】）。
+	-- 吃下去的回報只講嘴裡嚐到的（《諸羅縣志》「實如小鈴，味苦」）；熱量查無【假設：幾乎沒有】
+	{ name = "island_items:melia_fruit", kcal = 10, ill_p = 0.01, toxin_units = 10, done = "吃了一把苦楝子，很苦" },
 }) do
 	island_items.FOOD[#island_items.FOOD + 1] = f
 end
 
--- 樹種（SPEC §3.5.3）：地圖上的樹是同一種方塊，是哪一種由位置決定（海邊、平地、山坡各有幾種）。
+-- 樹種（SPEC §3.5.3）：每一種樹有自己的樹幹、樹葉方塊（island_nodes.TREES：名字、樹形），
+-- 是哪一種寫在方塊上；哪一帶長哪幾種由 island_mapgen 決定。這裡只管「拿得到什麼」：
 -- fruit：結的果（item、一次摘幾個 n、月份 months、摘過幾天後再有 regrow_days）；
 -- fiber：葉子能撕成纖維（一次撕幾束 n、撕過幾天後再有 regrow_days）
 island_items.TREE_SPECIES = {
-	coconut = { zh = "椰子樹", fruit = { item = "island_items:coconut", n = 4, months = { 1, 12 }, regrow_days = 90 } },
-	terminalia = { zh = "欖仁樹", fruit = { item = "island_items:terminalia_nut", n = 8, months = { 7, 10 }, regrow_days = 300 } },
-	pandanus = { zh = "林投", fiber = { n = 3, regrow_days = 120 }, -- 林投葉【假設】
+	coconut = { fruit = { item = "island_items:coconut", n = 4, months = { 1, 12 }, regrow_days = 90 } },
+	terminalia = { fruit = { item = "island_items:terminalia_nut", n = 8, months = { 7, 10 }, regrow_days = 300 } },
+	pandanus = { fiber = { n = 3, regrow_days = 120 }, -- 林投葉【假設】
 		fruit = { item = "island_items:pandanus_fruit", n = 2, months = { 5, 6 }, regrow_days = 300 } },
-	camphor = { zh = "樟樹" },
-	melia = { zh = "苦楝" },
-	acacia = { zh = "相思樹" },
-	jiuqiong = { zh = "九芎" },
+	camphor = {},
+	-- 苦楝：核果秋冬熟、整個冬天掛在枝上；臺灣確切月份查無【假設：十月到隔年二月】。一次摘幾把【假設】
+	melia = { fruit = { item = "island_items:melia_fruit", n = 6, months = { 10, 2 }, regrow_days = 300 } },
+	acacia = {},
+	jiuqiong = {},
 }
--- 樹冠掛著果子的雜樹（不是上面哪一種、但長了 leaves_fruit 的樹）摘得到的野果【假設】；欄位同 fruit
-island_items.WILD_FRUIT = { item = "island_items:fruit", n = 6, months = { 1, 12 }, regrow_days = 120 }
--- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
-local ZONE_COAST_M, ZONE_SLOPE_M = 380, 290 -- 樹長到離島心約 465 公尺；290 以內是山坡密林
-local ZONES = {
-	coast = { "coconut", "terminalia", "pandanus" },
-	lowland = { "camphor", "melia", "acacia" },
-	slope = { "acacia", "jiuqiong" },
-}
-function island_items.tree_species(pos)
-	local r = math.sqrt(pos.x * pos.x + pos.z * pos.z)
-	local list = r >= ZONE_COAST_M and ZONES.coast or r >= ZONE_SLOPE_M and ZONES.lowland or ZONES.slope
-	local id = list[(pos.x * 7 + pos.z * 13) % #list + 1]
-	return island_items.TREE_SPECIES[id], id
-end
--- 灌叢也分種：月桃（葉鞘撕成纖維）、黃藤（藤條；林子裡才有）、其餘是一般的灌叢
+-- 灌叢也分種：月桃（葉鞘撕成纖維）、黃藤（藤條；林子裡才有）、其餘是叫不出名字的灌叢（沒有東西可採，不列在這裡）
+-- months：哪幾個月才有（沒寫＝整年；{ 10, 2 }＝十月到隔年二月）
 island_items.BUSH_SPECIES = {
-	alpinia = { zh = "月桃", gives = "island_items:fiber", n = 3, regrow_days = 120 },
-	rattan = { zh = "黃藤", gives = "island_items:rattan", n = 2, regrow_days = 180, loose = { "藤" } }, -- loose：對象裡的統稱
+	-- fruiting：採的是結的果（快照在結果的時候多寫一句「結著果」）
+	-- 刺莓：四季開花結果（文獻）；一叢一次採幾把、隔多久再有查無【假設】
+	rubus = { gives = "island_items:fruit", n = 4, regrow_days = 120, fruiting = true },
+	alpinia = { gives = "island_items:fiber", n = 3, regrow_days = 120 },
+	rattan = { gives = "island_items:rattan", n = 2, regrow_days = 180, loose = { "藤" } }, -- loose：對象裡的統稱
 }
+-- 名字只寫一次（在方塊那邊）；兩邊的種類要對得上，少一邊開機就報錯
+for id, sp in pairs(island_items.TREE_SPECIES) do
+	sp.zh = assert(island_nodes.TREES[id], "island_nodes.TREES 沒有這種樹：" .. id).zh
+end
+for id in pairs(island_nodes.TREES) do
+	assert(island_items.TREE_SPECIES[id], "island_items.TREE_SPECIES 沒有這種樹：" .. id)
+end
+for id, sp in pairs(island_items.BUSH_SPECIES) do
+	sp.zh = assert(island_nodes.BUSHES[id], "island_nodes.BUSHES 沒有這種灌叢：" .. id).zh
+end
+-- pos 那個方塊是哪一種樹／哪一種叫得出名字的灌叢：回傳資料與代號；不是就 nil
+function island_items.tree_species(pos)
+	local id = island_nodes.species_of(core.get_node(pos).name)
+	return island_items.TREE_SPECIES[id or ""], island_items.TREE_SPECIES[id or ""] and id or nil
+end
 function island_items.bush_species(pos)
-	local k = (pos.x * 11 + pos.z * 5) % 3
-	local id = k == 0 and "alpinia" or (k == 1 and math.sqrt(pos.x * pos.x + pos.z * pos.z) < ZONE_COAST_M and "rattan") or nil
-	return id and island_items.BUSH_SPECIES[id], id
+	local id = island_nodes.species_of(core.get_node(pos).name)
+	return island_items.BUSH_SPECIES[id or ""], island_items.BUSH_SPECIES[id or ""] and id or nil
 end
 
 -- 各種肉（SPEC 附錄 C「肉與蛋」）：一塊＝生 0.45 公斤、烤過 0.35 公斤。
@@ -598,8 +608,8 @@ island_items.USE = {
 	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire）或添進燒著的火（add_fuel），對象寫「殘柴」；只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
 		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
 	["island_items:bamboo_pole"] = "砍倒竹子得到（chop_tree）；也能當柴生火（start_fire）、添進燒著的火（add_fuel），燒得跟一根枝柴一樣久",
-	["island_items:fruit"] = ("樹冠上掛著果子的雜樹摘得到（gather），一次約 %d 個，摘過要等約 %d 天才再有；砍倒這種樹也會掉下來")
-		:format(island_items.WILD_FRUIT.n, island_items.WILD_FRUIT.regrow_days),
+	["island_items:fruit"] = "刺莓叢上結的紅色小果（gather）",
+	["island_items:melia_fruit"] = "苦楝樹上結的黃色小果（gather）；味道很苦",
 	["island_items:handle"] = "枝柴削成的木柄",
 	["island_items:rope"] = "綁東西用，用一次少一條",
 	["island_items:mortar"] = "舂米的工具",
@@ -782,49 +792,51 @@ end
 -- 整棵樹的結構辨識與砍倒：從被砍的樹幹基部往上收集同株幹/葉，
 -- 倒下＝節點消失、掉落物落地（SPEC §4.3 砍伐）。
 -- ------------------------------------------------------------------
-local TRUNKS = { ["island_nodes:tree"] = true, ["island_nodes:bamboo"] = true }
-local LEAVES = { ["island_nodes:leaves"] = true, ["island_nodes:leaves_fruit"] = true }
+-- 認群組，不認名字：樹幹（tree）和竹（bamboo）都是「幹」
+local function is_trunk(name)
+	return core.get_item_group(name, "tree") > 0 or core.get_item_group(name, "bamboo") > 0
+end
+island_items.is_trunk = is_trunk
 
 -- 回傳這棵樹的所有節點（幹向上延伸，葉在幹頂周圍 2 格內）
 function island_items.collect_tree(base_pos)
 	local trunk, leaves = {}, {}
 	local p = vector.new(base_pos)
 	local trunk_name = core.get_node(p).name
-	if not TRUNKS[trunk_name] then
+	if not is_trunk(trunk_name) then
 		return nil
 	end
 	-- 往下找到幹的最底（避免從半腰砍的計算誤差）
-	while TRUNKS[core.get_node(vector.offset(p, 0, -1, 0)).name] do
+	while is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) do
 		p = vector.offset(p, 0, -1, 0)
 	end
 	local base = vector.new(p)
-	while TRUNKS[core.get_node(p).name] do
+	while is_trunk(core.get_node(p).name) do
 		trunk[#trunk + 1] = vector.new(p)
 		p = vector.offset(p, 0, 1, 0)
 	end
 	local top = vector.offset(p, 0, -1, 0)
 	local minp = vector.offset(top, -2, -2, -2)
 	local maxp = vector.offset(top, 2, 3, 2)
-	for _, lp in ipairs(core.find_nodes_in_area(minp, maxp, {
-		"island_nodes:leaves", "island_nodes:leaves_fruit",
-	})) do
+	for _, lp in ipairs(core.find_nodes_in_area(minp, maxp, { "group:leaves" })) do
 		leaves[#leaves + 1] = lp
 	end
 	return {
 		base = base,
 		trunk = trunk,
 		leaves = leaves,
-		is_bamboo = trunk_name == "island_nodes:bamboo",
+		is_bamboo = core.get_item_group(trunk_name, "bamboo") > 0,
 	}
 end
 
 -- 砍倒：移除節點、在基部掉落原木/竹竿與枝柴（引擎 item entity，看得到撿得走）
 function island_items.fell_tree(tree)
-	local fruit = 0
+	-- 樹上掛著果（自己這一種的樹葉是「有果」的樣子）：砍倒了果跟著掉下來，數量跟摘一次一樣
+	local sp, id = island_items.tree_species(tree.base)
+	local fruit = false
 	for _, lp in ipairs(tree.leaves) do
-		if core.get_node(lp).name == "island_nodes:leaves_fruit" then
-			fruit = fruit + 1
-		end
+		local name = core.get_node(lp).name
+		fruit = fruit or (core.get_item_group(name, "fruit") > 0 and island_nodes.species_of(name) == id)
 		core.remove_node(lp)
 	end
 	for _, tp in ipairs(tree.trunk) do
@@ -840,8 +852,8 @@ function island_items.fell_tree(tree)
 	else
 		drop("island_items:log " .. math.max(1, math.floor(n * 0.8)), 0.7, 0.3)
 		drop("island_items:branches " .. math.max(1, math.floor(#tree.leaves / 6)), -0.6, 0.5)
-		if fruit > 0 then
-			drop("island_items:fruit " .. math.min(fruit, 12), 0.2, -0.7)
+		if fruit and sp and sp.fruit then
+			drop(sp.fruit.item .. " " .. sp.fruit.n, 0.2, -0.7)
 		end
 	end
 end

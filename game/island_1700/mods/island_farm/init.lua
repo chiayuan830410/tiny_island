@@ -37,7 +37,7 @@ island_farm.CROPS = {
 	},
 	-- 2027-01-01 加：芋、花生（康熙年間台灣都有：番俗六考「斫樹燔根以種芋」、諸羅縣志「落花生」）
 	taro = {
-		zh = "芋頭", also = { "芋" }, tex = "sweet_potato",
+		zh = "芋頭", also = { "芋" },
 		seed = "island_items:taro", product = "island_items:taro",
 		days = 210,           -- 旱芋約 180 天成熟；全期 180–270【假設取 210】
 		yield_per_m2 = 1.0,   -- 斤/格＝6,000 kg/公頃【假設：傳統產量查無，世界平均 6,900】
@@ -49,7 +49,7 @@ island_farm.CROPS = {
 		stage_zh = { "剛冒出一兩片小葉", "葉子撐開像小傘", "葉子又大又密", "葉子開始垂下轉黃，底下的芋頭該是長成了" },
 	},
 	peanut = {
-		zh = "花生", tex = "sweet_potato",
+		zh = "花生",
 		seed = "island_items:peanut", product = "island_items:peanut",
 		days = 135,           -- 130–140
 		yield_per_m2 = 0.13,  -- 斤/格＝莢果 800 kg/公頃【假設】
@@ -115,7 +115,7 @@ local function crop_node(name, tex, crop, stage)
 end
 for crop in pairs(island_farm.CROPS) do
 	for stage = 1, 4 do
-		crop_node("island_farm:" .. crop .. "_" .. stage, "island_" .. (island_farm.CROPS[crop].tex or crop) .. "_" .. stage .. ".png", crop, stage)
+		crop_node("island_farm:" .. crop .. "_" .. stage, "island_" .. crop .. "_" .. stage .. ".png", crop, stage)
 	end
 end
 crop_node(DEAD, "island_crop_dead.png", nil, 0)

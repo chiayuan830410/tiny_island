@@ -168,9 +168,9 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
 	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }), "做好了：烤地瓜", "烤地瓜")
 
-	-- 指名吃野果：不會先去拿排在前面的熟飯
+	-- 指名吃刺莓：不會先去拿排在前面的熟飯
 	local before = st.body.reserve
-	T.eq(T.intent(st, { action = "eat", target = "野果" }), "吃了一顆野果", "吃指名的")
+	T.eq(T.intent(st, { action = "eat", target = "刺莓" }), "吃了一把刺莓", "吃指名的")
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "飯沒動")
 	T.check(st.body.reserve > before, "吃了有熱量")
 	T.eq(T.intent(st, { action = "eat" }), "吃了一餐飯", "沒指名先吃熟飯")
@@ -288,38 +288,16 @@ case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少�
 end)
 
 case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做石斧、割茅草蓋茅草頂、種芋頭", function()
-	-- 海邊那一帶（離島心 430 公尺以上）：找一個位置算出來是椰子樹的地方立一棵樹
+	-- 海邊那一帶：立一棵椰子樹（是哪一種樹看方塊，不看長在哪裡）
 	local g = T.flat(440, -60, 14)
 	T.set_day(1)
 	-- 看多遠照引擎的時刻算：傍晚、夜裡看不到九公尺外的月桃。不固定在正午的話，
 	-- 這個案例過不過就看前面的案例跑了多久（構件工時調長後曾經這樣失敗一次）
 	core.set_timeofday(0.5)
-	local base
-	for dx = 3, 9 do
-		local p = vector.offset(g, dx, 1, 2)
-		local _, id = island_items.tree_species(p)
-		if id == "coconut" then
-			base = p
-			break
-		end
-	end
-	T.check(base, "附近有位置算出來是椰子樹")
-	for dy = 0, 3 do
-		core.set_node(vector.offset(base, 0, dy, 0), { name = "island_nodes:tree" })
-	end
-	core.set_node(vector.offset(base, 0, 4, 0), { name = "island_nodes:leaves" })
-	-- 月桃：找一格算出來是月桃的地方放灌叢
-	local bush
-	for dx = -9, -3 do
-		local p = vector.offset(g, dx, 1, -2)
-		local _, id = island_items.bush_species(p)
-		if id == "alpinia" then
-			bush = p
-			break
-		end
-	end
-	T.check(bush, "附近有位置算出來是月桃")
-	core.set_node(bush, { name = "island_nodes:bush" })
+	local base = vector.offset(g, 5, 1, 2)
+	island_nodes.place_tree(vector.offset(base, 0, -1, 0), "coconut", 4)
+	local bush = vector.offset(g, -5, 1, -2)
+	core.set_node(bush, { name = "island_nodes:bush_alpinia" })
 	core.set_node(vector.offset(g, 0, 0, 6), { name = "island_nodes:gravel" })
 
 	local st = T.actor(g, {})
@@ -378,34 +356,11 @@ end)
 case("對象在場、但不是這個動作作用的東西：回報承認它在、講它在哪、講它不是這一類；不在場照原本的回報", function()
 	local g = T.flat(440, -60, 14)
 	T.set_day(1)
-	local function tree_at(row, want, dxs)
-		for _, dx in ipairs(dxs) do
-			local p = vector.offset(g, dx, 1, row)
-			local _, id = island_items.tree_species(p)
-			if id == want then
-				for dy = 0, 3 do
-					core.set_node(vector.offset(p, 0, dy, 0), { name = "island_nodes:tree" })
-				end
-				core.set_node(vector.offset(p, 0, 4, 0), { name = "island_nodes:leaves" })
-				return p
-			end
-		end
-	end
 	-- 椰子樹在遠一點、欖仁樹（登島的四月不結果）在近一點：指名砍椰子樹要去砍椰子樹，不是最近那棵
-	local coconut = tree_at(-8, "coconut", { 6, 7, 8, 9, 10, 11, 5, 4 })
-	local terminalia = tree_at(3, "terminalia", { -1, 0, 1, 2, -2, 3, -3 })
-	T.check(coconut and terminalia, "附近有位置算出來是椰子樹、欖仁樹")
-	local bush
-	for dx = -11, -3 do
-		local p = vector.offset(g, dx, 1, 7)
-		local _, id = island_items.bush_species(p)
-		if id == "alpinia" then
-			bush = p
-			break
-		end
-	end
-	T.check(bush, "附近有位置算出來是月桃")
-	core.set_node(bush, { name = "island_nodes:bush" })
+	island_nodes.place_tree(vector.offset(g, 7, 0, -8), "coconut", 4)
+	island_nodes.place_tree(vector.offset(g, 0, 0, 3), "terminalia", 4)
+	local bush = vector.offset(g, -6, 1, 7)
+	core.set_node(bush, { name = "island_nodes:bush_alpinia" })
 	local st = T.actor(g, {
 		{ name = "island_items:iron_pot", count = 1 }, { name = "island_items:rice", count = 1 },
 		{ name = "island_items:cloth", count = 1 }, { name = "island_items:flint_steel", count = 1 },
@@ -480,30 +435,11 @@ case("對象欄寫了在場但不是這一類、或認不出的東西：照實�
 	-- 身上有熟飯時「吃 月桃」吃掉熟飯、有枝柴時「用月桃生火」燒掉枝柴、有種子時「種月桃」照種
 	local g = T.flat(440, -60, 14)
 	T.set_day(1)
-	local bush
-	for dx = -11, -3 do
-		local p = vector.offset(g, dx, 1, 7)
-		local _, id = island_items.bush_species(p)
-		if id == "alpinia" then
-			bush = p
-			break
-		end
-	end
-	T.check(bush, "附近有位置算出來是月桃")
-	core.set_node(bush, { name = "island_nodes:bush" })
-	local tree
-	for dx = 2, 8 do
-		local p = vector.offset(g, dx, 1, -3)
-		if island_items.tree_species(p) then
-			for dy = 0, 3 do
-				core.set_node(vector.offset(p, 0, dy, 0), { name = "island_nodes:tree" })
-			end
-			core.set_node(vector.offset(p, 0, 4, 0), { name = "island_nodes:leaves" })
-			tree = p
-			break
-		end
-	end
-	T.check(tree, "附近有一棵樹")
+	-- 是哪一種寫在方塊上（island_nodes/plants.lua），直接種一叢月桃、一棵樟樹
+	local bush = vector.offset(g, -7, 1, 7)
+	core.set_node(bush, { name = "island_nodes:bush_alpinia" })
+	local tree = vector.offset(g, 5, 1, -3)
+	island_nodes.place_tree(vector.offset(tree, 0, -1, 0), "camphor", 4)
 	-- 身邊一格熟了的稻子（今天已經結算過，不會再變）
 	local ripe = vector.round(vector.offset(g, 1, 0, 1))
 	core.set_node(vector.offset(ripe, 0, -1, 0), { name = "island_farm:field" })
@@ -544,7 +480,7 @@ case("對象欄寫了在場但不是這一類、或認不出的東西：照實�
 			core.set_node(ripe, { name = "island_farm:rice_4" })
 			core.get_meta(ripe):set_int("last", math.floor(island_clock.now() / 86400))
 		end
-		if core.get_node(tree).name ~= "island_nodes:tree" then
+		if core.get_item_group(core.get_node(tree).name, "tree") == 0 then
 			bad[#bad + 1] = what .. "砍了樹"
 		end
 		if vector.distance(st.obj:get_pos(), start) > 1 then
@@ -593,25 +529,14 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 	local g = T.flat(380, -300, 12)
 	-- 兩棵樹（各三格高）、兩叢月桃、一格碎石地
 	local function tree(base)
-		for dy = 0, 2 do
-			core.set_node(vector.offset(base, 0, dy, 0), { name = "island_nodes:tree" })
-		end
-		core.set_node(vector.offset(base, 0, 3, 0), { name = "island_nodes:leaves" })
+		island_nodes.place_tree(vector.offset(base, 0, -1, 0), "camphor", 3)
 		return base
 	end
 	local t1, t2 = tree(vector.offset(g, 3, 0, 0)), tree(vector.offset(g, 5, 0, 3))
-	local bushes = {}
-	for dx = -10, -2 do
-		for dz = -4, -2 do
-			local p = vector.offset(g, dx, 0, dz)
-			local _, id = island_items.bush_species(p)
-			if id == "alpinia" and #bushes < 2 then
-				bushes[#bushes + 1] = p
-				core.set_node(p, { name = "island_nodes:bush" })
-			end
-		end
+	local bushes = { vector.offset(g, -5, 0, -3), vector.offset(g, -3, 0, -3) }
+	for _, p in ipairs(bushes) do
+		core.set_node(p, { name = "island_nodes:bush_alpinia" })
 	end
-	T.eq(#bushes, 2, "附近有兩格算出來是月桃")
 	core.set_node(vector.offset(g, 0, 0, 6), { name = "island_nodes:gravel" })
 	island_weather.force = { rate = 0, temp = 25, wind = 2, dry_days = 5 } -- 連著幾天沒下雨
 
