@@ -164,37 +164,73 @@ function island_body.eat(b, kcal, pathogen)
 	b.pathogen = b.pathogen + (pathogen or 0)
 end
 
--- 身體感覺（中文、分級、無數值）——感知快照用
+-- 十分制的強度：數字跟著詞的分級走（SPEC §4.2）。pts＝{ {量, 分數}, ... }，中間線性內插
+local function score(v, pts)
+	local px, py = 0, 0
+	for _, p in ipairs(pts) do
+		if v <= p[1] then
+			return math.floor(py + (p[2] - py) * (v - px) / (p[1] - px) + 0.5)
+		end
+		px, py = p[1], p[2]
+	end
+	return 10
+end
+local THIRST_PTS = { { 0.6, 3 }, { 1.2, 5 }, { 2.0, 8 }, { CFG.dehydration_death_frac / 0.02, 10 } }
+local HUNGER_PTS = { { 0.45, 4 }, { 0.7, 7 }, { 1, 10 } }
+local FATIGUE_PTS = { { 0.5, 4 }, { 0.75, 7 }, { 0.9, 9 }, { 1, 10 } }
+
+-- 身體感覺（中文、分級，後面附十分制的強度）——感知快照用
 function island_body.feelings(b)
 	local out = {}
-	local th = b.water_deficit / (b.weight * 0.02)
-	out[#out + 1] = th > 2.0 and "渴得頭昏" or th > 1.2 and "很渴"
-		or th > 0.6 and "有點渴" or "不渴"
-	local hu = 1 - b.reserve / b.cap
-	out[#out + 1] = hu > 0.7 and "餓得發慌" or hu > 0.45 and "肚子餓了" or "不太餓"
-	if b.fatigue > 0.9 then
-		out[#out + 1] = "睏得快睜不開眼"
-	elseif b.fatigue > 0.75 then
-		out[#out + 1] = "非常疲倦"
-	elseif b.fatigue > 0.5 then
-		out[#out + 1] = "有些累"
+	local function add(word, n)
+		out[#out + 1] = ("%s（%d/10）"):format(word, n)
 	end
+	local th = b.water_deficit / (b.weight * 0.02)
+	add(th > 2.0 and "渴得頭昏" or th > 1.2 and "很渴" or th > 0.6 and "有點渴" or "不渴", score(th, THIRST_PTS))
+	local hu = 1 - b.reserve / b.cap
+	add(hu > 0.7 and "餓得發慌" or hu > 0.45 and "肚子餓了" or "不太餓", score(hu, HUNGER_PTS))
+	add(b.fatigue > 0.9 and "睏得快睜不開眼" or b.fatigue > 0.75 and "非常疲倦"
+		or b.fatigue > 0.5 and "有些累" or "不累", score(b.fatigue, FATIGUE_PTS))
 	if b.pathogen > 1.0 then
-		out[#out + 1] = "身體發熱、肚子絞痛"
+		add("身體發熱、肚子絞痛", score(b.pathogen, { { 1.0, 5 }, { CFG.pathogen_death_load, 10 } }))
 	end
 	if b.wet > 0.5 then
 		out[#out + 1] = "全身濕透"
 	end
 	if b.chill > 5 then
-		out[#out + 1] = "冷到神智恍惚、手腳不聽使喚"
+		add("冷到神智恍惚、手腳不聽使喚", 9)
 	elseif b.chill > 2 then
-		out[#out + 1] = "冷得手腳僵硬、牙齒打顫"
+		add("冷得手腳僵硬、牙齒打顫", 7)
 	elseif b.cold > 8 then
-		out[#out + 1] = "冷得直發抖"
+		add("冷得直發抖", 5)
 	elseif b.cold > 3 then
-		out[#out + 1] = "有點冷"
+		add("有點冷", 3)
 	end
 	return out
+end
+
+-- 別人看得出來的樣子：到了外表看得出來的程度才有（SPEC §4.2 最後看到的人）
+function island_body.looks(b)
+	local out = {}
+	if b.water_deficit / (b.weight * 0.02) > 1.2 then
+		out[#out + 1] = "很渴"
+	end
+	if 1 - b.reserve / b.cap > 0.7 then
+		out[#out + 1] = "餓得沒力"
+	end
+	if b.fatigue > 0.75 then
+		out[#out + 1] = "很疲倦"
+	end
+	if b.pathogen > 1.0 then
+		out[#out + 1] = "生病了"
+	end
+	if b.wet > 0.5 then
+		out[#out + 1] = "全身濕透"
+	end
+	if b.chill > 2 or b.cold > 8 then
+		out[#out + 1] = "冷得發抖"
+	end
+	return #out > 0 and table.concat(out, "、") or nil
 end
 
 function island_body.thirst_level(b)

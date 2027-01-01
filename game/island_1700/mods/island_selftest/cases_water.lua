@@ -239,7 +239,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "在箱邊不給方向")
 
 	-- 拿得動多少拿多少：米一斤 0.6 公斤，背不動三百斤
-	T.intent(st, { action = "pick_up", target = "米" }, 60)
+	T.intent(st, { action = "pick_up", target = "米 300" }, 60)
 	local rice = T.count(st, "island_items:rice")
 	T.check(rice > 20 and rice < 60, "米只拿了背得動的（" .. rice .. " 斤）")
 	T.intent(st, { action = "put_down", target = "米 10 貨箱" }, 60)
@@ -256,7 +256,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 
 	-- 沒有鎖：不是這一船的人也拿得到
 	local other = T.actor(vector.offset(g, -8, 0, 0), {})
-	T.intent(other, { action = "pick_up", target = "水囊" }, 60)
+	T.intent(other, { action = "pick_up", target = "水囊 3" }, 60)
 	T.eq(T.count(other, "island_items:waterskin_full"), 3, "別人把剩下的水囊全拿走了")
 	wake = T.intent(st, { action = "pick_up", target = "水囊" }, 60)
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "箱裡沒有了就拿不到（剛剛：" .. tostring(wake) .. "）")
@@ -405,10 +405,21 @@ case("通則：拿著、看到的東西各附一句；查得到全文；查不�
 	T.eq(snap["查到的通則"], nil, "沒查就沒有全文")
 
 	T.intent(st, { action = "consult", target = "竹牆" }, 20)
-	local full = island_actors.snapshot(st)["查到的通則"]
-	T.check(full and full:find("竹竿×4、繩子×1", 1, true), "查得到竹牆怎麼做：" .. tostring(full))
+	local function consulted()
+		return table.concat(island_actors.snapshot(st)["查到的通則"] or {}, "｜")
+	end
+	T.check(consulted():find("竹竿×4、繩子×1", 1, true), "查得到竹牆怎麼做：" .. consulted())
 	T.eq(T.intent(st, { action = "consult", target = "飛機" }, 20), "通則裡沒有「飛機」這一條", "查不到會講")
-	T.eq(island_actors.snapshot(st)["查到的通則"], nil, "全文只留一輪")
+	-- 查過的留最近三條：下一輪不會忘了剛查過什麼
+	T.check(consulted():find("【竹牆", 1, true), "查過的還在：" .. consulted())
+	T.intent(st, { action = "consult", target = "火" }, 20)
+	T.check(consulted():find("枝柴或一根竹竿", 1, true), "火的條目講得出要什麼柴：" .. consulted())
+	T.intent(st, { action = "consult", target = "竹竿" }, 20)
+	T.intent(st, { action = "consult", target = "火" }, 20)
+	T.eq(#island_actors.snapshot(st)["查到的通則"], 3, "重查同一條不佔新位子")
+	T.intent(st, { action = "consult", target = "枝柴" }, 20)
+	T.check(not consulted():find("【竹牆", 1, true) and #island_actors.snapshot(st)["查到的通則"] == 3,
+		"只留最近三條：" .. consulted())
 
 	-- 每一條配方都查得到；每一種動物、作物都有條目
 	for _, r in ipairs(island_items.RECIPES) do
@@ -486,7 +497,7 @@ case("貨箱在幾十步外：說要拿箱裡的東西，會先走回去再拿",
 	local st = T.actor(far, {})
 	st.crate = g
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "pick_up", target = "水囊（滿） 1" }, 120), "從貨箱拿出來了", "走回貨箱拿到了")
+	T.eq(T.intent(st, { action = "pick_up", target = "水囊（滿） 1" }, 120), "從貨箱拿了水囊（滿） 1 個", "走回貨箱拿到了")
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊在身上")
 	T.check(vector.distance(st.obj:get_pos(), g) < 4, "人在貨箱邊")
 	-- 箱裡沒有的東西：走回去看過之後照實回報，不來回走

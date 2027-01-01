@@ -374,6 +374,11 @@ function island_actors.do_speak(st, text, to_name, claimed)
 				and other.act.kind ~= "sleep" then -- 睡著的人聽不到
 				n = n + 1
 				who[other.id] = true
+				-- 被指名叫到的人，一路走下去的路上會停下來（SPEC §4.3 移動）
+				if to_name and to_name ~= "" and st.known[other.id]
+					and (to_name == st.known[other.id] or to_name:find(st.known[other.id], 1, true)) then
+					other.called = true
+				end
 				if claimed and claimed ~= "" then
 					other.known[st.id] = claimed -- 記住的是他自報的稱呼
 				end
@@ -432,19 +437,32 @@ function island_actors.do_start_fire(st)
 		st.act = { kind = "idle" }
 		return
 	end
-	if not island_actors.holds(st, "island_items:branches") then
-		st.wake = "手邊沒有柴"
+	local fuel
+	for _, name in ipairs(island_items.FUEL) do
+		fuel = fuel or (island_actors.holds(st, name) and name)
+	end
+	if not fuel then
+		st.wake = "手邊沒有柴（枝柴或竹竿）"
 		st.act = { kind = "idle" }
 		return
 	end
 	st.act = { kind = "busy", left = 12, hand = "island_items:flint_steel", done = function(st2)
 		local pos = st2.obj:get_pos()
-		local at = vector.round(vector.offset(pos, 1, 0, 0))
-		if core.get_node(at).name ~= "air" then
-			at = vector.round(vector.offset(pos, 0, 0, 1))
+		-- 身邊四格裡找一格「空的、底下有地」的放火堆。腳的高度常常剛好落在兩格交界，
+		-- 只看四捨五入的那一格會時有時無（平地上也回報「沒地方生火」）
+		local at
+		for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
+			for _, dy in ipairs({ 0.3, 1.3, -0.7 }) do
+				local p = vector.round(vector.offset(pos, d[1], dy, d[2]))
+				local below = core.registered_nodes[core.get_node(vector.offset(p, 0, -1, 0)).name]
+				if not at and core.get_node(p).name == "air" and below and below.walkable then
+					at = p
+				end
+			end
 		end
+		at = at or vector.round(pos)
 		if core.get_node(at).name == "air" then
-			island_actors.take_from_held(st2, "island_items:branches", 1)
+			island_actors.take_from_held(st2, fuel, 1)
 			core.set_node(at, { name = "island_nodes:campfire" })
 			core.get_node_timer(at):start(300 / math.max(1, island_speed.simmult())) -- 約 6 模擬小時【假設】
 			st2.wake = "火生起來了"

@@ -84,7 +84,12 @@ end
 
 local WATER_STANDOFF = 1.3  -- 走去水邊時，停在離水這麼遠的岸上（公尺；伸手搆得到水、腳不下水）
 local EDGE_MARGIN = 2       -- 朝一個方向走，離深水還有這麼遠就停（公尺）
-local WALK_STEP = 25        -- 朝一個方向一次最多走幾公尺
+local WALK_STEP = 25        -- 走路每一段多長（公尺）；走完一段看一眼要不要停
+local WALK_FAR_M = 200      -- 只說方向時最多一路走多遠（公尺）
+local GUIDE_RECENT = 3      -- 「查到的通則」欄留最近查過的幾條
+local OBSERVE_S = 8         -- 停下來看一圈要多久（秒）
+local OBSERVE_FREE = 2      -- 連續觀察幾次以內不加時間
+local OBSERVE_MAX_S = 40    -- 連續觀察最久停多久（秒）
 local SWIM_STEP = 40        -- 朝遠處的島一次最多游幾公尺
 local SHORE_NEAR = 30       -- 這個距離內的岸看得一清二楚（公尺）
 local ISLAND_SEEN_VF = 0.6  -- 光線至少這麼亮（白天 1、晨昏 0.6、夜裡 0.3）才看得到遠處的島
@@ -298,6 +303,8 @@ local PERSON_NEAR_M = 24  -- 這麼近的人一定看得到（公尺）
 local PERSON_SEE_M = 60   -- 再遠到這裡，中間沒東西擋著才看得到（公尺）【假設，跟貨箱同距離】
 local EYE_M = 1.5         -- 眼睛離腳多高（公尺）
 local SEEN_MAX = 6        -- 「方位」欄最多講幾個「最後看到的人」
+local ANIMAL_SEEN_MAX = 4 -- 「方位」欄最多講幾種「最後看到的動物」
+local ANIMAL_SEEN_S = 86400 -- 看到動物之後多久就不再講牠在哪（模擬秒；一天）
 local function sees_person(pos, op, vf)
 	if visible(pos, op, PERSON_NEAR_M, vf) then
 		return true
@@ -321,6 +328,8 @@ function island_actors.snapshot(st)
 	island_actors.load_sight(pos)
 	local seen = {}
 	local in_view = {}
+	-- 眼前值得停下來看的東西（鍵 → 叫法）：一路走下去時拿來比「有沒有新東西」（SPEC §4.3 移動）
+	local sight = {}
 	local vf = vision_factor()
 
 	-- 人（其他角色；玩家＝觀察者，一律不可見）
@@ -335,10 +344,12 @@ function island_actors.snapshot(st)
 					and vector.distance(op, other.act.target) > 2
 					and dir_word(other.act.target.x - op.x, other.act.target.z - op.z) or nil
 				in_view[other.id] = true
+				sight["p:" .. other.id] = who
 				if st.known[other.id] then
 					-- 親眼看到的最後位置（SPEC §4.2 最後看到的人）
 					st.seen = st.seen or {}
-					st.seen[other.id] = { x = op.x, y = op.y, z = op.z, going = going, t = island_clock.now() }
+					st.seen[other.id] = { x = op.x, y = op.y, z = op.z, going = going, t = island_clock.now(),
+						looks = other.body and island_body.looks(other.body) }
 				end
 				local doing = ({
 					idle = "站著", sleep = "躺著睡覺", walk = "正在走路", work = other.act.zh,
@@ -355,8 +366,9 @@ function island_actors.snapshot(st)
 				elseif other.act.pose == "observe" then
 					doing = "在張望"
 				end
+				local looks = other.body and island_body.looks(other.body)
 				seen[#seen + 1] = { d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
-					.. "，" .. dist_word(d) .. "）" .. doing }
+					.. "，" .. dist_word(d) .. "）" .. doing .. (looks and ("，看起來" .. looks) or "") }
 			end
 		end
 	end
@@ -403,6 +415,11 @@ function island_actors.snapshot(st)
 				local vel = o:get_velocity() or { x = 0, y = 0, z = 0 }
 				local doing = vector.length(vel) > 0.3 and "在動" or "停著不動"
 				gkeys[#gkeys + 1] = "animal:" .. le._sp
+				sight["animal:" .. le._sp] = what
+				st.seen_animals = st.seen_animals or {}
+				st.seen_animals[le._sp] = { x = op.x, y = op.y, z = op.z, t = island_clock.now(),
+					zh = island_animals.SPECIES[le._sp].zh,
+					going = vector.length(vel) > 0.3 and dir_word(vel.x, vel.z) or nil }
 				seen[#seen + 1] = { d, what .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
 					.. dist_word(d) .. "）" .. doing }
 			end
@@ -420,6 +437,7 @@ function island_actors.snapshot(st)
 			local op = o:get_pos()
 			local d = vector.distance(pos, op)
 			gkeys[#gkeys + 1] = iname
+			sight[iname] = "地上的" .. island_actors.item_zh(iname)
 			seen[#seen + 1] = { d, "地上有" .. island_actors.item_zh(iname)
 				.. (cnt > 1 and ("×" .. cnt) or "")
 				.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. dist_word(d) .. "）" }
@@ -431,6 +449,7 @@ function island_actors.snapshot(st)
 	local cpos, cd = island_crate.near(pos, PILE_RANGE)
 	if cpos and visible(pos, cpos, PILE_RANGE, vf) then
 		gkeys[#gkeys + 1] = "crate"
+		sight["crate"] = "貨箱"
 		seen[#seen + 1] = { cd, "一個貨箱（" .. dir_word(cpos.x - pos.x, cpos.z - pos.z) .. "，" .. dist_word(cd) .. "）" }
 		if cd <= CRATE_LOOK_M then
 			crate_inside = {}
@@ -448,6 +467,7 @@ function island_actors.snapshot(st)
 	if island_farm then
 		for _, f in ipairs(island_farm.look(pos, math.max(6, math.floor(14 * vf)))) do
 			gkeys[#gkeys + 1] = "field"
+			sight["field"] = "田"
 			seen[#seen + 1] = { f[1], f[3] .. "，" .. dir_word(f[2].x - pos.x, f[2].z - pos.z)
 				.. dist_word(f[1]) .. "）" }
 		end
@@ -466,6 +486,7 @@ function island_actors.snapshot(st)
 		local d = vector.distance(pos, p)
 		local ndef = core.registered_nodes[core.get_node(p).name]
 		gkeys[#gkeys + 1] = "shelter"
+		sight["shelter"] = "搭起來的構件"
 		seen[#seen + 1] = { d, "一" .. ((ndef.description == "木柱") and "根" or "面")
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d)
 			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "") .. "）" }
@@ -480,6 +501,7 @@ function island_actors.snapshot(st)
 	if fw then
 		local d = vector.distance(pos, fw)
 		gkeys[#gkeys + 1] = "stream"
+		sight["stream"] = "流水"
 		st.stream = fw -- 看過流水的地方：離開視線後還認得路（SPEC §4.3 移動）
 		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
 	end
@@ -487,6 +509,7 @@ function island_actors.snapshot(st)
 	if sw then
 		local d = vector.distance(pos, sw)
 		gkeys[#gkeys + 1] = "sea"
+		sight["sea"] = "大海"
 		seen[#seen + 1] = { d, dir_word(sw.x - pos.x, sw.z - pos.z) .. dist_word(d) .. "是大海" }
 	end
 	-- 方位欄：認得的地方各在哪一邊
@@ -520,6 +543,26 @@ function island_actors.snapshot(st)
 		places[#places + 1] = "最後看到" .. st.known[gone[i].id] .. "是在"
 			.. (d < 6 and "這附近" or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)))
 			.. (rec.going and ("，那時他正往" .. rec.going .. "走") or "")
+			.. (rec.looks and ("，那時他看起來" .. rec.looks) or "")
+	end
+	-- 最後看到的動物：一種記最近那一次，過了一天就不講了
+	local beasts = {}
+	for sp, rec in pairs(st.seen_animals or {}) do
+		if island_clock.now() - rec.t > ANIMAL_SEEN_S then
+			st.seen_animals[sp] = nil
+		elseif not sight["animal:" .. sp] then
+			beasts[#beasts + 1] = rec
+		end
+	end
+	table.sort(beasts, function(a, b)
+		return a.t > b.t
+	end)
+	for i = 1, math.min(ANIMAL_SEEN_MAX, #beasts) do
+		local rec = beasts[i]
+		local d = vector.distance(pos, rec)
+		places[#places + 1] = "最後看到" .. rec.zh .. "是在"
+			.. (d < 6 and "這附近" or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)))
+			.. (rec.going and ("，那時牠往" .. rec.going .. "跑") or "")
 	end
 	if #places == 0 then
 		places = nil
@@ -542,6 +585,7 @@ function island_actors.snapshot(st)
 	if fire then
 		local d = vector.distance(pos, fire)
 		gkeys[#gkeys + 1] = "fire"
+		sight["fire"] = "火"
 		seen[#seen + 1] = { d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
 	end
 
@@ -611,6 +655,7 @@ function island_actors.snapshot(st)
 		ground_txt, ground_where = terrain(pos, vf)
 	end
 	st.ground_seen = ground_where
+	st.sight = sight
 	local snap = {
 		["自己"] = me,
 		["時刻"] = time_phrase(),
@@ -621,7 +666,7 @@ function island_actors.snapshot(st)
 		["地勢"] = ground_txt,
 		["貨箱裡"] = crate_inside,
 		["通則"] = island_guide and island_guide.briefs(gkeys),
-		["查到的通則"] = st.guide_answer,
+		["查到的通則"] = st.guide_recent and #st.guide_recent > 0 and st.guide_recent or nil,
 		["方位"] = places,
 		["聽到"] = or_none(st.heard),
 		["記得"] = or_none(st.memory),
@@ -782,6 +827,9 @@ local function approach(st, pos, other, intent, reach)
 	end
 	-- 接下去的每一段不再重記一次、不清掉路上聽到的話
 	again.legs, again.after_speaking, again.remember = legs, true, nil
+	if intent.action ~= "speak" then
+		again.say = nil -- 話在出發時已經說了
+	end
 	island_actors.walk_to(st, { x = pos.x + ox / d * can, y = pos.y, z = pos.z + oz / d * can },
 		wet and { kind = "busy", left = 0.1, done_wake = "走到水邊停下了，再往前水很深" }
 		or { now = true, done = function(st2)
@@ -827,8 +875,8 @@ end
 dispatch = function(st, intent)
 	st.wake = nil
 	st.note = nil
-	st.guide_answer = nil
 	if not intent.after_speaking then
+		st.called = nil
 		st.heard = {} -- 說話期間聽到的還沒給大腦看過，不能清
 	end
 	if intent.remember and intent.remember ~= "" then
@@ -877,15 +925,14 @@ dispatch = function(st, intent)
 		elseif n == 0 then
 			st.act.done_wake = "話說完了；附近沒有人聽到"
 		end
-		-- 別的動作同時帶了話：說完接著做（SPEC §4.3 說話）。以前動作在這裡被丟掉
-		if act ~= "speak" and act ~= "" and st.act.kind == "busy" then
-			local rest = { action = act, target = intent.target, reason = intent.reason, after_speaking = true }
-			st.act.done_wake = nil
-			st.act.done = function(st2)
-				island_actors.apply_intent(st2, rest)
-			end
+		-- 別的動作同時帶了話：邊做邊說，不站著把話說完才動（SPEC §4.3 說話）
+		if act == "speak" or act == "" then
+			return
 		end
-		return
+		st.act = { kind = "idle" }
+		if n == 0 then
+			st.note = "剛才那句話附近沒有人聽到"
+		end
 	end
 
 	if act == "walk" then
@@ -1065,7 +1112,57 @@ dispatch = function(st, intent)
 					break
 				end
 			end
-			walk_toward(dx / len, dz / len, maxd, nil)
+			local far = maxd == WALK_STEP
+			if not far then
+				walk_toward(dx / len, dz / len, maxd, nil)
+				return
+			end
+			-- 只說方向：一路走下去，每一段看一眼，有事才停（SPEC §4.3 移動）
+			local ux, uz = dx / len, dz / len
+			local left = intent.far_left or WALK_FAR_M
+			local seen0 = intent.far_seen
+			if not seen0 then
+				island_actors.snapshot(st)
+				seen0 = st.sight
+			end
+			local can, wet = dry_reach(st, pos, ux, uz, math.min(WALK_STEP, left), target:find("游", 1, true))
+			if can < 1 then
+				st.wake = intent.legs and "走到水邊停下了，再往前水很深" or "那邊是水，很深，沒有往前走"
+				st.act = { kind = "idle" }
+				return
+			end
+			local again = {}
+			for k, v in pairs(intent) do
+				again[k] = v
+			end
+			again.legs, again.after_speaking = (intent.legs or 0) + 1, true
+			again.remember, again.say, again.far_left = nil, nil, left - can
+			island_actors.walk_to(st, { x = pos.x + ux * can, y = pos.y, z = pos.z + uz * can },
+				wet and { kind = "busy", left = 0.1, done_wake = "走到水邊停下了，再往前水很深" }
+				or { now = true, done = function(st2)
+					if st2.called then
+						st2.wake = "走到一半，聽到有人叫我，停下來了"
+						return
+					end
+					island_actors.snapshot(st2)
+					local news = {}
+					for key, zh in pairs(st2.sight) do
+						if not seen0[key] then
+							news[#news + 1] = zh
+						end
+					end
+					if #news > 0 then
+						table.sort(news)
+						st2.wake = "走了一段，看到了" .. table.concat(news, "、") .. "，停下來了"
+						return
+					end
+					if again.far_left < 1 then
+						st2.wake = "往" .. target .. "走了好一段路，停下來了"
+						return
+					end
+					again.far_seen = seen0
+					island_actors.apply_intent(st2, again)
+				end })
 			return
 		end
 		-- 說不清楚要去哪裡就不動；世界不替他隨便挑一個方向（以前會亂走再回報「到了」）
@@ -1113,7 +1210,8 @@ dispatch = function(st, intent)
 					st.act = { kind = "idle" }
 					return
 				end
-				local take = { kind = "pickup", left = 1.5, want = cname, n = n, crate = cpos }
+				-- 從貨箱拿，沒寫幾個就是 1 個（SPEC §4.3 拿取）
+				local take = { kind = "pickup", left = 1.5, want = cname, n = n or 1, crate = cpos }
 				local side = crate_side(pos, cpos)
 				if side then
 					island_actors.walk_to(st, side, take)
@@ -1292,8 +1390,21 @@ dispatch = function(st, intent)
 	end
 	if act == "consult" then
 		-- 查通則（SPEC 附錄 G）：全文下一輪出現在「查到的通則」欄，看完就收起來
-		st.guide_answer = island_guide and island_guide.lookup(target)
-		st.wake = st.guide_answer and "查了通則" or ("通則裡沒有「" .. target .. "」這一條")
+		-- 查過的留最近三條：每次決定都是從頭想，沒留著的話下一輪就忘了剛查過什麼
+		local answer = island_guide and island_guide.lookup(target)
+		if answer then
+			st.guide_recent = st.guide_recent or {}
+			for i = #st.guide_recent, 1, -1 do
+				if st.guide_recent[i] == answer then
+					table.remove(st.guide_recent, i)
+				end
+			end
+			st.guide_recent[#st.guide_recent + 1] = answer
+			if #st.guide_recent > GUIDE_RECENT then
+				table.remove(st.guide_recent, 1)
+			end
+		end
+		st.wake = answer and "查了通則" or ("通則裡沒有「" .. target .. "」這一條")
 		st.act = { kind = "busy", left = 2, done_wake = st.wake }
 		return
 	end
@@ -1374,8 +1485,15 @@ dispatch = function(st, intent)
 		end
 		return
 	end
-	if act == "rest" or act == "observe" then
-		-- pose 讓別人看到的是「坐著休息」／「在張望」，不是籠統的「在忙」
+	if act == "observe" then
+		-- 停下來看一圈用不了多久；連續一直看才越看越久（擋呼叫風暴）
+		local extra = math.max(0, (st.idle_streak or 0) - OBSERVE_FREE) * OBSERVE_S
+		st.act = { kind = "busy", left = math.min(OBSERVE_MAX_S, OBSERVE_S + extra),
+			done_wake = "四周看了一圈", pose = act }
+		return
+	end
+	if act == "rest" then
+		-- pose 讓別人看到的是「坐著休息」，不是籠統的「在忙」
 		st.act = { kind = "busy", left = 20 + (st.idle_streak or 0) * 20,
 			done_wake = "歇了一會", pose = act }
 		return

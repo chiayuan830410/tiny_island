@@ -12,7 +12,7 @@ local URL = core.settings:get("island_brain_url")
 	or "http://host.docker.internal:17777/decide"
 local BASE = URL:gsub("/decide$", "")
 
-local ASK_EVERY = 1.5     -- 每幾秒掃一次有誰閒著（秒）
+local ASK_EVERY = 0.5     -- 每幾秒掃一次有誰閒著（秒）；越短，做完一件事到開始想下一件之間站得越短
 local PROBE_EVERY = 30    -- 世界暫停後每幾秒探一次大腦服務（秒）
 local RETRY_BAD_OUTPUT = 10 -- 模型回的格式不對，那個人幾秒後再問（模擬秒）
 local CALL_TIMEOUT = 190  -- 比服務端的 180 秒略長

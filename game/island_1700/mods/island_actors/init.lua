@@ -658,7 +658,9 @@ function island_actors.step(st, lua, dtime)
 			end
 			if #got > 0 then
 				log_event(st, "撿起：" .. table.concat(got, "、"))
-				st.wake = a.crate and (left_behind and "從貨箱拿了拿得動的份量" or "從貨箱拿出來了")
+				local gname, gn = (got[1] or ""):match("^(%S+) (%d+)$")
+				st.wake = a.crate and (left_behind and "從貨箱拿了拿得動的份量"
+						or ("從貨箱拿了%s %s 個"):format(island_actors.item_zh(gname or a.want), gn or "?"))
 					or left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
@@ -766,6 +768,7 @@ local TRANSIENT = {
 	obj = true, hand_ent = true, act = true, queue = true, path = true, path_i = true,
 	fl_set = true, fl_block = true, awaiting = true, hand_shown = true, last_pos = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
+	sight = true, called = true,
 }
 
 function island_actors.record(st)
