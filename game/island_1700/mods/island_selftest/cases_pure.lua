@@ -452,3 +452,24 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
 end)
+
+case("物品縮圖：每一樣拿得起來的東西都有自己的圖，檔案在、不跟別的東西共用", function()
+	-- SPEC §10 物品縮圖。起因：雞蛋、椰子、林投果共用野果的圖，地上的雞蛋看起來是一顆紅蘋果
+	local owner = {}
+	local names = island_items.carriable()
+	T.check(#names > 60, "拿得起來的東西清單 " .. #names .. " 樣")
+	for _, name in ipairs(names) do
+		local def = core.registered_items[name] or core.registered_nodes[name]
+		local mod, id = name:match("^([%w_]+):([%w_]+)$")
+		local img = def.inventory_image
+		T.eq(img, "island_item_" .. id .. ".png", name .. " 的圖檔名對得上物品名")
+		if core.registered_nodes[name] then
+			T.eq(def.wield_image, img, name .. "（構件）手上和地上看到的也是這張")
+		end
+		local f = io.open(core.get_modpath(mod) .. "/textures/" .. img, "rb")
+		T.check(f, name .. " 的圖檔 " .. mod .. "/textures/" .. img .. " 存在")
+		f:close()
+		T.check(not owner[img], img .. " 被 " .. tostring(owner[img]) .. " 和 " .. name .. " 共用")
+		owner[img] = name
+	end
+end)
