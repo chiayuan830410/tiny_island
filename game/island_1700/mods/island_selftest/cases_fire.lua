@@ -114,21 +114,40 @@ case("風向：順風那一邊燒得遠；雨季的青草、剛下過雨的草�
 	g = arena(360, 90, 8)
 	dry_weather(4, 270)
 	island_weather.force.dry_h = 2
+	-- island_fire.ignite 是把火直接湊上那一格：只要那一格「有多好燒」不是 0 就點得著（SPEC §3.5.4；雨停兩小時的草
+	-- 是 (2/24)² 約 0.7%，不是 0），所以被點的那一格本身會燒掉。「燒不起來」量的是火傳不出去：旁邊一格都沒燒到
+	local function spread_beyond(center)
+		local n = 0
+		for dx = -2, 2 do -- 場地是半徑 5 的草地（外圍是沙），兩個點各看自己四周兩格
+			for dz = -2, 2 do
+				if (dx ~= 0 or dz ~= 0) and name_at(vector.offset(center, dx, -1, dz)) ~= GRASS then
+					n = n + 1
+				end
+			end
+		end
+		return n
+	end
 	island_fire.ignite(g)
 	T.pass(30)
 	T.check(burnt_out(), "雨停兩小時的草地：沒燒起來")
-	T.eq(name_at(vector.offset(g, 0, -1, 0)), GRASS, "草地還是草地")
-	-- 雨季的青草：點不著
+	T.eq(spread_beyond(g), 0, "雨停兩小時：點的那一格以外，旁邊的草都還是草")
+	-- 雨季的青草：點不著（換一格點，旁邊一樣都是還沒燒過的草）
+	local g2 = vector.offset(g, 0, 0, 3)
 	dry_weather(4, 270)
 	island_weather.force.moist = 1
-	island_fire.ignite(g)
+	island_fire.ignite(g2)
 	T.pass(30)
-	T.check(burnt_out() and name_at(vector.offset(g, 0, -1, 0)) == GRASS, "雨季的青草：沒燒起來")
+	T.check(burnt_out(), "雨季的青草：沒燒起來")
+	T.eq(spread_beyond(g2), 0, "雨季的青草：點的那一格以外，旁邊的草都還是草")
 	cleanup()
 end)
 
 case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的結果——灌叢和竹沒了、樹幹還在、木柱剩殘柴、貨箱裡燒不掉的留下", function()
 	local g = arena(390, 60, 10)
+	-- 場地旁邊沒有人：地上的東西（燒剩的殘柴、貨箱裡掉出來的斧頭）只在區塊啟用時才在（SPEC §3.5.4 已知限制），
+	-- 數之前區塊可能已經閒置、收起來了，數到的是 nil。把這一塊鎖住、跟有人站在旁邊一樣
+	local hold = {}
+	island_core.keep_loaded(hold, g)
 	dry_weather(2, 270)
 	-- 一間小屋：東邊一面竹牆、一面土牆，上面茅草頂（離地兩格）
 	local bamboo_wall, earth_wall = vector.offset(g, 3, 0, 0), vector.offset(g, 3, 0, 1)
@@ -181,6 +200,7 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 	core.remove_node(earth_wall)
 	core.remove_node(trunk)
 	cleanup()
+	island_core.release_loaded(hold)
 end)
 
 case("人與動物：火燒到身邊會燙傷、手上的事停下來、快照講得出火在哪；動物躲開火", function()
@@ -201,7 +221,13 @@ case("人與動物：火燒到身邊會燙傷、手上的事停下來、快照�
 	T.wait(function() return (st.body.burn or 0) > 0 end, 120, "火燒到身邊：燙傷")
 	T.check((st.wake or ""):find("火燒到", 1, true), "醒來的原因：" .. tostring(st.wake))
 	T.check(table.concat(island_body.feelings(st.body), "｜"):find("火", 1, true), "身體的感覺講得出火")
-	local pp = pig.object:get_pos()
+	-- 豬是一看到火就往反方向走，跟人什麼時候被燙到無關（人離火 2 m，身體每 10 模擬秒結算一次，
+	-- 燙到的那一刻豬才走了幾秒看運氣）：等牠走開，不在燙到的那一刻量
+	local pp
+	T.wait(function()
+		pp = pig.object:get_pos()
+		return not pp or vector.distance(pp, fire_at) > pig_d0 + 2
+	end, 60, "豬走開")
 	T.check(pp and vector.distance(pp, fire_at) > pig_d0 + 2,
 		("豬離火遠了（原本 %.1f 公尺，現在 %s）"):format(pig_d0, pp and ("%.1f"):format(vector.distance(pp, fire_at)) or "不見了"))
 	T.speed()
@@ -218,9 +244,14 @@ case("撲滅：水囊的水潑上去澆熄火；沒有水用枝柴拍熄貼地�
 	dry_weather(0)
 	T.speed("1/20")
 	local st = T.actor(g, { { name = "island_items:waterskin_full", count = 1 } })
+	-- 火真的在身邊燒著才動手：機器忙的時候火的事件晚一點才處理（SPEC §3.5.4 每步上限），
+	-- 只看「登記表裡有火」的話，可能剛登記就已經過了它燒完的時刻
+	local function burning_beside()
+		return island_fire.stats().lag_s == 0 and island_fire.near(vector.offset(st.obj:get_pos(), 0, 0.8, 0), 3)[1] ~= nil
+	end
 	T.eq(T.intent(st, { action = "put_out" }), "身邊沒有燒著的火", "沒有火")
 	island_fire.ignite(vector.offset(g, 2, 0, 0))
-	T.wait(function() return island_fire.count() > 0 end, 20, "草燒起來")
+	T.wait(burning_beside, 20, "草燒起來")
 	local wake = T.intent(st, { action = "put_out" })
 	T.check(wake:find("把水囊裡的水潑在火上，澆熄了", 1, true), "潑水：" .. wake)
 	T.eq(T.count(st, "island_items:waterskin_empty"), 1, "水囊空了")
@@ -231,7 +262,7 @@ case("撲滅：水囊的水潑上去澆熄火；沒有水用枝柴拍熄貼地�
 	dry_weather(0)
 	st.held = { { name = "island_items:branches", count = 1 } }
 	island_fire.ignite(vector.offset(g, -2, 0, 0))
-	T.wait(function() return island_fire.count() > 0 end, 20, "草燒起來")
+	T.wait(burning_beside, 20, "草燒起來")
 	wake = T.intent(st, { action = "put_out" })
 	T.check(wake:find("用枝柴拍熄了", 1, true), "拍打：" .. wake)
 	cleanup()
@@ -240,7 +271,7 @@ case("撲滅：水囊的水潑上去澆熄火；沒有水用枝柴拍熄貼地�
 	dry_weather(0)
 	st.held = {}
 	island_fire.ignite(vector.offset(g, 0, 0, 2))
-	T.wait(function() return island_fire.count() > 0 end, 20, "草燒起來")
+	T.wait(burning_beside, 20, "草燒起來")
 	wake = T.intent(st, { action = "put_out" })
 	T.check(wake:find("身上沒有水，也沒有能拿來拍火的東西", 1, true), "空手：" .. wake)
 	cleanup()
