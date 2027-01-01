@@ -98,7 +98,7 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	local p = T.flat(300, 120)
 	local st = T.actor(p, {
 		{ name = "island_items:paddy", count = 5 }, { name = "island_items:axe", count = 1 },
-		{ name = "island_items:log", count = 1 }, { name = "island_items:iron_pot", count = 1 },
+		{ name = "island_items:log", count = 1 }, { name = "island_items:iron_pot_water_1", count = 1 },
 		{ name = "island_items:sweet_potato", count = 2 }, { name = "island_items:fruit", count = 1 },
 	})
 	T.sleep(1)
@@ -111,7 +111,7 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	-- 案例進行中模擬時間照走，哪一天下雨會跟著執行快慢變；這裡要的是火，固定成晴天
 	island_weather.force = { rate = 0, temp = 26, wind = 3 }
 	core.set_node(vector.offset(p, 1, 0, 1), { name = "island_nodes:campfire" })
-	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了", "煮飯")
+	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了，鍋裡的水煮乾了", "煮飯")
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
 	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }), "做好了：烤地瓜", "烤地瓜")
 
@@ -132,14 +132,14 @@ case("煮飯、烤東西：看得到火在幾步外，會先走到火邊；看�
 	local fire = vector.offset(p, 6, 0, 0)
 	core.set_node(fire, { name = "island_nodes:campfire" })
 	local st = T.actor(p, {
-		{ name = "island_items:iron_pot", count = 1 }, { name = "island_items:rice", count = 2 },
+		{ name = "island_items:iron_pot_water_1", count = 1 }, { name = "island_items:rice", count = 2 },
 		{ name = "island_items:sweet_potato", count = 2 },
 	})
 	T.sleep(1)
 	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(seen:find("有一堆火在東幾步外", 1, true), "快照說火在幾步外：" .. seen)
 	-- 以前這裡回「附近沒有燒著的火」，跟看到欄對不起來
-	T.eq(T.intent(st, { action = "cook_rice" }, 90), "飯煮好了", "走到火邊煮好了")
+	T.eq(T.intent(st, { action = "cook_rice" }, 90), "飯煮好了，鍋裡的水煮乾了", "走到火邊煮好了")
 	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FIRE), "人在火邊")
 	T.check(core.get_node(st.obj:get_pos()).name ~= "island_nodes:campfire", "沒有踩進火裡")
 	st.obj:set_pos(p)
@@ -149,6 +149,7 @@ case("煮飯、烤東西：看得到火在幾步外，會先走到火邊；看�
 	core.remove_node(fire)
 	st.obj:set_pos(p)
 	T.sleep(1)
+	st.held[#st.held + 1] = { name = "island_items:iron_pot_water_1", count = 1 } -- 上一鍋把水煮乾了，換一鍋有水的
 	T.eq(T.intent(st, { action = "cook_rice" }, 20), "附近沒有燒著的火", "沒有火就說沒有")
 	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 20), "這裡做不了——附近要有燒著的火", "烤不了")
 	-- 沒鍋先講，不為了煮飯白走到火邊

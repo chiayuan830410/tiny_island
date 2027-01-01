@@ -480,7 +480,13 @@ local function walk_some(st, budget)
 	local a, obj = st.act, st.obj
 	local pos = obj:get_pos()
 	local stam = st.body and island_body.stamina_factor(st.body) or 1
-	local speed = WALK_MPS * (st.in_water and SWIM_FACTOR or 1) * stam
+	-- 端著裝了水的開口容器：自動放慢成小心端著走（SPEC §3.5.1「端著水走」）；回報帶一句為什麼慢
+	local carried = island_actors.open_water_held(st)
+	local speed = WALK_MPS * (st.in_water and SWIM_FACTOR or 1) * stam * (carried and island_items.CARRY.walk_factor or 1)
+	if carried and not a.slow_said then
+		a.slow_said = true
+		island_actors.add_note(st, island_items.CARRY.slow_zh:format(carried.short or carried.zh))
+	end
 	local dist = speed * budget
 	local leftover
 	for _ = 1, 64 do -- 一小步裡最多換幾次目標點（路徑點、繞路）
@@ -503,7 +509,13 @@ local function walk_some(st, budget)
 			end
 			break
 		end
-		local np, moved, status = island_move.advance(pos, wp.x, wp.z, dist, BODY)
+		local np, moved, status, up, down = island_move.advance(pos, wp.x, wp.z, dist, BODY)
+		-- 一步高過、落過 step_m：手腳並用爬上去、跳下去，端著的水灑了
+		if up > island_items.CARRY.step_m then
+			island_actors.carry_check(st, "climb")
+		elseif down > island_items.CARRY.step_m then
+			island_actors.carry_check(st, "fall")
+		end
 		if moved > 0 then
 			obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = np.x, y = pos.y, z = np.z }))) -- 面向走的方向
 		end
@@ -544,6 +556,9 @@ function island_actors.step(st, dt, real_dt, first)
 		keep_loaded(st, pos) -- 跨 mapblock 就換一批鎖住的區塊；鎖定還沒生效就盯著（island_core/loaded.lua）
 		-- 重力與浮力：腳下沒東西就落到底，在水裡就浮著（頭露出水面）
 		local y = island_move.stand(pos.x, pos.z, pos.y, BODY)
+		if y and pos.y - y > island_items.CARRY.step_m then
+			island_actors.carry_check(st, "fall") -- 腳下的地沒了，掉下去
+		end
 		if y and math.abs(y - pos.y) > 0.01 then
 			pos.y = y
 			obj:move_to(pos, true)
@@ -551,7 +566,6 @@ function island_actors.step(st, dt, real_dt, first)
 	end
 	st.last_pos = pos -- 實體萬一被引擎收走，從這裡接回來（island_actors.body）
 	st.last_yaw = obj:get_yaw()
-	island_actors.spill_if_moved(st, pos) -- 端著裝水的鍋走動會灑（SPEC §3.5.1）
 
 	-- 人在水裡（SPEC §4.1）：泡到哪、踩不踩得到底、憋氣與溺水
 	local function is_liquid(dy)
@@ -582,6 +596,8 @@ function island_actors.step(st, dt, real_dt, first)
 		st.submerged = 0
 		st.breath_alerted = false
 	end
+	-- 端著裝了水的開口容器：現在的移動方式、手上的動作會不會讓水灑（查 island_items.CARRY，SPEC §3.5.1）
+	island_actors.carry_check(st, island_actors.carry_mode(st, a))
 	if a.kind == "idle" then
 		return
 	end

@@ -119,7 +119,7 @@ end
 -- 裝得了淡水的容器（SPEC §3.5.1）。一種容器一筆，順序＝沒指名時先用哪一種：
 --   water_l   裝滿時裡面的水（公升）；empty_kg 空的重量（公斤），裝著水＝空的＋水（1 公升 1 公斤）
 --   step_l    一格幾公升（一次喝一格；沒寫＝整個容器一格）
---   open_top  開口的容器：拿著走動水會灑光、倒得進別的容器
+--   open_top  開口的容器：裝著水帶在身上，要端著慢慢走；什麼時候會灑看下面的 CARRY 表
 --   on_fire   放在火上燒得開
 --   short     回報裡的簡稱（沒寫＝zh）
 --   raw[n] / boiled[n]  裝著 n 格生水／燒開過的水的那一樣物品（n＝格數，最大一格就是滿的）
@@ -171,6 +171,74 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 	c.full = c.raw[steps]
 	island_items.KG[c.empty] = c.empty_kg
 end
+-- 倒水的帳面單位（公升）：容器之間倒水以整公升記（SPEC §3.5.1「倒水」）。
+-- 水囊 1.8 公升記 2 公升、竹筒 1、鍋一格 1——不做零頭【假設】
+local POUR_UNIT_L = 1
+for _, c in ipairs(island_items.WATER_CONTAINERS) do
+	c.pour_l = math.ceil((c.step_l or c.water_l) / POUR_UNIT_L - 1e-9) * POUR_UNIT_L
+end
+
+-- 煮飯（cook_rice）一斤米要鍋裡有多少水（公升）。糙米煮飯米比水約 1：1.3–1.8（體積），取 1.5；
+-- 一斤 600 g 糙米約 0.7 公升 → 水約 1.1 公升，取鍋的一格 1 公升（SPEC 附錄 E）
+island_items.COOK_WATER_L = 1
+
+-- 開口的容器（鍋）裝著水帶在身上：怎麼走、什麼時候灑（SPEC §3.5.1「端著水走」）。
+-- 每一種移動方式、每一個動作一筆——灑不灑是它們的屬性，判定只查這張表（island_actors.carry_check）。
+--   spill  true＝一開始做，開口容器裡的水就灑光；false＝不灑
+--   zh     灑的時候回報怎麼講（接在「……，鍋裡的水灑光了」前面）；通則也用這句
+--   why    為什麼這樣定（給人看，不進遊戲）
+-- 動作的鍵＝意圖的 action 名（拆構件是 pick_up 的一種，另外一筆）；移動方式的鍵由 island_actors.step 算。
+-- 灑不灑都是【假設】：文獻只有「端著水走會自己放慢」（walk_factor 的出處），沒有逐項動作的資料
+island_items.CARRY = {
+	-- 端著水走，速度是平常走路的幾成：成年人端一杯水、被要求不能灑時，自己選的舒適步速
+	-- 從 1.06 降到 0.53 m/s（Santhiranayagam 等 2015，J NeuroEng Rehabil 12:58，表 1 年輕組）
+	walk_factor = 0.5,
+	-- 一步的高低差超過這麼多（公尺）＝手腳並用爬上去、跳下去或跌下去；一格（1 m）以內是平常的坡【假設】
+	step_m = 1.5,
+	slow_zh = "端著裝了水的%s，走得慢", -- 走路回報後面帶的一句
+	feel_zh = "兩手端著裝了水的%s，走不快", -- 快照「身體」欄
+	moves = {
+		{ id = "walk", spill = false, zh = "在地上走（上下坡一格以內）", why = "自動放慢成小心端著走" },
+		{ id = "wade", spill = false, zh = "涉過踩得到底的水", why = "水到腰，鍋端在胸前" },
+		{ id = "swim", spill = true, zh = "下到踩不到底的水裡", why = "兩手要划水，鍋泡進水裡" },
+		{ id = "climb", spill = true, zh = "手腳並用往上爬", why = "一步高過 step_m，兩手要攀" },
+		{ id = "fall", spill = true, zh = "從高處落下", why = "一步落差超過 step_m" },
+	},
+	actions = {
+		{ id = "attack", spill = true, zh = "追著獵物跑、動手打", why = "跑＋揮擊（人只有追獵物時會跑）" },
+		{ id = "chop_tree", spill = true, zh = "掄斧頭砍樹", why = "兩手掄斧" },
+		{ id = "till", spill = true, zh = "翻土整地", why = "兩手揮鋤" },
+		{ id = "dig", spill = true, zh = "挖土", why = "兩手使力" },
+		{ id = "sow", spill = true, zh = "彎腰下種", why = "一格一格彎腰" },
+		{ id = "harvest", spill = true, zh = "彎腰收成", why = "一格一格彎腰割、拔" },
+		{ id = "fish", spill = true, zh = "下手捕魚", why = "撒網、刺魚、徒手摸魚" },
+		{ id = "gather", spill = true, zh = "伸手採集", why = "攀樹摘果、割草、拔藤" },
+		{ id = "place", spill = true, zh = "搬構件搭起來", why = "兩手搬十幾公斤的構件" },
+		{ id = "dismantle", spill = true, zh = "拆構件", why = "pick_up 指名裝好的構件時，兩手使力拆" },
+		{ id = "sleep", spill = true, zh = "躺下睡著", why = "人躺平，鍋還在身上" },
+		{ id = "craft", spill = false, zh = "加工（含燒開水）", why = "坐著做的手工，鍋擱在腿邊；燒開水用的就是這口鍋" },
+		{ id = "cook_rice", spill = false, zh = "煮飯", why = "用的就是這口鍋" },
+		{ id = "start_fire", spill = false, zh = "生火", why = "蹲著打火石，鍋擱在腿邊" },
+		{ id = "fill_waterskin", spill = false, zh = "裝水、倒水", why = "" },
+		{ id = "drink", spill = false, zh = "喝水", why = "" },
+		{ id = "eat", spill = false, zh = "吃東西", why = "" },
+		{ id = "pick_up", spill = false, zh = "撿東西、從貨箱拿", why = "一手扶鍋一手拿" },
+		{ id = "put_down", spill = false, zh = "放下東西（含把鍋放在地上、放進貨箱）", why = "放下的鍋水還在" },
+		{ id = "give", spill = false, zh = "把東西遞給人（含把鍋遞過去）", why = "" },
+		{ id = "open", spill = false, zh = "開門", why = "" },
+		{ id = "close", spill = false, zh = "關門", why = "" },
+		{ id = "speak", spill = false, zh = "說話", why = "" },
+		{ id = "observe", spill = false, zh = "看一圈", why = "" },
+		{ id = "rest", spill = false, zh = "坐著歇", why = "" },
+	},
+}
+island_items.CARRY.by = {}
+for _, list in ipairs({ island_items.CARRY.moves, island_items.CARRY.actions }) do
+	for _, e in ipairs(list) do
+		island_items.CARRY.by[e.id] = e
+	end
+end
+
 -- 容器的第 n 格（0＝空的）
 function island_items.water_item(c, n, boiled)
 	if n <= 0 then
@@ -281,12 +349,12 @@ island_items.USE = {
 	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
 	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
-	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
+	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
-	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米煮成三餐飯",
+	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米加 " .. fmt_l(island_items.COOK_WATER_L) .. " 公升水煮成三餐飯",
 	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
 	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
 	["island_items:log"] = "砍倒樹得到的木料",
@@ -336,6 +404,15 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		fill = fill .. "；裝了水、在燒著的火邊可以把水燒開（craft，對象寫「燒開水」）"
 	end
 	island_items.USE[c.empty] = island_items.USE[c.empty] and (island_items.USE[c.empty] .. "；" .. fill) or fill
+	-- 倒水：裝水的容器之間都能倒（另外幾種容器的名字照表）
+	local other
+	for _, o in ipairs(island_items.WATER_CONTAINERS) do
+		if o ~= c and (o.open_top or false) ~= (c.open_top or false) then
+			other = other or o
+		end
+	end
+	local pour_use = "裡面的水可以倒進別的容器（fill_waterskin，對象寫兩樣容器，例如「"
+		.. (c.short or c.zh) .. "的水倒進" .. (other.short or other.zh) .. "」）"
 	for n = 1, c.steps do
 		for _, boiled in ipairs({ false, true }) do
 			local name = island_items.water_item(c, n, boiled)
@@ -347,9 +424,20 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 				s = s .. "一次喝 " .. fmt_l(c.step_l) .. " 公升"
 			end
 			if c.open_top then
-				s = s .. "；可以倒進空的" .. island_items.water_container_names("、", closed) .. "（fill_waterskin，對象寫要裝的那一樣）"
-					.. "；" .. (c.short or c.zh) .. "口是開的，拿著走動水就灑光"
+				local sp = {}
+				for _, e in ipairs(island_items.CARRY.moves) do
+					sp[#sp + 1] = e.spill and e.zh or nil
+				end
+				for _, e in ipairs(island_items.CARRY.actions) do
+					sp[#sp + 1] = e.spill and e.zh or nil
+				end
+				s = s .. "；" .. (c.short or c.zh) .. "口是開的，帶在身上走路是兩手端著慢慢走，水不會灑；"
+					.. table.concat(sp, "、") .. "，水會灑光；放在地上、放進貨箱、遞給人不會灑"
 			end
+			if c.on_fire then
+				s = s .. "；火邊可以拿它煮飯（cook_rice，一斤米要 " .. fmt_l(island_items.COOK_WATER_L) .. " 公升水）"
+			end
+			s = s .. "；" .. pour_use
 			if c.on_fire and not boiled then
 				s = s .. "；在燒著的火邊可以燒開（craft，對象寫「燒開水」）"
 			end

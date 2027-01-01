@@ -517,46 +517,143 @@ function island_actors.do_drink(st, target)
 	st.act = { kind = "idle" }
 end
 
--- 從開口的容器（鍋）倒滿一個別的空容器。寬口倒窄口：要用掉的格數無條件進位，多的灑掉
-local function pour(st, src, src_name, target)
+-- 倒水（SPEC §3.5.1「倒水」）：把 src 這種容器裡的水倒進 dst 這種容器。帳面以整公升記（容器表的 pour_l）：
+-- 一格的容器（水囊、竹筒）整個倒空、整個倒滿；鍋一公升一公升算。兩邊對不齊就湊整數個
+-- （兩筒竹筒倒滿一個水囊、一個水囊倒滿兩個竹筒）。dst＝nil：照 target 挑一個空的閉口容器（從鍋裡倒的舊寫法）
+local function gcd(a, b)
+	while b > 0 do
+		a, b = b, a % b
+	end
+	return a
+end
+local function pour(st, src, dst, target)
+	local function only(c)
+		return function(x) return x == c end
+	end
+	local sshort = src.short or src.zh
+	local _, src_name = island_actors.held_water(st, nil, only(src))
+	if not src_name then
+		return island_actors.held_fillable(st, nil, only(src)) and (sshort .. "是空的，沒有水可以倒")
+			or ("身上沒有" .. src.zh)
+	end
 	local w = island_items.WATER_ITEM[src_name]
-	local dest = island_actors.held_fillable(st, target, function(c)
-		return c ~= src and not c.open_top
-	end)
-	local short = sr(c.short or c.zh)
-	if not dest then
-		return "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container)
+	local dst_name
+	if dst then
+		local want = dst
+		dst, dst_name = island_actors.held_fillable(st, nil, only(want))
+		if not dst then
+			return island_actors.held_water(st, nil, only(want)) and (want.zh .. "已經是滿的，倒不進去")
+				or ("身上沒有" .. want.zh)
+		end
+	else
+		dst, dst_name = island_actors.held_fillable(st, target, function(c)
+			return c ~= src and not c.open_top
+		end)
+		if not dst then
+			return "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container)
+		end
 	end
-	local need = math.ceil(dest.water_l / src.step_l - 1e-9)
-	if w.n < need then
-		return short .. "裡的水不夠倒滿一個" .. dest.zh
+	local dshort = dst.short or dst.zh
+	local dw = island_items.WATER_ITEM[dst_name] -- 目的容器裡原有的水（一格的容器一定是空的＝nil）
+	-- 來源有幾公升（帳面）、目的還裝得下幾公升；一格的容器幾個一起算
+	local have = src.steps > 1 and w.n * src.pour_l or held_count(st, src_name) * src.pour_l
+	local room = dst.steps > 1 and (dst.steps - (dw and dw.n or 0)) * dst.pour_l
+		or held_count(st, dst.empty) * dst.pour_l
+	-- 這一次倒幾公升：兩邊都是整數個的最小量；鍋倒鍋＝倒得下多少倒多少
+	local l = src.pour_l * dst.pour_l / gcd(src.pour_l, dst.pour_l)
+	if src.steps > 1 and dst.steps > 1 then
+		l = math.min(have, room)
 	end
-	swap(st, src_name, island_items.water_item(src, w.n - need, w.boiled))
-	swap(st, dest.empty, island_items.water_item(dest, 1, w.boiled))
-	local left = w.n - need
-	return ("把%s裡的%s倒進%s，%s裝滿了%s；%s"):format(short, w.boiled and "燒開過的水" or "水", dest.zh, dest.zh,
-		need * src.step_l > dest.water_l + 1e-9 and "，倒的時候灑了一點" or "",
-		left > 0 and (short .. "裡還有 " .. island_items.fmt_l(left * src.step_l) .. " 公升") or (short .. "空了"))
+	local n_src, n_dst = l / src.pour_l, l / dst.pour_l
+	if have < l then
+		return src.steps > 1 and (sshort .. "裡的水不夠倒滿一個" .. dst.zh)
+			or ("一個%s的水倒不滿%s，要 %d 個裝著水的%s"):format(src.zh, dst.zh, n_src, src.zh)
+	end
+	if room < l then
+		return dst.steps > 1
+			and ("%s裡只裝得下 %s 公升，一個%s的水倒不完，沒倒"):format(dshort, island_items.fmt_l(room), src.zh)
+			or ("一個%s的水要 %d 個空的%s才裝得完，身上空的不夠，沒倒"):format(src.zh, n_dst, dst.zh)
+	end
+	-- 生水和燒開過的水混在一起算生水；倒進空容器跟著來源
+	local boiled = w.boiled and (not dw or dw.boiled)
+	local mixed = dw and dw.boiled ~= w.boiled
+	if src.steps > 1 then
+		swap(st, src_name, island_items.water_item(src, w.n - n_src, w.boiled))
+	else
+		for _ = 1, n_src do
+			swap(st, src_name, src.empty)
+		end
+	end
+	local said = ("把%s裡的%s倒進%s"):format(sshort, w.boiled and "燒開過的水" or "水", dshort)
+	if dst.steps > 1 then
+		local n = (dw and dw.n or 0) + n_dst
+		swap(st, dst_name, island_items.water_item(dst, n, boiled))
+		said = said .. ("，%s裡現在有 %s 公升%s"):format(dshort, island_items.fmt_l(n * dst.step_l),
+			mixed and "水（生水和燒開過的水混在一起，算生水）" or boiled and "燒開過的水" or "水")
+	else
+		for _ = 1, n_dst do
+			swap(st, dst.empty, island_items.water_item(dst, 1, boiled))
+		end
+		-- 實際倒出來的比裝進去的多（鍋 2 公升倒滿 1.8 公升的水囊）：多的灑了
+		local out_l = src.steps > 1 and l or n_src * src.water_l
+		said = said .. (n_dst > 1 and ("，%d 個%s都裝滿了"):format(n_dst, dst.zh) or ("，" .. dst.zh .. "裝滿了"))
+			.. (out_l > n_dst * dst.water_l + 1e-9 and "，倒的時候灑了一點" or "")
+	end
+	local left = src.steps > 1 and w.n - n_src or 0
+	return said .. "；" .. (left > 0 and (sshort .. "裡還有 " .. island_items.fmt_l(left * src.step_l) .. " 公升")
+		or n_src > 1 and ("%d 個%s都空了"):format(n_src, src.zh) or (sshort .. "空了"))
 end
 
--- 裝水（動作名沿用 fill_waterskin）：一次把一個容器裝滿；身邊沒淡水、或講明了要從鍋裡倒，就從鍋裡倒
+-- 對象裡寫到的容器，照出現的先後（「水囊的水倒進鍋」→ 水囊、鐵鍋）。回傳 { { c＝容器, at＝位置, stop＝名字結束的位置 } }
+local function containers_in(text)
+	local out = {}
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		local at, stop = text:find(c.zh, 1, true)
+		if not at and c.short then
+			at, stop = text:find(c.short, 1, true)
+		end
+		if at then
+			out[#out + 1] = { c = c, at = at, stop = stop }
+		end
+	end
+	table.sort(out, function(a, b) return a.at < b.at end)
+	return out
+end
+-- 寫了兩樣容器：哪一樣倒進哪一樣。名字前面緊接著「進、入、到、給、滿」的是倒進去的那一樣，
+-- 緊接著「從、用」的是倒出來的那一樣；都沒寫＝先寫的倒進後寫的。回傳 來源, 目的
+local POUR_INTO = { "進", "入", "到", "給", "滿" }
+local POUR_FROM = { "從", "用" }
+local function pour_direction(text, a, b)
+	local function before(x, words)
+		for _, wd in ipairs(words) do
+			if x.at > #wd and text:sub(x.at - #wd, x.at - 1) == wd then
+				return true
+			end
+		end
+	end
+	if before(a, POUR_INTO) or before(b, POUR_FROM) then
+		return b.c, a.c
+	end
+	return a.c, b.c
+end
+
+-- 裝水（動作名沿用 fill_waterskin）：在淡水邊把一個容器裝滿；對象寫了兩樣容器＝把一樣的水倒進另一樣；
+-- 身邊沒淡水、身上有裝著水的鍋＝從鍋裡倒滿一個空的水囊或竹筒
 function island_actors.do_fill_skin(st, target)
 	local pos = st.obj:get_pos()
 	local fresh = at_hand(pos, FRESH) or at_hand(pos, WELL) -- 井水也裝得（SPEC §4.5 井）
-	local src, src_name = island_actors.held_water(st, target, function(c) return c.open_top end)
+	local named = containers_in(target or "")
+	-- 站在淡水邊寫了兩樣容器：有寫「倒」才是倒水，沒寫照原本的在水邊裝（「水囊和竹筒」不是要互倒）
+	if #named >= 2 and (not fresh or target:find("倒", 1, true)) then
+		st.wake = pour(st, pour_direction(target, named[1], named[2]))
+		st.act = { kind = "idle" }
+		return
+	end
+	local src = not fresh and island_actors.held_water(st, target, function(c) return c.open_top end)
 	if src then
-		local names_src = target and target ~= "" and target:find(sr(c.short or c.zh), 1, true)
-		local names_other = false
-		for _, c in ipairs(island_items.WATER_CONTAINERS) do
-			if c ~= src and target and target:find(c.zh, 1, true) then
-				names_other = true
-			end
-		end
-		if not fresh or (names_src and names_other) then
-			st.wake = pour(st, src, src_name, target)
-			st.act = { kind = "idle" }
-			return
-		end
+		st.wake = pour(st, src, nil, target)
+		st.act = { kind = "idle" }
+		return
 	end
 	local c, name = island_actors.held_fillable(st, target)
 	if not c then
@@ -576,39 +673,59 @@ function island_actors.do_fill_skin(st, target)
 	end
 	st.act = { kind = "idle" }
 end
+island_actors.containers_in = containers_in
 
--- 開口的容器（鍋）拿在身上走動，水會灑光（SPEC §3.5.1）。每一步呼叫：
--- 記住開始拿著水的地方，水平離開超過 SPILL_M 就灑
-local SPILL_M = 1.0
-function island_actors.spill_if_moved(st, pos)
-	local spilled, any = {}, false
+-- 身上裝著水的開口容器（鍋）：回傳那一種容器（容器表的一列），沒有＝nil
+function island_actors.open_water_held(st)
 	for _, it in ipairs(st.held) do
 		local w = island_items.WATER_ITEM[it.name]
 		if w and w.c.open_top then
-			any = true
-			if st.spill_from and vector.distance({ x = pos.x, y = 0, z = pos.z },
-					{ x = st.spill_from.x, y = 0, z = st.spill_from.z }) > SPILL_M then
-				spilled[#spilled + 1] = it.name
-			end
+			return w.c
 		end
 	end
-	if not any then
-		st.spill_from = nil
-		return
+end
+
+-- 這一刻算哪一種移動方式、哪一個動作（island_items.CARRY 的鍵）。
+-- 走過去的那一段算走路；動作真的做起來（砍、挖、睡……）才算那個動作。
+-- 等大腦、等重試、走到之後不花時間的銜接都不算在做事
+local KIND_ACTION = { chop = "chop_tree", hunt = "attack", sleep = "sleep", pickup = "pick_up" }
+function island_actors.carry_mode(st, a)
+	if st.in_water and not st.on_bottom then
+		return "swim"
+	elseif a.kind == "walk" then
+		return st.in_water and "wade" or "walk"
+	elseif KIND_ACTION[a.kind] then
+		return KIND_ACTION[a.kind]
+	elseif a.kind == "work"
+		or (a.kind == "busy" and not a.thinking and not a.real and not a.wait and (a.left or 0) > 0) then
+		return a.carry or st.doing
 	end
-	st.spill_from = st.spill_from or vector.new(pos)
-	for _, name in ipairs(spilled) do
+end
+
+-- 開口的容器裝著水帶在身上，碰上 mode 這種移動方式／動作：表上寫會灑的，水灑光、容器變空的，照實回報。
+-- 回傳灑了沒
+function island_actors.carry_check(st, mode)
+	local e = mode and island_items.CARRY.by[mode]
+	if not e or not e.spill or not island_actors.open_water_held(st) then
+		return false
+	end
+	local names, seen = {}, {}
+	for _, it in ipairs(st.held) do
+		local w = island_items.WATER_ITEM[it.name]
+		if w and w.c.open_top and not seen[it.name] then
+			names[#names + 1], seen[it.name] = it.name, true
+		end
+	end
+	for _, name in ipairs(names) do
 		local c = island_items.WATER_ITEM[name].c
 		-- 水灑了，容器還是那一件：磨損跟著走（SPEC §4.6）
 		for _, u in ipairs(island_actors.take_units(st, name, held_count(st, name)) or {}) do
 			island_actors.add_raw(st, c.empty, u.count, u.used)
 		end
-		island_actors.add_note(st, "走動時" .. (c.short or c.zh) .. "裡的水灑光了")
-		island_actors.log_event(st, c.zh .. "裡的水走動時灑光了")
+		island_actors.add_note(st, e.zh .. "，" .. (c.short or c.zh) .. "裡的水灑光了")
+		island_actors.log_event(st, c.zh .. "裡的水灑光了（" .. e.zh .. "）")
 	end
-	if #spilled > 0 then
-		st.spill_from = nil
-	end
+	return true
 end
 
 function island_actors.do_eat(st, target)
@@ -816,18 +933,27 @@ local function go_to_fire(st, pos, redo)
 	return true
 end
 
+-- 煮飯：鍋（容器表上 on_fire 的那一種）裡要有水，一斤米要 COOK_WATER_L 公升（SPEC §4.3 煮飯）
 function island_actors.do_cook(st, target)
 	local pos = st.obj:get_pos()
-	-- 沒鍋沒米先講：不白走一趟火邊
-	if not island_actors.holds(st, "island_items:iron_pot") then
-		-- 鍋還在、只是裝著水：照實講（煮飯的規則沒改，要的仍是空鍋，SPEC §3.5.1）
-		local c = island_actors.held_water(st, nil, function(c) return c.empty == "island_items:iron_pot" end)
-		st.wake = c and (c.zh .. "裡裝著水") or island_actors.report(st, "cook_rice", target, "沒有鍋")
-		st.act = { kind = "idle" }
-		return
+	local function is_pot(c)
+		return c.on_fire
 	end
-	if not island_actors.holds(st, "island_items:rice") then
-		st.wake = island_actors.report(st, "cook_rice", target, "沒有米")
+	-- 沒鍋、沒米、鍋裡沒水先講：不白走一趟火邊
+	local pot, pot_name = island_actors.held_water(st, nil, is_pot)
+	local empty_pot = island_actors.held_fillable(st, nil, is_pot)
+	local said
+	if not pot and not empty_pot then
+		said = island_actors.report(st, "cook_rice", target, "沒有鍋")
+	elseif not island_actors.holds(st, "island_items:rice") then
+		said = island_actors.report(st, "cook_rice", target, "沒有米")
+	elseif not pot then
+		said = "鍋裡沒有水，沒煮"
+	elseif island_items.WATER_ITEM[pot_name].l < island_items.COOK_WATER_L - 1e-9 then
+		said = ("鍋裡的水不夠煮一斤米（要 %s 公升），沒煮"):format(island_items.fmt_l(island_items.COOK_WATER_L))
+	end
+	if said then
+		st.wake = said
 		st.act = { kind = "idle" }
 		return
 	end
@@ -838,16 +964,25 @@ function island_actors.do_cook(st, target)
 		end
 		return
 	end
-	st.act = { kind = "busy", left = COOK_S, hand = "island_items:iron_pot", done = function(st2)
-		local pot = island_actors.entry_by_name(st2, "island_items:iron_pot")
-		if not pot or not island_actors.take_from_held(st2, "island_items:rice", 1) then
-			st2.wake = pot and "米不在手上了，沒煮成" or "鍋不在手上了，沒煮成"
+	st.act = { kind = "busy", left = COOK_S, hand = pot.empty, done = function(st2)
+		-- 煮的這段時間裡鍋可能被放下、水可能灑了：做完那一刻再看一次
+		local _, now_name = island_actors.held_water(st2, nil, is_pot)
+		local w = now_name and island_items.WATER_ITEM[now_name]
+		if not w or w.l < island_items.COOK_WATER_L - 1e-9 then
+			st2.wake = island_actors.held_fillable(st2, nil, is_pot) and "鍋裡的水沒了，沒煮成" or "鍋不在手上了，沒煮成"
 			return
 		end
-		island_actors.wear_tool(st2, pot) -- 煮一鍋算用一次；這一鍋煮好了才壞
+		if not island_actors.take_from_held(st2, "island_items:rice", 1) then
+			st2.wake = "米不在手上了，沒煮成"
+			return
+		end
+		-- 煮一鍋算用一次；這一鍋煮好了才壞。水煮進飯裡、煮乾了：鍋空了（還是那一口鍋，磨損跟著走）
+		if not island_actors.wear_tool(st2, island_actors.entry_by_name(st2, now_name)) then
+			swap(st2, now_name, w.c.empty)
+		end
 		-- 一斤糙米約 2,100 大卡＝三餐（原本算兩餐 1,300 大卡，少算了四成）
 		island_actors.add_to_held(st2, "island_items:cooked_rice", 3)
-		st2.wake = "飯煮好了"
+		st2.wake = "飯煮好了，鍋裡的水煮乾了"
 		island_actors.remember(st2, "我煮了一鍋飯")
 	end }
 end

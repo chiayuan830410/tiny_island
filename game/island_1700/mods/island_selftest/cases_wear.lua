@@ -145,12 +145,12 @@ case("生火磨火石、煮飯磨鐵鍋、裝水磨水囊：用一次算一次�
 	local empty, full = "island_items:waterskin_empty", "island_items:waterskin_full"
 	local st = T.actor(p, {
 		{ name = flint, count = 1 }, { name = "island_items:branches", count = 1 },
-		{ name = pot, count = 1 }, { name = "island_items:rice", count = 1 },
+		{ name = pot .. "_water_1", count = 1 }, { name = "island_items:rice", count = 1 }, -- 煮飯要鍋裡有水
 	})
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "start_fire" }), "火生起來了", "生火")
 	T.eq(useds(st, flint)[1], 1, "火石用了一次")
-	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了", "煮飯")
+	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了，鍋裡的水煮乾了", "煮飯")
 	T.eq(useds(st, pot)[1], 1, "鐵鍋用了一次")
 	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))
 	T.remove(st)

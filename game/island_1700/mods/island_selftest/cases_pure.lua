@@ -253,11 +253,14 @@ case("鐵鍋也是裝水的容器：4 公升、一格 1 公升、開口、放得
 	T.eq(core.registered_items["island_items:iron_pot_boiled_3"].description, "鐵鍋（裝著 3 公升燒開過的水）", "名字講得出幾公升、燒開過")
 	T.check(island_items.USE["island_items:iron_pot"]:find("煮飯用（cook_rice）", 1, true)
 		and island_items.USE["island_items:iron_pot"]:find("裝得下 4 公升", 1, true), "空鍋的用法：煮飯＋裝水都講到")
-	T.check(island_items.USE[pot.full]:find("拿著走動水就灑光", 1, true)
-		and island_items.USE[pot.full]:find("倒進空的水囊、竹筒", 1, true), "滿鍋的用法講到會灑、倒得進水囊竹筒")
+	T.check(island_items.USE[pot.full]:find("兩手端著慢慢走，水不會灑", 1, true)
+		and island_items.USE[pot.full]:find("掄斧頭砍樹", 1, true) and island_items.USE[pot.full]:find("水會灑光", 1, true)
+		and island_items.USE[pot.full]:find("鍋的水倒進水囊", 1, true), "滿鍋的用法講到端著走不灑、什麼時候灑、倒得進別的容器：" .. island_items.USE[pot.full])
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		if not c.open_top then
 			T.check(not island_items.USE[c.full]:find("灑", 1, true), "閉口的容器不會灑：" .. c.zh)
+			T.check(island_items.USE[c.full]:find(c.zh .. "的水倒進鍋", 1, true), "閉口的容器講到倒得進鍋：" .. island_items.USE[c.full])
+			T.eq(c.pour_l, math.ceil(c.water_l), "倒水的帳面單位＝整公升：" .. c.zh)
 		end
 	end
 	-- 燒開水：每一格一條，火邊、時間跟水量成正比、生水變燒開過的同一格
@@ -451,4 +454,26 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+case("端水：灑不灑的表蓋住每一個動作和每一種移動方式；端著走的速度、爬高落下的門檻是表上的數字", function()
+	local C = island_items.CARRY
+	-- 大腦能下的每一個動作（brain/action_schema.json 的 action 列舉）都要有一筆
+	for _, act in ipairs({ "walk", "chop_tree", "pick_up", "put_down", "drink", "fill_waterskin", "eat", "start_fire",
+		"cook_rice", "attack", "dig", "place", "open", "close", "till", "sow", "harvest", "fish", "craft", "speak",
+		"sleep", "rest", "observe", "gather", "give" }) do
+		local e = C.by[act]
+		T.check(e and type(e.spill) == "boolean" and e.zh and e.zh ~= "", "表上有這個動作：" .. act)
+	end
+	for _, id in ipairs({ "walk", "wade", "swim", "climb", "fall", "dismantle" }) do
+		T.check(C.by[id], "表上有這一筆：" .. id)
+	end
+	T.eq(C.by.walk.spill, false, "走路不灑")
+	T.eq(C.by.craft.spill, false, "加工（燒開水）不灑")
+	T.eq(C.by.cook_rice.spill, false, "煮飯不灑")
+	for _, id in ipairs({ "swim", "climb", "fall", "attack", "chop_tree", "sleep" }) do
+		T.eq(C.by[id].spill, true, "會灑：" .. id)
+	end
+	T.eq(C.walk_factor, 0.5, "端著走是平常的五成（Santhiranayagam 等 2015）")
+	T.eq(C.step_m, 1.5, "一步高低差超過 1.5 m 算爬高、落下")
 end)

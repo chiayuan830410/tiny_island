@@ -107,6 +107,7 @@
     { "pattern": "^沒有火石", "category": "other_fail" },
     { "pattern": "^沒有米$", "category": "other_fail" },
     { "pattern": "^沒有鍋$", "category": "other_fail" },
+    { "pattern": "^鍋裡沒有水，沒煮$", "category": "other_fail" },
     { "pattern": "^手上沒有斧頭", "category": "other_fail" },
     { "pattern": "^沒有趁手的工具", "category": "other_fail" },
     { "pattern": "^這裡做不了", "category": "other_fail" },

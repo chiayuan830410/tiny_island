@@ -136,12 +136,14 @@ function island_move.stand(x, z, fy, opts)
 end
 
 -- 從 pos 朝 (tx,tz) 沿地面走最多 dist 公尺。
--- 回傳 新位置, 實際走了幾公尺, 狀態：
---   "arrived" 到了；nil 這次的距離用完了還沒到；"steep"／"obstacle"／"unloaded" 停在擋住的那一柱前面
+-- 回傳 新位置, 實際走了幾公尺, 狀態, 最大的一步往上, 最大的一步往下：
+--   狀態："arrived" 到了；nil 這次的距離用完了還沒到；"steep"／"obstacle"／"unloaded" 停在擋住的那一柱前面
+--   最大的一步（公尺）：這一段路上，跨進下一柱時腳的高度一次變了多少（端著水的人爬高、落下會灑，SPEC §3.5.1）
 function island_move.advance(pos, tx, tz, dist, opts)
 	local x, y, z = pos.x, pos.y, pos.z
 	local cx, cz = math.floor(x + 0.5), math.floor(z + 0.5)
 	local moved, status = 0, nil
+	local up, down = 0, 0
 	while true do
 		local dx, dz = tx - x, tz - z
 		local left = math.sqrt(dx * dx + dz * dz)
@@ -167,9 +169,10 @@ function island_move.advance(pos, tx, tz, dist, opts)
 				status = why
 				break
 			end
+			up, down = math.max(up, ny - y), math.max(down, y - ny)
 			y, cx, cz = ny, ncx, ncz
 		end
 		x, z, moved = nx, nz, moved + s
 	end
-	return { x = x, y = y, z = z }, moved, status
+	return { x = x, y = y, z = z }, moved, status, up, down
 end
