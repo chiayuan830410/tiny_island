@@ -31,6 +31,13 @@ item("rice", "米（一斤裝）", "rice", 99)
 item("cooked_rice", "熟飯（一餐）", "cooked_rice", 20)
 item("log", "原木", "log", 10)
 item("branches", "枝柴", "branches", 30)
+item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
+-- 能當柴燒的東西（SPEC §3.5.1 火堆）。frac＝燒得了「一根完好枝柴燒到熄」的幾分之幾；
+-- 順序＝生火沒指名用哪一種時先拿哪一種
+island_items.FUEL = {
+	{ name = island_nodes.FIRE.whole_item, frac = 1 },
+	{ name = island_nodes.FIRE.stub_item, frac = island_nodes.FIRE.stub_frac },
+}
 item("bamboo_pole", "竹竿", "bamboo", 20)
 item("fruit", "野果", "fruit", 30)
 item("salt", "鹽（一斤裝）", "salt", 99)
@@ -107,6 +114,7 @@ end
 island_items.KG["island_nodes:thatch_roof"] = 12
 island_items.KG["island_nodes:earth_wall"] = 40
 island_items.KG["island_nodes:bamboo_fence"] = 6
+island_items.KG["island_items:charred_wood"] = 0.2 -- 【假設】
 island_items.KG["island_nodes:stove"] = 26
 island_items.KG["island_nodes:door"] = 17
 -- 就地砌的牆：重量＝用掉的材料（沒有人拿得動，這個數只給通則印）
@@ -197,7 +205,7 @@ island_items.USE = {
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
-	["island_items:flint_steel"] = "生火用（start_fire），每次燒掉一根枝柴",
+	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴或一截殘柴",
 	["island_items:waterskin_full"] = "裡面是淡水，可以喝（drink），喝完變成空水囊",
 	["island_items:waterskin_empty"] = "站在淡水邊可以裝滿（fill_waterskin）",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
@@ -206,7 +214,9 @@ island_items.USE = {
 	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
 	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
 	["island_items:log"] = "砍倒樹得到的木料",
-	["island_items:branches"] = "生火的柴；砍倒樹會有",
+	["island_items:branches"] = "生火的柴（start_fire）；砍倒樹會有；一根燒到火熄，剩下一截殘柴",
+	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire，對象寫「殘柴」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
+		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
 	["island_items:bamboo_pole"] = "砍倒竹子得到",
 	["island_items:fruit"] = "有的樹砍倒了會掉",
 	["island_items:rope"] = "綁東西用，用一次少一條",

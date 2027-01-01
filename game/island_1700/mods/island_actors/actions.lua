@@ -394,13 +394,25 @@ end
 
 local HEARTH_REACH_M = 3 -- 灶在這麼近以內，生火就生在灶裡（公尺）
 
-function island_actors.do_start_fire(st)
+function island_actors.do_start_fire(st, target)
 	if not island_actors.holds(st, "island_items:flint_steel") then
 		st.wake = "沒有火石，生不了火"
 		st.act = { kind = "idle" }
 		return
 	end
-	if not island_actors.holds(st, "island_items:branches") then
+	-- 用哪一種柴：對象欄指名的；沒指名照柴表的順序（完好的先）
+	local fuel
+	for _, f in ipairs(island_items.FUEL) do
+		if island_actors.holds(st, f.name) then
+			local zh = island_actors.item_zh(f.name):gsub("（.*）", "")
+			if (target or "") ~= "" and target:find(zh, 1, true) then
+				fuel = f
+				break
+			end
+			fuel = fuel or f
+		end
+	end
+	if not fuel then
 		st.wake = "手邊沒有柴"
 		st.act = { kind = "idle" }
 		return
@@ -417,11 +429,15 @@ function island_actors.do_start_fire(st)
 			end
 			fire = core.get_node(at).name == "air" and "island_nodes:campfire" or nil
 		end
-		if fire then
-			island_actors.take_from_held(st2, "island_items:branches", 1)
+		if fire and not island_actors.take_from_held(st2, fuel.name, 1) then
+			st2.wake = "手邊沒有柴了"
+		elseif fire then
 			core.set_node(at, { name = fire })
-			-- 一根柴燒多久寫在那種火的定義裡（灶比露天的火堆久）
-			core.get_node_timer(at):start(core.registered_nodes[fire]._burn_sec / math.max(1, island_speed.simmult()))
+			-- 燒多久＝那種火燒一根完好的柴的時間（灶比露天的火堆久）× 這根柴還剩幾成；
+			-- 用的是哪種柴記在火上，熄的時候才算得出還剩多少
+			core.get_meta(at):set_float("fuel_frac", fuel.frac)
+			core.get_node_timer(at):start(core.registered_nodes[fire]._burn_sec * fuel.frac
+				/ math.max(1, island_speed.simmult()))
 			local in_stove = fire ~= "island_nodes:campfire"
 			st2.wake = in_stove and "灶裡的火生起來了" or "火生起來了"
 			island_actors.remember(st2, in_stove and "我在灶裡生了火" or "我生了一堆火")

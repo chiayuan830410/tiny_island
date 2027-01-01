@@ -452,3 +452,92 @@ case("井：一輪一輪往下挖，別人接著挖算同一口；挖到深度�
 	T.check(guide:find("dig", 1, true) and guide:find(cfg.depth_m .. " 公尺", 1, true), "通則查得到井怎麼挖：" .. guide)
 	T.remove(st)
 end)
+
+case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一久、燒完什麼都不剩；沒燒完就熄的照剩下的算", function()
+	local F = island_nodes.FIRE
+	local FIRE, BR, STUB = "island_nodes:campfire", F.whole_item, F.stub_item
+	local g = T.flat(-100, -400, 8)
+	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 }, { name = BR, count = 2 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local function fire_at()
+		local at = core.find_node_near(base, 2, { FIRE })
+		T.check(at, "旁邊有一堆火")
+		return at
+	end
+	-- 上一段留在地上的柴清掉，下一段才數得準
+	local function clear_ground()
+		for _, o in ipairs(core.get_objects_inside_radius(base, 4)) do
+			local le = o:get_luaentity()
+			if le and le.name == "__builtin:item" then
+				o:remove()
+			end
+		end
+	end
+	-- 把火快轉到只剩半秒就燒完
+	local function burn_out(at)
+		local timer = core.get_node_timer(at)
+		timer:set(timer:get_timeout(), timer:get_timeout() - 0.5)
+		T.wait(function() return core.get_node(at).name ~= FIRE end, 10, "火燒到熄")
+		T.sleep(1)
+	end
+	local function left_at(at, item)
+		return on_ground(at, item, 2)
+	end
+	-- 完好的一根：燒到熄，剩一截殘柴，不是一根完好的柴
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "用一根枝柴生火")
+	T.eq(T.count(st, BR), 1, "用掉一根")
+	local at = fire_at()
+	local full_secs = core.get_node_timer(at):get_timeout()
+	burn_out(at)
+	T.eq(left_at(at, STUB), 1, "燒到熄剩一截殘柴")
+	T.eq(left_at(at, BR), 0, "沒有完好的柴留下")
+	-- 殘柴：撿得起來、通則講得出它是什麼、指名用它生火只燒十分之一久、燒完什麼都不剩
+	T.intent(st, { action = "pick_up", target = "殘柴" }, 40)
+	T.eq(T.count(st, STUB), 1, "撿起殘柴")
+	local briefs = table.concat(island_actors.snapshot(st)["通則"] or {}, "｜")
+	T.check(briefs:find("殘柴", 1, true) and briefs:find("燒完什麼都不剩", 1, true), "快照的通則欄講得出殘柴是什麼：" .. briefs)
+	T.eq(T.intent(st, { action = "start_fire", target = "殘柴" }, 40), "火生起來了", "用殘柴生火")
+	T.eq(T.count(st, STUB), 0, "殘柴用掉了")
+	T.eq(T.count(st, BR), 1, "完好的那根沒動")
+	at = fire_at()
+	T.check(math.abs(core.get_node_timer(at):get_timeout() - full_secs * F.stub_frac) < 0.01,
+		"殘柴的火只燒 " .. F.stub_frac .. " 倍久（" .. core.get_node_timer(at):get_timeout() .. " 對 " .. full_secs .. "）")
+	burn_out(at)
+	T.eq(left_at(at, STUB) + left_at(at, BR), 0, "殘柴燒完什麼都不剩")
+	-- 沒指名：先用完好的。燒到一半熄掉（雨澆熄走的是同一條路）：剩五成＝五截，加上本來會剩的一截
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆")
+	T.eq(T.count(st, BR), 0, "用的是完好的枝柴")
+	at = fire_at()
+	core.get_node_timer(at):set(full_secs, full_secs * 0.5)
+	island_nodes.fire_out(at, true)
+	T.sleep(1)
+	T.eq(left_at(at, STUB), 6, "燒到一半熄掉：剩六截殘柴")
+	T.eq(left_at(at, BR), 0, "不是完好的柴")
+	-- 手上沒柴了
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "手邊沒有柴", "沒有柴")
+	-- 剛生起來就熄：還是完好的一根
+	clear_ground()
+	island_actors.add_raw(st, BR, 1)
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆")
+	at = fire_at()
+	core.get_node_timer(at):set(full_secs, 0)
+	island_nodes.fire_out(at, true)
+	T.sleep(1)
+	T.eq(left_at(at, BR), 1, "還沒燒到：完好的一根")
+	T.eq(left_at(at, STUB), 0, "沒有變成殘柴")
+	clear_ground()
+	-- 灶：殘柴在灶裡一樣只燒十分之一，灶的倍率照舊
+	local stove = vector.offset(base, 0, 0, -1)
+	core.set_node(stove, { name = "island_nodes:stove" })
+	island_actors.add_raw(st, STUB, 1)
+	T.eq(T.intent(st, { action = "start_fire", target = "殘柴" }, 40), "灶裡的火生起來了", "殘柴生在灶裡")
+	local ratio = core.registered_nodes["island_nodes:stove_lit"]._burn_sec / core.registered_nodes[FIRE]._burn_sec
+	T.check(math.abs(core.get_node_timer(stove):get_timeout() - full_secs * ratio * F.stub_frac) < 0.01, "灶裡的殘柴：灶的倍率 × 十分之一")
+	core.get_node_timer(stove):set(1, 0.5)
+	T.wait(function() return core.get_node(stove).name == "island_nodes:stove" end, 10, "灶裡的殘柴燒完")
+	T.sleep(1)
+	T.eq(on_ground(stove, STUB, 2) + on_ground(stove, BR, 2), 0, "灶裡的殘柴燒完也什麼都不剩")
+	T.check(island_guide.lookup("殘柴"):find("10 分之一", 1, true), "通則查得到殘柴：" .. island_guide.lookup("殘柴"))
+	T.remove(st)
+end)

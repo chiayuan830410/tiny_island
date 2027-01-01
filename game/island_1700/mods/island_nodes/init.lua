@@ -45,18 +45,43 @@ end)
 
 island_nodes = {}
 
+-- 柴會燒掉（SPEC §3.5.1 火堆）。一根完好的枝柴燒到火熄，剩下一截燒不旺的殘柴；
+-- 殘柴還能再生一次火，只燒得了一小段時間，燒完什麼都不剩。數字集中在這裡：
+island_nodes.FIRE = {
+	whole_item = "island_items:branches",     -- 完好的一根柴
+	stub_item = "island_items:charred_wood",  -- 殘柴
+	stub_frac = 0.1, -- 一截殘柴還能燒多久：一根完好的柴燒到熄那段時間的幾分之幾【假設】
+}
+
 -- 火熄了（燒完、被雨澆熄）：灶還在，變回沒火的灶（定義裡的 _unlit）；營火是整堆沒了。
--- leftover＝原地留下什麼（殘柴、濕柴）
-function island_nodes.fire_out(pos, leftover)
+-- 原地留下的柴照「還剩多少可燒的時間」算：這堆火是用哪種柴生的記在方塊上（fuel_frac），
+-- 還剩幾成沒燒看計時器。doused＝被雨澆熄（還沒燒到熄）
+function island_nodes.fire_out(pos, doused)
+	local F = island_nodes.FIRE
 	local def = core.registered_nodes[core.get_node(pos).name]
+	local frac = core.get_meta(pos):get_float("fuel_frac")
+	if frac <= 0 then
+		frac = 1 -- 沒記＝完好的一根（舊存檔裡的火）
+	end
+	-- 還沒燒掉的份量（一根完好的柴燒到熄＝1）
+	local left = 0
+	if doused then
+		local timer = core.get_node_timer(pos)
+		local total = timer:get_timeout()
+		left = frac * (total > 0 and math.max(0, 1 - timer:get_elapsed() / total) or 1)
+	end
+	-- 換成幾截殘柴；完好的柴就算燒到熄也還剩一截，殘柴燒完就沒了
+	local stubs = math.floor(left / F.stub_frac + 0.5) + (frac > F.stub_frac + 1e-6 and 1 or 0)
+	local whole = math.floor(1 / F.stub_frac + 0.5) + 1 -- 幾乎沒燒到：還是完好的一根
 	local unlit = def and def._unlit
 	if unlit then
 		core.set_node(pos, { name = unlit })
 	else
 		core.remove_node(pos)
 	end
-	if leftover then
-		core.add_item(unlit and vector.offset(pos, 0, 0.6, 0) or pos, leftover)
+	if stubs > 0 then
+		core.add_item(unlit and vector.offset(pos, 0, 0.6, 0) or pos,
+			stubs >= whole and (F.whole_item .. " 1") or (F.stub_item .. " " .. stubs))
 	end
 end
 
@@ -310,7 +335,7 @@ core.register_node("island_nodes:well", {
 })
 
 -- 火。fire 群組＝燒著的火：取暖、烤東西、煮飯、被雨澆熄（island_weather）都認這個群組，不認名字。
--- _burn_sec＝一根柴燒多久（真實秒＠1 倍速；300 約 6 模擬小時【假設】）
+-- _burn_sec＝一根完好的柴燒到熄要多久（真實秒＠1 倍速；300 約 6 模擬小時【假設】）
 -- 營火：有光、會燒完（node timer）。
 core.register_node("island_nodes:campfire", {
 	description = "營火",
@@ -325,7 +350,7 @@ core.register_node("island_nodes:campfire", {
 	groups = { fire = 1 },
 	_burn_sec = 300,
 	on_timer = function(pos)
-		island_nodes.fire_out(pos, "island_items:branches 1") -- 殘柴
+		island_nodes.fire_out(pos, false)
 		return false
 	end,
 })
@@ -357,7 +382,7 @@ core.register_node("island_nodes:stove_lit", {
 	_burn_sec = 600,
 	_salvage = { "island_items:stone", 3 },
 	on_timer = function(pos)
-		island_nodes.fire_out(pos, "island_items:branches 1") -- 跟營火一樣留一根殘柴
+		island_nodes.fire_out(pos, false)
 		return false
 	end,
 })

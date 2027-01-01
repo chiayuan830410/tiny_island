@@ -263,7 +263,7 @@ local function douse_fires()
 		if not is_fire(core.get_node(pos).name) then
 			fires[h] = nil
 		elseif not island_weather.sheltered(pos) then
-			island_nodes.fire_out(pos, "island_items:branches 1") -- 沒燒完的濕柴；灶本身還在
+			island_nodes.fire_out(pos, true) -- 沒燒完的柴留在原地；灶本身還在
 			island_core.event("fire_doused", { x = pos.x, y = pos.y, z = pos.z })
 		end
 	end
