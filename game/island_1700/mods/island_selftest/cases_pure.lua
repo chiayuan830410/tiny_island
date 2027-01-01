@@ -1383,6 +1383,11 @@ case("視線：遠處的樹林看不穿，從樹冠上面看得過去；山那�
 		"可是人站在枝葉底下、屋頂底下就看不到山")
 end)
 
+-- 東岸沙灘上的一處：乾的（比海面高一格），南北各一兩百公尺內沒有比它高的地。
+-- 地形是真的島（雜訊照引擎的種子算；puretest 與引擎測試同一座），不是基準剖面：原本取的 (480,0)
+-- 在真的島上是一窪水深一公尺的潟湖，岸外還有一道沙洲——站在裡面看不到海，也看不到十公尺外高一公尺的地後面的人
+local BEACH_X, BEACH_Z = 480, 80
+
 -- 站在 (x,z) 的地上，白天看得到哪些地形大目標（沒載入的世界：全部照天然地形）
 local function land_seen(x, z, cond)
 	local eye = { x = x, y = island_mapgen.height(x, z) + 2, z = z }
@@ -1402,7 +1407,8 @@ local function land_seen(x, z, cond)
 end
 
 case("遠處的地形：不載入地圖，照 mapgen 的算式知道山、海、沙灘、樹林、溪、湖在哪，看不看得到照地形算", function()
-	local beach = land_seen(480, 0)
+	local beach = land_seen(BEACH_X, BEACH_Z)
+	T.check(island_mapgen.height(BEACH_X, BEACH_Z) > 0, "取的那一點在水面上")
 	T.check(beach.peak and beach.sea and beach.forest, "沙灘上：看得到山頂、海、樹林")
 	T.check(not beach.lake and not beach.stream, "沙灘上：看不到山頂的湖、幾百公尺外的溪")
 	local inland = land_seen(350, 0)
@@ -1416,7 +1422,7 @@ case("遠處的地形：不載入地圖，照 mapgen 的算式知道山、海、
 	-- 每一種最多一個：快照的「遠處」欄不會超過六句
 	T.check(#island_mapgen.landmarks(350, 40) <= 6, "最多六個")
 	-- 夜裡沒有月亮：山的輪廓還在，五公尺寬的溪要走近
-	T.check(land_seen(480, 0, NIGHT_DARK).peak, "夜裡看得到山的輪廓")
+	T.check(land_seen(BEACH_X, BEACH_Z, NIGHT_DARK).peak, "夜裡看得到山的輪廓")
 	T.eq(Sg.level({ size = 5 }, 150, NIGHT_DARK), Sg.DETECT, "夜裡一百五十公尺外的溪看不出是溪")
 end)
 
@@ -1500,9 +1506,9 @@ end
 
 case("快照：近的人認得出是誰、遠的只說有一個人、更遠的只說有東西在動、山另一邊的看不到；遠處欄講地形", function()
 	in_fake_world(12, function(person)
-		local me = person(9001, "看的人", 480, 0)
-		local near, near_pos = person(9002, "阿近", 480, 30)
-		local far = person(9003, "阿遠", 480, -150)
+		local me = person(9001, "看的人", BEACH_X, BEACH_Z)
+		local near, near_pos = person(9002, "阿近", BEACH_X, BEACH_Z + 30)
+		local far = person(9003, "阿遠", BEACH_X, BEACH_Z - 150)
 		person(9005, "山後", -480, 0)
 		me.known[9002], me.known[9003], me.known[9005] = "阿近", "阿遠", "山後"
 		local snap = island_actors.snapshot(me)
@@ -1521,13 +1527,13 @@ case("快照：近的人認得出是誰、遠的只說有一個人、更遠的�
 		T.check(#snap["遠處"] <= 6, "遠處欄最多六句")
 		T.eq(snap["時刻"], "中午", "白天的時刻不提月亮")
 		-- 看著他走遠：認出來之後只要還看得出是個人，就還知道是誰
-		near_pos.z = 150
+		near_pos.z = BEACH_Z + 150
 		seen = joined(island_actors.snapshot(me)["看到"])
 		T.check(seen:find("阿近（南", 1, true), "看著走遠的人還叫得出名字：" .. seen)
 		-- 中間斷過（這一輪看不到），再出現就只是一個人
 		near_pos.x, near_pos.z = -480, 0
 		island_actors.snapshot(me)
-		near_pos.x, near_pos.z = 480, 150
+		near_pos.x, near_pos.z = BEACH_X, BEACH_Z + 150
 		seen = joined(island_actors.snapshot(me)["看到"])
 		T.check(not seen:find("阿近", 1, true) and seen:find("一個人（南，一兩百步外）", 1, true), "斷過就認不出來：" .. seen)
 		T.check(joined(island_actors.snapshot(me)["方位"]):find("最後看到阿近是在南", 1, true), "方位欄記得最後認出他的地方")
@@ -1550,9 +1556,9 @@ case("快照：夜裡沒有月亮，十五公尺外的人認不出來、一百�
 	local back = island_clock.now()
 	island_clock.advance(22 * 86400 - back) -- 登島後第 22 天：半夜月亮不在天上
 	in_fake_world(0, function(person)
-		local me = person(9001, "看的人", 480, 0)
-		person(9002, "阿近", 480, 15)
-		person(9003, "阿遠", 480, -150)
+		local me = person(9001, "看的人", BEACH_X, BEACH_Z)
+		person(9002, "阿近", BEACH_X, BEACH_Z + 15)
+		person(9003, "阿遠", BEACH_X, BEACH_Z - 150)
 		local snap = island_actors.snapshot(me)
 		local seen = joined(snap["看到"])
 		T.check(seen:find("一個人（南，不遠處）", 1, true), "十五公尺外看得出是個人、認不出是誰：" .. seen)
@@ -1561,9 +1567,9 @@ case("快照：夜裡沒有月亮，十五公尺外的人認不出來、一百�
 	end)
 	island_clock.advance(back - island_clock.now())
 	in_fake_world(12, function(person)
-		local me = person(9001, "看的人", 480, 0)
+		local me = person(9001, "看的人", BEACH_X, BEACH_Z)
 		for i = 1, 30 do
-			person(9100 + i, "遠" .. i, 480 + (i % 3), -100 - i * 3)
+			person(9100 + i, "遠" .. i, BEACH_X + (i % 3), BEACH_Z - 100 - i * 3)
 		end
 		local t0 = os.clock()
 		local snap
