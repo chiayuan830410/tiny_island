@@ -70,6 +70,18 @@ function T.pass_days(n)
 	end
 end
 
+-- 讓一隻動物站著不閒晃／恢復閒晃。養著的牲口白天會自己走動：繫繩、擠奶要花一兩分鐘，牠剛好走開就是
+-- 「走開了，沒碰到牠」（SPEC §4.3 牽；實際一局裡是會發生的事），測別的規則時不讓這件事攪進來。
+-- 三個欄位都要清：只把下次決定撥到很久以後（_timer），擋不住已經決定、正走到一半的那一段（_dir、_bout）——
+-- 放出來的那一步裡就可能已經決定了（初次決定落在 0–360 模擬秒內，測試的倍速下伺服器一步就是幾十模擬秒）。
+-- 放出來之後在讓出控制權之前就叫，中間不要隔一步。只管閒晃：怕人、躲火、被牽著照樣照規則走
+function T.still(le)
+	le._timer, le._bout, le._dir = 1e9, 0, nil
+end
+function T.roam(le)
+	le._timer = 0
+end
+
 -- 換倍速檔（key＝/speed 後面打的字）；不給＝回到測試的預設檔
 function T.speed(key)
 	island_speed.set((key and island_speed.tier(key) or island_selftest.TIER).mult)

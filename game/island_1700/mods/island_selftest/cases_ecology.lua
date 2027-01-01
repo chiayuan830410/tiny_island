@@ -789,6 +789,9 @@ case("穿山甲蜷成一團、狗跟自家人與吠生人、貓抓老鼠、石�
 		"狗靠到自家人身邊")
 	T.eq(dog._bark, nil, "身邊只有自家人不吠")
 	T.eq(island_animals.describe(dog), "一隻狗", "平常的講法")
+	-- 生人放在離狗 12 公尺（吠的距離內 3 公尺）；等人站穩的那一兩秒真實時間裡，狗一段閒晃就能走開十幾公尺，
+	-- 之後又被自家人拉在身邊、可能一直離生人超過吠的距離。要量的是吠，不讓閒晃攪進來（跟著自家人照樣跟）
+	T.still(dog)
 	local other = T.actor(vector.offset(dog.object:get_pos(), b.stranger_m - 3, 0, 0))
 	other.ship = "west"
 	mine.heard = nil
@@ -850,14 +853,34 @@ local function ground_count(pos, r, itemname)
 	return n
 end
 
--- 讓一隻牲口站著不閒晃／恢復閒晃。養著的牲口白天會自己走動：繫繩、擠奶要花一兩分鐘，牠剛好走開就是
--- 「走開了，沒碰到牠」（SPEC §4.3 牽；實際一局裡是會發生的事），測別的規則時不讓這件事攪進來
-local function still(le)
-	le._timer, le._bout, le._dir = 1e9, 0, nil
-end
-local function roam(le)
-	le._timer = 0
-end
+-- 測試用的站住（T.still）本身：牛車組偶發「水牛走開了，沒碰到牠」，是因為當時只把下次決定撥到很久以後，
+-- 放出來那一步裡已經開始的一段路照樣走完（幾公尺，繫繩要的 4 公尺內就搆不到了）。這裡固定重現那個狀態
+case("測試用的站住：走到一半的牲口也停下；只撥下次決定的時間擋不住已經開始的那一段", function()
+	local g = T.flat(-320, 240, 12)
+	-- 閒晃只在水平面上走；放出來那一下會照地面落到站得住的高度，高低不算走開
+	local function walked(le, p)
+		local q = le.object:get_pos()
+		return math.sqrt((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2)
+	end
+	local function mid_bout()
+		local le = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 0), 1)
+		-- 放出來那一步就決定了要走：朝東一段、走最長的那麼久
+		le._timer, le._dir, le._bout = 0.001, { x = 1, y = 0, z = 0 }, 14
+		return le, le.object:get_pos()
+	end
+	local old, p0 = mid_bout()
+	old._timer = 1e9 -- 原本的做法
+	T.sleep(1)
+	local d0 = walked(old, p0)
+	T.check(d0 > 3, ("只撥時間：那一段照樣走完（走了 %.1f 公尺）"):format(d0))
+	island_animals.remove(old)
+	local le, p1 = mid_bout()
+	T.still(le)
+	T.sleep(1)
+	local d1 = walked(le, p1)
+	T.check(d1 < 0.5, ("T.still：站在原地（走了 %.1f 公尺，高低差 %.1f）"):format(d1, le.object:get_pos().y - p1.y))
+	island_animals.remove(le)
+end)
 
 case("餵牲口：草料表每一列都對得上物種的食性；沒草的時候地上有稻草的牛不會瘦、雞不吃稻草", function()
 	for name, f in pairs(island_animals.FODDER) do
@@ -873,7 +896,7 @@ case("餵牲口：草料表每一列都對得上物種的食性；沒草的時�
 	local hen = island_animals.spawn_at("chicken", vector.offset(g, 8, 0.5, 8), 1)
 	cow._cond, hen._cond = 0.8, 0.8
 	island_animals.tether(cow, cow.object:get_pos()) -- 拴著：走不開，測起來才知道牠吃的是哪一堆
-	still(cow) -- 繩長 3 m、草料要在 2 m 內才吃得到：站在原地，每天都搆得到那一堆
+	T.still(cow) -- 繩長 3 m、草料要在 2 m 內才吃得到：站在原地，每天都搆得到那一堆
 	island_grass.barren = true
 	-- 一天吃多少捆照資料算，不寫死（水牛的成體重後來照文獻改過）：體重 × 一天吃體重的幾成 ÷ 一捆稻草的乾物量。
 	-- 五天吃掉五天份；肚子裡另外最多存一天份（一放下去就先吃進去的），所以是五到六天份
@@ -917,7 +940,7 @@ case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快�
 	local g = T.flat(-340, 280, 16)
 	T.set_day(41)
 	local goat = island_animals.spawn_at("goat", vector.offset(g, 3, 0.5, 0), 1)
-	still(goat)
+	T.still(goat)
 	local st = T.actor(vector.offset(g, 0, 1, 0), {})
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "身上沒有繩子", "沒有繩子牽不了")
@@ -943,10 +966,10 @@ case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快�
 	T.eq(island_animals.rope_state(goat), "tether", "拴著")
 	T.eq(island_animals.led_by(st.id), nil, "手上沒有牽著了")
 	local tied = goat.object:get_pos()
-	roam(goat) -- 這一段要看的就是牠自己走動時走不出繩長
+	T.roam(goat) -- 這一段要看的就是牠自己走動時走不出繩長
 	T.pass(6 * 3600, 120)
 	T.check(vector.distance(goat.object:get_pos(), tied) <= island_animals.TETHER_M + 1.5, "六小時後還在繩長以內")
-	still(goat)
+	T.still(goat)
 	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(snap:find("用繩子拴著", 1, true), "快照看得到拴著：" .. snap)
 	-- 放開：繩子回到手上
@@ -973,7 +996,7 @@ case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、�
 	local g = T.flat(-360, 320, 12)
 	T.set_day(50)
 	local cow = island_animals.spawn_at("buffalo", vector.offset(g, 2, 0.5, 0), 1)
-	still(cow)
+	T.still(cow)
 	local st = T.actor(vector.offset(g, 0, 1, 0), {})
 	T.sleep(1)
 	cow._cond = 1
