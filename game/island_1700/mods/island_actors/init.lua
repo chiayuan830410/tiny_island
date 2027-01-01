@@ -31,20 +31,34 @@ island_actors.WALK_MPS = WALK_MPS -- 追打用跑的，速度從這裡算（figh
 local BREATH_ALERT_S = 4     -- 頭在水裡這麼久，人會驚覺喘不過氣（模擬秒）
 local DROWN_S = 40           -- 頭在水裡這麼久就溺死（模擬秒）【假設】
 local WALK_CHAIN_MAX = 8     -- 一小步裡最多接著走幾段（小腦接的路；擋住無窮迴圈）
-local NEAR_ENOUGH_M = 1.5    -- 目的地那一格站不進去（樹、貨箱）時，走到這麼近就算到了（公尺）
+local NEAR_ENOUGH_M = 1.5    -- 目的地那一格站不進去（樹、貨箱）時，走到這麼近就算到了（公尺）。
+-- 這是走路停在哪，不是「就在旁邊」：比 NEAR_M 近，走到了就一定就在旁邊
 
 local CLIMB_M = 2.3 -- 人手腳並用爬得上去的落差（公尺）
 island_actors.CLIMB_M = CLIMB_M
--- 「就在旁邊」＝伸手搆得到（公尺，人腳下到那一格的直線距離、含高低差）。快照的遠近詞和
--- 要在東西旁邊才做得成的動作（喝水、裝水、火邊煮食）共用這一個數（SPEC §4.2）：
--- 以前快照用圓的 3 m、喝水裝水用方的一塊，快照說「幾步外」的有時搆得到、說看得到的卻回「身邊沒有水」
+-- 「就在旁邊」＝伸手搆得到（公尺，人腳下到那一格的直線距離、含高低差）。凡是「身邊／旁邊／搆得到」
+-- 都用這一個數（SPEC §4.2）：快照的遠近詞、方位欄的貨箱、喝水裝水、火邊、灶、門、井、拆構件、
+-- 割茅草、撿東西、就地砌的材料、遞東西、「已經在X旁邊了」。以前各用各的（貨箱 10、井 2、遞 2.5、
+-- 撿 2.2、砍 2.6、方塊範圍 4–5 m），快照一欄說就在旁邊、另一欄說幾步外
 island_actors.NEAR_M = 3
+-- 伸手搆得到的實體（地上的東西之類）：直線距離不到 NEAR_M 的。引擎的 get_objects_inside_radius 含邊界，
+-- 快照的「就在旁邊」不含，所以再篩一次
+function island_actors.objects_at_hand(pos)
+	local out = {}
+	for _, o in ipairs(core.get_objects_inside_radius(pos, island_actors.NEAR_M)) do
+		local op = o:get_pos()
+		if op and vector.distance(pos, op) < island_actors.NEAR_M then
+			out[#out + 1] = o
+		end
+	end
+	return out
+end
 local FOOT_REACH_M = 0.6     -- 人在水裡，腳下這麼近有地就算踩得到底（公尺）
 local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（公尺），左右輪流
 -- 人怎麼走（island_move 的參數）：爬得上多高、身體多高、浮在水裡時腳在水面下多深（頭露在外面）
 local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0 }
 island_actors.BODY = BODY
-local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺）
+local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺；講的是什麼擋住路，不是搆不搆得到）
 
 -- ------------------------------------------------------------------
 -- 實體
@@ -432,7 +446,7 @@ local function walk_blocked(st, a, pos, why)
 		return false
 	end
 	-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
-	if st.queue and st.queue.kind == "chop" and vector.distance(pos, st.queue.base) < 2.6 then
+	if st.queue and st.queue.kind == "chop" and vector.distance(pos, st.queue.base) < island_actors.NEAR_M then
 		st.act = st.queue
 		st.queue = nil
 		return false
@@ -724,7 +738,7 @@ function island_actors.step(st, dt, real_dt, first)
 					got[1] = a.want .. " " .. taken
 				end
 			end
-			for _, o in ipairs(a.crate and {} or core.get_objects_inside_radius(pos, 2.2)) do
+			for _, o in ipairs(a.crate and {} or island_actors.objects_at_hand(pos)) do
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
 					local iname, cnt, used = island_items.parse_stack(le.itemstring)

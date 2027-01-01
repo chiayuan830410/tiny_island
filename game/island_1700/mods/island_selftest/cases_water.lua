@@ -329,6 +329,41 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	T.remove(other)
 end)
 
+case("貨箱：「看到」欄和「方位」欄對同一個貨箱講的遠近一樣（就在旁邊＝3 m）；就在旁邊說去貨箱不用走", function()
+	local g = T.flat(380, -230, 14)
+	core.set_timeofday(0.5) -- 正午：看得清楚
+	local cpos = vector.offset(g, 0, 0, 0)
+	island_crate.place(cpos, { { name = "island_items:rice", count = 1 } })
+	local st = T.actor(vector.offset(g, 9, 0, 0), {})
+	st.crate = cpos
+	-- 以前方位欄 10 m 內都講就在旁邊，「看到」欄 3 m 外就講幾步外：同一份快照兩種說法
+	for _, dx in ipairs({ 1.5, 2.6, 3.4, 5, 9 }) do
+		st.obj:set_pos(vector.offset(g, dx, 0.5, 0))
+		T.sleep(1)
+		local pos = st.obj:get_pos()
+		local d = vector.distance(pos, cpos)
+		local w = island_actors.dist_word(d)
+		local snap = island_actors.snapshot(st)
+		local entry
+		for _, s in ipairs(snap["看到"]) do
+			if s:find("一個貨箱（", 1, true) == 1 then
+				entry = s
+			end
+		end
+		local tag = ("（離貨箱 %.1f m）"):format(d)
+		T.eq(entry, "一個貨箱（西，" .. w .. "）", "看到欄" .. tag)
+		T.eq(snap["方位"][1], d < island_actors.NEAR_M and "我們的貨箱就在旁邊" or ("我們的貨箱在西，" .. w), "方位欄" .. tag)
+		T.eq(entry:find("就在旁邊", 1, true) ~= nil, snap["方位"][1]:find("就在旁邊", 1, true) ~= nil, "兩欄說法一致" .. tag)
+		if dx == 5 then
+			T.eq(snap["方位"][1], "我們的貨箱在西，幾步外", "5 m 是幾步外，不是就在旁邊")
+		end
+		if d < island_actors.NEAR_M then
+			T.eq(T.intent(st, { action = "walk", target = "貨箱" }, 20), "已經在貨箱旁邊了", "就在旁邊說去貨箱" .. tag)
+		end
+	end
+	T.remove(st)
+end)
+
 case("走路：方向帶遠近、指地上的東西、邊說邊走；拿不到時講清楚", function()
 	local g = T.flat(160, 300, 40)
 	T.set_day(1)

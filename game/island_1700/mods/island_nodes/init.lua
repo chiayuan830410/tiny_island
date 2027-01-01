@@ -214,6 +214,7 @@ core.register_node("island_nodes:sea_water_flowing", {
 --   _same_part 開著的門、燒著的灶這類「同一個構件換個樣子」：拆除得回照哪一個構件的配方算
 --   _salvage   拆下來得回什麼 { { 物品, 幾個 }, ... }：不在這裡寫，island_items 照配方的 salvage 比例算好填進來
 --              （SPEC §4.5「拆除得回」）
+--   _dismantle_s 拆一件要多久（模擬秒）：一樣不在這裡寫，island_items 照配方的 dismantle_mins 換算填進來
 --   _rain_days 露天捱得住幾個大雨日（rain_soft 群組的牆才有；island_weather 結算）
 core.register_node("island_nodes:wooden_post", {
 	description = "木柱",

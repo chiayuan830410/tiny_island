@@ -13,7 +13,6 @@ local COOK_S = 1800         -- 煮一鍋飯（模擬秒；30 分鐘）【假設�
 local CRAFT_FAIL_S = 1440   -- 對不上配方、白忙一場（模擬秒；24 分鐘）【假設】
 local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 安一件 18 分鐘）【假設】
 local DIG_S = 720           -- 挖一格土（模擬秒；12 分鐘）【假設】
-island_actors.DISMANTLE_S = 720 -- 拆一個構件（模擬秒；12 分鐘）【假設】
 island_actors.HANDOVER_S = 1.5  -- 遞東西、放進箱子（模擬秒）
 
 local short_zh = island_actors.short_zh
@@ -484,11 +483,27 @@ island_actors.FIRE = FIRE
 
 -- 伸手搆得到的那一格：kinds 裡離 pos 最近、直線距離不到 NEAR_M 的（沒有＝nil）。
 -- 快照的「就在旁邊」是同一把尺（最近的那一格、同一個距離），快照這樣講，這裡就一定找得到
-local function at_hand(pos, kinds)
-	local p = water_near(pos, NEAR_M, kinds, NEAR_M)
-	if p and vector.distance(pos, p) < NEAR_M then
-		return p
+-- all_at_hand＝全部（由近到遠）：要在其中挑一個的時候用（例如還沒開著的那扇門）
+local function all_at_hand(pos, kinds)
+	local list = {}
+	for name in pairs(kinds) do
+		list[#list + 1] = name
 	end
+	local out = {}
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -NEAR_M, -NEAR_M),
+			vector.offset(pos, NEAR_M, NEAR_M, NEAR_M), list)) do
+		if vector.distance(pos, p) < NEAR_M then
+			out[#out + 1] = p
+		end
+	end
+	table.sort(out, function(a, b)
+		return vector.distance(pos, a) < vector.distance(pos, b)
+	end)
+	return out
+end
+island_actors.all_at_hand = all_at_hand
+local function at_hand(pos, kinds)
+	return all_at_hand(pos, kinds)[1]
 end
 island_actors.at_hand = at_hand
 
@@ -959,7 +974,8 @@ function island_actors.do_give(st, other, itemname, count)
 	local label = st.known[other.id] or "那個人"
 	local zh = island_actors.item_zh(itemname)
 	local pos, op = st.obj:get_pos(), island_actors.pos_of(other)
-	if not op or vector.distance(pos, op) > 4 then
+	-- 遞的這一下對方已經不在身邊（不是「就在旁邊」了）＝走開了（SPEC §4.3 給）
+	if not op or vector.distance(pos, op) >= NEAR_M then
 		st.wake = label .. "走開了，東西沒給出去"
 		return
 	end
@@ -984,7 +1000,7 @@ function island_actors.do_give(st, other, itemname, count)
 	island_actors.log_event(st, ("給 %s：%s %d"):format(other.name, zh, n))
 end
 
-local HEARTH_REACH_M = 3 -- 灶在這麼近以內，生火就生在灶裡（公尺）
+local HEARTH = { ["group:hearth"] = true } -- 還沒生火的灶（認群組，不比名字）
 
 function island_actors.do_start_fire(st, target)
 	if not island_actors.holds(st, "island_items:flint_steel") then
@@ -1019,8 +1035,8 @@ function island_actors.do_start_fire(st, target)
 	end
 	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = FIRE_START_S, hand = "island_items:flint_steel", done = function(st2)
 		local pos = st2.obj:get_pos()
-		-- 身邊有還沒生火的灶：火生在灶裡；沒有才在旁邊的空地上生一堆
-		local at = core.find_node_near(pos, HEARTH_REACH_M, { "group:hearth" })
+		-- 身邊（就在旁邊）有還沒生火的灶：火生在灶裡；沒有才在旁邊的空地上生一堆
+		local at = at_hand(pos, HEARTH)
 		local fire = at and core.registered_nodes[core.get_node(at).name]._lit
 		if not at then
 			-- 身邊四格裡找一格「空的、底下有地」的放火堆。腳的高度常常剛好落在兩格交界，
@@ -1132,14 +1148,13 @@ function island_actors.do_cook(st, target)
 end
 
 -- 加工（SPEC §4.3.1、D30）：查封閉配方表（做法全部公開在通則）；對不上配方＝白忙一場，花時間、什麼也沒做出來。
--- 就地砌的東西（配方 in_place）：腳邊這麼近的地上的材料也算數（公尺）。
+-- 就地砌的東西（配方 in_place）：腳邊（就在旁邊，NEAR_M）地上的材料也算數。
 -- 一擔土 20 公斤、人最多背體重的一半：兩擔以上的土不可能全拿在手上
-local CRAFT_REACH_M = 3
 
 -- 腳邊地上的某一種東西：總數、每一堆 { 實體, 個數 }
 local function ground_stacks(pos, itemname)
 	local total, stacks = 0, {}
-	for _, o in ipairs(core.get_objects_inside_radius(pos, CRAFT_REACH_M)) do
+	for _, o in ipairs(island_actors.objects_at_hand(pos)) do
 		local le = o:get_luaentity()
 		local iname, cnt = nil, nil
 		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
@@ -1598,8 +1613,8 @@ function island_actors.do_place(st, target_text, reason_text)
 	end }
 end
 
--- 開門、關門（SPEC §4.3）：身邊最近的、還不是那個樣子的一扇門
-local DOOR_REACH_M = 3 -- 門在這麼近以內才搆得到（公尺）
+-- 開門、關門（SPEC §4.3）：身邊（就在旁邊）最近的、還不是那個樣子的一扇門
+local DOORS = { ["group:door"] = true }
 local DOOR_S = 3       -- 開、關一次花多久（模擬秒；SPEC §4.3「幾秒」）
 
 -- 門口有沒有人或牲口站著（掉在地上的東西不算；觀察者沒有實體，不會擋）
@@ -1617,16 +1632,12 @@ end
 
 function island_actors.do_door(st, want_open)
 	local pos = st.obj:get_pos()
-	local doors = core.find_nodes_in_area(vector.offset(pos, -DOOR_REACH_M, -2, -DOOR_REACH_M),
-		vector.offset(pos, DOOR_REACH_M, 2, DOOR_REACH_M), { "group:door" })
+	local doors = island_actors.all_at_hand(pos, DOORS)
 	if #doors == 0 then
 		st.wake = "身邊沒有門"
 		st.act = { kind = "idle" }
 		return
 	end
-	table.sort(doors, function(a, b)
-		return vector.distance(pos, a) < vector.distance(pos, b)
-	end)
 	local from = want_open and 1 or 2 -- door 群組的值：1 關著、2 開著
 	local door
 	for _, p in ipairs(doors) do
@@ -2008,11 +2019,11 @@ end
 -- 挖井（SPEC §4.5 第二批）：一輪一輪往下挖，進度記在那一格上；挖到見水的深度就是一口井。
 -- 深度、工時、一輪多久都在 island_nodes:well_pit 的 _well 裡
 -- ------------------------------------------------------------------
-local WELL_PIT_REACH_M = 2 -- 身邊這麼近有挖到一半的井，就接著挖那一口（公尺）
+local WELL_PIT = { ["group:well_pit"] = true } -- 身邊（就在旁邊）有挖到一半的井，就接著挖那一口
 
 function island_actors.do_dig_well(st, target_text, reason_text)
 	local fpos = st.obj:get_pos()
-	local cell = core.find_node_near(fpos, WELL_PIT_REACH_M, { "group:well_pit" })
+	local cell = at_hand(fpos, WELL_PIT)
 	if not cell then
 		local d = pick(target_text, reason_text, island_actors.dir_of)
 		if not d then

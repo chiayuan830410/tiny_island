@@ -297,10 +297,10 @@ local function build()
 			more[#more + 1] = wear
 			brief = brief .. "；用久了會壞"
 		end
-		-- 構件：拆下來得回什麼（SPEC §4.5「拆除得回」），跟拆的回報同一句；露天淋雨會垮的牆捱得住幾個大雨天
+		-- 構件：拆一件多久、拆下來得回什麼（SPEC §4.5「拆除得回」），跟拆的工時、回報同一份資料
 		local ndef = core.registered_nodes[name]
 		if ndef and ndef._salvage then
-			brief = brief .. "；拆掉（pick_up）得回" .. island_items.salvage_zh(name)
+			brief = brief .. "；拆掉（pick_up）約要 " .. island_guide.duration_zh(ndef._dismantle_s / 60) .. "，得回" .. island_items.salvage_zh(name)
 		end
 		if ndef and ndef._rain_days then
 			more[#more + 1] = ("頭上沒有東西遮著的話，一天下 %d 公釐以上的大雨就被沖壞一些，捱過約 %d 個這樣的大雨天就垮了，"
