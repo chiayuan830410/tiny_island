@@ -21,6 +21,7 @@ island_remains.STAGES = {
 		stranger_note = "面目認不出來", tint = island_corpse.TINT.decay },
 	{ id = "bones", zh = "白骨", from_day = island_corpse.BONES_FROM_DAY, word = "骨骸", tint = island_corpse.TINT.bones },
 }
+local INFANT_BELOW = 1     -- 不到幾歲的看得出是嬰兒（歲）
 local CHILD_BELOW = 15     -- 幾歲以下的體型看得出是孩子（歲）【假設】
 local AGE_ROUND = 10       -- 陌生人的年紀只看得出大概：四捨五入到幾歲（歲；SPEC §4.2 生人無名「年約三十」）
 local SKINS = { "blue", "orange", "green", "purple" }
@@ -62,6 +63,9 @@ function island_remains.describe(rec, stage, known, identified)
 	else
 		-- 臉看不出來的階段：只分大人、孩子（不給性別）
 		local who, age_note = island_actors.looks_of(stage.face and rec.sex or nil, rec.age)
+		if rec.age and rec.age < INFANT_BELOW then
+			who, age_note = "嬰兒", nil -- 這麼小的，什麼階段都看得出來（SPEC §4.7）
+		end
 		if stage.face then
 			notes[1] = age_note
 		end
@@ -162,7 +166,7 @@ function island_remains.place(pos, st, cause)
 	end
 	local rec = {
 		id = st.id, name = st.name, sex = st.sex, ship = st.ship, skin = st.skin or SKINS[1],
-		age = st.age and (st.age + island_clock.years_since_landing()) or nil,
+		age = island_actors.age_years(st) and math.floor(island_actors.age_years(st)) or nil,
 		cause = cause, t = island_clock.now(),
 		looks = st.body and island_body.looks(st.body, true) or nil,
 	}

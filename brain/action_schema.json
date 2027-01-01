@@ -32,7 +32,8 @@
         "observe",
         "gather",
         "give",
-        "put_out"
+        "put_out",
+        "lie_with"
       ]
     },
     "target": {
@@ -57,6 +58,9 @@
       "type": "string"
     },
     "times": {
+      "type": "string"
+    },
+    "name_child": {
       "type": "string"
     }
   },

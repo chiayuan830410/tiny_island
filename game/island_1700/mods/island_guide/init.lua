@@ -588,6 +588,31 @@ local function build()
 			"拿得動的屍體可以整具扛走（pick_up，對象寫「某某的屍體」），重量算在身上，一次只能扛一具；放下用 put_down，對象寫「屍體」",
 		}, { "屍體", "骨骸", "解體", "死掉的動物" })
 
+	-- 人的生育與孩子（SPEC §4.7）：數字從 island_family.CFG 印
+	local fam = island_family.CFG
+	local function months(years)
+		return math.floor(years * 12 + 0.5)
+	end
+	add("lie_with", "人", "同房",
+		"向一個人表示想同房（lie_with，to 寫那個人）；對方也這樣表示了才成立。一男一女同房，女的可能懷上孩子",
+		{
+			"懷上了沒有，當下誰都不知道；懷上的人月事不來，過幾個月肚子大起來、肚子裡會動",
+			("從懷上到生下來約 %d 天"):format(fam.gestation_mean),
+			"餓得虛弱的女人懷不上；剛生完、一直在餵奶的女人，頭半年懷不上",
+			"生產的時候女人有可能死；孩子有可能生下來就沒有氣息，生下來的頭一個月也有可能死",
+		}, { "懷孕", "生孩子", "生產" })
+	add("infant", "人", "孩子（還不會說話的）",
+		"餓了、渴了、冷了會哭；抱起來用 pick_up、放下用 put_down（對象寫那個孩子），抱著的孩子算在身上的重量裡",
+		{
+			("抱在有奶的女人身上，餓了渴了自己會吃奶；吃到約 %d 個月大"):format(months(fam.wean_years)),
+			("生過孩子、一直有孩子在吃奶的女人才有奶；約 %d 天沒有孩子吃，奶就退了。餵奶的女人自己餓得快、渴得快"):format(fam.milk_dry_days),
+			("約 %d 個月大起餵得進別的吃食（give，對象寫吃的，to 寫孩子）；水也是這樣餵（對象寫裝著水的容器）"):format(months(fam.solid_years)),
+			("約 %d 個月大會自己走，沒被抱著時會跟著最後抱過他的大人；約 %d 歲會說話"):format(months(fam.walk_years), fam.brain_years),
+			"把抱著的孩子交給別人抱：give，對象寫孩子，to 寫那個人",
+			"替孩子取名：對他說話（speak）時在 name_child 寫名字；聽到的人從此這樣叫他",
+			"沒有人餵、沒有人抱的孩子會餓、會渴、會冷，跟大人一樣撐不住就死",
+		}, { "嬰兒", "幼兒", "小孩", "孩子", "吃奶", "餵奶" })
+
 	table.sort(entries, function(a, b)
 		if a.cat ~= b.cat then
 			return a.cat < b.cat

@@ -103,6 +103,11 @@ function island_body.new(weight_kg, age_years, rid)
 		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
 		burn = 0,                 -- 燒傷占全身皮膚的幾成
 		heat = nil,               -- 此刻火焰有多近："flame"＝人在火裡、"near"＝就在旁邊（感覺用）
+		-- 額外的消耗（懷孕、餵奶；SPEC §4.7）：每天多燒幾大卡、多要幾公升水
+		extra_kcal_day = 0,
+		extra_water_l_day = 0,
+		-- 還沒長大的孩子另有四個係數（kcal_factor、water_factor、fatigue_factor、ability），
+		-- 由 island_body.grow 照年紀設；大人沒有這四欄＝1
 		alive = true,
 	}
 end
@@ -207,7 +212,7 @@ function island_body.tick(b, activity, sim_hours, env)
 	end
 	b.burn = burnt
 
-	local need_l = CFG.water_l_day * size
+	local need_l = CFG.water_l_day * size * (b.water_factor or 1) -- 孩子每公斤要的水比大人多（SPEC §4.7 成長）
 	need_l = need_l + eff.sweat_l_day * size
 	if island_body.sick(b) then
 		need_l = need_l + CFG.sick_water_l_day * size -- 病中失水（腹瀉）
@@ -228,12 +233,14 @@ function island_body.tick(b, activity, sim_hours, env)
 			need_l = need_l + CFG.toxin_water_l_day * size
 		end
 	end
+	need_l = need_l + (b.extra_water_l_day or 0)
 	b.water_deficit = b.water_deficit + need_l * h / 24
 
-	local burn = CFG.bmr_kcal_per_kg * b.weight * (eff.par + shiver)
+	local burn = CFG.bmr_kcal_per_kg * b.weight * (b.kcal_factor or 1) * (eff.par + shiver)
 	if island_body.sick(b) then
 		burn = burn * CFG.fever_burn -- 發燒
 	end
+	burn = burn + (b.extra_kcal_day or 0)
 	b.reserve = b.reserve - burn * h / 24
 
 	-- 潛伏期滿＝發病：載量跨過發病線，病程的長短在發病那一刻抽出來
@@ -272,7 +279,12 @@ function island_body.tick(b, activity, sim_hours, env)
 		end
 		b.fatigue = math.max(0, b.fatigue + df * h)
 	else
-		b.sleep_pressure = b.sleep_pressure + SLEEP_PRESSURE_H * h
+		-- 孩子醒著累得快（SPEC §4.7 成長）：睡眠壓力、做事累出來的都乘那個歲數的係數
+		local kid = b.fatigue_factor or 1
+		b.sleep_pressure = b.sleep_pressure + SLEEP_PRESSURE_H * kid * h
+		if df > 0 then
+			df = df * kid
+		end
 		if df < 0 then
 			-- 歇著：勞動累出來的消得掉，消到只剩睡眠壓力為止（那一部分照樣在漲）
 			b.fatigue = math.max(b.sleep_pressure, b.fatigue + df * h)
@@ -480,9 +492,11 @@ function island_body.hunger_level(b)
 end
 
 -- 體力係數：疲勞拖慢走路與工時（0.4 以下不扣，累到頂剩一半）；痛和失血再往下扣（injury.lua）
+-- 還沒長大的孩子再乘上那個歲數的快慢（SPEC §4.7 成長）
 function island_body.stamina_factor(b)
-	local f = (1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6) * island_body.injury_factor(b)
+	local f = (1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6) * island_body.injury_factor(b) * (b.ability or 1)
 	return (b.tox or 0) > CFG.toxin_weak * CFG.toxin_peak and f * CFG.toxin_weak_stamina or f -- 中毒發麻無力
 end
 
 dofile(core.get_modpath("island_body") .. "/injury.lua")
+dofile(core.get_modpath("island_body") .. "/growth.lua")

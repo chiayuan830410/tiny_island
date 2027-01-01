@@ -598,6 +598,13 @@ function island_actors.step(st, dt, real_dt, first)
 	if st.lying and a.kind ~= "sleep" and a.kind ~= "down" then
 		island_actors.pose(st, false)
 	end
+	-- 被抱著的孩子：位置跟著抱他的大人，不自己落地、不自己泡水（SPEC §4.7）
+	if st.carried_by then
+		island_family.ride(st)
+		if st.carried_by then
+			return
+		end
+	end
 	if first then
 		update_hand(st) -- 手上的東西跟著動作換
 		keep_loaded(st, pos) -- 跨 mapblock 就換一批鎖住的區塊；鎖定還沒生效就盯著（island_core/loaded.lua）
@@ -921,6 +928,8 @@ core.after(20, function()
 end)
 
 dofile(core.get_modpath("island_actors") .. "/names.lua")
+dofile(core.get_modpath("island_actors") .. "/lineage.lua")
+dofile(core.get_modpath("island_actors") .. "/family.lua")
 dofile(core.get_modpath("island_actors") .. "/remains.lua")
 dofile(core.get_modpath("island_actors") .. "/actions.lua")
 dofile(core.get_modpath("island_actors") .. "/firing.lua")
@@ -943,6 +952,7 @@ local TRANSIENT = {
 	fl_set = true, fl_block = true, fl_settling = true, fl_refill_at = true,
 	awaiting = true, hand_shown = true, last_pos = true, last_yaw = true, lost = true, embody_fail_at = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
+	size_obj = true, size_shown = true,
 	sight = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
 	sight_at = true, far_at = true, recall_at = true, fetch_legs = true,
 }

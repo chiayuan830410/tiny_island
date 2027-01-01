@@ -1189,7 +1189,7 @@ case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦�
 	-- 原始碼裡每一個「做一段時間」的動作（busy、work）都要寫強度：漏寫的會被照站著算，
 	-- 以前就是這樣把歇著、等大腦回覆全算成勞動
 	local files = { "island_actors/actions.lua", "island_actors/perceive.lua", "island_actors/gather.lua",
-		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_brain/init.lua" }
+		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_actors/family.lua", "island_brain/init.lua" }
 	local found, marks = 0, {}
 	for _, f in ipairs(files) do
 		local mod, rel = f:match("^([^/]+)/(.+)$")
@@ -3035,4 +3035,145 @@ case("皮骨角羽筋脂（SPEC §3.5.3）：解體表照性別、長成與肥�
 	out = island_carcass.work(rec, 5, fresh)
 	T.check(out.parts == parts and rec.parts == nil and rec.meat_left == 0, "解完：骨、筋、脂肪、角一起到手")
 	T.check(not island_carcass.anything_left(rec, fresh), "取完了")
+end)
+
+-- 生育、血統、成長（SPEC §4.7、D38、D39）：純計算的部分
+-- ------------------------------------------------------------------
+local function near(a, b)
+	return math.abs(a - b) < 1e-9
+end
+
+case("血統：小孩的成分是父母成分的平均；Ken 的例子是 A 1/2、B 1/4、C 1/4", function()
+	local L = island_lineage
+	-- 祖父母 A、B，外祖父母 A、C（登島那一代：自己的模型 100%）
+	local father = L.mix(L.founder("A"), L.founder("B"))
+	local mother = L.mix(L.founder("A"), L.founder("C"))
+	T.check(near(father.A, 0.5) and near(father.B, 0.5), "父親的成分 A、B 各半")
+	-- 父親實際用的是 B、母親用的是 C：傳下去的是成分，不是抽到的模型
+	local child = L.mix(father, mother)
+	T.check(near(child.A, 0.5) and near(child.B, 0.25) and near(child.C, 0.25),
+		"小孩成分 " .. L.text(child))
+	local sum = 0
+	for _, f in pairs(child) do
+		sum = sum + f
+	end
+	T.check(near(sum, 1), "成分總和是 1")
+	-- 照成分抽：u 落在哪一段就是哪個模型（照字母排：A 0–0.5、B 0.5–0.75、C 0.75–1）
+	T.eq(L.draw(child, 0.0), "A", "u=0")
+	T.eq(L.draw(child, 0.49), "A", "u=0.49")
+	T.eq(L.draw(child, 0.5), "B", "u=0.5")
+	T.eq(L.draw(child, 0.74), "B", "u=0.74")
+	T.eq(L.draw(child, 0.75), "C", "u=0.75")
+	T.eq(L.draw(child, 0.999), "C", "u=0.999")
+	-- 抽很多次，比例對得上成分
+	local n, count = 20000, { A = 0, B = 0, C = 0 }
+	for i = 1, n do
+		local m = L.draw(child, island_clock.rand(i, 5111))
+		count[m] = count[m] + 1
+	end
+	T.check(math.abs(count.A / n - 0.5) < 0.02 and math.abs(count.B / n - 0.25) < 0.02
+		and math.abs(count.C / n - 0.25) < 0.02,
+		("抽 %d 次：A %d、B %d、C %d"):format(n, count.A, count.B, count.C))
+	-- 同一個孩子（同一個種子）每次抽到的都一樣
+	T.eq(L.draw(child, island_clock.rand(77, 5111)), L.draw(child, island_clock.rand(77, 5111)), "固定種子可重現")
+end)
+
+case("血統：一邊沒有成分就照另一邊；D21 擋掉的模型永遠抽不到", function()
+	local L = island_lineage
+	local one = L.mix(nil, L.founder("A"))
+	T.check(near(one.A, 1), "只有母親有成分")
+	T.check(L.mix(nil, nil) == nil, "兩邊都沒有＝沒有成分")
+	T.check(L.draw(nil, 0.3) == nil and L.draw({}, 0.3) == nil, "沒有成分抽不出模型")
+	T.check(L.model_allowed("claude-haiku-5-5") and not L.model_allowed("claude-fable-5-2")
+		and not L.model_allowed("Claude-Mythos-5") and not L.model_allowed(""), "D21 名單")
+	local mixed = { ["claude-fable-5-2"] = 0.5, ["claude-haiku-5-5"] = 0.25, ["claude-opus-5-6"] = 0.25 }
+	for i = 0, 99 do
+		local m = L.draw(mixed, i / 100)
+		T.check(m == "claude-haiku-5-5" or m == "claude-opus-5-6", "抽到了不能用的模型 " .. tostring(m))
+	end
+	T.eq(L.draw(mixed, 0.49), "claude-haiku-5-5", "剩下的照比例放大（各半）")
+	T.eq(L.draw(mixed, 0.51), "claude-opus-5-6", "剩下的照比例放大（各半）")
+	T.check(L.draw({ ["claude-mythos-5-2"] = 1 }, 0.2) == nil, "只有不能用的模型＝抽不出來")
+end)
+
+case("受孕：只有排卵前五天到當天同房才可能懷上；年紀越大越難、五十歲以後不會", function()
+	local F = island_family.CFG
+	local p = island_family.p_cycle_day
+	T.eq(p(F.ovulation_day - 6), 0, "可孕窗之前")
+	T.eq(p(F.ovulation_day + 1), 0, "排卵之後")
+	T.check(near(p(F.ovulation_day - 5), 0.10), "窗口第一天 0.10")
+	T.check(near(p(F.ovulation_day), 0.33), "排卵當天 0.33")
+	T.check(p(F.ovulation_day - 2) > p(F.ovulation_day - 4), "越接近排卵越高")
+	local a = island_family.age_factor
+	T.eq(a(17), 0, "十七歲")
+	T.eq(a(25), 1.0, "二十五歲")
+	T.check(a(18) < a(21) and a(21) < a(25), "剛成年的比較難")
+	T.check(a(38) < a(30) and a(43) < a(38) and a(47) < a(43), "三十五歲以後一路下降")
+	T.eq(a(50), 0, "五十歲")
+	-- 一個週期同房再多次也只擲一次：每個女人每個週期的位置是固定的
+	local d1, c1 = island_family.cycle_of(7, 100)
+	local d2, c2 = island_family.cycle_of(7, 100 + F.cycle_days)
+	T.eq(d1, d2, "隔一個週期是同一天")
+	T.eq(c2, c1 + 1, "週期編號加一")
+	-- 臨床流產：整段加起來就是那個年紀的比例
+	for _, years in ipairs({ 22, 37, 46 }) do
+		local alive = 1
+		for d = F.early_loss_days + 1, F.loss_until_day do
+			alive = alive * (1 - island_family.clinical_loss_per_day(years, d))
+		end
+		local want = island_repro.band(F.loss_by_age, years)
+		T.check(math.abs((1 - alive) - want) < 0.002, ("%d 歲流產 %.3f，應為 %.3f"):format(years, 1 - alive, want))
+	end
+end)
+
+case("成長：體重隨年紀增加、十八歲是大人的體重；孩子每公斤吃得多、喝得多、做事慢", function()
+	local G = island_body.GROWTH
+	for _, sex in ipairs({ "男", "女" }) do
+		local last = 0
+		for y = 0, 18, 0.5 do
+			local w = G.weight(sex, y)
+			T.check(w >= last, sex .. " " .. y .. " 歲體重沒有比前半年輕")
+			last = w
+		end
+		T.check(near(G.weight(sex, 18), G.ADULT_KG[sex]) and near(G.weight(sex, 40), G.ADULT_KG[sex]), sex .. "十八歲以後是大人的體重")
+		T.check(G.weight(sex, 0) > 2.5 and G.weight(sex, 0) < 3.5, sex .. "出生體重 " .. G.weight(sex, 0))
+	end
+	local b = island_body.new(3, 0)
+	island_body.grow(b, "女", 0)
+	T.check(b.ability == 0, "嬰兒不會走")
+	T.check(b.kcal_factor > 2 and b.water_factor > 2, "嬰兒每公斤要的熱量和水是大人的兩倍以上")
+	T.check(near(b.reserve / b.cap, 0.8), "儲備照比例跟著體重走")
+	island_body.grow(b, "女", 5)
+	T.check(b.ability > 0.3 and b.ability < 1 and b.weight > 14 and b.weight < 18, "五歲 " .. b.weight .. " 公斤")
+	island_body.grow(b, "女", 18)
+	T.check(b.ability == nil and b.kcal_factor == nil and b.water_factor == nil and b.fatigue_factor == nil, "長成了：係數拿掉")
+	T.eq(b.weight, 50, "成年女性 50 公斤")
+	-- 嬰兒一天的消耗：水比大人少，但照體重算多得多；懷孕多出來的消耗加得進去
+	local baby, adult = island_body.new(3, 0), island_body.new(50, 30)
+	island_body.grow(baby, "女", 0)
+	island_body.tick(baby, "rest", 24)
+	island_body.tick(adult, "rest", 24)
+	T.check(baby.water_deficit < adult.water_deficit, "嬰兒一天喝的比大人少")
+	T.check(baby.water_deficit / baby.weight > 2 * adult.water_deficit / adult.weight, "照體重算多一倍以上")
+	local preg = island_body.new(50, 30)
+	preg.extra_kcal_day, preg.extra_water_l_day = 475, 0.3
+	island_body.tick(preg, "rest", 24)
+	T.check(near((adult.reserve - preg.reserve), 475), "懷孕後期一天多燒 475 大卡")
+	T.check(near(preg.water_deficit - adult.water_deficit, 0.3), "一天多要 0.3 公升水")
+end)
+
+case("共用的查表與每日機率：牲口和人用同一份", function()
+	local R = island_repro
+	T.eq(R.curve({ { 0, 5 }, { 730, 50 } }, 365), 27.5, "直線內插")
+	T.eq(R.curve({ { 0, 5 }, { 730, 50 } }, 9999), 50, "超過就取最後的值")
+	T.eq(R.band({ { 0, 1 }, { 10, 2 }, { 20, 3 } }, 15), 2, "分段表")
+	T.check(R.band({ { 5, 1 } }, 2) == nil, "還沒到第一段")
+	local total = 1 - (1 - R.per_day(0.22, 28)) ^ 28
+	T.check(math.abs(total - 0.22) < 1e-9, "攤成每天之後加起來還是原來的機率")
+	T.eq(R.chance(3, 10, 4711, 0.5), R.chance(3, 10, 4711, 0.5), "同一隻同一天問幾次都一樣")
+	local hits = 0
+	for id = 1, 4000 do
+		hits = hits + (R.is_female(id, 5109, 100 / 205) and 1 or 0)
+	end
+	T.check(math.abs(hits / 4000 - 100 / 205) < 0.03, "女嬰約佔 100/205：" .. hits / 4000)
 end)

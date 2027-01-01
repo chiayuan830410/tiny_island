@@ -28,16 +28,8 @@ if WORLD_KEY == "" then
 	storage:set_string("world_key", WORLD_KEY)
 end
 
--- D21：模擬角色絕不用這些系列的模型（大腦服務會再擋一次）
-local FORBIDDEN = { "fable", "mythos" }
-function island_brain.model_allowed(model)
-	for _, bad in ipairs(FORBIDDEN) do
-		if model:lower():find(bad, 1, true) then
-			return false
-		end
-	end
-	return true
-end
+-- D21：模擬角色絕不用這些系列的模型（名單在 island_lineage，世界端只有那一份；大腦服務會再擋一次）
+island_brain.model_allowed = island_lineage.model_allowed
 
 function island_brain.enable(st, model)
 	model = model or "claude-haiku-5-5"
@@ -46,8 +38,12 @@ function island_brain.enable(st, model)
 		return false
 	end
 	st.brain = model
+	-- 登島那一代的血統成分＝自己的模型 100%（SPEC §4.7 血統）；島上出生的人出生時就有成分，不動它
+	st.blood = st.blood or island_lineage.founder(model)
 	return true
 end
+-- 島上出生的孩子會說話了，由世界那邊（island_actors/family.lua）叫這個接上模型
+island_actors.brain_enable = island_brain.enable
 
 local function post(path, body, cb)
 	http.fetch({
@@ -105,8 +101,9 @@ local function ask(st)
 	st.act = { kind = "busy", effort = island_actors.EFFORT.think, left = 999, done_wake = nil, thinking = true, knows_hit = st.hit_fresh }
 	st.hit_fresh = nil
 	local snap = island_actors.snapshot(st)
-	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
+	post("/decide", { name = island_actors.self_name(st), ship = st.ship, input = core.write_json(snap),
 		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
+		born = st.born_day and true or nil, -- 島上出生的人用另一份開場白（SPEC §11）
 		guide = island_guide and island_guide.text() or nil }, function(res)
 		st.awaiting = false
 		if not island_actors.body(st) then

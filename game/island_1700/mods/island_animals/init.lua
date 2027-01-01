@@ -603,7 +603,7 @@ function island_animals.birth(mother, def)
 	local now_day = island_clock.now() / 86400
 	local le = island_animals.restore({
 		sp = mother._sp, id = id, pos = vector.offset(p, 1, 0.5, 0), home = mother._home,
-		sex = island_clock.rand(id, 4712) < 0.5 and "f" or "m", born = now_day, cond = 0.8,
+		sex = island_repro.is_female(id, 4712, 0.5) and "f" or "m", born = now_day, cond = 0.8,
 		life_h = now_day * 24, owner = mother._owner,
 	})
 	if le then

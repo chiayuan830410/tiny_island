@@ -76,7 +76,8 @@ local function die(st, cause)
 	island_actors.log_event(st, "死了（" .. cause .. "）")
 	island_actors.act_end(st, "死了（" .. cause .. "）")
 	island_actors.act_log(st, "death", { cause = cause })
-	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, age = st.age })
+	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, id = st.id,
+		age = island_actors.age_years(st) })
 	core.chat_send_all("※ " .. island_actors.tag(st) .. " 死了（" .. cause .. "）")
 	for _, fn in ipairs(island_actors.death_hooks) do
 		fn(st, cause)
@@ -170,6 +171,7 @@ local EFFORT = {
 	swim = "heavy",       -- 慢慢划水（陸上半速）；Vaz 2005 正常游速蛙式 9.2、仰式 9.6，重活 6.0 是偏低的取法【假設】
 	pick_up = "light",
 	hand_over = "light",  -- 給、放下、放進貨箱
+	lie_with = "rest",    -- 同房：強度查無出處，照躺著歇算【假設】（SPEC §4.3）
 	door = "light",
 	start_fire = "light",
 	add_fuel = "light",
@@ -452,7 +454,8 @@ function island_actors.carried_kg(st)
 	for _, it in ipairs(st.held) do
 		kg = kg + island_items.kg(it.name) * (it.count or 1)
 	end
-	return kg + island_actors.carcass_kg(st) -- 扛著的屍體也算（SPEC §3.6）
+	-- 扛著的屍體（SPEC §3.6）、抱著的孩子（SPEC §4.7）也是重量
+	return kg + island_actors.carcass_kg(st) + island_family.carried_kg(st)
 end
 
 -- 還拿得動幾公斤（沒有身體的測試假人不限）
@@ -721,6 +724,14 @@ local function drink_container(st, c, name)
 		return ("喝了%s裡 %s 公升%s，%s；%s"):format(short, island_items.fmt_l(l), kind, feel,
 			left > 0 and (short .. "裡還有 " .. island_items.fmt_l(left * c.step_l) .. " 公升") or (short .. "空了"))
 	end)
+end
+
+-- 用掉身上某個容器裡的一格水（拿去餵孩子；SPEC §4.7）。回傳 容器, 幾公升, 燒開過沒有
+function island_actors.use_water(st, name)
+	local w = island_items.WATER_ITEM[name]
+	local c = w.c
+	swap(st, name, island_items.water_item(c, w.n - 1, w.boiled))
+	return c, c.step_l or c.water_l, w.boiled
 end
 
 -- 喝水。回饋必須講明來源（溪水／水囊、竹筒、鍋／海水），不然角色會把帳記錯

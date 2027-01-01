@@ -9,9 +9,9 @@ local CATCH_UP_STEPS = 48
 local CROP_BITE_KG = 0.3    -- 啃掉一格作物抵多少乾物【假設】
 
 local function weight_of(life, self, now_day)
-	local age = now_day - self._born
-	local adult = life.adult_kg[self._sex]
-	return life.fawn_kg + (adult - life.fawn_kg) * math.min(1, age / life.maturity_days)
+	-- 初生重直線長到成體重（查表內插跟人的成長共用一份，island_core/repro.lua）
+	return island_repro.curve({ { 0, life.fawn_kg }, { life.maturity_days, life.adult_kg[self._sex] } },
+		now_day - self._born)
 end
 island_animals.weight_of = weight_of
 
@@ -106,7 +106,7 @@ local function life_step(self, def, hour)
 			and now_day >= (self._rest or 0)
 			and self._cond > life.mate_min_cond
 			and in_window(island_clock.doy_of(day), life.mating_doy)
-			and island_clock.rand(self._id * 1000 + day, 4711) < life.conceive_per_day
+			and island_repro.chance(self._id, day, 4711, life.conceive_per_day)
 			and (hour % 24) < LIFE_STEP_H -- 一天只擲一次
 			and male_near(self, life, now_day) then
 			self._due = now_day + life.gestation_days
