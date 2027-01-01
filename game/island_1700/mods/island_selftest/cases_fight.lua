@@ -91,8 +91,17 @@ case("打：對象沒寫就不動手；動物的統稱只會落到動物身上�
 	T.eq(T.intent(a, { action = "attack", target = "梅花鹿" }, 30), "附近沒看到梅花鹿", "指名的動物不在")
 	T.eq(T.intent(a, { action = "attack", target = "陌生人" }, 30), "附近沒看到陌生人，沒動手", "在場的都是認識的人")
 	-- 統稱「獵物」：人比雞近，打的還是雞
-	local said = T.intent(a, { action = "attack", target = "獵物", times = "打到倒下" }, 90)
-	T.check(said:find("^徒手打了雞 %d+ 下，打中.+，牠倒下了，屍體留在原地$"), "打倒了雞：" .. tostring(said))
+	-- 「打到倒下」打到牠倒了就停：倒了可能還沒死（「牠倒在地上不動了」），死了才是「屍體留在原地」（SPEC §4.3 攻擊）；
+	-- 哪一下死由受傷模型算，這裡接著打到死
+	local said
+	for _ = 1, 20 do
+		said = T.intent(a, { action = "attack", target = "獵物", times = "打到倒下" }, 90)
+		if not said:find("^徒手打了雞 %d+ 下，打中.+，牠倒在地上不動了$") then
+			break
+		end
+		T.check(hen.object:get_pos(), "倒著的雞還在原地，沒有變成屍體")
+	end
+	T.check(said:find("^徒手打了雞 %d+ 下，打中.+，牠倒下了，屍體留在原地$"), "打死了雞：" .. tostring(said))
 	T.eq(#wounds(b), 0, "寫獵物不會打到人")
 	T.check(not hen.object:get_pos(), "雞倒了")
 	T.eq(T.intent(a, { action = "attack", target = "獵物" }, 30), "附近沒看到能下手的獵物", "沒有動物了，也不會改打人")
@@ -303,11 +312,20 @@ case("打幾下由他決定：沒寫＝一下就停、回報打中哪裡與對�
 	-- 兩邊互打：正在打人的人挨了一下也停下來，「剛剛」接上挨的那一下
 	b.body.wounds, b.body.out_until, a.body.wounds = {}, nil, {}
 	T.speed("1/20")
-	island_actors.apply_intent(b, { action = "attack", target = "甲某", times = "打到倒下" })
-	island_actors.apply_intent(a, { action = "attack", target = "乙某" })
-	T.wait(function() return #wounds(b) > 0 end, 60, "甲打中乙")
-	T.eq(b.act.kind, "idle", "正在打人的乙挨了一下也停了")
-	T.check(b.wake:find("被甲某徒手打中", 1, true), "乙的剛剛有挨的那一下：" .. tostring(b.wake))
+	-- 兩個人站在互相打得到的距離、同一刻動手：誰先揮到是世界那一步先輪到誰，規則不保證，案例也不假設。
+	-- 不管誰先：先挨打的那個還沒出手就停了，所以兩個人裡只有一個人身上有傷
+	island_actors.apply_intent(b, { action = "attack", target = "甲某", times = "3" })
+	island_actors.apply_intent(a, { action = "attack", target = "乙某", times = "3" })
+	T.wait(function() return a.act.kind == "idle" and b.act.kind == "idle" end, 60, "兩邊都停手")
+	local first, hurt = a, b -- first＝先揮到的；hurt＝先挨打的
+	if #wounds(a) > 0 then
+		first, hurt = b, a
+	end
+	T.check(#wounds(hurt) >= 1 and #wounds(hurt) <= 3, "先挨打的挨了對方寫的那幾下以內：" .. #wounds(hurt))
+	T.eq(#wounds(first), 0, "正在打人的人挨了一下就停了，一下也沒打出去")
+	T.check(hurt.wake:find("被" .. first.name .. "徒手打中", 1, true), "他的剛剛有挨的那一下：" .. tostring(hurt.wake))
+	T.check(not hurt.wake:find("^徒手打了"), "他自己一下都沒打中，剛剛不講打了幾下：" .. tostring(hurt.wake))
+	a.body.wounds, b.body.wounds, a.body.out_until, b.body.out_until = {}, {}, nil, nil
 	T.speed()
 	-- 想到一半挨打：挨打之前問的那一問作廢；挨打之後才問的不再作廢
 	b.act = { kind = "busy", left = 999, thinking = true }
