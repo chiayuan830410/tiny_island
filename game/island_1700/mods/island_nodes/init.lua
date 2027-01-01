@@ -346,6 +346,8 @@ core.register_node("island_nodes:sea_water_flowing", {
 --              （SPEC §4.5「拆除得回」）
 --   _dismantle_s 拆一件要多久（模擬秒）：一樣不在這裡寫，island_items 照配方的 dismantle_mins 換算填進來
 --   _rain_days 露天捱得住幾個大雨日（rain_soft 群組的牆才有；island_weather 結算）
+-- 不只構件，任何方塊都可以寫：
+--   _guide     這個方塊在通則的哪一條（條目的 key；false＝不列，旁邊寫理由）。沒寫的照群組對應（island_guide.node_key）
 -- 結構規則也是資料（SPEC §4.5「構件總表」的三欄，規則只認這些、不比名字）：
 --   擋風＝實心（walkable）而且沒有 porous 群組；遮雨＝實心而且沒有 rain_open 群組（柱子、籬笆這類有縫的不算頂）；
 --   通行＝實心的過不去，碰撞箱比一格高的連最多跨一格的牲口也過不去，walkable=false 的走得過
@@ -682,6 +684,7 @@ core.register_node("island_nodes:ware_spot", {
 	walkable = false,
 	groups = { crumbly = 3, ware_site = 1 },
 	_site = "ground",
+	_guide = false, -- 通則不列：這一格就是地上，擺著的坯各有自己的條目（island_guide.node_key）
 })
 -- 露天堆燒的柴堆：柴本身就是燃料，點了燒一輪就剩一堆灰（裡面是燒好的東西），拿空了灰堆就沒了
 local PILE_BOX = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 0.1, 0.5 } }
@@ -701,6 +704,7 @@ core.register_node("island_nodes:firing_pile_lit", {
 	walkable = false,
 	groups = { choppy = 3, ware_site = 1, fire = 1, not_in_creative_inventory = 1 },
 	_site = "pile", _state_zh = "燒著火", _unlit = "island_nodes:firing_pile_ash",
+	_guide = "island_nodes:firing_pile", -- 通則歸柴堆那一條（點著、燒完都在那一條裡講）
 	on_timer = fire_timer,
 })
 core.register_node("island_nodes:firing_pile_ash", {
@@ -711,6 +715,7 @@ core.register_node("island_nodes:firing_pile_ash", {
 	walkable = false,
 	groups = { crumbly = 3, ware_site = 1, not_in_creative_inventory = 1 },
 	_site = "pile",
+	_guide = "island_nodes:firing_pile",
 })
 -- 窯：黏土和石塊就地砌的小窯，有火膛、有頂。火包在裡面，雨澆不熄；熄了窯還在
 local KILN_TILE = "island_dirt.png^[colorize:#a0522d:140"

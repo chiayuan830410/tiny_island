@@ -166,7 +166,6 @@ local function world_elements()
 		{ "grass", "草地", "可以整成田（till）；可以割茅草（gather），割多了草就少；鹿和牲口在這裡吃草；久沒下雨草會枯黃，枯黃的草會燒；挖得起來（dig），得到一擔土堆",
 			{ "草", "深草地" } },
 		{ "dirt", "土", "挖得起來（dig），一格得一擔土堆；可以整成田（till）；可以在上面挖井", { "土地", "泥土" } },
-		{ "stone", "石頭地", "挖不動，挖不了井，也整不成田", { "石", "石頭", "岩坡" } },
 		{ "gravel", "碎石地", "溪床、山頂的火口裡有；可以撿石塊（gather）；挖得起來（dig），得到一擔土堆", { "碎石", "溪床" } },
 		{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快；挖起來（dig）是沙；海邊浪打得到的沙灘上撿得到貝殼、珊瑚石（gather）", { "沙灘" } },
 		{ "clay_ground", "黏土地", "溪岸的低地上一片一片，顏色灰灰的；挖起來（dig）是黏土", {} },
@@ -194,7 +193,7 @@ local function world_elements()
 		{ "wound", "傷", ("被打中（attack）會受傷：鈍的東西打出瘀傷；有刃、有尖的東西打出會流血的傷口。傷越重越痛，走路做事越慢，"
 			.. "重到一個程度人會倒在地上不省人事，再重會死。淺的傷口血自己會止，傷到大血管的止不住；"
 			.. "血流多了會頭暈、站不穩、昏過去，流掉約 %d 成會死。按住在流血的傷口一陣子（stop_bleeding，約 %d 分鐘），一般的傷口血會止住；"
-			.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（with 寫布，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
+			.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（stop_bleeding，with 寫布，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
 			.. "流掉的血身體會慢慢補回來，補的時候人會渴。傷大約 %d 個星期養得好")
 			:format(island_body.INJURY.death_frac * 10, island_body.INJURY.press.hand.min, island_body.INJURY.heal_days / 7),
 			{ "受傷", "傷口", "流血", "失血", "瘀傷" } },
@@ -223,14 +222,17 @@ local function remains_entry()
 end
 
 -- 世界裡每一種方塊在通則的哪一條（key）；false＝不列，後面寫理由。
--- 構件、作物、田、遺體、貨箱照群組或定義對應（node_key）；新加的方塊沒對應，自動測試會抓到
+-- 方塊定義寫了 _guide 的照它；構件、作物、田、遺體、貨箱、礦點、屍體照群組或定義對應（node_key）；
+-- 物品表裡有的方塊（柴堆、石灰堆）就是它自己那一條。新加的方塊沒對應，自動測試會抓到
 local NODE_ENTRY = {
-	["island_nodes:stone"] = "stone", ["island_nodes:dirt"] = "dirt", ["island_nodes:sand"] = "sand",
+	["island_nodes:dirt"] = "dirt", ["island_nodes:sand"] = "sand",
 	["island_nodes:gravel"] = "gravel", ["island_nodes:grass"] = "grass", ["island_nodes:grass_dark"] = "grass",
+	["island_nodes:clay_ground"] = "clay_ground",
 	["island_nodes:water_source"] = "stream", ["island_nodes:water_flowing"] = "stream",
 	["island_nodes:sea_water_source"] = "sea", ["island_nodes:sea_water_flowing"] = "sea",
 	["island_nodes:well_pit"] = "well", ["island_nodes:well"] = "well",
 	["island_nodes:campfire"] = "fire",
+	["island_nodes:flame"] = "wildfire", -- 延燒的火焰
 }
 function island_guide.node_key(name)
 	local def = core.registered_nodes[name]
@@ -238,8 +240,20 @@ function island_guide.node_key(name)
 		return nil
 	end
 	local g = def.groups or {}
-	if NODE_ENTRY[name] ~= nil then
+	if def._guide ~= nil then
+		return def._guide
+	elseif NODE_ENTRY[name] ~= nil then
 		return NODE_ENTRY[name]
+	elseif def._mine then
+		return "ore:" .. def._mine.key -- 礦點、石頭地：挖法寫在方塊上，條目是礦點那一條
+	elseif (g.fumarole or 0) > 0 then
+		return "ore:" .. island_nodes.FUMAROLE.id
+	elseif (g.carcass or 0) > 0 then
+		return "carcass" -- 每一種動物、每一個階段各一個方塊，都歸「動物的屍體」
+	elseif (g.charcoal_pit or 0) > 0 then
+		return "charcoal_pit"
+	elseif (g.scorched or 0) > 0 then
+		return "wildfire" -- 燒過的焦地
 	elseif (g.bamboo or 0) > 0 then
 		return "bamboo"
 	elseif (g.tree or 0) > 0 or (g.leaves or 0) > 0 then
@@ -249,7 +263,8 @@ function island_guide.node_key(name)
 		local sp = island_items.BUSH_SPECIES[def._species or ""]
 		return sp and ("bush:" .. sp.zh) or false
 	elseif (g.buildpart or 0) > 0 then
-		return def._same_part or name -- 構件的條目是那一樣物品（開著的門＝竹門、燒著的灶＝灶）
+		-- 構件的條目是那一樣物品（開著的門＝竹門、燒著的灶＝灶；曬好的曬架＝掛上去時的那一座）
+		return def._same_part or def._made_from or name
 	elseif (g.crop or 0) > 0 then
 		return def._crop and ("crop:" .. def._crop) or "field" -- 枯死的作物歸「田」
 	elseif (g.field or 0) > 0 then
@@ -258,6 +273,8 @@ function island_guide.node_key(name)
 		return "remains"
 	elseif (g.crate or 0) > 0 then
 		return "crate"
+	elseif island_items.KG[name] then
+		return name
 	end
 	-- 引擎內建的（air、ignore、unknown）不是世界裡的東西
 	if name == "air" or name == "ignore" or name:find("^:") or not name:find(":", 1, true) then
@@ -275,10 +292,11 @@ local function charcoal_line(r)
 		parts[#parts + 1] = item_zh(name):gsub("（.*）", "") .. "×" .. n
 	end
 	table.sort(parts)
+	-- 工時放在最後（「約要 …」結尾），跟其他做法同一個講法
 	return ("做法（craft，對象寫「%s」，站在挖好的炭坑旁邊；材料放在腳邊的地上也算；還要點得著火：身邊有燒著的火，或身上有取得了火的東西）：%s；"
-		.. "約要 %s 個小時把%s堆進坑、點火、蓋上土；蓋土之後悶 %d 個小時燒透，照常燒完約得木炭 %d 斤（多少有出入）")
-		:format(r.zh, table.concat(parts, "、"), string.format("%.1f", r.mins / 60):gsub("%.0$", ""),
-			item_zh(load.item):gsub("（.*）", ""), C.burn_h, r.count)
+		.. "蓋土之後悶 %d 個小時燒透，照常燒完約得木炭 %d 斤（多少有出入）；把%s堆進坑、點火、蓋上土約要 %s")
+		:format(r.zh, table.concat(parts, "、"), C.burn_h, r.count,
+			item_zh(load.item):gsub("（.*）", ""), island_guide.duration_zh(r.mins))
 end
 
 local function build()
@@ -632,7 +650,7 @@ local function build()
 			("%s；在%s；%s，挖一格約要 %d 分鐘、得到%s（dig，對象寫「%s」）"):format(
 				src.look, src.where_zh, tool_zh(m), m.mins, got, m.names[2] or m.zh)
 				.. (m.ore and "；挖完的那一格就沒有了，不會再長" or "；挖掉的那一格留下一個坑"),
-			{}, aliases)
+			{ src.note_zh }, aliases)
 	end
 	local F = island_nodes.FUMAROLE
 	add("ore:" .. F.id, "地方與東西", F.zh, F.look .. "；" .. F.where_zh .. "；挖不動", {}, {})
