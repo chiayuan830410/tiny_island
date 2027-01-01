@@ -452,3 +452,338 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
 end)
+
+-- ------------------------------------------------------------------
+-- 看不看得到（SPEC §4.2）：island_sight 的算數、遮蔽、彙整；快照怎麼用它
+-- ------------------------------------------------------------------
+local Sg = island_sight
+local function say(fmt, ...)
+	core.log("action", "[selftest] 　" .. fmt:format(...))
+end
+local DAY = Sg.conditions(12, 0, 0)
+
+local NIGHT_DARK = Sg.conditions(0, 22.1, 0) -- 登島後第 22 天半夜：月亮不在天上
+local NIGHT_MOON = Sg.conditions(0, 7.36, 0) -- 滿月的半夜
+local PERSON = { size = math.sqrt(island_actors.BODY.height * island_actors.BODY.width), detail = island_actors.BODY.face }
+local function lvl(t, d, cond)
+	return Sg.level(t, d, cond or DAY)
+end
+
+case("看不看得到：同一個東西越遠級數越低——認出、辨認、察覺、看不到；大的比小的看得遠", function()
+	-- 人（高 1.7、寬 0.6、臉 0.2 公尺）白天：54 公尺內認得出是誰、434 內看得出是人、1736 內知道有東西
+	T.eq(lvl(PERSON, 40), Sg.IDENTIFY, "四十公尺的人認得出是誰")
+	T.eq(lvl(PERSON, 60), Sg.RECOGNIZE, "六十公尺的人只看得出是個人")
+	T.eq(lvl(PERSON, 400), Sg.RECOGNIZE, "四百公尺還看得出是個人")
+	T.eq(lvl(PERSON, 500), Sg.DETECT, "五百公尺只知道那裡有東西")
+	T.eq(lvl(PERSON, 1800), Sg.NONE, "一千八百公尺看不到")
+	say("人：白天認出 %.0f／辨認 %.0f／察覺 %.0f 公尺", Sg.range(PERSON, 3, DAY), Sg.range(PERSON, 2, DAY), Sg.range(PERSON, 1, DAY))
+	-- 大小是資料：動物用碰撞箱、地上的東西用重量
+	local deer = { size = Sg.size_of_box({ -0.5, 0, -0.5, 0.5, 1.2, 0.5 }) }
+	local lizard = { size = Sg.size_of_box({ -0.12, 0, -0.12, 0.12, 0.15, 0.12 }) }
+	T.check(Sg.range(deer, 3, DAY) > 250 and Sg.range(lizard, 3, DAY) < 60, "鹿比蜥蜴看得遠得多")
+	local skin, pile = { size = Sg.size_of_kg(2.1) }, { size = Sg.size_of_kg(300) }
+	T.check(math.abs(Sg.size_of_kg(500) - 1) < 1e-6, "五百公斤的一堆＝一公尺見方")
+	T.check(Sg.range(skin, 3, DAY) < 50 and Sg.range(pile, 3, DAY) > 200, "成堆的貨比一個水囊看得遠："
+		.. Sg.range(skin, 3, DAY) .. "／" .. Sg.range(pile, 3, DAY))
+	-- 山那麼大的東西，整座島上任何地方都看得出來
+	T.eq(lvl({ size = 300 }, 1000), Sg.IDENTIFY, "一公里外的山")
+	-- 級數只會隨距離往下掉
+	local last = Sg.IDENTIFY
+	for d = 1, 2000, 7 do
+		local l = lvl(PERSON, d)
+		T.check(l <= last, "距離 " .. d .. " 級數變高了")
+		last = l
+	end
+end)
+
+case("看不看得到：日夜與月光、被火光照亮的人、自己發光的火", function()
+	T.eq(DAY.regime, "day", "正午是白天")
+	T.eq(Sg.conditions(18, 0, 0).regime, "twilight", "十八點是晨昏")
+	T.eq(NIGHT_DARK.regime, "night", "半夜")
+	T.check(NIGHT_DARK.moon == 0 and NIGHT_MOON.moon > 0.95, "月相：第 22 天半夜沒有月亮、第 7 天半夜滿月（"
+		.. NIGHT_DARK.moon .. "／" .. NIGHT_MOON.moon .. "）")
+	T.check(math.abs(NIGHT_DARK.acuity - Sg.C.acuity_starlight) < 0.01, "沒有月亮＝星光")
+	T.check(math.abs(NIGHT_MOON.acuity - Sg.C.acuity_full_moon) < 0.3, "滿月")
+	local twilight = Sg.conditions(18, 0, 0)
+	local r_day, r_tw, r_moon, r_dark = Sg.range(PERSON, 2, DAY), Sg.range(PERSON, 2, twilight),
+		Sg.range(PERSON, 2, NIGHT_MOON), Sg.range(PERSON, 2, NIGHT_DARK)
+	say("看得出是個人：白天 %.0f、晨昏 %.0f、滿月 %.0f、無月 %.0f 公尺", r_day, r_tw, r_moon, r_dark)
+	T.check(r_day > r_tw and r_tw > r_moon and r_moon > r_dark, "越暗看得越近")
+	T.check(r_dark > 15 and r_dark < 30, "沒有月亮的夜裡二十公尺左右看得出是個人：" .. r_dark)
+	-- 夜裡站在火邊（被照亮）的人照晨昏算
+	local lit = { size = PERSON.size, detail = PERSON.detail, lit = true }
+	T.eq(lvl(PERSON, 100, NIGHT_DARK), Sg.NONE, "夜裡一百公尺外的人看不到")
+	T.eq(lvl(lit, 100, NIGHT_DARK), Sg.RECOGNIZE, "他站在火邊就看得出是個人")
+	-- 火焰：夜裡不受光線影響，白天反而淡
+	local flame = { size = 0.5, glow = true, day_contrast = 0.1 }
+	T.check(Sg.range(flame, 2, NIGHT_DARK) > 200, "夜裡兩百公尺外看得出是一堆火")
+	T.check(Sg.range(flame, 2, DAY) < 80, "白天要近得多：" .. Sg.range(flame, 2, DAY))
+	T.eq(Sg.range(flame, 2, NIGHT_DARK), Sg.range(flame, 2, NIGHT_MOON), "有沒有月亮，火看起來一樣")
+end)
+
+case("看不看得到：雨、草叢裡的小東西、在動的東西", function()
+	T.eq(Sg.visibility_m(0), math.huge, "沒下雨能見度不設限")
+	T.check(Sg.visibility_m(50) > 800 and Sg.visibility_m(50) < 1000, "一小時五十公釐的大雨能見度九百公尺上下：" .. Sg.visibility_m(50))
+	local rain = Sg.conditions(12, 0, 50)
+	T.check(Sg.range(PERSON, 2, rain) < Sg.range(PERSON, 2, DAY) * 0.7, "大雨裡看得出是人的距離短了三成以上："
+		.. Sg.range(PERSON, 2, rain))
+	T.eq(lvl({ size = 300 }, 1000, rain), Sg.NONE, "大雨裡一公里外的山看不到")
+	T.eq(lvl({ size = 300 }, 400, rain), Sg.IDENTIFY, "四百公尺外的還在")
+	-- 草叢裡的小東西（對比 0.1）要走近三倍多
+	local open_, hidden = { size = Sg.size_of_kg(1.5) }, { size = Sg.size_of_kg(1.5), contrast = 0.1 }
+	T.check(Sg.range(hidden, 3, DAY) < 14 and Sg.range(open_, 3, DAY) > 30, "草叢裡的斧頭十四公尺內才認得出來、沙地上三十公尺外就行："
+		.. Sg.range(hidden, 3, DAY) .. "／" .. Sg.range(open_, 3, DAY))
+	T.eq(lvl(hidden, 15), Sg.RECOGNIZE, "十五公尺外只看得出地上有東西")
+	-- 動的比不動的容易察覺，而且不受草叢影響；辨認、認出不變
+	local still = { size = 0.4, contrast = 0.1 }
+	local moving = { size = 0.4, contrast = 0.1, moving = true }
+	T.check(Sg.range(moving, 1, DAY) > Sg.range(still, 1, DAY) * 5, "動的察覺得遠：" .. Sg.range(moving, 1, DAY) .. "／" .. Sg.range(still, 1, DAY))
+	T.eq(Sg.range(moving, 2, DAY), Sg.range(still, 2, DAY), "動不動不影響看不看得出是什麼")
+end)
+
+-- 遮蔽用的假世界：平地（高 0）；blocks＝哪幾格是什麼；hill＝遠處的天然地形
+local function env_of(blocks, ground)
+	return {
+		near_m = 60,
+		block = function(p)
+			return blocks and blocks[math.floor(p.x + 0.5) .. "," .. math.floor(p.y + 0.5) .. "," .. math.floor(p.z + 0.5)]
+		end,
+		ground = ground or function() return 0 end,
+	}
+end
+
+case("視線：牆和樹幹擋得住、枝葉擋人不擋火光、目標自己那一格不算、站得高看得過去", function()
+	local eye, target = { x = 0, y = 2, z = 0 }, { x = 40, y = 2, z = 0 }
+	T.check(Sg.clear(eye, target, env_of()), "空地上看得到")
+	T.check(not Sg.clear(eye, target, env_of({ ["20,2,0"] = "solid" })), "中間有牆")
+	T.check(not Sg.clear(eye, target, env_of({ ["20,2,0"] = "leaves" })), "中間有枝葉：擋住人")
+	T.check(Sg.clear(eye, target, env_of({ ["20,2,0"] = "leaves" }), { leaves_ok = true }), "火光穿得過枝葉")
+	T.check(Sg.clear(eye, target, env_of({ ["40,2,0"] = "solid", ["0,2,0"] = "solid" })), "兩端自己那一格不算擋住")
+	T.check(Sg.clear(eye, target, env_of({ ["20,4,0"] = "solid" })), "頭上的東西不擋")
+	-- 遠處的天然地形：兩百公尺外的人，中間一百公尺處有一道十公尺高的土丘
+	local hill = function(x) return (x > 95 and x < 105) and 10 or 0 end
+	local far = { x = 200, y = 2, z = 0 }
+	T.check(not Sg.clear(eye, far, env_of(nil, hill)), "被土丘擋住")
+	T.check(Sg.clear({ x = 0, y = 30, z = 0 }, far, env_of(nil, hill)), "站到三十公尺高的地方就看得過去")
+	-- 沒載入的格子照天然地形判斷
+	local unknown = env_of()
+	unknown.block = function() return "unknown" end
+	unknown.ground = function(x) return (x > 18 and x < 22) and 5 or 0 end
+	T.check(not Sg.clear(eye, target, unknown), "沒載入的地方有土坡")
+end)
+
+case("視線：遠處的樹林看不穿，從樹冠上面看得過去；山那麼大的目標不被樹擋", function()
+	-- 六十公尺外開始是密林（每公尺碰到樹幹的機率 1/18，樹冠在離地 3–8 公尺）
+	local forest = function(x)
+		if x > 60 then
+			return 0, 1 / 18, 0.22, 3, 8
+		end
+		return 0
+	end
+	local eye = { x = 0, y = 2, z = 0 }
+	T.check(Sg.clear(eye, { x = 70, y = 2, z = 0 }, env_of(nil, forest)), "林子邊上的人看得到")
+	T.check(not Sg.clear(eye, { x = 120, y = 2, z = 0 }, env_of(nil, forest)), "林子裡六十公尺深的人看不到")
+	T.check(Sg.clear({ x = 0, y = 40, z = 0 }, { x = 300, y = 40, z = 0 }, env_of(nil, forest)), "從樹冠上面看過去沒有東西擋")
+	T.check(not Sg.clear({ x = 0, y = 6, z = 0 }, { x = 120, y = 6, z = 0 }, env_of(nil, forest)), "穿過樹冠那一層：枝葉擋住")
+	T.check(Sg.clear({ x = 0, y = 6, z = 0 }, { x = 120, y = 6, z = 0 }, env_of(nil, forest), { leaves_ok = true, no_forest = true }),
+		"火光、煙不算遠處的樹")
+	T.check(Sg.clear(eye, { x = 300, y = 100, z = 0 }, env_of(nil, forest), { vast = true }), "山頂不被樹擋")
+	T.check(not Sg.clear(eye, { x = 300, y = 100, z = 0 }, env_of({ ["3,3,0"] = "leaves" }, forest), { vast = true }),
+		"可是人站在枝葉底下、屋頂底下就看不到山")
+end)
+
+-- 站在 (x,z) 的地上，白天看得到哪些地形大目標（沒載入的世界：全部照天然地形）
+local function land_seen(x, z, cond)
+	local eye = { x = x, y = island_mapgen.height(x, z) + 2, z = z }
+	local env = { near_m = 60, block = function() return "unknown" end, ground = island_mapgen.ground }
+	local seen = {}
+	for _, lm in ipairs(island_mapgen.landmarks(x, z)) do
+		if Sg.level({ size = lm.size }, vector.distance(eye, lm), cond or DAY) >= Sg.RECOGNIZE then
+			local o = lm.vast and { vast = true } or nil
+			local ok = Sg.clear(eye, lm, env, o)
+			for _, p in ipairs(lm.also or {}) do
+				ok = ok or Sg.clear(eye, p, env, o)
+			end
+			seen[lm.key] = ok or nil
+		end
+	end
+	return seen
+end
+
+case("遠處的地形：不載入地圖，照 mapgen 的算式知道山、海、沙灘、樹林、溪、湖在哪，看不看得到照地形算", function()
+	local beach = land_seen(480, 0)
+	T.check(beach.peak and beach.sea and beach.forest, "沙灘上：看得到山頂、海、樹林")
+	T.check(not beach.lake and not beach.stream, "沙灘上：看不到山頂的湖、幾百公尺外的溪")
+	local inland = land_seen(350, 0)
+	T.check(inland.forest and inland.beach and not inland.sea, "平原裡一百五十公尺深：看得到樹林和沙灘，海被疏林擋住")
+	local slope = land_seen(100, 10)
+	T.check(slope.sea and not slope.lake, "山坡上：越過樹冠看得到海；湖在火口裡，看不到")
+	local rim = land_seen(45, 0)
+	T.check(rim.lake and rim.sea, "火口緣上：看得到湖，也看得到海")
+	local valley = land_seen(250, 250)
+	T.check(valley.stream, "站在溪谷裡看得到溪")
+	-- 每一種最多一個：快照的「遠處」欄不會超過六句
+	T.check(#island_mapgen.landmarks(350, 40) <= 6, "最多六個")
+	-- 夜裡沒有月亮：山的輪廓還在，五公尺寬的溪要走近
+	T.check(land_seen(480, 0, NIGHT_DARK).peak, "夜裡看得到山的輪廓")
+	T.eq(Sg.level({ size = 5 }, 150, NIGHT_DARK), Sg.DETECT, "夜裡一百五十公尺外的溪看不出是溪")
+end)
+
+case("快照長度：遠處同方位同遠近的併成一句；整欄有上限，人優先、會動的其次，留下來的由近到遠", function()
+	local far = {}
+	for i = 1, 5 do
+		far[i] = { d = 100 + i, noun = "人", unit = "個", where = "北，一兩百步外", pri = Sg.PRI_PERSON }
+	end
+	far[6] = { d = 90, noun = "人", unit = "個", where = "北，一兩百步外", tail = "正往東走", pri = Sg.PRI_PERSON }
+	far[7] = { d = 300, noun = "有東西", where = "西，很遠的地方", tail = "在動", pri = Sg.PRI_MOVING }
+	far[8] = { d = 310, noun = "有東西", where = "西，很遠的地方", tail = "在動", pri = Sg.PRI_MOVING }
+	local g = Sg.group(far)
+	T.eq(#g, 3, "八樣東西併成三句")
+	T.eq(g[1][2], "5 個人（北，一兩百步外）", "五個人一句")
+	T.eq(g[1][1], 101, "距離取最近的那一個")
+	T.eq(g[2][2], "一個人（北，一兩百步外）正往東走", "樣子不同的另外一句")
+	T.eq(g[3][2], "有東西（西，很遠的地方）在動", "只察覺到的不數幾個")
+	-- 上限：三十句裡留六句
+	local list = {}
+	for i = 1, 30 do
+		list[i] = { i, "樹" .. i }
+	end
+	list[#list + 1] = { 400, "遠處的人", Sg.PRI_PERSON }
+	list[#list + 1] = { 500, "遠處在動的東西", Sg.PRI_MOVING }
+	local kept, dropped = Sg.pick(list, 6)
+	T.eq(#kept, 6, "留六句")
+	T.eq(dropped, 26, "擠掉二十六句")
+	T.eq(kept[5][2], "遠處的人", "人留著（排在後面是因為遠）")
+	T.eq(kept[6][2], "遠處在動的東西", "會動的留著")
+	T.eq(kept[1][2] .. kept[4][2], "樹1樹4", "其餘留最近的，由近到遠")
+	T.eq(#Sg.pick(list, 100), 32, "沒超過上限就全留")
+end)
+
+-- 不開遊戲的假世界：地形照 mapgen 的算式（地面以下是石頭、以上是空的），沒有樹、沒有水、沒有任何實體；
+-- 人是手工放的假角色。只驗「快照怎麼用 island_sight」這一段，引擎那一半在完整測試的 vision 組
+local function in_fake_world(hour, fn)
+	local fakes = {
+		get_node = function(p)
+			return { name = p.y <= island_mapgen.height(math.floor(p.x + 0.5), math.floor(p.z + 0.5))
+				and "island_nodes:stone" or "air" }
+		end,
+		find_nodes_in_area = function() return {} end,
+		find_nodes_in_area_under_air = function() return {} end,
+		get_objects_inside_radius = function() return {} end,
+		get_node_light = function() return 0 end,
+		get_timeofday = function() return hour / 24 end,
+	}
+	local saved, air = {}, core.registered_nodes.air
+	for k, f in pairs(fakes) do
+		saved[k] = rawget(core, k)
+		rawset(core, k, f)
+	end
+	core.registered_nodes.air = { walkable = false, groups = {}, description = "" }
+	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	local made = {}
+	local function person(id, name, x, z)
+		local pos = { x = x, y = island_mapgen.height(x, z) + 0.5, z = z }
+		local st = { id = id, name = name, act = { kind = "idle" }, held = {}, known = {}, last_pos = pos,
+			obj = { get_pos = function() return pos end } }
+		island_actors.attach_body(st, 60, 30)
+		island_actors.all()[id] = st
+		made[#made + 1] = id
+		return st, pos
+	end
+	local ok, err = xpcall(function() fn(person) end, debug.traceback)
+	for _, id in ipairs(made) do
+		island_actors.all()[id] = nil
+	end
+	island_weather.force = nil
+	core.registered_nodes.air = air
+	for k in pairs(fakes) do
+		rawset(core, k, saved[k])
+	end
+	if not ok then
+		error(err, 0)
+	end
+end
+local function joined(list)
+	return table.concat(list or {}, "｜")
+end
+
+case("快照：近的人認得出是誰、遠的只說有一個人、更遠的只說有東西在動、山另一邊的看不到；遠處欄講地形", function()
+	in_fake_world(12, function(person)
+		local me = person(9001, "看的人", 480, 0)
+		local near, near_pos = person(9002, "阿近", 480, 30)
+		local far = person(9003, "阿遠", 480, -150)
+		person(9005, "山後", -480, 0)
+		me.known[9002], me.known[9003], me.known[9005] = "阿近", "阿遠", "山後"
+		local snap = island_actors.snapshot(me)
+		local seen = joined(snap["看到"])
+		say("看到：%s", seen)
+		say("遠處：%s", joined(snap["遠處"]))
+		T.check(seen:find("阿近（南，幾十步外）站著", 1, true), "三十公尺外認得出是誰：" .. seen)
+		T.check(seen:find("一個人（北，一兩百步外）", 1, true), "一百五十公尺外只看得出是個人：" .. seen)
+		T.check(not seen:find("阿遠", 1, true), "認識的人遠了也叫不出名字")
+		T.check(not seen:find("山後", 1, true) and not seen:find("西", 1, true), "山另一邊的人看不到")
+		T.check(me.seen and me.seen[9002] and not me.seen[9003], "只記得認出來的人最後在哪")
+		T.eq(me.sight["person_far"], "遠處的人", "遠處的人算一種看到的東西（一路走時會停）")
+		local land = joined(snap["遠處"])
+		T.check(land:find("山頂在西，很遠的地方", 1, true) and land:find("大海在東，不遠處", 1, true)
+			and land:find("一片樹林在西，一兩百步外", 1, true), "遠處欄：" .. land)
+		T.check(#snap["遠處"] <= 6, "遠處欄最多六句")
+		T.eq(snap["時刻"], "中午", "白天的時刻不提月亮")
+		-- 看著他走遠：認出來之後只要還看得出是個人，就還知道是誰
+		near_pos.z = 150
+		seen = joined(island_actors.snapshot(me)["看到"])
+		T.check(seen:find("阿近（南", 1, true), "看著走遠的人還叫得出名字：" .. seen)
+		-- 中間斷過（這一輪看不到），再出現就只是一個人
+		near_pos.x, near_pos.z = -480, 0
+		island_actors.snapshot(me)
+		near_pos.x, near_pos.z = 480, 150
+		seen = joined(island_actors.snapshot(me)["看到"])
+		T.check(not seen:find("阿近", 1, true) and seen:find("一個人（南，一兩百步外）", 1, true), "斷過就認不出來：" .. seen)
+		T.check(joined(island_actors.snapshot(me)["方位"]):find("最後看到阿近是在南", 1, true), "方位欄記得最後認出他的地方")
+	end)
+	-- 站在山上往下看：四百多公尺外沙灘上走動的人，只知道那裡有東西在動
+	in_fake_world(12, function(person)
+		local me = person(9001, "看的人", 70, 0)
+		local mover, mp = person(9004, "阿動", 492, 0)
+		local seen = joined(island_actors.snapshot(me)["看到"])
+		say("山上看沙灘（不動）：%s", seen)
+		T.check(seen:find("有東西（東，很遠的地方）", 1, true) and not seen:find("在動", 1, true), "站著不動的：只知道有東西：" .. seen)
+		mover.act = { kind = "walk", target = { x = mp.x, y = mp.y, z = mp.z + 50 } }
+		seen = joined(island_actors.snapshot(me)["看到"])
+		T.check(seen:find("有東西（東，很遠的地方）在動", 1, true), "在走的：有東西在動：" .. seen)
+		T.eq(me.sight["moving_far"], "遠處在動的東西", "遠處在動的東西算一種看到的東西")
+	end)
+end)
+
+case("快照：夜裡沒有月亮，十五公尺外的人認不出來、一百五十公尺外的看不到；一大群遠處的人併成一兩句", function()
+	local back = island_clock.now()
+	island_clock.advance(22 * 86400 - back) -- 登島後第 22 天：半夜月亮不在天上
+	in_fake_world(0, function(person)
+		local me = person(9001, "看的人", 480, 0)
+		person(9002, "阿近", 480, 15)
+		person(9003, "阿遠", 480, -150)
+		local snap = island_actors.snapshot(me)
+		local seen = joined(snap["看到"])
+		T.check(seen:find("一個人（南，不遠處）", 1, true), "十五公尺外看得出是個人、認不出是誰：" .. seen)
+		T.check(not seen:find("北", 1, true), "一百五十公尺外的看不到：" .. seen)
+		T.eq(snap["時刻"], "深夜，沒有月光，很黑", "夜裡的時刻講有沒有月光")
+	end)
+	island_clock.advance(back - island_clock.now())
+	in_fake_world(12, function(person)
+		local me = person(9001, "看的人", 480, 0)
+		for i = 1, 30 do
+			person(9100 + i, "遠" .. i, 480 + (i % 3), -100 - i * 3)
+		end
+		local t0 = os.clock()
+		local snap
+		for _ = 1, 20 do
+			me.land_cache = nil
+			snap = island_actors.snapshot(me)
+		end
+		local seen = joined(snap["看到"])
+		say("三十個遠處的人：%s（一輪 %.2f 毫秒；整份快照 %d 個字元）", seen, (os.clock() - t0) / 20 * 1000,
+			#core.write_json(snap))
+		T.check(#snap["看到"] <= 6, "三十個人併成幾句：" .. seen)
+		T.check(seen:find("個人（北，一兩百步外）", 1, true), "講得出有幾個人：" .. seen)
+	end)
+end)

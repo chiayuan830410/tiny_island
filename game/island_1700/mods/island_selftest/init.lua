@@ -77,6 +77,14 @@ function T.pass(sim_s, timeout)
 	end, timeout or 60, "過 " .. sim_s .. " 模擬秒")
 end
 
+-- 遠處的地形大目標（山、海、溪…，SPEC §4.2）關掉／打開。只管身邊挖出來的水、只管走路停不停的案例
+-- 用這個把天然的溪和海拿掉，結果才不會跟著選的座標變；每個案例開始時自動打開
+local real_landmarks
+function T.far_land(on)
+	real_landmarks = real_landmarks or island_mapgen.landmarks
+	island_mapgen.landmarks = on and real_landmarks or function() return {} end
+end
+
 function T.sleep(secs)
 	local t0 = core.get_us_time()
 	T.wait(function()
@@ -211,7 +219,7 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear" }) do
+for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "vision" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
@@ -289,6 +297,7 @@ core.register_globalstep(function()
 			return
 		end
 		T.speed() -- 上一個案例換過檔的話，換回來
+		T.far_land(true)
 		co = coroutine.create(current.fn)
 		lost_before = island_actors.lost
 	end

@@ -476,6 +476,7 @@ end)
 
 case("看過流水的地方認得路：走遠了說去溪邊，一路走回去停在水邊", function()
 	-- 選一塊附近沒有天然溪流的地（東南那條溪在對角線上，離這裡很遠）
+	T.far_land(false) -- 這一條只管身邊挖的那段水：遠遠看得到的天然溪流另有案例（vision 組）
 	local g = T.flat(-330, -200, 8)
 	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
 	-- 挖一小段流水

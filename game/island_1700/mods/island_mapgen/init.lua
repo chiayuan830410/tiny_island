@@ -11,6 +11,18 @@ local CRATER_FLOOR = 138
 local NOTCH = 144 -- 四個缺口高度（湖的溢流線）
 local VALLEY_DEPTH = 15
 local VALLEY_W = 45
+-- 植被（生成與「遠處看不看得穿」共用這幾個數，SPEC §4.2 遮蔽）
+local TREE_OUTER_T = 0.93   -- 離島心這個相對半徑以外沒有樹（海灘帶）
+local DENSE_T = 0.58        -- 以內是山坡密林，以外是平原疏林
+local TREE_EVERY_DENSE = 18 -- 密林：每幾格一棵
+local TREE_EVERY_SPARSE = 90 -- 疏林：每幾格一棵
+local TRUNK_W_M = 1         -- 樹幹多寬（公尺）
+local CANOPY_W_M = 5        -- 樹冠多寬（公尺）
+local CANOPY_LO_M = 3       -- 樹冠底離地多高（公尺；幹高 4–6、葉從幹頂下一格起）
+local CANOPY_HI_M = 8       -- 樹冠頂離地多高（公尺）
+local BAMBOO_FRAC = 0.2     -- 十棵裡兩棵是竹（沒有樹冠）
+local STREAM_END_T = 0.985  -- 溪流到離島心這個相對半徑為止（再外面是海）
+local BEACH_T = 0.90        -- 以外、而且夠低的地是沙灘
 
 local abs, sqrt, floor, exp, max, min = math.abs, math.sqrt, math.floor, math.exp, math.max, math.min
 
@@ -98,7 +110,7 @@ local function height(x, z)
 				h = min(h, NOTCH - (t - RIM_T) * 250)
 			end
 			-- 溪道：谷底中線再往下切一條淺溝
-			if perp < 2.5 and t < 0.985 then
+			if perp < 2.5 and t < STREAM_END_T then
 				h = h - 2
 				channel = true
 			end
@@ -107,8 +119,86 @@ local function height(x, z)
 	return floor(h), channel, t
 end
 
--- 給別的 mod 查天然地形用（遠處的火光有沒有被山擋住，SPEC §4.2）：不必把那一帶的區塊載進來
+-- 給別的 mod 查天然地形用（遠處的東西有沒有被山、被樹擋住，SPEC §4.2）：不必把那一帶的區塊載進來
 island_mapgen = { height = height, R = R }
+
+-- 視線遮蔽用（island_sight.clear 的 env.ground）：(x,z) 的地面高度，以及那裡的樹有多密——
+-- 視線貼地走一公尺碰到樹幹的機率、穿過樹冠那一層走一公尺碰到枝葉的機率、樹冠底與頂離地多高。
+-- 沒有樹的地方只回傳高度。照的是生成時的天然樣子：之後砍掉、種下的樹不算
+function island_mapgen.ground(x, z)
+	local h, channel, t = height(x, z)
+	if channel or t >= TREE_OUTER_T or t <= RIM_T or h <= SEA + 1 then
+		return h
+	end
+	local per_m2 = 1 / (t < DENSE_T and TREE_EVERY_DENSE or TREE_EVERY_SPARSE)
+	return h, per_m2 * TRUNK_W_M, per_m2 * (1 - BAMBOO_FRAC) * CANOPY_W_M, CANOPY_LO_M, CANOPY_HI_M
+end
+
+-- 站在 (x,z) 有可能看到的地形大目標（SPEC §4.2 遠處的地形）：每一種最近的那一個。
+-- 只給「它在哪、多大」，看不看得到由 island_sight 決定。每筆：
+--   key＝哪一種, x,y,z＝看的那一點, size＝關鍵尺寸（公尺）, vast＝比樹大得多（只有地形和眼前的東西擋得住）,
+--   dist＝到它最近的邊有多遠（公尺；沒有＝到看的那一點）
+local SEA_LOOK_M = 60    -- 看海看的是岸外這麼遠的海面（公尺）
+local LOOK_UP_M = 1      -- 平躺在地上的目標（水面、沙灘）看的是它上方這麼高的一點：貼著地面的視線會被算成擋住（公尺）
+local PEAK_ALSO_T = { 0.15, 0.22 } -- 山肩：離島心這兩個相對半徑的地方（高約 129、90 m）
+local LANDMARK_SIZE = {  -- 各種大目標的關鍵尺寸（公尺）：量地圖得來
+	peak = 300,   -- 山體（相對半徑 0.30 以內、高 55 m 以上的那一段）約 300 m 寬
+	lake = 80,    -- 火口湖直徑約 85 m
+	sea = 200,    -- 眼前一段海面【假設：取 200 m 寬的一段】
+	beach = 40,   -- 沙灘帶寬約 40–50 m
+	forest = 100, -- 密林的邊緣【假設：取 100 m 寬的一段】
+	stream = 5,   -- 溪寬 5 m
+}
+function island_mapgen.landmarks(x, z)
+	local r = sqrt(x * x + z * z)
+	local out = {}
+	if r < 1 then
+		return out
+	end
+	local ux, uz = x / r, z / r -- 從島心指向這個人
+	local t = r / R
+	-- dist＝快照講的遠近（到它最近的邊；沒給＝到看的那一點）
+	local function add(key, px, py, pz, vast, dist)
+		out[#out + 1] = { key = key, x = px, y = py, z = pz, size = LANDMARK_SIZE[key], vast = vast, dist = dist }
+	end
+	local function on_ray(key, rr, up, vast, dist)
+		local px, pz = ux * rr, uz * rr
+		add(key, px, height(floor(px + 0.5), floor(pz + 0.5)) + up, pz, vast, dist)
+	end
+	if t > RIM_T then
+		-- 山頂：火口緣朝這邊的那一點。山頂是圓的，從山下看不到最高那一點，
+		-- 所以山頂下面一點的山肩（PEAK_ALSO_T）看得到也算看得到山頂
+		on_ray("peak", RIM_T * R, 0, true)
+		local peak = out[#out]
+		peak.also = {}
+		for i, at in ipairs(PEAK_ALSO_T) do
+			if t > at then
+				local px, pz = ux * at * R, uz * at * R
+				peak.also[i] = { x = px, y = height(floor(px + 0.5), floor(pz + 0.5)), z = pz }
+			end
+		end
+	end
+	add("lake", 0, NOTCH + LOOK_UP_M, 0, true, max(0, r - RIM_T * R))
+	if t < 1 then
+		add("sea", ux * (R + SEA_LOOK_M), SEA + LOOK_UP_M, uz * (R + SEA_LOOK_M), false, R - r)
+	end
+	if t < TREE_OUTER_T then
+		on_ray("beach", (1 + TREE_OUTER_T) / 2 * R, LOOK_UP_M, false, TREE_OUTER_T * R - r)
+	end
+	if t > DENSE_T then
+		on_ray("forest", (DENSE_T - 0.03) * R, CANOPY_HI_M, true, r - DENSE_T * R)
+	end
+	-- 最近的溪：四條溪在四條對角線上，取這個人所在象限的那一條、離他最近的那一點
+	local sx, sz = x >= 0 and 1 or -1, z >= 0 and 1 or -1
+	local along = (x * sx + z * sz) / 1.4142
+	along = max(RIM_T * R, min(STREAM_END_T * R - 5, along))
+	local px, pz = floor(sx * along / 1.4142 + 0.5), floor(sz * along / 1.4142 + 0.5)
+	local h, channel = height(px, pz)
+	if channel then
+		add("stream", px, h + 1 + LOOK_UP_M, pz, false)
+	end
+	return out
+end
 
 core.register_on_generated(function(minp, maxp, blockseed)
 	if minp.y > PEAK + 20 or maxp.y < -60 then
@@ -151,7 +241,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 						id = (y <= SEA - 4) and c_gravel or c_sand -- 淺水鋪沙
 					elseif channel then
 						id = c_gravel -- 溪床
-					elseif h <= SEA + 2 and t > 0.90 then
+					elseif h <= SEA + 2 and t > BEACH_T then
 						id = c_sand -- 海灘帶
 					elseif t < RIM_T then
 						id = c_gravel -- 火口內
@@ -192,14 +282,14 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	for z = minp.z + 2, maxp.z - 2 do
 		for x = minp.x + 2, maxp.x - 2 do
 			local h, channel, t = height(x, z)
-			if not channel and t < 0.93 and t > RIM_T and h > SEA + 1 and h < 190
+			if not channel and t < TREE_OUTER_T and t > RIM_T and h > SEA + 1 and h < 190
 				and h + 9 <= y1 and h + 1 >= y0 then
 				local hv = hash(x, z)
 				-- 密度：山坡密林（~1/18）、平原疏林（~1/90）
-				local density = (t < 0.58) and 18 or 90
+				local density = (t < DENSE_T) and TREE_EVERY_DENSE or TREE_EVERY_SPARSE
 				if hv % density == 0 then
 					local kind = hv % 10
-					if kind < 2 then
+					if kind < BAMBOO_FRAC * 10 then
 						-- 竹：細高一柱
 						local ht = 5 + hv % 3
 						for dy = 1, ht do
