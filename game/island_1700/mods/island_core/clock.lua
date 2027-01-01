@@ -1,8 +1,8 @@
 -- 世界唯一的時鐘（SPEC §5）：全世界只有這一個「現在是第幾天、幾點」的來源，
 -- 也只有這一個「一個真實秒等於幾個模擬秒」的比例（island_clock.scale()）。
 -- 身體、動作耗時、走路、動物、作物、天氣、火，全部用它推進；沒有第二個時鐘。
--- 為什麼不用引擎的 get_day_count：10/20 倍速只加速日夜，其他一切的上限是 5 倍
--- （island_speed.simmult）；兩者會分岔，季節必須跟著這個時鐘走。
+-- 為什麼不用引擎的 get_day_count：引擎的日夜只是畫面上的天色；世界的時間由這裡
+-- 自己存檔、自己推進，季節必須跟著這個時鐘走。
 
 island_clock = {}
 
@@ -16,19 +16,18 @@ island_clock.LANDING_DOY = tonumber(core.settings:get("island_landing_doy")) or 
 -- 倍速（SPEC §5，觀察者用 /speed 調）。檔位是資料：key＝/speed 後面打的字、mult＝倍率。
 -- 1 倍＝一天 20 分鐘真實時間。慢速檔是給人看清楚、也讓模型來得及反應的：
 -- 模型想一次約 5 個真實秒，1 倍時等於模擬世界過了 6 分鐘，1/20 倍時是 18 秒。
+-- 最快就是 5 倍（2027-01-01 Ken 定，拿掉 10、20）：思考是真實網路時間加速不了，
+-- 再快的話人等於一直站著想、世界卻飛快過去，來不及反應就死（陳石 20 倍速脫水事件）。
 -- ------------------------------------------------------------------
 island_speed = { mult = 1, paused = nil }
-island_speed.TIERS = {
+island_speed.TIERS = { -- 由慢到快排；最後一檔就是最快（/speed 的說明照這個講）
 	{ key = "1/20", mult = 1 / 20 },
 	{ key = "1/10", mult = 1 / 10 },
 	{ key = "1/5", mult = 1 / 5 },
 	{ key = "1", mult = 1 },
 	{ key = "2", mult = 2 },
 	{ key = "5", mult = 5 },
-	{ key = "10", mult = 10 }, -- 超過 sim_cap 的檔位只加速日夜（快轉夜晚用）
-	{ key = "20", mult = 20 },
 }
-island_speed.sim_cap = 5 -- 人與動物的世界最快幾倍
 -- 每局開機用哪一檔（2027-01-01 Ken 定：1 倍）
 island_speed.DEFAULT_TIER = "1"
 
@@ -38,6 +37,17 @@ function island_speed.tier(key)
 			return t
 		end
 	end
+end
+
+-- 表上跟 mult 最接近的一檔
+function island_speed.nearest(mult)
+	local best
+	for _, t in ipairs(island_speed.TIERS) do
+		if not best or math.abs(t.mult - mult) < math.abs(best.mult - mult) then
+			best = t
+		end
+	end
+	return best
 end
 
 -- 目前倍率的寫法（「1/20」「5」）：給觀察者看
@@ -54,8 +64,14 @@ local function apply_time_speed()
 	core.settings:set("time_speed", tostring(island_speed.paused and 0 or island_clock.RATE * island_speed.mult))
 end
 
+-- 世界的倍率只能是表上的一檔（SPEC §5）：表外的（例如從舊資料讀回已經拿掉的 10、20）
+-- 落到最接近的一檔並記一行，不讓世界跑在沒人想過的倍率上
 function island_speed.set(n)
-	island_speed.mult = n
+	local t = island_speed.nearest(n)
+	if math.abs(t.mult - n) > 1e-9 then
+		core.log("warning", ("[island_speed] 倍率 %s 不在檔位表上，改用最接近的 %s 倍"):format(tostring(n), t.key))
+	end
+	island_speed.mult = t.mult
 	apply_time_speed()
 end
 -- 整個世界暫停（SPEC §9）：模型叫不到的時候，時間不能自己往前走——
@@ -79,13 +95,12 @@ function island_speed.resume()
 		core.log("action", "[island_speed] 繼續")
 	end
 end
--- 世界的倍率（日夜以外的一切）：上限 sim_cap——思考是真實網路時間加速不了，
--- 世界若跑更快，角色來不及反應就死（陳石 20 倍速脫水事件）。
+-- 世界此刻的倍率（暫停＝0）；日夜用的是同一個倍率
 function island_speed.simmult()
 	if island_speed.paused then
 		return 0
 	end
-	return math.min(island_speed.mult, island_speed.sim_cap)
+	return island_speed.mult
 end
 core.register_on_mods_loaded(function()
 	-- 每局開機回到預設檔（蓋掉上次殘留的 time_speed）
@@ -111,7 +126,7 @@ function island_clock.day()
 	return math.floor(sim / 86400)
 end
 
--- 一天內的小時（0..24），由模擬時鐘算（不看引擎日夜，快轉時兩者不同步）
+-- 一天內的小時（0..24），由模擬時鐘算（不看引擎日夜：那只是天色）
 function island_clock.hour()
 	return (sim % 86400) / 3600
 end

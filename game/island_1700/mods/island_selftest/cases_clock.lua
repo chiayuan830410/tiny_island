@@ -142,22 +142,34 @@ case("時鐘：每一類動作的耗時是模擬秒，換檔位不變", function
 	end
 end)
 
-case("時鐘：/speed 認得 1/20、1/10、1/5；世界上限 5 倍；開機是 1 倍", function()
+case("時鐘：/speed 只有 1/20、1/10、1/5、1、2、5 六檔；10、20 不收；開機是 1 倍", function()
 	local speed = core.registered_chatcommands["speed"].func
-	for key, mult in pairs({ ["1/20"] = 0.05, ["1/10"] = 0.1, ["1/5"] = 0.2, ["1"] = 1, ["2"] = 2, ["5"] = 5 }) do
+	local legal = { ["1/20"] = 0.05, ["1/10"] = 0.1, ["1/5"] = 0.2, ["1"] = 1, ["2"] = 2, ["5"] = 5 }
+	T.eq(#island_speed.TIERS, 6, "檔位表只有六檔")
+	for key, mult in pairs(legal) do
 		T.check(speed("測試", key), "/speed " .. key .. " 可以設")
 		T.check(math.abs(island_speed.mult - mult) < 1e-9, key .. " 的倍率是 " .. mult)
 		T.check(math.abs(island_clock.scale() - island_clock.RATE * mult) < 1e-6, key .. "：一個真實秒＝" .. island_clock.RATE * mult .. " 模擬秒")
+		T.check(math.abs(tonumber(core.settings:get("time_speed")) - island_clock.RATE * mult) < 1e-6,
+			key .. "：日夜跟世界同一個倍率（time_speed " .. tostring(core.settings:get("time_speed")) .. "）")
 		T.eq(island_speed.label(), key, "顯示的檔位")
 	end
 	T.check(speed("測試", " 1/20 "), "前後有空白也認得")
-	for _, key in ipairs({ "10", "20" }) do
-		T.check(speed("測試", key), "/speed " .. key .. " 可以設")
-		T.eq(island_speed.simmult(), island_speed.sim_cap, key .. " 倍：世界仍是上限 " .. island_speed.sim_cap .. " 倍")
-	end
-	for _, bad in ipairs({ "3", "0", "1/3", "", "快" }) do
+	-- 拿掉的 10、20 和其他不認得的字：不換檔，回用法、列出全部合法檔位與目前的檔位
+	speed("測試", "2")
+	for _, bad in ipairs({ "10", "20", "3", "0", "1/3", "", "快" }) do
 		local ok, msg = speed("測試", bad)
-		T.check(ok == false and tostring(msg):find("1/20", 1, true), "不認得的「" .. bad .. "」會列出可用的檔位")
+		T.check(ok == false, "「" .. bad .. "」不收")
+		for key in pairs(legal) do
+			T.check(tostring(msg):find(key, 1, true), "「" .. bad .. "」的回覆列出 " .. key .. "：" .. tostring(msg))
+		end
+		T.check(tostring(msg):find("目前 2 倍", 1, true), "回覆講目前的檔位：" .. tostring(msg))
+		T.eq(island_speed.mult, 2, "「" .. bad .. "」沒有換檔")
+	end
+	-- 表外的倍率（例如舊資料讀回的 10、20）：落到最接近的一檔
+	for n, key in pairs({ [10] = "5", [20] = "5", [3] = "2", [0.03] = "1/20" }) do
+		island_speed.set(n)
+		T.eq(island_speed.label(), key, "設 " .. n .. " 倍落到 " .. key .. " 倍")
 	end
 	T.eq(island_speed.DEFAULT_TIER, "1", "開機的檔位")
 	T.check(island_speed.tier(island_speed.DEFAULT_TIER), "開機的檔位在檔位表裡")
