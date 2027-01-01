@@ -166,6 +166,7 @@ local EFFORT = {
 	think = "still",      -- 等大腦回覆：站在原地想事情（SPEC §5 模型回覆為非同步）
 	wait = "still",       -- 站著等：手上的事剛做完、重複嘗試多耗的時間、等引擎載好身邊的地、等大腦服務重試
 	observe = "still",
+	consult = "still",    -- 查通則的一條：站著想一下自己本來就知道的事
 	speak = "still",
 	eat = "still",        -- FAO 2004 表 5.1「吃飯」1.4–1.5，跟站著同一級
 	drink = "still",

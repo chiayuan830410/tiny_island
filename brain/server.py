@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # 主機側大腦服務：包 claude -p。為什麼跑主機：訂閱憑證在 macOS Keychain，
 # 容器拿不到（SPEC §12）。隔離參數照 SPEC §11；每次呼叫記 calls.jsonl。
-# /decide 的系統提示詞＝角色提示詞＋遊戲帶來的通則全文（SPEC 附錄 G）。
+# /decide 的系統提示詞＝角色提示詞＋遊戲帶來的通則固定的那一份（物品以外各類的全文＋物品的名字，SPEC 附錄 G）。
+# 跟著情況變的通則條目在快照（輸入）裡，不進系統提示詞：系統提示詞每一輪一字不變才吃得到快取。
 #
 # 入口：
 #   POST /decide     一個角色的一次決定（感知快照 → 意圖）
@@ -268,7 +269,7 @@ def run_model(kind, name, text, model, ship, system_extra, guide, session, born=
     env.update(ISOLATION_ENV)
     system = SYSTEM[kind].replace('{ORIGIN}', ORIGIN[bool(born)]).replace('{NAME}', name)
     if guide and kind == 'decide':
-        # 通則全文（SPEC 附錄 G）：由遊戲從資料產生、每次帶過來，這裡不存第二份——
+        # 通則固定的那一份（SPEC 附錄 G）：由遊戲從資料產生、每次帶過來，這裡不存第二份——
         # 服務重開不必等誰補送，遊戲資料改了也不會留著舊的。出發前的決定不帶通則
         system += '\n\n通則：\n\n' + guide
     if system_extra:  # 測試場景用的附加提示（正式局不帶）

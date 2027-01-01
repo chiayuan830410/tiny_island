@@ -1,23 +1,38 @@
 -- island_guide：通則（SPEC §0 常識、附錄 G）。
 -- 這個世界裡人人都知道的事：每樣物品怎麼用、怎麼做，動物植物的習性，地上水裡各是什麼。
 -- 內容一律從遊戲資料產生（物品表、配方表、食物表、作物表、物種表），資料改了通則就跟著改，
--- 不另外手寫一份。四個出口：
---   brief(key)   一句話，快照看到／拿到那樣東西時附上
---   lookup(text) 一條的全文（自動測試核對條目用；角色看的是提示詞最後的全文）
---   text()       全部條目的全文，接在角色提示詞最後（附錄 G）
---   export_md()  整份 GUIDE.md（給人看：text() 前面加一段給開發者的說明）
--- 另外給自動測試用的：build()（重組一次）、node_key(方塊名)（那種方塊在哪一條）、duration_zh(分鐘)。
+-- 不另外手寫一份。角色看得到的分三處（SPEC 附錄 G「角色怎麼看到」，Ken 2027-01-01 裁示）：
+--   text()         固定的那一份，接在角色提示詞最後：物品以外各類的全文＋全部物品的名字。
+--                  每一輪一字不變（吃得到快取），所以跟著情況變的東西一律不放這裡
+--   turn(keys, o)  一份快照的「通則」欄：身上的、眼前的物品和用它們做得出來的成品各附整條，
+--                  附過的隔一陣子才再附；物品以外的各附一句
+--   consult(text)  角色查一條（consult 動作）：全文，或照實回報沒有這一條／對到哪幾條
+-- 給人看的：full_text()（每一條的全文）、export_md()（整份 GUIDE.md）。
+-- 給自動測試與開發用的：build()（重組一次）、lookup(text)（照名字找一條，找不準時會自己挑，角色不走這條）、
+-- node_key(方塊名)（那種方塊在哪一條）、duration_zh(分鐘)、brief(key)、entry(key)、entries()。
 -- 每一條怎麼組（第一句從哪來、拿來頂的不重複、工時照實印……）見 SPEC 附錄 G。
 
 island_guide = {}
 
 local MEAL_KCAL = 700    -- 一餐飯的熱量（用來把熱量講成「頂幾餐」）
 local JIN_KG = 0.6       -- 一斤幾公斤
-local BRIEF_MAX = 14     -- 一份快照最多附幾句（多的要自己查）
+local ITEM_CAT = "物品"  -- 只在提示詞裡列名字的那一類
+local NAME_SEP = "｜"     -- 名字清單用什麼隔開（有的物品名裡有頓號：「車架（軸、轅和軛）」）
+
+-- 角色怎麼看到通則的可調數字（SPEC 附錄 G「角色怎麼看到」；提示詞裡講到的數字也從這裡印）
+island_guide.CFG = {
+	brief_max = 14,    -- 句：一份快照裡，物品以外的東西最多各附一句的句數
+	entry_max = 20,    -- 條：一份快照最多附幾條物品的整條條目【假設】
+	resend_turns = 20, -- 次：一條附過之後，接下來幾份快照不再附（0＝每一份都附）【假設：約一次換摘要之間的輪數】
+	consult_keep = 3,  -- 條：「查到的通則」欄留最近查的幾條
+	consult_s = 2,     -- 模擬秒：查一條花多久
+	suggest_max = 8,   -- 個：查不到時，回報裡最多列幾個名字裡有那幾個字的條目
+}
 
 local ACTIVE_ZH = { day = "白天活動", night = "夜裡活動", always = "日夜都活動" }
 
 local entries, by_key = {}, {}
+local uses = {} -- 物品名 → 用它當材料的做法（build 最後建）
 
 local function item_zh(name)
 	local def = core.registered_items[name]
@@ -710,6 +725,19 @@ local function build()
 		end
 		return a.zh < b.zh
 	end)
+
+	-- 每樣東西當材料的做法各做出哪一條（turn 用；從配方表算，不比名字）
+	uses = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		local pk = r.product or r.under
+		-- 成品是裝著水的容器（燒開水）：做法寫在那種容器的那一條
+		local w = island_items.WATER_ITEM[pk]
+		pk = w and w.c.empty or pk
+		for name in pairs(r.ingredients) do
+			uses[name] = uses[name] or {}
+			table.insert(uses[name], { key = pk, ingredients = r.ingredients })
+		end
+	end
 end
 island_guide.build = build
 
@@ -719,28 +747,104 @@ function island_guide.brief(key)
 	return e and (e.zh .. "：" .. e.brief)
 end
 
--- 一組 key（有重複沒關係）→ 快照的「通則」欄
-function island_guide.briefs(keys)
-	local out, done = {}, {}
-	for _, k in ipairs(keys) do
-		if not done[k] and #out < BRIEF_MAX then
-			done[k] = true
-			out[#out + 1] = island_guide.brief(k)
-		end
-	end
-	return #out > 0 and out or nil
-end
-
-function island_guide.full(e)
-	local s = "【" .. e.zh .. "】" .. e.brief
+-- 一條的內容：第一句＋其餘各句
+local function body(e)
+	local s = e.brief
 	for _, m in ipairs(e.more) do
 		s = s .. "。" .. m
 	end
 	return s
 end
 
--- 角色查通則：名字一模一樣的先、其次是對象裡提到的條目名最長的。
--- 同一個叫法對到好幾條（「竹筒」＝竹筒（空）和竹筒（滿））：有做法的那一條先，不然查不到怎麼做
+function island_guide.full(e)
+	return "【" .. e.zh .. "】" .. body(e)
+end
+
+-- 用 have（物品名的集合）裡的東西當材料做得出來的成品，只往外一層。
+-- 「做得出來」＝那條做法的每一種材料都在 have 裡（只看種類；數量、工具、場所不看——缺什麼條目裡寫著）。
+-- order＝那些物品的先後（身上的先、近的先）。回傳成品的 key，照用到的材料的先後，一樣的照配方表的順序
+local function products_of(order, have)
+	local out, done = {}, {}
+	for _, name in ipairs(order) do
+		for _, u in ipairs(uses[name] or {}) do
+			local all = true
+			for ing in pairs(u.ingredients) do
+				all = all and have[ing] ~= nil
+			end
+			if all and not done[u.key] and not have[u.key] and by_key[u.key] then
+				done[u.key] = true
+				out[#out + 1] = u.key
+			end
+		end
+	end
+	return out
+end
+
+-- 一份快照的「通則」欄（SPEC §4.2、附錄 G「角色怎麼看到」）。
+-- keys＝這個人身上的、眼前的東西各在哪一條（有重複沒關係，照看到的先後）。
+-- o.held[key]＝在身上；o.dist[key]＝離多遠（公尺）；o.sent[key]＝上一次附這一條是第幾份快照；o.turn＝這是第幾份。
+-- 物品（條目的類別是物品，看資料不看 key 長什麼樣）附整條，加上用它們當材料做得出來的成品（一層）；
+-- 其餘各附一句——它們的全文在提示詞裡。
+-- 回傳：欄位的內容（沒有東西是 nil）、這一份附了整條的是哪幾條（給 island_actors.guide_delivered 記）
+function island_guide.turn(keys, o)
+	o = o or {}
+	local C = island_guide.CFG
+	local held, dist, sent, now = o.held or {}, o.dist or {}, o.sent or {}, o.turn or 0
+	local briefs, items, have, done = {}, {}, {}, {}
+	for i, k in ipairs(keys) do
+		local e = by_key[k]
+		if e and not done[k] then
+			done[k] = true
+			if e.cat == ITEM_CAT then
+				items[#items + 1] = { key = k, held = held[k] and 0 or 1, d = dist[k] or 0, i = i }
+				have[k] = true
+			elseif #briefs < C.brief_max then
+				briefs[#briefs + 1] = island_guide.brief(k)
+			end
+		end
+	end
+	-- 身上的先，再來近的先；一樣近照看到的先後
+	table.sort(items, function(a, b)
+		if a.held ~= b.held then
+			return a.held < b.held
+		end
+		if a.d ~= b.d then
+			return a.d < b.d
+		end
+		return a.i < b.i
+	end)
+	local order = {}
+	for i, it in ipairs(items) do
+		order[i] = it.key
+	end
+	for _, k in ipairs(products_of(order, have)) do
+		order[#order + 1] = k
+	end
+	local out, attached, left = {}, {}, 0
+	for _, k in ipairs(order) do
+		-- 附過的隔一陣子才再附：延續的對話裡先前那一份還在（SPEC D36）
+		local recent = C.resend_turns > 0 and sent[k] and now - sent[k] <= C.resend_turns
+		if not recent then
+			if #attached < C.entry_max then
+				attached[#attached + 1] = k
+				out[#out + 1] = by_key[k].zh .. "：" .. body(by_key[k])
+			else
+				left = left + 1
+			end
+		end
+	end
+	if left > 0 then
+		out[#out + 1] = ("還有 %d 條這一次沒附上"):format(left)
+	end
+	for _, b in ipairs(briefs) do
+		out[#out + 1] = b
+	end
+	return #out > 0 and out or nil, attached
+end
+
+-- 照名字找一條（自動測試與開發用；角色查通則走 consult，不走這裡——這裡找不準時會自己挑一條）：
+-- 名字一模一樣的先、其次是提到的條目名最長的。
+-- 同一個叫法對到好幾條（「竹筒」＝竹筒（空）和竹筒（滿））：有做法的那一條先
 function island_guide.lookup(text)
 	text = (text or ""):gsub("%s", "")
 	local best, blen, same
@@ -761,35 +865,122 @@ function island_guide.lookup(text)
 	return best and island_guide.full(best)
 end
 
--- 全部條目的全文，照類別分。角色提示詞最後接的就是這一份（附錄 G），
--- 所以這裡不能有給開發者看的話；同一份資料每次產生的字要一模一樣（提示詞不變才吃得到快取）
-function island_guide.text()
+-- 照名字對條目，不挑：回傳「就是這個名字」的條目（可能不只一條）、名字裡有這幾個字的條目。
+-- 條目自己的名字（標題）對上的算數；沒有，才看別的叫法（去掉份量的名字、做法的名稱…）
+local function match(text)
+	local own, alias, part = {}, {}, {}
+	for _, e in ipairs(entries) do
+		local title = e.title or e.zh
+		if title == text or e.zh == text then
+			own[#own + 1] = e
+		else
+			local hit = false
+			for _, a in ipairs(e.aliases) do
+				hit = hit or a == text
+			end
+			if hit then
+				alias[#alias + 1] = e
+			elseif title:find(text, 1, true) then
+				part[#part + 1] = e
+			end
+		end
+	end
+	return #own > 0 and own or alias, part
+end
+
+local function titles(list, max)
 	local out = {}
-	local cat
+	for i = 1, math.min(#list, max or #list) do
+		out[i] = list[i].title or list[i].zh
+	end
+	return table.concat(out, "、") .. ((max and #list > max) and (" 等 " .. #list .. " 條") or "")
+end
+
+-- 角色查通則的一條（consult 動作，SPEC 附錄 G「查一條」）。回傳：全文（沒查到是 nil）、「剛剛」欄的回報。
+-- 名字要對得上一條：沒有這個名字、一個名字對到好幾條，都照實回報，不替他挑（第一原則）
+function island_guide.consult(text)
+	text = (text or ""):gsub("%s", "")
+	if text == "" then
+		return nil, "沒寫要查通則的哪一條，什麼也沒查"
+	end
+	local exact, part = match(text)
+	if #exact == 1 then
+		return island_guide.full(exact[1]), "查了通則的「" .. (exact[1].title or exact[1].zh) .. "」"
+	end
+	if #exact > 1 then
+		return nil, ("通則裡叫「%s」的有 %d 條：%s，沒寫是哪一條，什麼也沒查"):format(text, #exact, titles(exact))
+	end
+	return nil, "通則裡沒有「" .. text .. "」這一條"
+		.. (#part > 0 and ("，名字裡有「" .. text .. "」的是：" .. titles(part, island_guide.CFG.suggest_max)) or "")
+end
+
+-- 把條目照類別印成一節一節。names_only[類別]＝那一類只印 intro 和名字
+local function sections(names_only, intro)
+	local out = {}
+	local cat, names
+	local function flush()
+		if names then
+			out[#out + 1] = table.concat(names, NAME_SEP)
+			out[#out + 1] = ""
+			names = nil
+		end
+	end
 	for _, e in ipairs(entries) do
 		if e.cat ~= cat then
+			flush()
 			cat = e.cat
 			out[#out + 1] = "## " .. cat
 			out[#out + 1] = ""
+			if names_only[cat] then
+				out[#out + 1] = intro
+				out[#out + 1] = ""
+				names = {}
+			end
 		end
-		out[#out + 1] = "### " .. (e.title or e.zh)
-		out[#out + 1] = ""
-		out[#out + 1] = "- " .. e.brief
-		for _, m in ipairs(e.more) do
-			out[#out + 1] = "- " .. m
+		if names then
+			names[#names + 1] = e.title or e.zh
+		else
+			out[#out + 1] = "### " .. (e.title or e.zh)
+			out[#out + 1] = ""
+			out[#out + 1] = "- " .. e.brief
+			for _, m in ipairs(e.more) do
+				out[#out + 1] = "- " .. m
+			end
+			out[#out + 1] = ""
 		end
-		out[#out + 1] = ""
 	end
+	flush()
 	return table.concat(out, "\n")
+end
+
+-- 物品那一節開頭的一段：只講條目在哪裡看得到（事實），不講該不該查。數字從 CFG 印
+local function items_intro()
+	local C = island_guide.CFG
+	return ("這一類在這裡只列名字，條目不在這裡。拿在身上的、眼前看得到的物品，和材料都在身上或眼前的那些做法做出來的東西，"
+		.. "條目附在輸入的「通則」欄：一次最多 %d 條，身上的先、近的先%s。其餘的條目要查（consult，對象寫下面的名字）才看得到；"
+		.. "查到的在輸入的「查到的通則」欄，留最近查的 %d 條。"):format(C.entry_max,
+			C.resend_turns > 0 and ("；附過的那一條，接下來 " .. C.resend_turns .. " 次輸入不再附") or "", C.consult_keep)
+end
+
+-- 固定的那一份：物品以外各類的全文＋全部物品的名字。角色提示詞最後接的就是這一份（附錄 G），
+-- 所以這裡不能有給開發者看的話；同一份資料每次產生的字要一模一樣（提示詞不變才吃得到快取）
+function island_guide.text()
+	return sections({ [ITEM_CAT] = true }, items_intro())
+end
+
+-- 每一條的全文（給人看的 GUIDE.md；角色要看物品的條目是靠快照的「通則」欄和 consult）
+function island_guide.full_text()
+	return sections({})
 end
 
 function island_guide.export_md()
 	return table.concat({ "# 通則", "",
 		"這個世界裡人人都知道的事。**這份檔案是從遊戲資料自動產生的，不要手改**",
 		"（改物品表、配方表、作物表、物種表或 `island_guide` 的世界元素表，再跑 `tools/selftest.sh`）。", "",
-		"角色怎麼看到：下面各節的全文每一輪都接在角色提示詞的最後；",
-		"拿在身上、看在眼裡的東西，快照的「通則」欄另外附上那一條的第一句。", "", "" }, "\n")
-		.. island_guide.text()
+		"這裡是每一條的全文，給人看的。角色怎麼看到（SPEC 附錄 G）：「物品」以外各節的全文和全部物品的名字，",
+		"每一輪都接在角色提示詞的最後；拿在身上、看在眼裡的物品，和用它們當材料做得出來的東西，",
+		"條目附在快照的「通則」欄；其餘物品的條目，角色要查（consult）才看得到。", "", "" }, "\n")
+		.. island_guide.full_text()
 end
 
 function island_guide.entries()

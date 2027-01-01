@@ -984,7 +984,7 @@ local TRANSIENT = {
 	awaiting = true, hand_shown = true, last_pos = true, last_yaw = true, lost = true, embody_fail_at = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 	size_obj = true, size_shown = true,
-	sight = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
+	sight = true, guide_pending = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
 	sight_at = true, far_at = true, recall_at = true, fetch_legs = true,
 	lead = true, -- 套著的牛車（SPEC §3.5.4）：不存；重開機後車停在原地，要再套一次
 }

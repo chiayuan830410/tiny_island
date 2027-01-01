@@ -148,15 +148,16 @@ class BrainServerTest(unittest.TestCase):
                                'session': 'w1:7'})
         self.assertIn('--no-session-persistence', self.last()['argv'])
 
-    def test_guide_full_text_is_in_decide_prompt_only(self):
-        # 通則全文由遊戲帶來，接在角色提示詞最後；大腦服務不另存一份
-        guide = '## 作物\n\n### 地瓜\n\n- 種子是地瓜，約 150 天熟\n'
+    def test_guide_fixed_part_is_in_decide_prompt_only(self):
+        # 通則固定的那一份（物品以外各類的全文＋物品的名字）由遊戲帶來，接在角色提示詞最後；大腦服務不另存一份
+        guide = '## 作物\n\n### 地瓜\n\n- 種子是地瓜，約 150 天熟\n\n## 物品\n\n這一類在這裡只列名字。\n\n刀｜斧頭\n'
         self.assertEqual(self.decide(guide=guide, system_extra='（測試附加）')[0], 200)
         seen = self.last()
         argv = seen['argv']
         system = argv[argv.index('--system-prompt') + 1]
         self.assertTrue(system.startswith('你是林阿水'))
-        self.assertIn('通則的全文就在這份說明的最後', system)
+        self.assertIn('物品的條目不在那裡', system)
+        self.assertNotIn('通則的全文就在這份說明的最後', system)
         self.assertTrue(system.endswith('通則：\n\n' + guide + '\n\n（測試附加）'), system[-80:])
         self.assertNotIn('通則目錄', system)
         # 隔離照舊：全文是放在系統提示詞裡，不是靠 claude 自己去載入什麼檔案
@@ -165,10 +166,14 @@ class BrainServerTest(unittest.TestCase):
         self.assertEqual(argv[argv.index('--setting-sources') + 1], '')
         self.assertEqual(argv[argv.index('--tools') + 1], '')
         self.assertEqual(os.listdir(seen['cwd']), [])
-        # 同一個角色下一輪帶同一份通則，系統提示詞一個字都不變（延續對話才吃得到快取）
-        self.decide(guide=guide, system_extra='（測試附加）')
-        argv = self.last()['argv']
+        # 同一個角色下一輪帶同一份通則、不一樣的快照（「通則」欄附的條目每一輪不同），
+        # 系統提示詞一個字都不變：跟著情況變的東西只在輸入裡，不進系統提示詞（延續對話才吃得到快取）
+        turn2 = '{"通則":["竹竿：砍倒竹子得到"],"查到的通則":["【斧頭】砍樹用"]}'
+        self.decide(guide=guide, system_extra='（測試附加）', input=turn2)
+        seen2 = self.last()
+        argv = seen2['argv']
         self.assertEqual(argv[argv.index('--system-prompt') + 1], system)
+        self.assertNotIn('砍倒竹子得到', system)
         # 沒帶通則（自動測試）照樣能問，只是提示詞後面沒有那一段
         self.decide()
         argv = self.last()['argv']
@@ -339,14 +344,25 @@ class BrainServerTest(unittest.TestCase):
         for word in ('生孩子', '生小孩', '繁衍', '後代', '傳宗', '懷孕', '應該', '最好'):
             self.assertNotIn(word, text)
 
-    def test_no_consult_action_anywhere(self):
-        # 查通則的動作拿掉了（SPEC 附錄 G）：動作清單、角色提示詞、出發前提示詞都不能再提到它
+    def test_consult_is_listed_as_a_fact_not_a_suggestion(self):
+        # 查通則的動作（SPEC 附錄 G，Ken 2027-01-01 裁示）：清單上有、提示詞講得出查到的在哪一欄；
+        # 只講有這個動作、結果在哪，不叫人去查（第一原則）。出發前的決定沒有通則，也就沒有這個動作
         enum = json.load(open(os.path.join(HERE, 'action_schema.json'), encoding='utf-8'))['properties']['action']['enum']
-        self.assertNotIn('consult', enum)
-        for name in ('character_system.txt', 'prepare_system.txt'):
-            text = open(os.path.join(HERE, name), encoding='utf-8').read()
-            for word in ('consult', '查到的通則', '查通則'):
-                self.assertNotIn(word, text, name)
+        self.assertIn('consult', enum)
+        text = open(os.path.join(HERE, 'character_system.txt'), encoding='utf-8').read()
+        line = [l for l in text.split('\n') if l.startswith('- consult：')]
+        self.assertEqual(len(line), 1)
+        self.assertIn('查到的通則', line[0])
+        self.assertIn('查到的通則', text.split('欄位有：', 1)[1].split('。', 1)[0], '輸入的欄位清單要列出這一欄')
+        guide_part = [l for l in text.split('\n') if '通則' in l]
+        for l in guide_part:
+            for word in ('應該', '最好', '記得先', '不妨', '建議', '先查', '要先'):
+                self.assertNotIn(word, l)
+        # 提示詞不寫死數字（一次附幾條、留幾條）：那些數字在遊戲帶來的通則裡，從同一份設定印
+        self.assertNotRegex(line[0], r'[0-9三]\s*條')
+        prep = open(os.path.join(HERE, 'prepare_system.txt'), encoding='utf-8').read()
+        for word in ('consult', '查到的通則'):
+            self.assertNotIn(word, prep)
 
     def test_prompt_and_schema_name_the_same_actions_and_fields(self):
         # 提示詞和 schema 是同一組動作、同一組欄位：schema 有的動作提示詞都有一行說明，
