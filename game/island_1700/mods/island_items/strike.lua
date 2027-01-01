@@ -48,6 +48,8 @@ island_items.STRIKE = {
 	[P .. "copper_ore"] = { len = 0.15 },
 	[P .. "quartz"] = { len = 0.06 },
 	[P .. "jade"] = { len = 0.12 },
+	-- 珊瑚石一塊跟石塊一樣重，長度比照石塊【假設】
+	[P .. "coral_stone"] = { len = 0.12 },
 	[P .. "coconut"] = { len = 0.2 },
 	-- 工具壞了留下的東西（SPEC §4.6）：沒有柄的鐵頭握在手裡，比裝了柄的短；利度照原本那把【假設】
 	[P .. "axe_head"] = { len = 0.15, edge = true, sharp = 0.6 },
@@ -86,7 +88,7 @@ for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "f
 	"feather", "sinew", "fat", "rawhide", "leather", "leather_thong", "bone_needle", "bone_hook", "glue",
 	"clay", "sand", "pot_clay_raw", "jar_raw", "bowl_raw", "brick_raw", "roof_tile_raw",
 	"ramie_root", "ramie_stem", "ramie_fiber", "thread", "cloth_strip", "clothes", "net_panel",
-	"dirt_pile", "bellows", "iron_ore_crushed", "copper_ore_crushed", "gold_coin", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
+	"dirt_pile", "shell", "lime", "salt_crude", "bellows", "iron_ore_crushed", "copper_ore_crushed", "gold_coin", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true
 end
 -- 獸皮是軟的（整張生皮）

@@ -418,6 +418,14 @@ core.register_node("island_nodes:rammed_earth_wall", {
 	groups = { crumbly = 1, buildpart = 1, rain_soft = 1 },
 	_rain_days = 30,
 })
+-- 三合土牆：土裡拌石灰夯實（SPEC §4.5）。石灰吸了空氣裡的二氧化碳慢慢變回石灰石，把土粒黏住，
+-- 比夯土牆耐雨得多【假設：夯土牆的 10 倍；文獻只有「耐久」，沒有次數】
+core.register_node("island_nodes:lime_earth_wall", {
+	description = "三合土牆",
+	tiles = { "island_dirt.png^[colorize:#d8ccb0:140" },
+	groups = { cracky = 2, buildpart = 1, rain_soft = 1 },
+	_rain_days = 300,
+})
 -- 石砌牆：石塊乾砌（不用灰漿），不怕雨
 core.register_node("island_nodes:stone_wall", {
 	description = "石砌牆",
@@ -636,6 +644,38 @@ core.register_node("island_nodes:tile_roof", {
 	groups = { cracky = 3, buildpart = 1 },
 })
 dofile(core.get_modpath("island_nodes") .. "/furnace.lua")
+-- 石灰堆（SPEC §3.5.1 火堆、附錄 B 石灰）：貝殼或珊瑚石跟柴一層層堆起來點火，露天燒。
+-- 跟營火是同一種「火」（fire 群組）：遠處看得到火光和煙、露天下雨會被澆熄、火邊一樣能取暖烤東西。
+-- 差別在燒完：留下燒成的石灰；被雨澆熄＝還沒燒透，留下原來的殼（柴燒掉了）【假設：全有或全無】。
+-- _fire_out＝火熄的時候照自己的規則留東西（跟煉爐同一個掛點）；_fire_zh＝近看是什麼樣子（快照用）
+core.register_node("island_nodes:lime_heap", {
+	description = "燒著的石灰堆",
+	tiles = { "island_gravel.png^[colorize:#e8e0c8:120^[colorize:#ff6a00:60" },
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 0.2, 0.5 } },
+	paramtype = "light",
+	light_source = 10,
+	walkable = false,
+	groups = { fire = 1, not_in_creative_inventory = 1 },
+	-- 燒成什麼、沒燒成留下什麼，堆的時候記在方塊上（light_heap）
+	_fire_out = function(pos, doused)
+		local drop = core.get_meta(pos):get_string(doused and "heap_raw" or "heap_done")
+		core.remove_node(pos)
+		for stack in drop:gmatch("[^;]+") do
+			core.add_item(pos, stack)
+		end
+	end,
+	_fire_zh = "一堆燒著的石灰堆（貝殼、石塊壓在燒著的柴上）",
+	on_timer = fire_timer,
+})
+
+-- 點起一座燒東西的火堆：燒 burn_s 個模擬秒；done＝燒完留下什麼、raw＝被雨澆熄留下什麼（物品字串的陣列）
+function island_nodes.light_heap(pos, burn_s, done, raw)
+	local meta = core.get_meta(pos)
+	meta:set_string("heap_done", table.concat(done, ";"))
+	meta:set_string("heap_raw", table.concat(raw, ";"))
+	island_nodes.light_fire(pos, burn_s, 1)
+end
 
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")

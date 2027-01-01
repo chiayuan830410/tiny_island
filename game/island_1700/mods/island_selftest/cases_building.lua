@@ -227,8 +227,9 @@ case("夯土牆、石砌牆：就地築起來；夯土要夯具；拆掉得回�
 	T.remove(st)
 end)
 
-case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三十個、石砌牆不怕；有頂遮著就沒事", function()
+case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三十個、三合土牆比夯土牆久、石砌牆不怕；有頂遮著就沒事", function()
 	local EARTH, RAMMED, STONEW = "island_nodes:earth_wall", "island_nodes:rammed_earth_wall", "island_nodes:stone_wall"
+	local LIMEW = "island_nodes:lime_earth_wall"
 	local g = T.flat(-150, -220, 8)
 	local t_saved = island_clock.now()
 	local day0 = island_clock.day()
@@ -239,6 +240,8 @@ case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三�
 	core.set_node(vector.offset(roofed_earth, 0, 2, 0), { name = "island_nodes:thatch_roof" })
 	core.set_node(rammed, { name = RAMMED })
 	core.set_node(stone, { name = STONEW })
+	local limew = vector.offset(g, 0, 0, 4)
+	core.set_node(limew, { name = LIMEW })
 	-- 從今天起第 n 個大雨日的隔天
 	local function after_heavy(n)
 		local d, seen = day0, 0
@@ -253,7 +256,7 @@ case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三�
 	end
 	local function go(day)
 		island_clock.advance(day * 86400 + 6 * 3600 - island_clock.now())
-		for _, p in ipairs({ open_earth, roofed_earth, rammed, stone }) do
+		for _, p in ipairs({ open_earth, roofed_earth, rammed, stone, limew }) do
 			island_weather.settle_wall(p)
 		end
 	end
@@ -282,6 +285,8 @@ case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三�
 	T.eq(on_ground(rammed, "island_items:dirt_pile", 2), 3, "夯土牆的三擔土在牆腳（跟拆下來得回的一樣）")
 	T.eq(core.get_node(roofed_earth).name, EARTH, "有頂遮著的土牆還是沒事")
 	T.eq(core.get_node(stone).name, STONEW, "石砌牆不怕雨")
+	T.eq(core.get_node(limew).name, LIMEW, "三十個大雨日：露天的三合土牆還在（捱三百個）")
+	T.check(island_weather.wall_hits(limew) >= 30, "三合土牆也記著淋過幾個大雨日")
 	end)
 	island_clock.advance(t_saved - island_clock.now())
 	if not ok then
@@ -437,6 +442,7 @@ local SALVAGE = {
 	{ "island_nodes:earth_wall", "土牆", { ["island_items:dirt_pile"] = 2 }, "得回土堆×2；茅草收不回來" },
 	{ "island_nodes:rammed_earth_wall", "夯土牆", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3" },
 	{ "island_nodes:stone_wall", "石砌牆", { ["island_items:stone"] = 8 }, "得回石塊×8" },
+	{ "island_nodes:lime_earth_wall", "三合土牆", { ["island_items:dirt_pile"] = 1 }, "得回土堆×1；石灰收不回來；土堆只剩 1 個能用" },
 	{ "island_nodes:stove", "灶", { ["island_items:stone"] = 3 }, "得回石塊×3；土堆收不回來" },
 	{ "island_nodes:stove_lit", "灶", { ["island_items:stone"] = 3 }, "得回石塊×3；土堆收不回來" },
 }

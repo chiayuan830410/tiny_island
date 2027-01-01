@@ -1836,7 +1836,8 @@ function island_actors.do_craft(st, target, reason)
 		st.act = { kind = "idle" }
 		return
 	end
-	-- 第二個場所（打鐵：鍛爐之外還要石砧）
+	-- 第二個場所（打鐵：鍛爐之外還要石砧；煎鹽：火邊之外身邊還要有海水）。
+	-- 不自己走過去：兩個場所都要在身邊，世界不替人挑地方
 	if recipe.near_also and not at_hand(st.obj:get_pos(), { [recipe.near_also] = true }) then
 		st.wake = "這裡做不了——" .. (recipe.near_also_zh or "少了合適的場所")
 		st.act = { kind = "idle" }
@@ -1880,6 +1881,15 @@ function island_actors.do_craft(st, target, reason)
 		local _, no_fire = island_items.can_kindle(st.held, fire_beside(st))
 		if no_fire then
 			st.wake = "炭坑點不著：" .. no_fire
+			st.act = { kind = "idle" }
+			return
+		end
+	end
+	-- 堆好就點著的（石灰堆）：要點得著火，跟炭坑同一個判斷；kindle_zh＝回報裡怎麼叫它
+	if recipe.kindle_zh then
+		local _, no_fire = island_items.can_kindle(st.held, fire_beside(st))
+		if no_fire then
+			st.wake = recipe.kindle_zh .. "點不著：" .. no_fire
 			st.act = { kind = "idle" }
 			return
 		end
@@ -1940,6 +1950,14 @@ function island_actors.do_craft(st, target, reason)
 			st2.wake = "工具不在手上了，沒做成"
 			return
 		end
+		-- 沒點著：材料都還在，取火的器具照耗（island_actors.kindle）
+		if recipe.kindle_zh then
+			local lit, no_fire = island_actors.kindle(st2)
+			if not lit then
+				st2.wake = recipe.kindle_zh .. "沒點著：" .. no_fire
+				return
+			end
+		end
 		-- 燒開水這類「同一個容器換個樣子」的配方：還是那一件，磨損跟著走（SPEC §4.6），不當成用掉一件、新做一件
 		local wp, same = island_items.WATER_ITEM[recipe.product], nil
 		for iname in pairs(recipe.ingredients) do
@@ -1975,6 +1993,9 @@ function island_actors.do_craft(st, target, reason)
 			st2.wake = "做好了：" .. recipe.zh
 		elseif cell then
 			core.set_node(cell, { name = recipe.product })
+			if recipe.on_built then
+				recipe.on_built(cell) -- 石灰堆：堆好就點著
+			end
 			st2.wake = "做好了：" .. recipe.zh .. "，就立在那裡"
 		else
 			island_actors.add_to_held(st2, recipe.product, recipe.count, kept, new_hw)

@@ -1281,8 +1281,10 @@ function island_actors.snapshot(st)
 		local fire, d = fire_near.pos, fire_near.d
 		sight["fire"] = "火"
 		-- 看得出是一堆火就看得出火大火小（SPEC §3.5.1 添柴、§4.2）
-		saw(d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. sight_dist(d)
-			.. "，" .. island_nodes.fire_size_zh(fire), fire, { "火" }, "火")
+		-- 燒東西的火堆（石灰堆）近看得出是什麼（節點資料的 _fire_zh），不只是「一堆火」
+		local fzh = (core.registered_nodes[core.get_node(fire).name] or {})._fire_zh
+		saw(d, "有" .. (fzh or "一堆火") .. "在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. sight_dist(d)
+			.. (fzh and "" or ("，" .. island_nodes.fire_size_zh(fire))), fire, { "火" }, "火")
 	end
 	-- 延燒中的火（SPEC §3.5.4）：只講在哪、燒的是什麼
 	if wild then
