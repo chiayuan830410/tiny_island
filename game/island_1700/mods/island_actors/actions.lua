@@ -649,6 +649,9 @@ function island_actors.do_eat(st, target)
 				if f.water_l then
 					island_body.drink(st2.body, f.water_l, false)
 				end
+				if f.leaves then -- 裝奶、裝酒的竹筒：喝完容器還在
+					island_actors.add_to_held(st2, f.leaves, 1)
+				end
 				st2.wake = f.done
 			end
 		end }
@@ -956,6 +959,9 @@ local function recipe_entries()
 		if r.tool_group then
 			tool_groups[r.tool_group] = true
 		end
+		for _, g in ipairs(r.more_tool_groups or {}) do
+			tool_groups[g] = true
+		end
 	end
 	for name, def in pairs(core.registered_items) do
 		for g in pairs(tool_groups) do
@@ -1078,8 +1084,20 @@ function island_actors.do_craft(st, target, reason)
 		end
 		return island_actors.entry_by_group(who, recipe.tool_group)
 	end
+	-- 另外還要在手上的工具（熬糖：鍋以外還要木臼）：每一樣都要有。回傳那幾件；缺一樣＝nil
+	local function more_tools(who)
+		local list = {}
+		for _, g in ipairs(recipe.more_tool_groups or {}) do
+			local e = island_actors.entry_by_group(who, g)
+			if not e then
+				return nil
+			end
+			list[#list + 1] = e
+		end
+		return list
+	end
 	local needs_tool = recipe.tool or recipe.tool_group
-	if needs_tool and not tool_entry(st) then
+	if (needs_tool and not tool_entry(st)) or not more_tools(st) then
 		st.wake = "沒有趁手的工具，做不了"
 		st.act = { kind = "idle" }
 		return
@@ -1123,7 +1141,8 @@ function island_actors.do_craft(st, target, reason)
 			end
 		end
 		local tool = needs_tool and tool_entry(st2)
-		if needs_tool and not tool then
+		local extra = more_tools(st2)
+		if (needs_tool and not tool) or not extra then
 			st2.wake = "工具不在手上了，沒做成"
 			return
 		end
@@ -1140,6 +1159,9 @@ function island_actors.do_craft(st, target, reason)
 		end
 		-- 工具照這件東西的工時磨損；做到最後才壞的，東西還是做出來了
 		island_actors.wear_tool(st2, tool, recipe.mins)
+		for _, e in ipairs(extra) do
+			island_actors.wear_tool(st2, e, recipe.mins)
+		end
 		if same then
 			swap_held(st2, same, recipe.product)
 			st2.wake = "做好了：" .. recipe.zh
@@ -1578,7 +1600,7 @@ function island_actors.do_sow(st, target_text, reason_text)
 			island_actors.log_event(st2, "種下" .. crop.zh .. " " .. a.n .. " 格")
 			island_core.event("sow", { who = st2.name, crop = crop_id, n = a.n })
 			island_actors.remember(st2, "我在田裡種下了" .. crop.zh)
-			return "把一斤" .. island_actors.item_zh(crop.seed):gsub("（.*）", "") .. "種進田裡了"
+			return "把一" .. (crop.seed_unit or "斤") .. island_actors.item_zh(crop.seed):gsub("（.*）", "") .. "種進田裡了"
 		end,
 	}
 end
@@ -1619,17 +1641,22 @@ function island_actors.do_harvest(st, target)
 	st.act = {
 		kind = "work", zh = "在田裡收成", todo = todo, i = 1, per = per, left = per, n = 0, got = 0,
 		each = function(st2, p, a)
-			local id, amount = island_farm.harvest(p)
+			local id, got = island_farm.harvest(p)
 			if id then
 				a.n = a.n + 1
-				-- 零頭累積成整斤才入手；中途被打斷，已經割下的還是你的
-				local f = (st2.harvest_frac[id] or 0) + amount
-				local whole = math.floor(f)
-				st2.harvest_frac[id] = f - whole
-				if whole > 0 then
-					island_actors.add_to_held(st2, island_farm.CROPS[id].product, whole)
-					a.got = a.got + whole
-					a.crop = id
+				a.crop = a.crop or id
+				-- 零頭累積成整個單位才入手（照物品記，副產物的稻草、蔗梢也一樣）；中途被打斷，已經割下的還是你的
+				for i, g in ipairs(got) do
+					local f = (st2.harvest_frac[g[1]] or 0) + g[2]
+					local whole = math.floor(f)
+					st2.harvest_frac[g[1]] = f - whole
+					if whole > 0 then
+						island_actors.add_to_held(st2, g[1], whole)
+						if i == 1 then
+							a.got = a.got + whole
+							a.got_item = g[1]
+						end
+					end
 				end
 			end
 		end,
@@ -1637,8 +1664,10 @@ function island_actors.do_harvest(st, target)
 			if a.n == 0 then
 				return "把枯掉的都拔乾淨了，什麼也沒收到"
 			end
-			local zh = island_farm.CROPS[a.crop or first._crop].zh
-			island_actors.log_event(st2, "收了" .. zh .. " " .. a.n .. " 格，得 " .. a.got .. " 斤")
+			local c = island_farm.CROPS[a.crop or first._crop]
+			local zh = c.zh
+			island_actors.log_event(st2, ("收了%s %d 格，得%s %d %s"):format(zh, a.n,
+				a.got_item and short_zh(a.got_item) or "", a.got, c.unit or "斤"))
 			island_core.event("harvest", { who = st2.name, crop = a.crop, cells = a.n, jin = a.got })
 			island_actors.remember(st2, "我收成了" .. zh)
 			return "把身邊熟了的" .. zh .. "收下來了"

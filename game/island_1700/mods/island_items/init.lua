@@ -11,6 +11,7 @@ local function item(name, desc, tex, stackmax, groups)
 		groups = groups,
 	})
 end
+island_items.item = item -- food.lua 的食物表也用這一個註冊
 
 -- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）；
 -- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）
@@ -19,7 +20,7 @@ item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
-item("iron_pot", "鐵鍋", "pot")
+item("iron_pot", "鐵鍋", "pot", 1, { cookpot = 1 }) -- cookpot＝能架在火上熬、蒸、烙的鍋
 item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
@@ -281,7 +282,7 @@ island_items.USE = {
 	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
 	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
-	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
+	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米；熬糖、蒸糕、烙餅也用它（craft）",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
@@ -295,7 +296,7 @@ island_items.USE = {
 		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
 	["island_items:bamboo_pole"] = "砍倒竹子得到；也能當柴生火",
 	["island_items:fruit"] = "有的樹砍倒了會掉",
-	["island_items:rope"] = "綁東西用，用一次少一條",
+	["island_items:rope"] = "綁東西用，用一次少一條；也能拿來牽牲口、拴牲口（lead），解下來還是一條繩子",
 	["island_items:mortar"] = "舂米的工具",
 	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
@@ -318,7 +319,7 @@ island_items.USE = {
 	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
 	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
 	["island_nodes:stove"] = "石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得比露天的火堆久一倍；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風",
-	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
+	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到；可以生吃，也可以在火邊煨熟",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
@@ -450,5 +451,6 @@ if ent then -- 純計算測試的環境沒有引擎內建的實體
 end
 
 dofile(core.get_modpath("island_items") .. "/wear.lua")
+dofile(core.get_modpath("island_items") .. "/food.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")

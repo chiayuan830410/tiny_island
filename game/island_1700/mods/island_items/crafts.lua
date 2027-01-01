@@ -222,6 +222,11 @@ for _, m in ipairs(island_items.MEATS) do
 	}
 end
 
+-- 食物、農產加工、放著等的加工（food.lua 的資料表）
+for _, r in ipairs(island_items.FOOD_RECIPES) do
+	island_items.RECIPES[#island_items.RECIPES + 1] = r
+end
+
 -- ------------------------------------------------------------------
 -- 拆除得回（SPEC §4.5「拆除得回」）：照配方的 salvage 比例算好，填進每個構件方塊的 _salvage、_salvage_lost。
 -- 拆（island_actors）和被雨沖垮（island_weather）都讀這兩個欄位，同一份資料。
@@ -264,14 +269,19 @@ end
 table.sort(parts)
 for _, name in ipairs(parts) do
 	local def = core.registered_nodes[name]
-	local r = by_product(def._same_part or name)
-	assert(r, "構件 " .. name .. " 沒有配方，算不出拆下來得回什麼")
-	assert(r.salvage, "構件 " .. name .. " 的配方沒寫 salvage（拆下來每種材料得回幾成）")
-	for item, rate in pairs(r.salvage) do
-		assert(r.ingredients[item] and rate >= 0 and rate <= 1, "構件 " .. name .. " 的 salvage 寫錯：" .. item)
+	if def._yields then
+		-- 放著等、已經成了的東西（釀好的酒、曬好的肉乾）：收下來得到的是成品，定義上直接寫好了
+		core.override_item(name, { _salvage = def._yields, _salvage_lost = {} })
+	else
+		local r = by_product(def._same_part or name)
+		assert(r, "構件 " .. name .. " 沒有配方，算不出拆下來得回什麼")
+		assert(r.salvage, "構件 " .. name .. " 的配方沒寫 salvage（拆下來每種材料得回幾成）")
+		for item, rate in pairs(r.salvage) do
+			assert(r.ingredients[item] and rate >= 0 and rate <= 1, "構件 " .. name .. " 的 salvage 寫錯：" .. item)
+		end
+		local got, lost = island_items.salvage_of(r)
+		core.override_item(name, { _salvage = got, _salvage_lost = lost })
 	end
-	local got, lost = island_items.salvage_of(r)
-	core.override_item(name, { _salvage = got, _salvage_lost = lost })
 end
 
 -- 講成一句話：「竹竿×4；繩子收不回來」（拆除的回報、通則共用）

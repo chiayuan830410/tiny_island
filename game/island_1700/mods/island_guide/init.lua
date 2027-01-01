@@ -62,7 +62,8 @@ local function add(key, cat, zh, brief, more, aliases)
 end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
-local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具" }
+local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具",
+	cookpot = "鍋" }
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do
@@ -74,6 +75,9 @@ local function recipe_line(r)
 		s = s .. "；工具：" .. item_zh(r.tool)
 	elseif r.tool_group then
 		s = s .. "；工具：" .. (TOOL_GROUP_ZH[r.tool_group] or r.tool_group)
+	end
+	for _, g in ipairs(r.more_tool_groups or {}) do
+		s = s .. "、" .. (TOOL_GROUP_ZH[g] or g)
 	end
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
@@ -161,14 +165,29 @@ local function build()
 
 	-- 作物：全部從作物表算
 	for id, c in pairs(island_farm.CROPS) do
+		local function short(name)
+			return (item_zh(name):gsub("（.*）", ""))
+		end
+		local more = {
+			("連續 %d 天沒水會枯死；熟了 %d 天不收也會枯"):format(c.wilt_days, c.overripe_days),
+			("一格（一步見方）收約 %s %s%s，缺過水的收得少"):format(tostring(c.yield_per_m2), c.unit or "斤", short(c.product)),
+			"長到哪了：" .. table.concat(c.stage_zh, " → "),
+			"田要先整好（till）；靠雨水或離淡水兩步內才夠濕；離海兩步內會被鹽害死",
+		}
+		-- 有的作物才有的性質：從作物表的欄位印
+		if c.heat then
+			more[#more + 1] = ("怕熱：天氣比 %d 度熱的日子不長，連續熱 %d 天會熱死"):format(c.heat.above_c, c.heat.die_days)
+		end
+		if c.byproduct then
+			more[#more + 1] = "收的時候另外得到" .. short(c.byproduct.item)
+		end
+		if c.bolt then
+			more[#more + 1] = ("熟了不收、再放 %d 天會開花結莢，那時候收到的是%s，不是%s"):format(
+				c.bolt.after_days, short(c.bolt.item), short(c.product))
+		end
 		add("crop:" .. id, "作物", c.zh,
-			("種子是%s，一斤種 %d 格（sow）；約 %d 天熟"):format(item_zh(c.seed):gsub("（.*）", ""), c.m2_per_seed, c.days),
-			{
-				("連續 %d 天沒水會枯死；熟了 %d 天不收也會枯"):format(c.wilt_days, c.overripe_days),
-				("一格（一步見方）收約 %s 斤%s，缺過水的收得少"):format(tostring(c.yield_per_m2), item_zh(c.product):gsub("（.*）", "")),
-				"長到哪了：" .. table.concat(c.stage_zh, " → "),
-				"田要先整好（till）；靠雨水或離淡水兩步內才夠濕；離海兩步內會被鹽害死",
-			}, {})
+			("種的是%s，一%s種 %d 格（sow）；約 %d 天熟"):format(short(c.seed), c.seed_unit or "斤", c.m2_per_seed, c.days),
+			more, {})
 	end
 
 	-- 動物：全部從物種表算
@@ -196,6 +215,24 @@ local function build()
 				more[#more + 1] = "母的一年下約 " .. lf.eggs_per_year .. " 顆蛋"
 			end
 			more[#more + 1] = "草不夠吃會瘦、會餓死；母的夠肥、附近有公的才懷得上"
+			-- 放在地上牠會吃的東西：從草料表印（只列牠吃的那幾類）
+			local eats = {}
+			for name, f in pairs(island_animals.FODDER) do
+				if lf.feed and lf.feed[f.kind] and core.registered_items[name] then
+					eats[#eats + 1] = item_zh(name):gsub("（.*）", "")
+				end
+			end
+			table.sort(eats)
+			if #eats > 0 then
+				more[#more + 1] = "放在牠身邊地上（put_down）牠會吃的：" .. table.concat(eats, "、")
+			end
+			if lf.milk then
+				more[#more + 1] = ("母的生了小的之後約 %d 天有奶，一天擠得到約 %s 公升（gather，要有空竹筒）；瘦的奶少")
+					:format(lf.milk.days, tostring(lf.milk.l_per_day))
+			end
+		end
+		if sp.tame then
+			more[#more + 1] = "可以用繩子牽著走、拴在樹或柱子旁（lead）"
 		end
 		if sp.school then
 			more[#more + 1] = "用漁網捕得最多，削尖的竹竿其次，徒手最少"

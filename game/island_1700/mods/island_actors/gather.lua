@@ -146,6 +146,13 @@ function island_actors.do_gather(st, target)
 		end }
 	end
 
+	-- 擠得出奶的母畜（husbandry.lua）
+	if island_animals then
+		for _, c in ipairs(island_actors.milk_cands(pos, GATHER_SEE_M)) do
+			cands[#cands + 1] = c
+		end
+	end
+
 	-- 指名的照 SPEC §4.3「對象怎麼認」對名字（「野果」不會因為有個「果」字就摘到椰子）；
 	-- 同樣對得上的採最近的；沒指名就採最近的
 	table.sort(cands, function(a, b) return vector.distance(pos, a.at) < vector.distance(pos, b.at) end)

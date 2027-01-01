@@ -259,6 +259,79 @@ core.register_node("island_nodes:door_open", {
 	groups = { choppy = 3, buildpart = 1, door = 2, tall = 1, not_in_creative_inventory = 1 },
 	_measure = "扇", _state_zh = "開著", _toggle = "island_nodes:door", _same_part = "island_nodes:door",
 })
+-- ------------------------------------------------------------------
+-- 放著等的加工（SPEC §3.5.1「放著等的加工」）：東西就地擺下去，放夠日子才成（釀酒、曬肉乾）。
+-- 每一種兩個方塊：還在等的（island_nodes:<id>）、成了的（island_nodes:<id>_done）。都是構件：
+-- 拿（pick_up）就是收下來——還在等的照配方的 salvage 得回材料，成了的得到 _yields。
+-- 資料由 island_items 的食物表給（def：zh, measure, days, dry_mm, waiting_zh, done_zh, take_zh, box, tile, yields）。
+-- 不用計時器：擺下去時記下是哪一天，之後由「現在是第幾天」算（伺服器關著、區塊沒載入的日子照算）。
+-- ------------------------------------------------------------------
+local DAY_S = 86400
+local RIPEN_CHECK_S = 60 -- 每隔多久（真實秒）看一次身邊載入的有沒有成了的
+local processes = {}     -- 還在等的方塊名 → def
+
+function island_nodes.register_process(id, def)
+	local name = "island_nodes:" .. id
+	local function node(state_zh, extra)
+		local d = {
+			description = def.zh,
+			tiles = { def.tile },
+			drawtype = "nodebox",
+			node_box = { type = "fixed", fixed = def.box },
+			paramtype = "light",
+			walkable = false,
+			groups = { snappy = 3, buildpart = 1, porous = 1, not_in_creative_inventory = 1 },
+			_measure = def.measure, _state_zh = state_zh,
+		}
+		for k, v in pairs(extra) do
+			d[k] = v
+		end
+		return d
+	end
+	local waiting = node(def.waiting_zh, {
+		on_construct = function(pos)
+			core.get_meta(pos):set_float("since", island_clock.now())
+		end,
+	})
+	waiting.groups.waiting = 1
+	core.register_node(name, waiting)
+	core.register_node(name .. "_done", node(def.done_zh, { _yields = def.yields, _take_zh = def.take_zh }))
+	processes[name] = def
+end
+
+-- 算數的日子：從擺下去到現在過了幾天。dry_mm 有寫＝要曬的：那一天雨量超過它就不算數
+--（只算整天過完的；擺下去那天剩下的半天、今天還沒過完的不算）
+local function days_done(def, since_s, now_s)
+	if not def.dry_mm or not island_weather then
+		return (now_s - since_s) / DAY_S
+	end
+	local n = 0
+	for day = math.floor(since_s / DAY_S) + 1, math.floor(now_s / DAY_S) - 1 do
+		if island_weather.day_info(day).rain <= def.dry_mm then
+			n = n + 1
+		end
+	end
+	return n
+end
+island_nodes.process_days_done = days_done
+
+-- 這一格如果是放著等的東西、日子夠了，就變成「成了」的樣子。回傳這一格現在的方塊名
+function island_nodes.ripen(pos)
+	local name = core.get_node(pos).name
+	local def = processes[name]
+	if def and days_done(def, core.get_meta(pos):get_float("since"), island_clock.now()) >= def.days then
+		name = name .. "_done"
+		core.swap_node(pos, { name = name })
+	end
+	return name
+end
+
+-- 還在等的那一種帶 waiting 群組；成了的不帶（不必再看）
+core.register_abm({ label = "放著等的加工", nodenames = { "group:waiting" }, interval = RIPEN_CHECK_S, chance = 1,
+	action = function(pos)
+		island_nodes.ripen(pos)
+	end })
+
 core.register_node("island_nodes:bamboo_wall", {
 	description = "竹牆",
 	tiles = { "island_bamboo_wall.png" },
