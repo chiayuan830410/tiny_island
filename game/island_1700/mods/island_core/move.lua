@@ -65,7 +65,8 @@ end
 
 -- 從腳高 fy 踏進 (x,z) 這一柱，會站在多高。
 -- opts：climb＝跨得上去的落差（公尺）、height＝身高（公尺）、float＝浮在水裡時腳在水面下多深（公尺）
--- 回傳 腳的高度；走不進去回傳 nil, 原因（"steep" 地勢太陡／"obstacle" 被東西擋住／"unloaded" 那裡還沒載入）
+-- 回傳 腳的高度, 腳下踩的節點定義（浮著＝nil）, 水深（公尺，水面到腳底；沒踩水＝0）, 是不是浮著；
+-- 走不進去回傳 nil, 原因（"steep" 地勢太陡／"obstacle" 被東西擋住／"unloaded" 那裡還沒載入）
 function island_move.stand(x, z, fy, opts)
 	x, z = math.floor(x + 0.5), math.floor(z + 0.5)
 	local free, blocker = body_free(x, z, fy, opts.height)
@@ -90,22 +91,26 @@ function island_move.stand(x, z, fy, opts)
 				surf = y
 			end
 		end
-		local foot
+		local foot, ground
 		for y = a - 1, a - MAX_DROP, -1 do
 			local d = def_at(x, y, z)
 			if not d then
 				return nil, "unloaded"
 			end
 			if d.walkable then
-				foot = top_of(d, y)
+				foot, ground = top_of(d, y), d
 				break
 			end
 			if not surf and is_liquid(d) then
 				surf = y
 			end
 		end
+		local floating = false
 		if surf then
-			foot = math.max(foot or -math.huge, surf + 0.5 - opts.float)
+			local afloat = surf + 0.5 - opts.float
+			if not foot or afloat > foot then
+				foot, ground, floating = afloat, nil, true
+			end
 		end
 		if not foot then
 			return nil, "steep" -- 底下深不見底
@@ -113,7 +118,7 @@ function island_move.stand(x, z, fy, opts)
 		if foot - fy > opts.climb + 0.01 then
 			return nil, "steep"
 		end
-		return foot
+		return foot, ground, surf and math.max(0, surf + 0.5 - foot) or 0, floating
 	end
 	-- 身位被佔住：找一個跨得上去、上面容得下身體的頂面
 	local kind = blocker_kind(blocker)
@@ -128,22 +133,38 @@ function island_move.stand(x, z, fy, opts)
 				break
 			end
 			if top > fy and body_free(x, z, top, opts.height) then
-				return top
+				return top, d, 0, false
 			end
 		end
 	end
 	return nil, kind
 end
 
--- 從 pos 朝 (tx,tz) 沿地面走最多 dist 公尺。
--- 回傳 新位置, 實際走了幾公尺, 狀態, 最大的一步往上, 最大的一步往下：
---   狀態："arrived" 到了；nil 這次的距離用完了還沒到；"steep"／"obstacle"／"unloaded" 停在擋住的那一柱前面
+-- 從 pos 朝 (tx,tz) 沿地面走。
+-- 沒給 pace：最多走 budget 公尺（動物：速度是物種表的一個數，呼叫的人自己乘好）。
+-- 有給 pace：最多走 budget 秒，每踏進一柱問一次 pace(腳下的節點定義, 水深, 是不是浮著, 升高幾公尺, 水平走了幾公尺)
+--   → 在這一柱上走多快（公尺／秒）。人的速度看坡度、地表、水深（SPEC §3.1），一段路上每一柱都不一樣。
+-- 回傳 新位置, 實際走了幾公尺, 狀態, 用掉多少 budget, 最大的一步往上, 最大的一步往下：
+--   "arrived" 到了；nil 這次的 budget 用完了還沒到；"steep"／"obstacle"／"unloaded" 停在擋住的那一柱前面
 --   最大的一步（公尺）：這一段路上，跨進下一柱時腳的高度一次變了多少（端著水的人爬高、落下會灑，SPEC §3.5.1）
-function island_move.advance(pos, tx, tz, dist, opts)
+function island_move.advance(pos, tx, tz, budget, opts, pace)
 	local x, y, z = pos.x, pos.y, pos.z
 	local cx, cz = math.floor(x + 0.5), math.floor(z + 0.5)
-	local moved, status = 0, nil
+	local moved, used, status = 0, 0, nil
 	local up, down = 0, 0
+	local cost = 1 -- 每走一公尺用掉多少 budget（沒給 pace＝1，budget 就是公尺）
+	local run = 0  -- 上次換柱之後水平走了幾公尺
+	if pace then
+		local fy, ground, depth, floating = island_move.stand(cx, cz, y, opts)
+		if not fy and ground == "unloaded" then
+			return { x = x, y = y, z = z }, 0, "unloaded", 0, 0, 0 -- 腳下這一柱還沒載入
+		end
+		-- 腳下這一柱站不住（人被放下來的東西卡住）：照一般的硬地算，讓他走得出去
+		if not fy then
+			ground, depth, floating = nil, 0, false
+		end
+		cost = 1 / pace(ground, depth, floating, 0, 0)
+	end
 	while true do
 		local dx, dz = tx - x, tz - z
 		local left = math.sqrt(dx * dx + dz * dz)
@@ -151,7 +172,7 @@ function island_move.advance(pos, tx, tz, dist, opts)
 			status = "arrived"
 			break
 		end
-		local s = math.min(SUBSTEP_M, left, dist - moved)
+		local s = math.min(SUBSTEP_M, left, (budget - used) / cost)
 		if s <= 1e-6 then
 			break
 		end
@@ -164,15 +185,19 @@ function island_move.advance(pos, tx, tz, dist, opts)
 				status = "obstacle"
 				break
 			end
-			local ny, why = island_move.stand(ncx, ncz, y, opts)
+			local ny, why, depth, floating = island_move.stand(ncx, ncz, y, opts)
 			if not ny then
 				status = why
 				break
 			end
 			up, down = math.max(up, ny - y), math.max(down, y - ny)
+			if pace then
+				cost = 1 / pace(why, depth, floating, ny - y, run + s)
+				run = -s
+			end
 			y, cx, cz = ny, ncx, ncz
 		end
-		x, z, moved = nx, nz, moved + s
+		x, z, moved, used, run = nx, nz, moved + s, used + s * cost, run + s
 	end
-	return { x = x, y = y, z = z }, moved, status, up, down
+	return { x = x, y = y, z = z }, moved, status, used, up, down
 end

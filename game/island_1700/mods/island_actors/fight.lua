@@ -6,7 +6,6 @@ local HUNT_GIVE_UP_S = 90    -- 追這麼久還追不上就放棄（模擬秒）
 local HUNT_LOST_M = 50       -- 對方跑到這麼遠就追丟了（公尺）
 local STRIKE_REACH_M = 1.9   -- 這麼近才打得到（公尺）
 local STRIKE_EVERY_S = 1.2   -- 揮一下要多久（模擬秒）
-local RUN_FACTOR = 1.5       -- 追打用跑的，是走路的幾倍【假設】
 local ANIMAL_M = 40          -- 這麼近的動物才下得了手（公尺）
 local RAND_SALT = 4800       -- 打中哪裡、傷成怎樣的固定種子亂數用的鹽
 -- 動物的統稱：寫這些字＝在場最近的一隻動物（只會是動物，不會落到人身上）
@@ -207,11 +206,17 @@ function island_actors.fight_step(st, a, dt, pos)
 	a.cool = (a.cool or 0) - dt
 	if d >= STRIKE_REACH_M then
 		-- 用跑的；體力差、受了傷跑不快。只追到打得到的距離，不衝過頭
-		local stam = st.body and island_body.stamina_factor(st.body) or 1
-		local run = math.min(island_actors.WALK_MPS * RUN_FACTOR * stam * dt, d - STRIKE_REACH_M * 0.8)
-		local np = island_move.advance(pos, tp.x, tp.z, run, island_actors.BODY)
-		obj:move_to(np, true)
-		st.last_pos = np
+		-- 速度問 island_pace（SPEC §3.1）：全力跑撐不了多久，力氣用完只剩小跑
+		local hd = math.sqrt((tp.x - pos.x) ^ 2 + (tp.z - pos.z) ^ 2)
+		local go = math.min(hd, d - STRIKE_REACH_M * 0.8)
+		if go > 0 then
+			local k = go / hd
+			local np = island_move.advance(pos, pos.x + (tp.x - pos.x) * k, pos.z + (tp.z - pos.z) * k,
+				dt, island_actors.BODY, island_actors.pace_of(st, pos, true))
+			obj:move_to(np, true)
+			st.last_pos = np
+		end
+		st.wind = math.max(0, (st.wind or island_pace.CFG.run_wind_s) - dt)
 		return
 	end
 	if a.cool > 0 then

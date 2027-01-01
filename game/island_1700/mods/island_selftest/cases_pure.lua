@@ -1319,3 +1319,217 @@ case("快照：夜裡沒有月亮，十五公尺外的人認不出來、一百�
 		T.check(seen:find("個人（北，一兩百步外）", 1, true), "講得出有幾個人：" .. seen)
 	end)
 end)
+
+-- 人的速度（SPEC §3.1 走路與跑的速度；island_core/pace.lua）
+local function near(got, want, tol, what)
+	T.check(math.abs(got - want) <= tol, ("%s（得到 %.3f，應為 %.3f±%.3f）"):format(what, got, want, tol))
+end
+
+case("走路速度：Tobler——平地有路約 5 km/h、微下坡最快、上坡比同樣陡的下坡慢、沒有路六成", function()
+	local P, C = island_pace, island_pace.CFG
+	near(P.tobler_kmh(0), 5.04, 0.01, "平地有路（km/h）")
+	near(P.tobler_kmh(-0.05), 6, 1e-9, "5% 下坡最快（km/h）")
+	near(P.tobler_kmh(0.3), 1.76, 0.01, "30% 上坡（km/h）")
+	T.check(P.tobler_kmh(0.2) < P.tobler_kmh(-0.2), "上坡比同樣陡的下坡慢")
+	T.check(P.tobler_kmh(-0.3) < P.tobler_kmh(0), "陡下坡比平地慢")
+	near(P.walk({ path = true }), 5.04 / 3.6, 0.005, "平地有路（m/s）")
+	-- 沒有路：六成；地表是基準的那一種（eta_ref）時不再折
+	local ref
+	for key, t in pairs(P.TERRAIN) do
+		if t.eta == C.eta_ref then
+			ref = key
+		end
+	end
+	T.check(ref, "地表表裡有一種是沒有路的基準")
+	near(P.walk({ terrain = ref }), 5.04 / 3.6 * 0.6, 0.005, "沒有路的平地（m/s）")
+	-- 每一項都只會讓人變慢或不變，不會比平地有路快（下坡除外）
+	T.check(P.walk({ terrain = ref }) <= P.walk({ path = true }), "沒有路不會比有路快")
+	T.check(P.walk({ terrain = ref, slope = 5 }) > 0, "再陡也不會是零（不會除以零）")
+	T.check(P.walk({ terrain = "沒有這種地表" }) == P.walk({ terrain = P.DEFAULT_TERRAIN }), "不認得的地表當成預設的硬地")
+end)
+
+case("走路速度：地表——沙最慢、硬地最快；實心節點寫的地表種類都在表裡", function()
+	local P = island_pace
+	local function v(key)
+		return P.walk({ terrain = key })
+	end
+	T.check(v("sand") < v("gravel") and v("gravel") < v("grass") and v("grass") < v("firm"), "沙 < 碎石 < 草地 < 硬地")
+	near(v("sand") / v("grass"), math.sqrt(1.2 / 2.1), 0.001, "沙相對草地＝√(η草 ÷ η沙)")
+	local tagged = 0
+	for name, def in pairs(core.registered_nodes) do
+		if def._terrain then
+			tagged = tagged + 1
+			T.check(P.TERRAIN[def._terrain], name .. " 的地表種類「" .. tostring(def._terrain) .. "」在表裡")
+		end
+	end
+	T.check(tagged >= 6, "沙、碎石、石、土、草地、深草地都標了地表種類（" .. tagged .. "）")
+	for _, n in ipairs({ "sand", "gravel", "stone", "dirt", "grass", "grass_dark" }) do
+		T.check(core.registered_nodes["island_nodes:" .. n]._terrain, n .. " 有標地表種類")
+	end
+end)
+
+case("走路速度：背越重越慢（Pandolf，同樣的出力）；越暗越慢；涉水越深越慢；老人小孩慢", function()
+	local P, C = island_pace, island_pace.CFG
+	near(P.load_factor(0), 1, 1e-9, "空手不折")
+	near(P.load_factor(0.25), 0.87, 0.01, "背體重四分之一")
+	near(P.load_factor(0.5), 0.70, 0.01, "背體重一半（負重上限）")
+	T.check(P.load_factor(0.1) > P.load_factor(0.25) and P.load_factor(0.25) > P.load_factor(0.5), "越重越慢")
+	T.check(P.load_factor(3) >= 0, "重到離譜也不會出錯")
+	near(P.dark_factor(1), 1, 1e-9, "白天不折")
+	near(P.dark_factor(0), C.dark, 1e-9, "全黑")
+	T.check(P.dark_factor(0.3) > P.dark_factor(0) and P.dark_factor(0.3) < 1, "半亮在中間")
+	near(P.wade_factor(0), 1, 1e-9, "沒踩水不折")
+	near(P.wade_factor(C.wade_knee_m), C.wade_knee, 1e-9, "水到膝")
+	near(P.wade_factor(C.wade_waist_m), C.wade_waist, 1e-9, "水到腰")
+	T.check(P.wade_factor(0.25) < 1 and P.wade_factor(0.25) > C.wade_knee, "到小腿在中間")
+	near(P.age_factor(30), 1, 1e-9, "壯年不折")
+	T.check(P.age_factor(8) < 1 and P.age_factor(3) < P.age_factor(8), "小孩慢、越小越慢")
+	T.check(P.age_factor(75) < 1 and P.age_factor(85) < P.age_factor(75), "老人慢、越老越慢")
+	near(P.age_factor(nil), 1, 1e-9, "沒有身體的測試假人不折")
+	-- 各項相乘
+	local base = P.walk({ terrain = "grass" })
+	near(P.walk({ terrain = "grass", load = 0.5, light = 0, stamina = 0.5 }),
+		base * P.load_factor(0.5) * C.dark * 0.5, 1e-6, "負重、黑、累相乘")
+end)
+
+case("跑與游：跑比走快、力氣用完只剩小跑、地不好一樣跑不快；游比走慢", function()
+	local P, C = island_pace, island_pace.CFG
+	local inp = { terrain = "grass" }
+	T.check(P.run(inp) > P.walk(inp) * 2, "全力跑比走快一倍以上")
+	local spent = P.run({ terrain = "grass", spent = true })
+	T.check(spent < P.run(inp) and spent > P.walk(inp), "力氣用完後的小跑：比全力跑慢、比走快")
+	T.check(P.run({ terrain = "sand" }) < P.run(inp), "沙地上跑得比草地慢")
+	T.check(P.run({ terrain = "grass", load = 0.5 }) < P.run(inp), "背著東西跑得慢")
+	near(P.run({ path = true }), C.run_mps, 1e-9, "平地有路全力跑")
+	T.check(P.swim({}) < P.walk(inp), "游比在草地上走慢")
+	T.check(P.swim({ age = 8 }) < P.swim({ age = 30 }), "小孩游得慢")
+end)
+
+case("坡度看的是近一段路的平均：一格台階不算陡坡、連續爬才算", function()
+	local P, C = island_pace, island_pace.CFG
+	-- 三成的坡在一格一公尺的地形上長這樣：走十公尺、其中三步各升一公尺
+	local slope = 0
+	for _ = 1, 20 do -- 兩百公尺
+		for m = 1, 10 do
+			slope = P.slope_after(slope, (m == 3 or m == 6 or m == 9) and 1 or 0, 1)
+		end
+	end
+	near(slope, 0.3, 0.06, "三成的階梯坡走久了，坡度接近三成")
+	-- 平地上跨一格高的台階：坡度只動一點，走一段就忘了
+	local one = P.slope_after(0, 1, 1)
+	T.check(one < 0.15, "一格台階不會被當成 100% 的陡坡（" .. one .. "）")
+	local back = one
+	for _ = 1, 3 * C.slope_span_m do
+		back = P.slope_after(back, 0, 1)
+	end
+	T.check(back < 0.01, "走了三十公尺平地就回到平地")
+	near(P.slope_after(0.2, 5, 0), 0.2, 1e-9, "沒有往前走就不更新")
+	T.check(P.slope_after(0, 50, 1) <= C.slope_max, "再高的一步也只算到上限")
+end)
+
+-- 拿一個寫在記憶體裡的小世界來走（不等引擎載地形）：column(x, z) → 地面那一格的 y、節點名、水面那一格的 y（沒水＝nil）
+local function with_world(column, fn)
+	local real_get, had_air = core.get_node, core.registered_nodes["air"]
+	core.registered_nodes["air"] = had_air or { walkable = false } -- 不開引擎跑的時候沒有內建的空氣
+	core.get_node = function(p)
+		local top, name, wtop = column(p.x, p.z)
+		if p.y <= top then
+			return { name = p.y == top and name or "island_nodes:dirt" }
+		end
+		return { name = (wtop and p.y <= wtop) and "island_nodes:water_source" or "air" }
+	end
+	local ok, err = pcall(fn)
+	core.get_node = real_get
+	core.registered_nodes["air"] = had_air
+	if not ok then
+		error(err, 0)
+	end
+end
+
+case("移動：走多久看每一柱的地表、水深與坡度；沒給速度函式的（動物）照舊算公尺", function()
+	local P, BODY = island_pace, island_actors.BODY
+	-- 每一柱走多快：跟 island_actors 用的同一個速度函式，這裡不帶人的條件
+	local function pace_fn(seen)
+		local slope = 0
+		return function(ground, depth, floating, dy, run)
+			slope = P.slope_after(slope, floating and 0 or dy, run)
+			seen[#seen + 1] = { terrain = ground and ground._terrain, depth = depth, floating = floating }
+			if floating then
+				return P.swim({})
+			end
+			return P.walk({ slope = slope, terrain = ground and ground._terrain, wade = depth })
+		end
+	end
+	local start = { x = 0, y = 10.5, z = 0 }
+	-- 平的草地 30 公尺
+	with_world(function() return 10, "island_nodes:grass" end, function()
+		local seen = {}
+		local np, moved, status, used = island_move.advance(start, 30, 0, 1e9, BODY, pace_fn(seen))
+		T.eq(status, "arrived", "走到了")
+		near(moved, 30, 1e-6, "走了 30 公尺")
+		near(used, 30 / P.walk({ terrain = "grass" }), 0.01, "平的草地 30 公尺花的秒數")
+		near(np.y, 10.5, 1e-6, "腳踩在地面上")
+		-- 時間不夠：只走得了「速度 × 時間」那麼遠
+		np, moved, status, used = island_move.advance(start, 30, 0, 10, BODY, pace_fn({}))
+		T.eq(status, nil, "時間用完了還沒到")
+		near(moved, 10 * P.walk({ terrain = "grass" }), 0.01, "10 秒走的距離")
+		near(used, 10, 1e-6, "用掉 10 秒")
+		-- 動物：沒給速度函式，budget 是公尺
+		np, moved, status = island_move.advance(start, 30, 0, 12, BODY)
+		near(moved, 12, 1e-6, "沒給速度函式時走 budget 公尺")
+		near(np.x, 12, 1e-6, "停在 12 公尺的地方")
+	end)
+	-- 前半草地、後半沙地：後半慢
+	with_world(function(x) return 10, x <= 15 and "island_nodes:grass" or "island_nodes:sand" end, function()
+		local _, _, _, used = island_move.advance(start, 30, 0, 1e9, BODY, pace_fn({}))
+		local want = 15.5 / P.walk({ terrain = "grass" }) + 14.5 / P.walk({ terrain = "sand" })
+		near(used, want, 0.5, "一半草地一半沙地花的秒數")
+	end)
+	-- 中間一條一格深的溪（水到腰）：踩著溪床涉水，慢很多
+	with_world(function(x)
+		if x >= 10 and x <= 14 then
+			return 9, "island_nodes:gravel", 10
+		end
+		return 10, "island_nodes:grass"
+	end, function()
+		local seen = {}
+		local _, moved, status, used = island_move.advance(start, 30, 0, 1e9, BODY, pace_fn(seen))
+		T.eq(status, "arrived", "涉水過去了")
+		local wet = 0
+		for _, c in ipairs(seen) do
+			if c.depth > 0 then
+				wet = wet + 1
+				T.check(not c.floating and c.terrain == "gravel", "踩著溪床，不是浮著")
+				near(c.depth, 1.0, 1e-6, "水深一公尺")
+			end
+		end
+		T.eq(wet, 5, "五柱是水")
+		T.check(used > 25 / P.walk({ terrain = "grass" }) + 5 / P.walk({ terrain = "gravel", wade = 1.0 }) - 1,
+			"涉水那五公尺照涉水的速度算（" .. used .. " 秒）")
+	end)
+	-- 深水：浮著，用游的速度
+	with_world(function(x)
+		if x >= 5 then
+			return 4, "island_nodes:sand", 10
+		end
+		return 10, "island_nodes:grass"
+	end, function()
+		local seen = {}
+		local np, _, status, used = island_move.advance(start, 25, 0, 1e9, BODY, pace_fn(seen))
+		T.eq(status, "arrived", "游到了")
+		T.check(seen[#seen].floating and seen[#seen].terrain == nil, "在深水裡是浮著的")
+		near(np.y, 10.5 - BODY.float, 1e-6, "頭露在水面上")
+		near(used, 4.5 / P.walk({ terrain = "grass" }) + 20.5 / P.swim({}), 1, "游 20 公尺花的秒數")
+	end)
+	-- 一路三成的上坡（每十公尺升三格）比平地慢得多，但不是把每一階都當成 100% 的陡坡
+	with_world(function(x)
+		return 10 + math.floor(math.max(0, x) * 0.3), "island_nodes:grass"
+	end, function()
+		local _, moved, status, used = island_move.advance(start, 100, 0, 1e9, BODY, pace_fn({}))
+		T.eq(status, "arrived", "爬上去了")
+		local flat = 100 / P.walk({ terrain = "grass" })
+		local steady = 100 / P.walk({ terrain = "grass", slope = 0.3 })
+		T.check(used > flat * 2 and used < steady * 1.3,
+			("三成的坡 100 公尺花 %.0f 秒（平地 %.0f、穩定三成坡 %.0f）"):format(used, flat, steady))
+	end)
+end)

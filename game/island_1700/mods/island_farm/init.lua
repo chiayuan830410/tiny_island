@@ -87,6 +87,7 @@ for _, v in ipairs({ { FIELD, "island_field.png", "整過的田土" }, { FIELD_W
 		description = v[3],
 		tiles = { v[2], "island_dirt.png", "island_dirt.png" },
 		groups = { crumbly = 3, field = 1 },
+		_terrain = "field", -- 翻鬆的土不好走（SPEC §3.1）
 	})
 end
 

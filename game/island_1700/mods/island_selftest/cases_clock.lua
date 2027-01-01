@@ -3,7 +3,17 @@
 
 local case, T = island_selftest.case, island_selftest.T
 
-local WALK_MPS = 2.6 -- SPEC §4.3 移動（公尺／模擬秒）
+-- 這個人現在在平的草地上走多快（公尺／模擬秒；SPEC §3.1）：照他身上的條件問同一個速度函式。
+-- T.flat 鋪的是草地；亮度看他站的地方（案例不一定在白天跑）
+local function walk_mps(st)
+	return island_pace.walk({
+		terrain = "grass",
+		load = island_actors.carried_kg(st) / st.body.weight,
+		light = island_actors.light_at(st.obj:get_pos()),
+		age = st.body.age,
+		stamina = island_body.stamina_factor(st.body),
+	})
+end
 
 -- 沿著 points 一段接一段走完，回傳花了幾個模擬秒、身體多缺了多少水。
 -- 時間在世界的小步裡量（走完那一刻），不是等測試這邊輪到才看——那會差到伺服器的一整步
@@ -25,9 +35,11 @@ local function walk_route(st, points)
 end
 
 case("時鐘：同一段路在不同倍速檔，花的模擬時間和身體的消耗都一樣", function()
+	core.set_timeofday(0.5) -- 整個案例都在白天：天色一變走路的速度也變（SPEC §3.1）
 	local g = T.flat(200, 100, 36)
-	local legs, len = 10, 60
-	local want = legs * len / WALK_MPS
+	-- 四趟共 240 公尺，約 290 模擬秒（走路照現實降速之前是十趟 600 公尺、230 模擬秒；
+	-- 照舊走 600 公尺的話 1/5 倍這一檔要等五十個真實秒）
+	local legs, len = 4, 60
 	local first_water
 	-- 三個檔位差 25 倍；1/20 這一檔另外用短的路測（整段要走一分多鐘真實時間）
 	for _, key in ipairs({ "1/5", "1", "5" }) do
@@ -37,18 +49,150 @@ case("時鐘：同一段路在不同倍速檔，花的模擬時間和身體的�
 		for k = 1, legs do
 			points[k] = vector.offset(g, k % 2 == 1 and 30 or -30, 0, 0)
 		end
+		local want = legs * len / walk_mps(st)
 		local secs, water = walk_route(st, points)
 		T.check(math.abs(secs - want) < 3, ("%s 倍：%d 公尺走了 %.1f 模擬秒（應為 %.1f）"):format(key, legs * len, secs, want))
 		first_water = first_water or water
 		T.check(water > 0 and math.abs(water - first_water) / first_water < 0.1,
 			("%s 倍：多缺的水 %.5f 公升，跟第一檔的 %.5f 差不到一成"):format(key, water, first_water))
-		T.check(math.abs(st.obj:get_pos().x - (g.x - 30)) < 0.1, "停在最後一個點上")
+		T.check(math.abs(st.obj:get_pos().x - (g.x + (legs % 2 == 1 and 30 or -30))) < 0.1, "停在最後一個點上")
 		T.remove(st)
 	end
 	T.speed("1/20")
 	local st = T.actor(vector.offset(g, -10, 0, 0), {})
+	local want = 20 / walk_mps(st)
 	local secs = walk_route(st, { vector.offset(g, 10, 0, 0) })
-	T.check(math.abs(secs - 20 / WALK_MPS) < 1, ("1/20 倍：20 公尺走了 %.2f 模擬秒"):format(secs))
+	T.check(math.abs(secs - want) < 1, ("1/20 倍：20 公尺走了 %.2f 模擬秒（應為 %.2f）"):format(secs, want))
+	T.remove(st)
+end)
+
+case("走路速度：沙地比草地慢、背得重比空手慢、天黑比白天慢；坡度看一段路的平均", function()
+	T.speed("5")
+	core.set_timeofday(0.5)
+	local g = T.flat(120, 100, 36)
+	local from, to = vector.offset(g, -30, 0, 0), vector.offset(g, 30, 0, 0)
+	-- 草地、空手、白天：就是速度函式說的那個數（約 0.84 公尺／秒，時速 3 公里）
+	local st = T.actor(from, {})
+	local base = walk_route(st, { to })
+	T.check(math.abs(base - 60 / walk_mps(st)) < 2, ("草地 60 公尺走了 %.1f 模擬秒"):format(base))
+	T.check(base > 60 and base < 90, ("平的草地上時速約 3 公里（60 公尺走 %.1f 秒）"):format(base))
+	T.remove(st)
+	-- 背到負重上限（體重一半）：約七成速度
+	st = T.actor(from, {})
+	local kg1 = island_items.kg("island_items:log")
+	st.held = { { name = "island_items:log", count = math.floor(st.body.weight * 0.5 / kg1) } }
+	local ratio = island_actors.carried_kg(st) / st.body.weight
+	local loaded = walk_route(st, { to })
+	T.check(math.abs(loaded - base / island_pace.load_factor(ratio)) < 3,
+		("背體重的 %.0f%%：60 公尺走了 %.1f 模擬秒（空手 %.1f）"):format(ratio * 100, loaded, base))
+	T.check(loaded > base * 1.15, "背得重明顯比較慢")
+	T.remove(st)
+	-- 天黑：同一段路比較久（照他站的地方有多亮）
+	core.set_timeofday(0)
+	st = T.actor(from, {})
+	T.sleep(1)
+	local light = island_actors.light_at(st.obj:get_pos())
+	local night = walk_route(st, { to })
+	T.check(light < 0.5, "半夜露天是暗的（亮度 " .. light .. "）")
+	T.check(math.abs(night - base / island_pace.dark_factor(light)) < 3,
+		("夜裡 60 公尺走了 %.1f 模擬秒（白天 %.1f、亮度 %.2f）"):format(night, base, light))
+	T.remove(st)
+	core.set_timeofday(0.5)
+	-- 沙地：把東半邊換成沙
+	for dx = 0, 34 do
+		for dz = -2, 2 do
+			core.set_node(vector.offset(g, dx, -1, dz), { name = "island_nodes:sand" })
+		end
+	end
+	st = T.actor(vector.offset(g, 0.5, 0, 0), {})
+	local sand = walk_route(st, { to })
+	local want = 29.5 / island_pace.walk({ terrain = "sand", light = 1, age = st.body.age })
+	T.check(math.abs(sand - want) < 2, ("沙地 29.5 公尺走了 %.1f 模擬秒（應為 %.1f）"):format(sand, want))
+	T.remove(st)
+	-- 一段三成的坡（每十公尺升三格）：比平地慢得多，但不是把每一階當成陡坡
+	g = T.flat(120, 180, 36)
+	for dx = 1, 30 do
+		local rise = math.floor(dx * 0.3)
+		for dz = -2, 2 do
+			for dy = 0, rise - 1 do
+				core.set_node(vector.offset(g, dx, dy, dz), { name = "island_nodes:dirt" })
+			end
+		end
+	end
+	st = T.actor(vector.offset(g, -5, 0, 0), {})
+	local flat5 = 5 / walk_mps(st)
+	local up = walk_route(st, { vector.offset(g, 30, 9, 0) }) - flat5
+	local steady = 30 / island_pace.walk({ terrain = "firm", slope = 0.3, light = 1, age = st.body.age })
+	-- 坡度是近十公尺的平均：剛上坡的頭幾步還不算陡，所以比「一路都是三成坡」快一些
+	T.check(up > 30 / walk_mps(st) * 1.5 and up < steady * 1.3,
+		("三成的坡 30 公尺走了 %.0f 模擬秒（穩定的三成坡 %.0f）"):format(up, steady))
+	T.check(st.obj:get_pos().y > g.y + 8, "爬上去了")
+	T.remove(st)
+end)
+
+case("追獵物用跑的：全力跑撐不久，力氣用完只剩小跑，停下來慢慢回", function()
+	T.speed("1/5") -- 要看追到一半的樣子
+	core.set_timeofday(0.5)
+	local C = island_pace.CFG
+	local g = T.flat(120, 260, 36)
+	local st = T.actor(vector.offset(g, -30, 0, 0), {})
+	-- 一頭不會被追上的獵物：每一步都把牠搬到人前面 20 公尺（要量的是人怎麼跑，不是鹿怎麼逃）
+	local prey = island_animals.spawn_at("deer", vector.offset(g, -10, 0, 0), 1)
+	T.check(prey, "放得出鹿")
+	coroutine.yield()
+	-- 回傳人到現在一共往東跑了幾公尺（搬回起點的那幾段補回去）
+	local shifted = 0
+	local function keep_ahead()
+		local p = st.obj:get_pos()
+		if p.x > g.x + 20 then -- 快跑出平台了：把人搬回起點
+			local back = { x = g.x - 30, y = p.y, z = p.z }
+			shifted = shifted + p.x - back.x
+			st.obj:set_pos(back)
+			p = back
+		end
+		prey.object:set_pos({ x = p.x + 12, y = p.y + 0.5, z = p.z })
+		return p.x + shifted
+	end
+	island_actors.apply_intent(st, { action = "attack", target = "梅花鹿" })
+	T.eq(st.act.kind, "hunt", "開始追了")
+	local t0, x0 = island_clock.now(), keep_ahead()
+	T.wait(function()
+		keep_ahead()
+		return island_clock.now() - t0 >= 20 or st.act.kind ~= "hunt"
+	end, 30, "追二十秒")
+	T.eq(st.act.kind, "hunt", "還在追")
+	local fast = (keep_ahead() - x0) / (island_clock.now() - t0)
+	local full = island_pace.run({ terrain = "grass", light = 1, age = st.body.age })
+	T.check(math.abs(fast - full) < full * 0.15, ("一開始全力跑：每秒 %.2f 公尺（應為 %.2f）"):format(fast, full))
+	T.check(st.wind and st.wind < C.run_wind_s, "跑的力氣在消耗")
+	-- 追到放棄為止（HUNT_GIVE_UP_S）：力氣有一個下限，不會是負的
+	T.wait(function()
+		keep_ahead()
+		return st.act.kind ~= "hunt"
+	end, 60, "追到放棄")
+	T.eq(st.wake, "追了半天追不上，讓牠跑了", "追不上就放棄")
+	T.check(st.wind >= 0 and st.wind < C.run_wind_s * 0.2, "力氣快用完了（剩 " .. st.wind .. " 秒）")
+	-- 沒歇就再追：力氣用完了，只剩小跑
+	st.wind = 0
+	island_actors.apply_intent(st, { action = "attack", target = "梅花鹿" })
+	T.eq(st.act.kind, "hunt", "又追了")
+	t0, x0 = island_clock.now(), keep_ahead()
+	T.wait(function()
+		keep_ahead()
+		return island_clock.now() - t0 >= 20 or st.act.kind ~= "hunt"
+	end, 30, "再追二十秒")
+	local slow = (keep_ahead() - x0) / (island_clock.now() - t0)
+	local spent = island_pace.run({ terrain = "grass", light = 1, age = st.body.age, spent = true })
+	T.check(math.abs(slow - spent) < spent * 0.15, ("力氣用完後的小跑：每秒 %.2f 公尺（應為 %.2f）"):format(slow, spent))
+	island_animals.remove(prey)
+	island_actors.apply_intent(st, { action = "rest" })
+	-- 停下來：慢慢回，回滿要 run_back_s 那麼久
+	local w0 = st.wind
+	T.speed("5")
+	T.pass(C.run_back_s / 3)
+	T.check(st.wind and st.wind > w0 + C.run_wind_s * 0.25 and st.wind < C.run_wind_s, "歇了一陣回了一些（" .. tostring(st.wind) .. "）")
+	T.pass(C.run_back_s)
+	T.check(st.wind == nil, "歇夠了就回滿")
 	T.remove(st)
 end)
 
@@ -227,6 +371,7 @@ case("動作紀錄：開始與結束各一行，帶船、編號、身體在做�
 	local g = T.flat(160, 300, 20)
 	local st = T.actor(g, {}, { name = "同名" })
 	st.ship = "south"
+	local mps = walk_mps(st)
 	local lines = {}
 	local real_log = island_actors.act_log
 	island_actors.act_log = function(st2, ev, fields)
@@ -243,8 +388,8 @@ case("動作紀錄：開始與結束各一行，帶船、編號、身體在做�
 	T.check(a.ev == "start" and a.action == "walk" and a.target == "東邊不遠處" and a.state == "walk", "開始：" .. core.write_json(a))
 	T.check(a.ship == "south" and a.id == st.id and a.name == "同名" and a.speed == "1", "帶船、編號、名字、倍速檔：" .. core.write_json(a))
 	T.check(b.ev == "end" and b.ship == "south" and b.id == st.id and b.result == "到了", "結束：" .. core.write_json(b))
-	T.check(math.abs(b.sim_s - 15 / WALK_MPS) < 1.1 and math.abs(b.states.walk - b.sim_s) < 1.1,
-		("15 公尺走了 %.1f 模擬秒，都在走"):format(b.sim_s))
+	T.check(math.abs(b.sim_s - 15 / mps) < 1.1 and math.abs(b.states.walk - b.sim_s) < 1.1,
+		("15 公尺走了 %.1f 模擬秒（應為 %.1f），都在走"):format(b.sim_s, 15 / mps))
 	T.check(lines[3].ev == "start" and lines[3].state == "stand" and lines[4].ev == "end" and lines[4].sim_s == 0
 		and lines[4].result:find("不知道往哪邊走", 1, true), "沒動的那次：" .. core.write_json(lines[4]))
 	T.check(lines[5].ev == "death" and lines[5].cause == "脫水" and lines[5].ship == "south" and lines[5].id == st.id,
