@@ -1,6 +1,6 @@
 # 跟 Ken 合作的守則（全域）
 
-給在 Ken 的任何專案裡工作的 Claude。專案自己的 CLAUDE.md 有寫的，以專案的為準；這裡是每個專案都一樣的部分。
+給在 Ken 的任何專案裡工作的代理（Claude、Grok 或其他）。專案自己的 CLAUDE.md 有寫的，以專案的為準；這裡是每個專案都一樣的部分。
 有衝突或不確定時：停下來問，不要自己選一個做。
 
 ## 溝通
@@ -53,8 +53,9 @@
 - 不直接推 main。開分支 → 發 PR → 合併。
   分支名稱`feature/簡短英文名bug/簡短英文名hotfix/簡短英文名`。
 - 一個功能一個 PR、一個 commit，要能單獨 revert。不相干的修正分開。
-- commit 作者用這台機器 git 設定的人（我），不要用環境預設的 Claude；
-  訊息最後空一行加 `Co-Authored-By: Claude <noreply@anthropic.com>`。
+- commit 作者用這台機器 git 設定的人（我），不要用環境預設的代理帳號；
+  訊息最後空一行加 `Co-Authored-By:`，填實際做這次修改的代理，不要寫死某一家。
+  例如 `Co-Authored-By: Claude <noreply@anthropic.com>`、`Co-Authored-By: Grok <noreply@x.ai>`。
   不知道該填誰：先問，不要猜。
 - commit 訊息寫「做了什麼」（中文，講效果不講過程）。
 - 自動檢查全過才能合併。推上去之後一定要回來看結果，不能推完就當作完成。
