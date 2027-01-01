@@ -4201,6 +4201,119 @@ case("劍與鍛打：鐵劍、鐵箭鏃、鐵盔、鐵甲用鐵料或廢鐵在�
 	T.check(island_guide.lookup("皮甲"):find("穿上（put_on）才算數", 1, true), "通則的皮甲講得出怎麼穿")
 end)
 
+-- ------------------------------------------------------------------
+-- 火藥與鳥槍（SPEC §3.5.1「火藥與鳥槍」；D66、D67、D68）
+-- ------------------------------------------------------------------
+case("火藥與鳥槍的資料：配方、槍在射的東西那張表、彈丸、淋雨與點不著、通則講槍不講箭", function()
+	local I, N = "island_items:", "island_nodes:"
+	local function recipes(product)
+		local out = {}
+		for _, r in ipairs(island_items.RECIPES) do
+			if r.product == product then
+				out[#out + 1] = r
+			end
+		end
+		return out
+	end
+	-- 配方：材料是現成的物品 id，工具／場所照 SPEC
+	local niter = recipes(I .. "niter")[1]
+	T.check(niter and niter.ingredients[I .. "niter_earth"] == 4 and niter.tool_group == "on_fire"
+		and niter.near_node == "group:fire", "熬硝：硝土×4、放得上火的鍋、火在旁邊")
+	local powder = recipes(I .. "gunpowder")[1]
+	T.check(powder and powder.ingredients[I .. "niter"] == 1 and powder.ingredients[I .. "sulfur"] == 1
+		and powder.ingredients[I .. "charcoal"] == 1 and powder.tool_group == "mortar", "配火藥：三樣各一份、木臼")
+	local cord = recipes(I .. "matchcord")[1]
+	T.check(cord and cord.ingredients[I .. "thread"] == 1 and cord.ingredients[I .. "niter"] == 1, "做火繩")
+	local stone = recipes(I .. "shot_stone")[1]
+	T.check(stone and stone.ingredients[I .. "stone"] == 1 and stone.count == 5 and stone.tool_group == "hammer", "打石丸")
+	local pack = recipes(N .. "powder_pack")[1]
+	T.check(pack and pack.ingredients[I .. "gunpowder"] == 2 and pack.ingredients[I .. "bamboo_tube_empty"] == 1
+		and pack.ingredients[I .. "matchcord"] == 1, "裝火藥包：空竹筒，不用木提桶")
+	local barrel = recipes(N .. "powder_barrel")[1]
+	T.check(barrel and barrel.ingredients[I .. "gunpowder"] == 4 and barrel.ingredients[I .. "clay_jar"] == 1
+		and not barrel.ingredients[I .. "wooden_bucket"], "裝火藥桶：陶罐，不用木提桶")
+	local cracker = recipes(N .. "firecracker")[1]
+	T.check(cracker and cracker.ingredients[I .. "gunpowder"] == 1 and cracker.also
+		and cracker.also[2] == "煙火", "做爆竹；煙火同一條")
+	-- 槍和鐵丸走鍛爐；含鐵量 1.5 kg，攜帶重量 3 kg
+	local guns = recipes(I .. "matchlock")
+	T.check(#guns >= 1 and guns[1].ingredients[I .. "log"] == 1, "火繩槍用原木×1，不是木柄")
+	T.eq(island_items.KG[I .. "matchlock"], 3, "火繩槍攜帶重量 3 kg")
+	T.eq(island_items.KG[I .. "quartz_musket"], 3, "石英鳥槍攜帶重量 3 kg")
+	local quartz = recipes(I .. "quartz_musket")
+	T.check(#quartz >= 1 and quartz[1].ingredients[I .. "fire_steel"] == 1, "石英鳥槍多耗一支火鐮")
+	local shot_iron = recipes(I .. "shot_iron")
+	T.check(#shot_iron >= 1 and shot_iron[1].count == 5, "鐵丸一次五顆")
+	-- RANGED 兩列：數字照 SPEC 表；彈丸是 shot 群組
+	for _, id in ipairs({ "matchlock", "quartz_musket" }) do
+		local r = island_items.RANGED[I .. id]
+		T.check(r and r.gun and r.ammo == "shot" and r.energy_j == 130 and r.pierce == 2
+			and r.spread_rad == 0.03 and r.range_m == 60 and r.draw_s == 20 and r.hear_m == 200
+			and r.two_hands and r.break_hit == 0, id .. " 在射的東西那張表上")
+		T.eq(island_items.WEAR[I .. id].life, 500, id .. " 放 500 發")
+		local line = island_items.ranged_line(I .. id)
+		T.check(line:find("attack", 1, true) and line:find("彈丸", 1, true) and not line:find("箭", 1, true),
+			id .. " 的通則講彈丸、不講箭：" .. line)
+	end
+	T.check(island_items.is_ammo(I .. "shot_stone", "shot") and island_items.is_ammo(I .. "shot_iron", "shot"), "石丸、鐵丸是彈丸")
+	T.check(not island_items.is_ammo(I .. "arrow_iron", "shot"), "箭不是彈丸")
+	T.eq(island_items.STRIKE[I .. "shot_iron"].sharp, 0.85, "彈丸利度跟鐵鏃一樣")
+	T.eq(island_items.KG[I .. "shot_iron"], 0.02, "彈丸一顆 0.02 kg")
+	-- 射中走同一個受傷模型，是刺傷；槍比弓有力
+	local gd, gk = island_body.strike_of(island_items.shot_props(I .. "matchlock", I .. "shot_iron"))
+	T.check(gd > 0 and table.concat(gk, "+") == "stab", "槍射中是刺傷：" .. gd)
+	local bow_d = island_body.strike_of(island_items.shot_props(I .. "bow", I .. "arrow_iron"))
+	T.check(gd > bow_d, "槍比弓有力")
+	-- shot_hit_p：槍的散布 0.03，同一距離比弓難一點；貼著放幾乎必中
+	local G, B = island_items.RANGED[I .. "matchlock"], island_items.RANGED[I .. "bow"]
+	T.check(island_items.shot_hit_p(G, 1, 60) > 0.99, "一公尺外放槍幾乎必中")
+	T.check(island_items.shot_hit_p(G, 20, 60) < island_items.shot_hit_p(B, 20, 60), "槍的散布比弓大，二十公尺比較難中")
+	T.check(island_items.shot_hit_p(G, 20, 1.5) < island_items.shot_hit_p(G, 20, 60), "槍打雞比打人難中")
+	-- 淋雨與點不著：火繩槍淋雨不能放；石英乾天 0、淋雨 0.5
+	T.eq(island_items.gun_misfire_p(G, false), 0, "火繩槍乾天不擲失敗")
+	T.eq(island_items.gun_misfire_p(G, true), nil, "火繩槍淋雨不能放")
+	local Q = island_items.RANGED[I .. "quartz_musket"]
+	T.eq(island_items.gun_misfire_p(Q, false), 0, "石英鳥槍乾天點不著的機會是 0")
+	T.eq(island_items.gun_misfire_p(Q, true), 0.5, "石英鳥槍淋雨沒遮蔽是 0.5")
+	-- 點不著是第六個固定種子亂數，跟中不中（第四個）不是同一個
+	local seed = 1 * 7919 + 1
+	local r4 = island_clock.rand(seed, 4800 + 3)
+	local r6 = island_clock.rand(seed, 4800 + 5)
+	T.check(r4 ~= r6 and r6 >= 0 and r6 < 1, "點不著和射中不中各擲一次")
+	T.eq(island_clock.rand(seed, 4800 + 5), r6, "同一種子擲出來一樣")
+	-- 炸：同一格加六個面鄰格；只給力道是鈍傷
+	local cells = island_items.blast_cells({ x = 0, y = 1, z = 0 })
+	T.eq(#cells, 7, "炸到七格")
+	local bd, bk = island_body.strike_of(island_items.blast_props(80))
+	T.check(bd > 0 and table.concat(bk, "+") == "blunt", "火藥包炸到是鈍傷：" .. bd)
+	T.check(island_body.strike_of(island_items.blast_props(160)) > bd, "火藥桶比火藥包重")
+	-- 通則：新東西查得到，槍講怎麼放
+	island_guide.build()
+	T.check(island_guide.lookup("火繩槍"):find("拿來放", 1, true), "通則的火繩槍：" .. island_guide.lookup("火繩槍"))
+	T.check(island_guide.lookup("火藥"):find("火藥", 1, true), "通則有火藥")
+	T.check(island_guide.lookup("火藥包"):find("place", 1, true), "通則的火藥包講得出先擺")
+	T.check(island_guide.lookup("爆竹"):find("不傷人", 1, true), "通則的爆竹講得出不傷人")
+	-- 船上沒有槍、火藥、硝石、火繩（D19）：貨架與預設清單都沒有這些名字。
+	-- 不能拿空的 people 去 validate：人數不合也會回錯，跟貨架上有沒有槍無關
+	local on_shelf = {}
+	for _, g in ipairs(island_opening.GOODS) do
+		on_shelf[g.zh] = true
+	end
+	local plan = island_opening.default_plan("east")
+	local in_cargo = {}
+	for _, c in ipairs(plan.cargo) do
+		in_cargo[c.item] = true
+	end
+	for _, zh in ipairs({ "火繩槍", "石英鳥槍", "鳥槍", "火藥", "硝石", "火繩", "石丸", "鐵丸", "彈丸" }) do
+		T.check(not on_shelf[zh], "貨架上沒有" .. zh)
+		T.check(not in_cargo[zh], "預設清單沒有" .. zh)
+	end
+	local p = island_opening.default_plan("east")
+	p.cargo[1].item = "火繩槍"
+	local ok, e = island_opening.validate(p)
+	T.check(not ok and table.concat(e, "；"):find("貨架上沒有這樣東西", 1, true), "清單寫火繩槍不合")
+end)
+
 -- 通則是全部載完才建的，建不起來整個伺服器開不了機（2027-01-01 整合時抓到：沒有成品的配方讓它拋錯）
 case("通則建得起來：每一樣東西、每一條做法都講得成話（開爐、重打這類沒有成品的也是）", function()
 	island_guide.build()

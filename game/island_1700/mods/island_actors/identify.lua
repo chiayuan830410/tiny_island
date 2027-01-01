@@ -338,9 +338,16 @@ island_actors.ACTS_ON = {
 			return ((t.kind == "water" or t.kind == "sea") and "ctx") or (item_of(t) and is_container(t.item) and t.item)
 		end },
 	start_fire = { on = "柴（" .. island_items.fuel_names("、", "或") .. "）", none = "沒生火", unknown = HELD_NONE,
-		plain = with(FIRE_PLAIN, KINDLE_PLAIN),
+		plain = with(FIRE_PLAIN, with(KINDLE_PLAIN, { "火繩", "火藥包", "火藥桶", "爆竹", "煙火" })),
 		fits = function(t)
-			return (item_of(t) and KINDLES[t.item] and "ctx") or (item_of(t) and is_fuel(t.item) and t.item)
+			local it = item_of(t)
+			-- 火繩、火藥包、火藥桶、爆竹是生火的對象，不是柴（SPEC §3.5.1「火藥與鳥槍」）
+			if it == "island_items:matchcord" or it == "island_items:matchcord_lit"
+				or it == "island_nodes:powder_pack" or it == "island_nodes:powder_barrel"
+				or it == "island_nodes:firecracker" then
+				return "ctx"
+			end
+			return (it and KINDLES[it] and "ctx") or (it and is_fuel(it) and it)
 		end },
 	-- 撲滅：對象可以寫用哪一種裝水的容器、哪一樣拍火的東西（beater 群組）；火是場所
 	put_out = { on = "裝著水的容器或拍得了火的東西", none = "沒滅火", unknown = HELD_NONE,

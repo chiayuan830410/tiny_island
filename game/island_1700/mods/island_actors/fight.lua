@@ -2,6 +2,7 @@
 -- 這裡只有動作的執行與後果：誰被打中哪裡、傷成怎樣由 island_body/injury.lua 算；
 -- 被打的人要怎麼反應、旁邊的人要不要管，世界一概不替他們做（第一原則）。
 -- with 寫的是射的東西（弓；island_items.RANGED）＝站在原地一箭一箭放，不追；射中了走的是同一個受傷模型。
+-- 火繩槍、石英鳥槍是同一張表的另外兩列：一樣站在原地放，另外要火藥、彈丸、點火（SPEC §3.5.1「火藥與鳥槍」）。
 -- 挨打的人身上的護甲（island_items.ARMOR）是 island_body.hit 的一個輸入。
 
 local HUNT_GIVE_UP_S = 90    -- 追這麼久還追不上就放棄（模擬秒）
@@ -236,15 +237,103 @@ local function standing(a, body)
 	return a.pron .. (body and island_body.staggering(body) and "搖搖晃晃" or "還站著")
 end
 
--- 這一下用的三個固定種子亂數（打中哪裡、是砍是刺、有沒有傷到大血管）；第四、五個給射的用（中不中、箭折不折）
+-- 這一下用的三個固定種子亂數（打中哪裡、是砍是刺、有沒有傷到大血管）；第四、五個給射的用（中不中、箭折不折）；
+-- 第六個給槍的點不著（跟中不中各擲一次，SPEC D66）。弓、弩、鏢槍不看第六個，前五個的種子不變
 local function rolls(st)
 	st.strikes = (st.strikes or 0) + 1
 	local seed = st.id * 7919 + st.strikes
 	local r = {}
-	for i = 1, 5 do
+	for i = 1, 6 do
 		r[i] = island_clock.rand(seed, RAND_SALT + i - 1)
 	end
-	return r[1], r[2], r[3], r[4], r[5]
+	return r[1], r[2], r[3], r[4], r[5], r[6]
+end
+
+-- 正在下雨、頭上沒有遮蔽（SPEC §3.5.1 淋雨；有遮蔽＝當沒下雨）
+local function raining_unsheltered(pos)
+	return island_weather and island_weather.rain_rate() > 0 and pos and not island_weather.sheltered(pos)
+end
+
+-- 放槍缺什麼、淋雨能不能放。回傳照實講的話；齊了＝nil
+-- hold＝還沒開始放（「沒放」）；否則是放到一半（「停手了」）
+local function gun_lack(st, R, pos, hold)
+	local tail = hold and R.hold_zh or "停手了"
+	if island_actors.held_count(st, "island_items:gunpowder") < 1 then
+		return "身上沒有火藥，" .. tail
+	end
+	if R.ignite == "matchcord" and not island_actors.holds(st, "island_items:matchcord_lit") then
+		return "火繩沒點著，" .. tail
+	end
+	if R.ignite == "quartz" and not island_actors.holds(st, "island_items:quartz") then
+		return "身上沒有石英，" .. tail
+	end
+	if island_items.gun_misfire_p(R, raining_unsheltered(pos)) == nil then
+		return "淋著雨，火繩點不著，" .. tail
+	end
+end
+
+-- 看不到這一響、但在聽得到的距離內、醒著的人只聽到方向（SPEC §3.5.1 聲音）。
+-- 方向、遠近用既有的 dir_word／dist_word，不另造「南邊」這種講法
+function island_actors.hear_bang(at, hear_m, sound_zh, skip)
+	if not at or not hear_m then
+		return
+	end
+	local cond = island_actors.sight_cond()
+	local skip_pos = skip and island_actors.pos_of(skip)
+	for _, other in pairs(island_actors.all()) do
+		local op = other ~= skip and island_actors.pos_of(other)
+		local k = op and other.act.kind
+		if op and other.body and k ~= "sleep" and k ~= "down" then
+			local d = vector.distance(op, at)
+			local sees = skip_pos and island_actors.sees_person(other, op, skip, skip_pos, cond)
+			if d <= hear_m and not sees then
+				other.heard = other.heard or {}
+				other.heard[#other.heard + 1] = island_actors.dir_word(at.x - op.x, at.z - op.z)
+					.. island_actors.dist_word(d) .. "傳來" .. sound_zh
+				other.wake = other.wake or ("聽到" .. sound_zh)
+			end
+		end
+	end
+end
+
+-- 火藥包、火藥桶炸了：同一格與六個面鄰格裡的人、動物走同一個 island_body.hit（SPEC §3.5.1）
+function island_actors.detonate(st, at, energy_j)
+	local cells, hit = {}, island_items.blast_cells(vector.round(at))
+	for _, c in ipairs(hit) do
+		cells[c.x .. "," .. c.y .. "," .. c.z] = true
+	end
+	local function in_blast(pos)
+		local p = pos and vector.round(pos)
+		return p and cells[p.x .. "," .. p.y .. "," .. p.z]
+	end
+	local props = island_items.blast_props(energy_j)
+	local by = { id = st.id, name = st.name, with = "火藥" }
+	for _, other in pairs(island_actors.all()) do
+		local op = island_actors.pos_of(other)
+		if op and other.body and not other.dead and in_blast(op) then
+			local r1, r2, r3 = rolls(st)
+			local w, cause = island_body.hit(other.body, props, r1, r2, r3, by, island_actors.guard_of(other))
+			if w then
+				island_actors.guard_worn(other, w)
+				if cause then
+					island_actors.die(other, island_actors.killed_cause(other, "傷重"))
+				elseif other.act.kind ~= "down" then
+					if not island_body.conscious(other.body) then
+						island_actors.go_down(other)
+					elseif other ~= st then
+						other.wake = other.wake or ("被炸中" .. island_body.PART_ZH[w.part])
+					end
+				end
+			end
+		end
+	end
+	for _, obj in ipairs(core.get_objects_inside_radius(at, 3)) do
+		local le = obj:get_luaentity()
+		if le and le._sp and in_blast(obj:get_pos()) then
+			local r1, r2, r3 = rolls(st)
+			island_animals.hurt(obj, props, r1, r2, r3, by)
+		end
+	end
 end
 
 -- 這一下落在對方身上：人和動物同一個受傷模型（人身上的護甲算進去）。回傳傷口、死了沒
@@ -295,6 +384,46 @@ function shoot(st, a, dt, pos, tp, d)
 	if d > R.range_m then
 		stop(st, a, a.label .. "離得太遠，" .. R.verb .. "不到了，停手了")
 		return false
+	end
+	-- 槍：裝填完才檢查火藥、彈丸、點火、淋雨；點不著不扣火藥和彈丸（SPEC §3.5.1）
+	if R.gun then
+		local gun = island_actors.entry_by_name(st, a.with)
+		if not gun then
+			stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
+			return false
+		end
+		local lack = gun_lack(st, R, pos, false)
+		if lack then
+			stop(st, a, lack)
+			return false
+		end
+		local ammo = island_actors.entry_by_name(st, a.ammo)
+		if not ammo then
+			stop(st, a, "身上沒有" .. (a.ammo_zh or "彈丸") .. "了，停手了")
+			return false
+		end
+		local r1, r2, r3, r4, r5, r6 = rolls(st)
+		local wet = raining_unsheltered(pos)
+		local miss_p = island_items.gun_misfire_p(R, wet)
+		-- 乾天石英點不著的機會是 0：不擲失敗（SPEC【假設】）。淋雨沒遮蔽才擲
+		if miss_p and miss_p > 0 and r6 < miss_p then
+			stop(st, a, "沒打著火，沒射出")
+			return false
+		end
+		-- 射出去之後才扣火藥×1、彈丸×1；彈丸不掉在地上
+		island_actors.take_from_held(st, "island_items:gunpowder", 1)
+		island_actors.take_entry(st, ammo)
+		local body = a.victim and a.victim.body or island_animals.body_of(a.prey:get_luaentity())
+		local p = island_items.shot_hit_p(R, d, body and body.weight)
+		local w, dead
+		local hit = r4 < p
+		if hit then
+			w, dead = land(st, a, island_items.shot_props(a.with, a.ammo), r1, r2, r3)
+		end
+		flog("shot", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh, ammo = a.ammo_zh,
+			dist = math.floor(d + 0.5), p = math.floor(p * 100 + 0.5) / 100, hit = hit })
+		island_actors.hear_bang(pos, R.hear_m, "一聲槍響", st)
+		return true, w, dead, island_actors.wear_tool(st, gun)
 	end
 	-- 擲的（鏢槍）：出去的就是它自己，沒有另一件「弓」
 	local bow = not R.thrown and island_actors.entry_by_name(st, a.with)
@@ -548,8 +677,15 @@ function island_actors.do_attack(st, intent, pos)
 			end
 		end
 		if not ammo then
-			idle(st, "身上沒有" .. ranged.unit .. "，" .. ranged.hold_zh)
+			idle(st, "身上沒有" .. (ranged.ammo_lack or ranged.unit) .. "，" .. ranged.hold_zh)
 			return
+		end
+		if ranged.gun then
+			local lack = gun_lack(st, ranged, pos, true)
+			if lack then
+				idle(st, lack)
+				return
+			end
 		end
 	end
 	local a = { with = weapon, with_zh = weapon and island_actors.short_zh(weapon) or nil,

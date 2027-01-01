@@ -315,6 +315,43 @@ part("oil_lamp_lit", {
 })
 
 -- ------------------------------------------------------------------
+-- 火藥包、火藥桶、爆竹（SPEC §3.5.1「火藥與鳥槍」；D68）。
+-- 成品是擺得上地的方塊，跟火把同一條：先 place，再 start_fire 點引信。
+-- 這一版沒有引信倒數：start_fire 做完就拿掉這一格，炸或響由 island_actors 結算。
+-- 貼圖還沒畫，先借竹牆、陶的顏色（TEXTURE_PENDING）
+-- ------------------------------------------------------------------
+local PACK_BOX = box({ -0.12, -0.5, -0.12, 0.12, -0.15, 0.12 })
+local BARREL_BOX = box({ -0.22, -0.5, -0.22, 0.22, -0.05, 0.22 })
+local CRACKER_BOX = box({ -0.08, -0.5, -0.08, 0.08, -0.28, 0.08 })
+part("powder_pack", {
+	description = "火藥包",
+	tiles = { BAMBOO },
+	node_box = PACK_BOX,
+	walkable = false, -- 一小包，不擋路
+	groups = { choppy = 3, porous = 1, rain_open = 1 },
+	_measure = "包", _portable = true,
+	_blast_j = 80, -- 力道（焦耳）；SPEC §3.5.1【假設：遊戲刻度】
+})
+part("powder_barrel", {
+	description = "火藥桶",
+	tiles = { STONE },
+	node_box = BARREL_BOX,
+	walkable = false,
+	groups = { cracky = 3, porous = 1, rain_open = 1 },
+	_measure = "桶", _portable = true,
+	_blast_j = 160, -- 力道（焦耳）；SPEC §3.5.1【假設：遊戲刻度】
+})
+part("firecracker", {
+	description = "爆竹",
+	tiles = { BAMBOO_PALE },
+	node_box = CRACKER_BOX,
+	walkable = false,
+	groups = { choppy = 3, porous = 1, rain_open = 1 },
+	_measure = "支", _portable = true,
+	_bang = true, -- 響一聲、不傷人；聽得到的距離跟槍同一條
+})
+
+-- ------------------------------------------------------------------
 -- 木牌：一塊木板立在地上，用刀刻字（SPEC §4.3 刻字）。刻的字記在那一格，走近的人看得到
 -- ------------------------------------------------------------------
 island_nodes.SIGN = {

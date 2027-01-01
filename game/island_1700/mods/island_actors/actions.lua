@@ -1377,6 +1377,127 @@ end
 
 island_actors.fire_beside = fire_beside
 
+-- 點身上的火繩，或點身邊擺著的火藥包、火藥桶、爆竹（SPEC §3.5.1「火藥與鳥槍」）。
+-- 對象沒寫這些＝不是這條路，回傳 false，讓原本的生火接著做
+local MATCHCORD, MATCHCORD_LIT = "island_items:matchcord", "island_items:matchcord_lit"
+local FUSE_MIN = 5 -- 點引信花的時間跟身邊有火時引火同一條（取火表「身邊燒著的火」，模擬分鐘）
+local BLAST_ZH = {
+	["火藥包"] = "island_nodes:powder_pack",
+	["火藥桶"] = "island_nodes:powder_barrel",
+	["爆竹"] = "island_nodes:firecracker",
+	["煙火"] = "island_nodes:firecracker",
+}
+function island_actors.try_powder_fire(st, target)
+	target = target or ""
+	-- 「火繩槍」裡也有「火繩」兩個字：寫槍不是在點火繩
+	local lighting_cord = target:find("火繩", 1, true) and not target:find("火繩槍", 1, true)
+	local blast_zh, blast_node
+	for zh, name in pairs(BLAST_ZH) do
+		if target:find(zh, 1, true) then
+			blast_zh, blast_node = zh, name
+			break
+		end
+	end
+	if not lighting_cord and not blast_node then
+		return false
+	end
+	if lighting_cord and not blast_node then
+		if island_actors.holds(st, MATCHCORD_LIT) and not island_actors.holds(st, MATCHCORD) then
+			st.wake = "火繩已經點著了"
+			st.act = { kind = "idle" }
+			return true
+		end
+		if not island_actors.holds(st, MATCHCORD) then
+			st.wake = "身上沒有火繩"
+			st.act = { kind = "idle" }
+			return true
+		end
+		-- 成不成走取火表（跟點火把同一套）
+		local ig, no_fire = island_items.can_kindle(st.held, flame_beside(st))
+		if not ig then
+			st.wake = "火繩點不著：" .. no_fire
+			st.act = { kind = "idle" }
+			return true
+		end
+		st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item,
+			done = function(st2)
+				if not island_actors.holds(st2, MATCHCORD) then
+					st2.wake = "身上沒有火繩了"
+					return
+				end
+				if not flame_beside(st2) then
+					local lit, why = island_actors.kindle(st2)
+					if not lit then
+						st2.wake = "火繩沒點著：" .. why
+						return
+					end
+				end
+				swap_held(st2, MATCHCORD, MATCHCORD_LIT)
+				st2.wake = "把火繩點著了"
+			end }
+		return true
+	end
+	-- 點擺著的火藥包、火藥桶、爆竹：要身上有點著的火繩；沒點著＝照實講，什麼也不做
+	if not island_actors.holds(st, MATCHCORD_LIT) then
+		st.wake = "火繩沒點著"
+		st.act = { kind = "idle" }
+		return true
+	end
+	local pos = st.obj:get_pos()
+	local best, bd
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -2, -NEAR_M),
+		vector.offset(pos, NEAR_M, 2, NEAR_M), { blast_node })) do
+		local d = vector.distance(pos, p)
+		if not bd or d < bd then
+			best, bd = p, d
+		end
+	end
+	if not best then
+		st.wake = "身邊沒有" .. blast_zh
+		st.act = { kind = "idle" }
+		return true
+	end
+	local at, node = best, blast_node
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = FUSE_MIN * 60, done = function(st2)
+		if core.get_node(at).name ~= node then
+			st2.wake = blast_zh .. "不在那裡了"
+			return
+		end
+		-- 點著的火繩不扣。這一版 start_fire 做完＝引信燒完，沒有另外的倒數
+		if not island_actors.holds(st2, MATCHCORD_LIT) then
+			st2.wake = "火繩沒點著"
+			return
+		end
+		local def = core.registered_nodes[node]
+		core.remove_node(at)
+		if def._bang then
+			island_actors.hear_bang(at, island_items.RANGED["island_items:matchlock"].hear_m, "一聲爆竹響", st2)
+			if st2.act.kind ~= "down" and not st2.dead then
+				st2.wake = "爆竹響了一聲"
+			end
+			return
+		end
+		island_actors.detonate(st2, at, def._blast_j)
+		if st2.act.kind ~= "down" and not st2.dead then
+			st2.wake = blast_zh .. "炸了"
+		end
+	end }
+	return true
+end
+
+-- 點著的火繩淋到雨、頭上沒有遮蔽就滅，跟火把一樣（SPEC §3.5.1）。這一期不計它自己燒完
+function island_actors.douse_held_matchcord(st, pos)
+	if not island_weather or not island_nodes.LAMP then
+		return
+	end
+	if island_weather.rain_rate() < island_nodes.LAMP.douse_mm_h or island_weather.sheltered(pos) then
+		return
+	end
+	while island_actors.holds(st, MATCHCORD_LIT) do
+		swap_held(st, MATCHCORD_LIT, MATCHCORD)
+	end
+end
+
 -- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火；身邊有燒著的火＝拿它引火，沒有就要身上有取火的東西。
 -- 往燒著的火裡加柴是另一個動作（do_add_fuel）。誰點得了火、缺什麼：island_items 的取火表與
 -- igniters_for／kindle_lack（炭坑、窯共用同一套，SPEC §3.5.1「對外的判斷」）
@@ -1389,6 +1510,11 @@ function island_actors.do_start_fire(st, target)
 	local lamp = lightable_named(st, target)
 	if lamp then
 		light_lamp(st, lamp)
+		return
+	end
+	-- 對象寫「火繩」＝點身上的火繩；寫「火藥包」「火藥桶」「爆竹」「煙火」＝點身邊擺著的那一樣
+	-- （SPEC §3.5.1「火藥與鳥槍」）。要趕在挑柴之前，不然會被當成不是柴
+	if island_actors.try_powder_fire(st, target) then
 		return
 	end
 	local ready, lacking = island_items.igniters_for(st.held, fire_beside(st))
