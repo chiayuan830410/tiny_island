@@ -104,6 +104,32 @@ case("觀察者：全島面板與常駐摘要組得出來", function()
 	T.remove(a)
 end)
 
+-- 不在這裡叫的指令（會真的改動世界）：指令名 → 為什麼
+local COMMANDS_NOT_CALLED = { slice = "會真的放兩個人上島" }
+
+case("觀察者：每個指令都叫得動，不會讓伺服器當掉", function()
+	local g = T.flat(300, 260)
+	local a = T.actor(g, {}, { name = "丁某" })
+	a.ship = "east"
+	local tier = island_speed.label()
+	local called = 0
+	for name, def in pairs(core.registered_chatcommands) do
+		if (def.mod_origin or ""):find("^island_") and not COMMANDS_NOT_CALLED[name] then
+			-- 沒帶參數、帶一個對不上的參數、指名這個角色：三種都不能炸（下指令的人不在線上也一樣）
+			for _, param in ipairs({ "", "沒有這個", "丁某", tostring(a.id) }) do
+				local ok, err = pcall(def.func, "不在線上的人", param)
+				T.check(ok, "/" .. name .. " " .. param .. " 炸了：" .. tostring(err))
+			end
+			called = called + 1
+		end
+	end
+	T.check(called >= 8, "叫到的指令數：" .. called)
+	island_speed.set(island_speed.tier(tier).mult) -- /speed 換過檔，換回來
+	local ok, list = core.registered_chatcommands["who"].func("不在線上的人", "")
+	T.check(ok and list:find("#" .. a.id .. "　丁某", 1, true) and list:find("站著", 1, true), "/who 列得出人和他在做什麼：" .. tostring(list))
+	T.remove(a)
+end)
+
 case("走路：被崖壁擋住，回報講的是地勢太陡不是樹", function()
 	local g = T.flat(300, 280)
 	for dz = -12, 12 do

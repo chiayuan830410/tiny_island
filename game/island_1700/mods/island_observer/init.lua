@@ -1,6 +1,13 @@
 -- island_observer：觀察者（D29）專用工具。只影響觀察者，不影響世界。
 -- 注意：目前不設權限（整台 server 只有 Ken）；對外開放前必須加管制。
 
+-- 動作的中文叫法（/who、檢視面板、全島面板共用）。要放在所有用到它的指令前面：
+-- 寫在 /who 後面時，/who 裡讀到的是不存在的全域變數，一執行整台伺服器就當掉（2027-01-01 11:48）
+local ACT_ZH = {
+	idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
+	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵", work = "幹活",
+}
+
 core.register_chatcommand("who", {
 	description = "列出所有活著的角色（#編號 給 /goto 用；角色自己看不到編號）",
 	func = function()
@@ -19,11 +26,6 @@ core.register_chatcommand("who", {
 		return true, table.concat(lines, "\n")
 	end,
 })
-
-local ACT_ZH = {
-	idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
-	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵", work = "幹活",
-}
 
 -- 右鍵點角色 → 狀態面板（名字、身體、身上、在想什麼、記憶、行動紀錄）
 function island_observer_show(player, st)
