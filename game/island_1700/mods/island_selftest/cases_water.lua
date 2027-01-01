@@ -697,8 +697,10 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 	-- 生水：鍋裡的生水喝了帶病原；鍋裡不夠倒滿一個水囊；沒有空的能倒
 	st.held = { { name = "island_items:iron_pot_water_1", count = 1 }, { name = "island_items:waterskin_empty", count = 1 } }
 	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "鍋裡的水不夠倒滿一個水囊", "鍋裡只剩 1 公升")
-	st.body.pathogen = 0
+	-- 缺水量重設：前面喝水囊後只剩 1.2 公升，再喝 1 公升就不渴了，測不到「還是渴」這條路
+	st.body.water_deficit, st.body.pathogen = 3, 0
 	T.eq(T.intent(st, { action = "drink", target = "鐵鍋" }, 20), "喝了鍋裡 1 公升水，還是渴；鍋空了", "喝鍋裡的生水")
+	T.check(math.abs(st.body.water_deficit - 2) < 0.05, "生水也補 1 公升（剩 " .. st.body.water_deficit .. "）")
 	T.check(st.body.pathogen > 0.015, "生水帶病原（" .. st.body.pathogen .. "）")
 	st.held = { { name = "island_items:iron_pot_water_2", count = 1 } }
 	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身上沒有空的水囊、竹筒", "沒有空容器可以倒")
