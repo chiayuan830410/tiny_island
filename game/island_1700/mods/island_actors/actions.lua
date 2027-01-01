@@ -9,9 +9,6 @@ island_actors.DRINK_L_PER_S = 0.01
 local SPEAK_S_PER_CHAR = 0.4 -- 說話每個字多久（模擬秒；SPEC §5 對話：0.3–0.5）【假設】
 local SPEAK_MIN_S = 1.5     -- 再短的話也要這麼久（模擬秒）
 local ADD_FUEL_S = 60       -- 添柴：把一根柴放進燒著的火（模擬秒；1 分鐘）【假設】
--- 生營火前清掉四周的草、灌叢，每清一處多花多久（模擬秒；八格都是草＝4 分鐘，SPEC §3.5.4「火源」）
--- 【假設：手工拔草、刮地皮的速度沒查到】
-island_actors.CLEAR_S = 30
 local COOK_S = 1800         -- 煮一鍋飯（模擬秒；30 分鐘）【假設】
 local CRAFT_FAIL_S = 1440   -- 對不上配方、白忙一場（模擬秒；24 分鐘）【假設】
 local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 安一件 18 分鐘）【假設】
@@ -1320,32 +1317,6 @@ end
 
 island_actors.fire_beside = fire_beside
 
--- 露天生一堆火的位置：身邊四格裡「空的、底下有地」的第一格；沒有＝nil。腳的高度常常剛好落在兩格交界，
--- 只看四捨五入的那一格會時有時無（平地上也回報「沒地方生火」）。開始前估清地的時間、做完時生火，用的是同一格
-local function campfire_spot(pos)
-	for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
-		for _, dy in ipairs({ 0.3, 1.3, -0.7 }) do
-			local p = vector.round(vector.offset(pos, d[1], dy, d[2]))
-			local here, under = core.get_node(p), core.get_node(vector.offset(p, 0, -1, 0))
-			local below = under and core.registered_nodes[under.name]
-			if here and here.name == "air" and below and below.walkable then
-				return p
-			end
-		end
-	end
-end
-
--- 生營火前清掉四周的草、灌叢（SPEC §3.5.4「火源」，Ken 2027-01-01）：清的是火星搆得到的那幾格（營火節點的 _spark）。
--- dry＝只估幾處。回傳幾處、回報前面要加的那一句（沒清＝""）
-local function clear_for_campfire(at, dry)
-	local sp = island_fire and core.registered_nodes["island_nodes:campfire"]._spark
-	if not (sp and at) then
-		return 0, ""
-	end
-	local n, kinds = island_fire.clear_around(at, sp.up, dry)
-	return n, n > 0 and ("清掉了四周的" .. table.concat(kinds, "和") .. "；") or ""
-end
-
 -- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火；身邊有燒著的火＝拿它引火，沒有就要身上有取火的東西。
 -- 往燒著的火裡加柴是另一個動作（do_add_fuel）。誰點得了火、缺什麼：island_items 的取火表與
 -- igniters_for／kindle_lack（炭坑、窯共用同一套，SPEC §3.5.1「對外的判斷」）
@@ -1381,14 +1352,9 @@ function island_actors.do_start_fire(st, target)
 		return
 	end
 	local pos = st.obj and st.obj:get_pos()
-	local clear_s = 0 -- 生在地上要先清地，多花的時間（模擬秒）；生在灶裡＝0
 	-- 對象寫了灶、身邊的灶卻都已經燒著：照實講，不另生一堆（灶的叫法看方塊資料的 description）
 	-- 「身邊」＝就在旁邊（NEAR_M，跟火生在灶裡的判斷同一把尺）
 	if pos and not at_hand(pos, HEARTH) then
-		-- 跟做完時挑同一格（下面 done 裡那兩行）：找不到好位置就生在腳下，腳下也不是空的就生不了、不清
-		local spot = campfire_spot(pos) or vector.round(pos)
-		local here = core.get_node(spot)
-		clear_s = here and here.name == "air" and clear_for_campfire(spot, true) * island_actors.CLEAR_S or 0
 		for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -NEAR_M, -NEAR_M),
 			vector.offset(pos, NEAR_M, NEAR_M, NEAR_M), { "group:fire" }) or {}) do
 			local ldef = core.registered_nodes[core.get_node(p).name]
@@ -1409,16 +1375,24 @@ function island_actors.do_start_fire(st, target)
 		st.act = { kind = "idle" }
 		return
 	end
-	-- clear_s 記在動作上：自動測試對得出「取火的時間＋清地的時間」
-	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60 + clear_s, clear_s = clear_s,
-		hand = ig.item, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item, done = function(st2)
 		local pos = st2.obj:get_pos()
 		-- 身邊（就在旁邊）有還沒生火的灶：火生在灶裡；沒有才在旁邊的空地上生一堆
 		local at = at_hand(pos, HEARTH)
 		local fire = at and core.registered_nodes[core.get_node(at).name]._lit
-		local open = not at -- 生在地上（不是灶裡）：要先清地
-		if open then
-			at = campfire_spot(pos) or vector.round(pos)
+		if not at then
+			-- 身邊四格裡找一格「空的、底下有地」的放火堆。腳的高度常常剛好落在兩格交界，
+			-- 只看四捨五入的那一格會時有時無（平地上也回報「沒地方生火」）
+			for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
+				for _, dy in ipairs({ 0.3, 1.3, -0.7 }) do
+					local p = vector.round(vector.offset(pos, d[1], dy, d[2]))
+					local below = core.registered_nodes[core.get_node(vector.offset(p, 0, -1, 0)).name]
+					if not at and core.get_node(p).name == "air" and below and below.walkable then
+						at = p
+					end
+				end
+			end
+			at = at or vector.round(pos)
 			fire = core.get_node(at).name == "air" and "island_nodes:campfire" or nil
 		end
 		local tool = ig.item and island_actors.entry_by_name(st2, ig.item)
@@ -1438,12 +1412,10 @@ function island_actors.do_start_fire(st, target)
 		elseif fire and held_count(st2, fuel.name) < (fuel.per_fire or 1) then
 			st2.wake = "手邊沒有柴了"
 		elseif fire and not lit then
-			-- 沒生起來：工夫照花、取火的器具照耗，柴和火絨還在；地已經清了
-			local _, cleared = clear_for_campfire(open and at, false)
-			st2.wake = cleared .. (wet == "rain" and ig.fail_rain or ig.fail)
+			-- 沒生起來：工夫照花、取火的器具照耗，柴和火絨還在
+			st2.wake = wet == "rain" and ig.fail_rain or ig.fail
 			island_actors.wear_tool(st2, tool)
 		elseif fire then
-			local _, cleared = clear_for_campfire(open and at, false)
 			island_actors.take_from_held(st2, fuel.name, fuel.per_fire or 1)
 			if tinder then
 				island_actors.take_from_held(st2, tinder, 1)
@@ -1454,7 +1426,7 @@ function island_actors.do_start_fire(st, target)
 			-- 用的是哪種柴記在火上，熄的時候才算得出還剩多少、留下什麼
 			island_nodes.light_fire(at, core.registered_nodes[fire]._burn_s * fuel.frac, fuel.frac, fuel.name)
 			local in_stove = fire ~= "island_nodes:campfire"
-			st2.wake = cleared .. (in_stove and "灶裡的火生起來了" or "火生起來了")
+			st2.wake = in_stove and "灶裡的火生起來了" or "火生起來了"
 			island_actors.remember(st2, in_stove and "我在灶裡生了火" or "我生了一堆火")
 		else
 			st2.wake = "這裡沒地方生火"

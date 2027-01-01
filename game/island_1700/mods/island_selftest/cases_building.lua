@@ -404,7 +404,7 @@ case("灶：就地砌、火生在灶裡燒得久一倍、能烤東西取暖；�
 	T.eq(T.intent(st, { action = "start_fire", target = "在灶裡生火" }, 40), "這口灶已經燒著火了", "指名灶：已經燒著")
 	T.eq(T.count(st, "island_items:branches"), 3, "柴沒用掉")
 	-- 沒指名：生火永遠是生一堆新的火——在旁邊地上另生一堆；同一根柴，灶裡燒得久一倍
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "另生一堆營火")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "另生一堆營火")
 	local camp = core.find_node_near(base, 2, { FIRE })
 	T.check(camp, "旁邊有一堆營火")
 	T.eq(stove_secs, 2 * core.get_meta(camp):get_float("burn_s"), "灶裡的火燒得比營火久一倍")
@@ -655,7 +655,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 		return on_ground(at, item, 2)
 	end
 	-- 完好的一根：燒到熄，剩一截殘柴，不是一根完好的柴
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "用一根枝柴生火")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "用一根枝柴生火")
 	T.eq(T.count(st, BR), 1, "用掉一根")
 	local at = fire_at()
 	local full_secs = core.get_meta(at):get_float("burn_s")
@@ -667,7 +667,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	T.eq(T.count(st, STUB), 1, "撿起殘柴")
 	local briefs = table.concat(island_actors.snapshot(st)["通則"] or {}, "｜")
 	T.check(briefs:find("殘柴", 1, true) and briefs:find("燒完什麼都不剩", 1, true), "快照的通則欄講得出殘柴是什麼：" .. briefs)
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire", target = "殘柴" }, 40)), "火生起來了", "用殘柴生火")
+	T.eq(T.intent(st, { action = "start_fire", target = "殘柴" }, 40), "火生起來了", "用殘柴生火")
 	T.eq(T.count(st, STUB), 0, "殘柴用掉了")
 	T.eq(T.count(st, BR), 1, "完好的那根沒動")
 	at = fire_at()
@@ -676,7 +676,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	burn_out(at)
 	T.eq(left_at(at, STUB) + left_at(at, BR), 0, "殘柴燒完什麼都不剩")
 	-- 沒指名：先用完好的。燒到一半熄掉（雨澆熄走的是同一條路）：剩五成＝五截，加上本來會剩的一截
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "再生一堆")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆")
 	T.eq(T.count(st, BR), 0, "用的是完好的枝柴")
 	at = fire_at()
 	core.get_meta(at):set_float("out_at", island_clock.now() + full_secs * 0.5)
@@ -689,7 +689,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	-- 剛生起來就熄：還是完好的一根
 	clear_ground()
 	island_actors.add_raw(st, BR, 1)
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "再生一堆")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆")
 	at = fire_at()
 	core.get_meta(at):set_float("out_at", island_clock.now() + full_secs)
 	island_nodes.fire_out(at, true)
@@ -746,13 +746,13 @@ case("添柴（add_fuel）：延長、不耗火石、生火永遠另生一堆、
 	local function add(target, want, what)
 		T.eq(T.intent(st, { action = "add_fuel", target = target }, 60), want, what)
 	end
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "先生一堆火")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "先生一堆火")
 	local at = core.find_node_near(base, 2, { FIRE })
 	T.check(at, "旁邊有一堆火")
 	T.eq(flint_used(), 1, "生火用了一次火石")
 	T.check(seen_txt():find("燒得正旺", 1, true), "剛生的火燒得正旺：" .. seen_txt())
 	-- 生火永遠是生一堆新的火：身邊有火也一樣（Ken：可能就是想生好幾堆火）；身邊有火＝拿它引火，不耗火石（SPEC §3.5.1 取火）
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "身邊有火，生火還是另生一堆")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "身邊有火，生火還是另生一堆")
 	T.eq(#fires_near(), 2, "兩堆火")
 	T.eq(flint_used(), 1, "引火不耗火石")
 	for _, p in ipairs(fires_near()) do
@@ -934,7 +934,7 @@ case("炭坑燒炭：挖坑、堆原木點火蓋土、悶滿時數扒開取炭�
 	-- 木炭當柴：指名木炭，一堆用 3 斤，燒得比一根枝柴久 1.8 倍；燒到熄只剩灰（撥過日子，天氣固定成不下雨）
 	island_weather.force = { rate = 0, temp = 20, wind = 2 }
 	coal_before = T.count(st, COAL)
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire", target = "木炭" }, 40)), "火生起來了", "用木炭生火")
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 40), "火生起來了", "用木炭生火")
 	T.eq(coal_before - T.count(st, COAL), 3, "一堆用掉 3 斤")
 	local fire = core.find_node_near(base, 2, { "island_nodes:campfire" })
 	T.check(fire, "旁邊有一堆火")
@@ -948,7 +948,7 @@ case("炭坑燒炭：挖坑、堆原木點火蓋土、悶滿時數扒開取炭�
 	T.eq(on_ground(fire, COAL, 2), 1, "澆熄在一半：剩下的變回 1 斤木炭")
 	T.eq(on_ground(fire, island_nodes.FIRE.stub_item, 2), 0, "木炭不留殘柴")
 	T.intent(st, { action = "pick_up", target = "木炭" }, 20)
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire", target = "木炭" }, 40)), "火生起來了", "再生一堆炭火")
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 40), "火生起來了", "再生一堆炭火")
 	fire = core.find_node_near(base, 2, { "island_nodes:campfire" })
 	core.get_meta(fire):set_float("out_at", island_clock.now())
 	T.wait(function() return core.get_node(fire).name ~= "island_nodes:campfire" end, 10, "炭火燒到熄")
@@ -960,7 +960,7 @@ case("炭坑燒炭：挖坑、堆原木點火蓋土、悶滿時數扒開取炭�
 	-- 沒指名：枝柴先，木炭留著
 	island_actors.add_raw(st, "island_items:branches", 1)
 	island_actors.add_raw(st, COAL, 5)
-	T.eq(T.no_clear(T.intent(st, { action = "start_fire" }, 40)), "火生起來了", "沒指名")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "沒指名")
 	T.eq(T.count(st, "island_items:branches"), 0, "用的是枝柴")
 	T.eq(T.count(st, COAL), 7, "木炭沒動")
 	-- 通則

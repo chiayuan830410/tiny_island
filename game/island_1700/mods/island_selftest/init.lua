@@ -211,12 +211,6 @@ function T.intent(st, intent, timeout)
 	return st.wake
 end
 
--- 生火的回報拿掉前面那句清地（「清掉了四周的草；」，SPEC §3.5.4「火源」）。清不清、清了什麼看那堆火四周原本是什麼、
--- 同一格是不是已經清過，跟別組案例要驗的東西（柴、火石、磨損、時間）無關；清地本身在火那一組驗
-function T.no_clear(wake)
-	return (tostring(wake):gsub("^清掉了四周的[^；]*；", ""))
-end
-
 -- 身上某一種東西共幾個（用過的工具一件一筆，要加總）
 function T.count(st, itemname)
 	return island_actors.held_count(st, itemname)

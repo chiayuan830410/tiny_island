@@ -270,7 +270,6 @@
     { "pattern": "^飯煮好了", "category": "ok", "milestones": ["cooked"] },
     { "pattern": "^鍋裡的水多，煮出來是", "category": "ok", "milestones": ["cooked"] },
     { "pattern": "^火生起來了", "category": "ok", "milestones": ["fire"] },
-    { "pattern": "^清掉了四周的(草|灌叢|草和灌叢|灌叢和草)$", "category": "progress" },
     { "pattern": "^灶裡的火生起來了", "category": "ok", "milestones": ["fire"] },
     { "pattern": "^把.+添進了.+火", "category": "ok", "milestones": ["fed"] },
     { "pattern": "^樹倒了，東西散落在地上", "category": "ok", "milestones": ["chopped"] },

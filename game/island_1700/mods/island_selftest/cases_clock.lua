@@ -264,8 +264,7 @@ case("時鐘：每一類動作的耗時是模擬秒，換檔位不變", function
 		{ { action = "speak", say = "一二三四五六七八九十" }, 4 },
 		{ { action = "eat" }, 360, { { name = "island_items:cooked_rice", count = 1 } } },
 		{ { action = "dig" }, 720 },
-		-- 生火：火石 14.4 分鐘＋平草地上先清掉四周 8 格草（SPEC §3.5.4「火源」）
-		{ { action = "start_fire" }, 864 + 8 * island_actors.CLEAR_S, { { name = "island_items:flint_steel", count = 1 },
+		{ { action = "start_fire" }, 864, { { name = "island_items:flint_steel", count = 1 },
 			{ name = "island_items:branches", count = 1 } } },
 		{ { action = "rest" }, 2880 },
 		{ { action = "craft", target = "把石頭磨成鏡子" }, 1440 },

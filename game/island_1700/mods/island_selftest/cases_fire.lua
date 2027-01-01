@@ -283,40 +283,73 @@ case("沒有人在旁邊的火照樣燒；重開機接著燒；每一步處理�
 	cleanup()
 end)
 
-case("生火清地：乾季草地上用 start_fire 生的營火先清掉四周一圈的草和灌叢，火星點不著地上；開局的貨箱貼著火不燒", function()
-	local g = arena(510, 60, 10)
+case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，火星點不著地上；沒挖就生在乾草地上會延燒（生火不替角色清地）", function()
+	local g = arena(290, 60, 10)
 	dry_weather(3)
-	-- 火會生在人東邊那一格（身邊四格裡第一個空的）；那一格的東北角長著一叢灌叢
-	local spot = vector.offset(g, 1, 0, 0)
-	local bush = vector.offset(spot, 1, 0, 1)
-	core.set_node(bush, { name = "island_nodes:bush" })
-	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } })
-	T.sleep(1)
-	T.eq(T.intent(st, { action = "start_fire" }, 60), "清掉了四周的草和灌叢；火生起來了", "回報照實講清了什麼")
-	-- 清了幾處：灌叢那一格算兩處（拔灌叢、清底下的草），其餘七格（含人站的那一格）各一處草，共 9 處
-	local want_s = 14.4 * 60 + 9 * island_actors.CLEAR_S
-	T.check(st.last_act and math.abs(st.last_act.sim_s - want_s) <= 1.5,
-		("生火＋清地花了 %s 模擬秒（應為 %d）"):format(st.last_act and ("%.1f"):format(st.last_act.sim_s) or "?", want_s))
-	T.remove(st)
-	T.eq(name_at(spot), "island_nodes:campfire", "火生在人東邊那一格")
+	local function flint() -- 每個人一份（身上的東西是同一張表，共用會被前一個人用掉）
+		return { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } }
+	end
+	-- 火要生在 S；它四周八格的草皮一格一格挖掉（dig，對象寫方位）。挖的人站在那一格再往外一格，朝 S 那一邊挖，
+	-- 自己腳下不是要挖的那一圈
+	local S = vector.offset(g, -3, 0, 0)
 	for dx = -1, 1 do
 		for dz = -1, 1 do
 			if dx ~= 0 or dz ~= 0 then
-				T.eq(name_at(vector.offset(spot, dx, -1, dz)), "island_nodes:dirt", ("四周 (%d,%d) 的草地清成了土"):format(dx, dz))
+				local stand, dir
+				if dx ~= 0 then
+					stand, dir = vector.offset(S, dx * 2, 0, dz), dx > 0 and "西邊" or "東邊"
+				else
+					stand, dir = vector.offset(S, 0, 0, dz * 2), dz > 0 and "北邊" or "南邊"
+				end
+				local digger = T.actor(stand, {})
+				T.eq(T.intent(digger, { action = "dig", target = dir }, 40), "挖起了一堆土", ("挖掉 (%d,%d) 的草皮"):format(dx, dz))
+				T.remove(digger)
+				T.eq(name_at(vector.offset(S, dx, -1, dz)), "air", ("(%d,%d) 的草皮挖走了"):format(dx, dz))
 			end
 		end
 	end
-	T.eq(name_at(bush), "air", "灌叢拔掉了")
-	T.eq(name_at(vector.offset(spot, 2, -1, 0)), GRASS, "再外面一圈還是草")
-	-- 乾季、有風：清過的營火濺三百輪（兩天）火星，點不著什麼
+	-- 生火的人站在 S 西邊挖好的坑裡：身邊第一個能生火的地方就是 S（坑邊還沒挖的那一格）
+	local st = T.actor(vector.offset(S, -1, -1, 0), flint())
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "start_fire" }, 60), "火生起來了", "生火就只是生火")
+	T.remove(st)
+	T.eq(name_at(S), "island_nodes:campfire", "火生在 S")
+	T.eq(name_at(vector.offset(S, 0, -1, 0)), GRASS, "火堆底下那一格沒動")
 	for round = 1, 300 do
-		T.check(island_fire.spark_from(spot, round), "營火會濺火星")
+		T.check(island_fire.spark_from(S, round), "營火會濺火星")
 	end
-	T.check(burnt_out(), "清過地的營火：三百輪都沒點著旁邊")
-	core.remove_node(spot)
+	T.check(burnt_out(), "四周草皮挖掉的營火：三百輪（兩天）都沒點著旁邊")
+	core.remove_node(S)
 
-	-- 開局的貨箱貼著草火：不燒，裡面的東西都在（Ken 2027-01-01：暫時不燒）
-	local crate = vector.offset(g, -4, 0, -4)
+	-- 沒挖：同一塊乾草地的另一頭，生火之後地還是草地（世界不替人清地），火星遲早點著旁邊的草
+	local st2 = T.actor(vector.offset(g, 3, 0, 0), flint())
+	T.sleep(1)
+	T.eq(T.intent(st2, { action = "start_fire" }, 60), "火生起來了", "生火")
+	T.remove(st2)
+	local camp = core.find_node_near(vector.offset(g, 3, 0, 0), 2, { "island_nodes:campfire" })
+	T.check(camp, "旁邊有一堆營火")
+	local grass_left = 0
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			grass_left = grass_left + (name_at(vector.offset(camp, dx, -1, dz)) == GRASS and 1 or 0)
+		end
+	end
+	T.eq(grass_left, 9, "生火沒動四周的草地（連火堆底下共九格都還是草）")
+	local round = 0
+	while not island_fire.sim.heap[1] and round < 300 do
+		round = round + 1
+		island_fire.spark_from(camp, round)
+	end
+	T.check(round < 300, "沒挖的乾草地：火星點著了旁邊的草（第 " .. round .. " 輪）")
+	T.wait(burnt_out, 120, "燒到沒得燒")
+	core.remove_node(camp)
+	cleanup()
+end)
+
+case("開局的貨箱貼著草火不燒，裡面的東西都在（Ken 2027-01-01：暫時不燒）", function()
+	local g = arena(290, 90, 8)
+	dry_weather(3)
+	local crate = vector.offset(g, -2, 0, -2)
 	island_crate.place(crate, { { name = "island_items:axe", count = 1 }, { name = "island_items:branches", count = 5 } })
 	island_fire.ignite(vector.offset(crate, 1, 0, 0))
 	T.wait(function() return island_fire.count() > 0 end, 20, "貨箱旁邊的草燒起來")
@@ -330,7 +363,7 @@ case("生火清地：乾季草地上用 start_fire 生的營火先清掉四周�
 end)
 
 case("剛燒起來就澆熄的木箱還是木箱，裡面的東西都在（不會變成開局的貨箱）", function()
-	local g = arena(540, 60, 6)
+	local g = arena(260, 60, 6)
 	dry_weather(0)
 	-- 木箱擺在一塊沙地中間：只燒點著的那一格
 	local chest = vector.offset(g, 0, 0, 0)
