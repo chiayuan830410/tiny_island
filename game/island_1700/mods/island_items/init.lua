@@ -12,14 +12,15 @@ local function item(name, desc, tex, stackmax, groups)
 	})
 end
 
--- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）
-item("axe", "斧頭", "axe", 1, { axe = 1 })
-item("stone_axe", "石斧", "stone_axe", 1, { axe = 1 })
+-- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）；
+-- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）
+item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1 })
+item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
-item("knife", "刀", "knife", 1, { weapon = 1 }) -- 短刃：能傷人獸，不如石劍
+item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -48,6 +49,8 @@ item("rope", "繩子", "rope", 20)
 
 -- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
 item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- 能當魚叉
+item("bamboo_tube_empty", "竹筒（空）", "bamboo", 10)
+item("bamboo_tube_full", "竹筒（滿）", "bamboo", 10)
 item("handle", "木柄", "handle", 10)
 item("sharp_stone", "尖石", "sharp_stone", 10)
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
@@ -85,7 +88,7 @@ island_items.KG = {
 	["island_items:axe"] = 1.5, ["island_items:stone_axe"] = 1.2, ["island_items:stone_pick"] = 1.5,
 	["island_items:stone_sword"] = 1.0, ["island_items:hoe"] = 2.0, ["island_items:iron_pot"] = 5.0,
 	["island_items:knife"] = 0.5, ["island_items:flint_steel"] = 0.2,
-	["island_items:waterskin_empty"] = 0.3, ["island_items:waterskin_full"] = 2.1,
+	-- 裝水的容器滿的那一樣，重量由下面的 WATER_CONTAINERS 算（空的＋水）
 	["island_items:fishing_net"] = 8.0, ["island_items:god_statue"] = 8.0,
 	["island_items:rice"] = 0.6, ["island_items:cooked_rice"] = 0.5, ["island_items:log"] = 20,
 	["island_items:branches"] = 2, ["island_items:bamboo_pole"] = 3, ["island_items:fruit"] = 0.2,
@@ -112,6 +115,28 @@ item("peanut", "花生（一斤裝）", "paddy", 99)
 for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut = 1.5, terminalia_nut = 0.1,
 	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6 }) do
 	island_items.KG["island_items:" .. name] = kg
+end
+-- 裝得了淡水的容器（SPEC §3.5.1）：空的、滿的各是一樣物品；water_l＝裝滿時裡面的水（公升）；
+-- empty_kg＝空的重量（公斤），滿的＝空的＋水（1 公升 1 公斤）。順序＝沒指名時先用哪一種。
+-- 水囊沿用 L3 的數字【假設】；竹筒取刺竹中段一節（附錄 C：徑 10、壁 1.5、節間 30 cm → 約 1.1 L，取 1.0）
+local WATER_KG_PER_L = 1
+island_items.WATER_CONTAINERS = {
+	{ zh = "水囊", empty = "island_items:waterskin_empty", full = "island_items:waterskin_full",
+		water_l = 1.8, empty_kg = 0.3 },
+	{ zh = "竹筒", empty = "island_items:bamboo_tube_empty", full = "island_items:bamboo_tube_full",
+		water_l = 1.0, empty_kg = 0.9 }, -- 30 cm 一截，竹竿 1 m 3 kg 的三成【假設】
+}
+for _, c in ipairs(island_items.WATER_CONTAINERS) do
+	island_items.KG[c.empty] = c.empty_kg
+	island_items.KG[c.full] = c.empty_kg + c.water_l * WATER_KG_PER_L
+end
+-- 所有裝水容器的名字連成一串（「水囊、竹筒」）：回報與通則用，容器多了一種這裡自動跟著變
+function island_items.water_container_names(sep)
+	local out = {}
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		out[#out + 1] = c.zh
+	end
+	return table.concat(out, sep or "、")
 end
 island_items.KG["island_nodes:thatch_roof"] = 12
 island_items.KG["island_nodes:earth_wall"] = 40
@@ -208,8 +233,6 @@ island_items.USE = {
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
-	["island_items:waterskin_full"] = "裡面是淡水，可以喝（drink），喝完變成空水囊",
-	["island_items:waterskin_empty"] = "站在淡水邊可以裝滿（fill_waterskin）",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
 	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米煮成三餐飯",
@@ -249,6 +272,13 @@ island_items.USE = {
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
 }
+
+-- 裝水的容器：用法從容器表產生，每一種講法一樣、數字照表
+for _, c in ipairs(island_items.WATER_CONTAINERS) do
+	local l = string.format("%.1f", c.water_l):gsub("%.0$", "")
+	island_items.USE[c.full] = "裡面有 " .. l .. " 公升淡水，可以喝（drink），一次喝完，喝完變成空" .. c.zh
+	island_items.USE[c.empty] = "站在淡水邊可以裝滿（fill_waterskin），裝得下 " .. l .. " 公升"
+end
 
 for _, m in ipairs(island_items.MEATS) do
 	island_items.USE["island_items:" .. m.id .. "_raw"] = "打倒" .. m.from .. "得到（attack）"
