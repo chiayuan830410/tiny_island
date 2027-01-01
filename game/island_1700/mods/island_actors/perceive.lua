@@ -470,8 +470,10 @@ function island_actors.snapshot(st)
 	-- 地上的東西
 	for _, o in ipairs(core.get_objects_inside_radius(pos, PILE_RANGE)) do
 		local le = o:get_luaentity()
-		local iname = le and le.name == "__builtin:item" and le.itemstring:match("^(%S+)")
-		local cnt = iname and (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
+		local iname, cnt, used
+		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
+			iname, cnt, used = island_items.parse_stack(le.itemstring)
+		end
 		-- 成堆的大東西遠遠就看得到；零散的要走近
 		local range = iname and ((island_items.kg(iname) or 0) * cnt >= PILE_KG and PILE_RANGE or ITEM_RANGE)
 		if iname and o:get_pos() and visible(pos, o:get_pos(), range, vf) then
@@ -479,7 +481,7 @@ function island_actors.snapshot(st)
 			local d = vector.distance(pos, op)
 			gkeys[#gkeys + 1] = iname
 			sight[iname] = "地上的" .. island_actors.item_zh(iname)
-			seen[#seen + 1] = { d, "地上有" .. island_actors.item_zh(iname)
+			seen[#seen + 1] = { d, "地上有" .. island_items.label(iname, used)
 				.. (cnt > 1 and ("×" .. cnt) or "")
 				.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. dist_word(d) .. "）" }
 		end
@@ -493,11 +495,11 @@ function island_actors.snapshot(st)
 		sight["crate"] = "貨箱"
 		seen[#seen + 1] = { cd, "一個貨箱（" .. dir_word(cpos.x - pos.x, cpos.z - pos.z) .. "，" .. dist_word(cd) .. "）" }
 		if cd <= CRATE_LOOK_M then
-			crate_inside = {}
-			for i, it in ipairs(island_crate.contents(cpos)) do
+			local inside = island_crate.contents(cpos)
+			for _, it in ipairs(inside) do
 				gkeys[#gkeys + 1] = it.name
-				crate_inside[i] = island_actors.item_zh(it.name) .. "×" .. it.count
 			end
+			crate_inside = island_items.list_zh(inside, true)
 			if #crate_inside == 0 then
 				crate_inside[1] = "（空的）"
 			end
@@ -656,10 +658,8 @@ function island_actors.snapshot(st)
 		seen_txt[i] = seen[i][2]
 	end
 
-	local held = {}
-	for _, it in ipairs(st.held) do
-		held[#held + 1] = island_actors.item_zh(it.name) .. ((it.count or 1) > 1 and ("×" .. it.count) or "")
-	end
+	-- 工具看得出用了多少（「斧頭（用舊了）」；SPEC §4.6）
+	local held = island_items.list_zh(st.held)
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）
 	local function or_none(list)
@@ -791,7 +791,7 @@ local function nearest_item_drop(pos, want, whole_name)
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 16)) do
 		local le = o:get_luaentity()
 		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
-			local iname = le.itemstring:match("^(%S+)")
+			local iname = island_items.parse_stack(le.itemstring)
 			local sc
 			if whole_name then
 				sc = want:find(island_actors.item_zh(iname):gsub("（.*）", ""), 1, true) and 1 or nil

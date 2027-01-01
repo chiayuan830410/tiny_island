@@ -132,6 +132,11 @@ local function build()
 			more[#more + 1] = "能直接吃（eat），一份約頂 " .. string.format("%.1f", f.kcal / MEAL_KCAL):gsub("%.0$", "")
 				.. " 餐飯" .. (f.pathogen >= 0.1 and "；生吃容易鬧肚子，鬧得厲害會死" or "")
 		end
+		-- 會用壞的工具：用得了多久從磨損表印（SPEC §4.6）
+		local wear = island_items.wear_line(name)
+		if wear then
+			more[#more + 1] = wear
+		end
 		more[#more + 1] = "一個約 " .. jin(island_items.kg(name))
 		-- 沒有寫用法、也沒有做法和吃法的東西：世界裡沒有規則用到它，照實講
 		local brief = island_items.USE[name]
@@ -139,6 +144,9 @@ local function build()
 			or (#made > 0 and ("可以拿來做" .. table.concat(made, "、")))
 			or (#more > 1 and more[1])
 			or "目前沒有派得上用場的地方"
+		if wear then
+			brief = brief .. "；用久了會壞"
+		end
 		add(name, "物品", zh, brief, more, aliases)
 	end
 

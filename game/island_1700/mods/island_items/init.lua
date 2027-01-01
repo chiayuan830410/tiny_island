@@ -1,5 +1,5 @@
 -- island_items：世界上存在的「物」。每一件都能躺在地上被看見、被撿走
---（掉落物用引擎內建的 item entity）。品質/狀態欄位之後隨製作系統加。
+--（掉落物用引擎內建的 item entity）。工具用了會磨損：wear.lua。
 
 island_items = {}
 
@@ -333,13 +333,14 @@ if ent then -- 純計算測試的環境沒有引擎內建的實體
 		if not (clicker and clicker:is_player()) then
 			return
 		end
-		local stack = ItemStack(self.itemstring)
-		local def = core.registered_items[stack:get_name()] or {}
-		core.chat_send_player(clicker:get_player_name(), ("地上的東西：%s ×%d（共約 %.1f 公斤）"):format(
-			def.description or stack:get_name(), stack:get_count(), island_items.kg(stack:get_name()) * stack:get_count()))
+		local name, count, used = island_items.parse_stack(self.itemstring)
+		core.chat_send_player(clicker:get_player_name(), ("地上的東西：%s ×%d（共約 %.1f 公斤）%s"):format(
+			island_items.label(name, used), count, island_items.kg(name) * count,
+			island_items.WEAR[name] and ("　還剩 %d%%"):format((1 - island_items.wear_frac(name, used)) * 100 + 0.5) or ""))
 	end
 	ent.on_punch = function() end
 end
 
+dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")
