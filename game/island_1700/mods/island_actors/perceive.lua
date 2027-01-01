@@ -773,38 +773,51 @@ local function crate_side(pos, cpos)
 	return { x = cpos.x + dx / d * CRATE_STANDOFF, y = pos.y, z = cpos.z + dz / d * CRATE_STANDOFF }
 end
 
--- 名字對不對得上：2＝一模一樣、1＝有包含、nil＝對不上（「地瓜」要先對到地瓜，不是烤地瓜）
-local function name_score(iname, want)
-	local zh = island_actors.item_zh(iname):gsub("（.*）", "")
-	if want == "" or zh == want then
-		return 2
+-- 構件的叫法：拿得起來的構件跟物品同一套（含配方名稱）；就地砌的、門開著的樣子沒有物品那一筆，用方塊自己的名字
+local part_entry_list
+local function part_entries()
+	if not part_entry_list then
+		local by_key, names = {}, {}
+		for _, e in ipairs(island_actors.item_entries()) do
+			by_key[e.key] = e
+		end
+		for name, def in pairs(core.registered_nodes) do
+			if def.groups and (def.groups.buildpart or 0) > 0 then
+				names[#names + 1] = name
+			end
+		end
+		table.sort(names)
+		part_entry_list = {}
+		for _, name in ipairs(names) do
+			part_entry_list[#part_entry_list + 1] = by_key[name]
+				or { key = name, names = { core.registered_nodes[name].description } }
+		end
 	end
-	if zh:find(want, 1, true) or want:find(zh, 1, true) then
-		return 1
-	end
+	return part_entry_list
 end
 
--- 地上最對得上、其次最近的那一堆；回傳位置與物品 id
--- whole_name＝對象裡要有那樣東西的完整名字才算（走路用：「水」是去溪邊，不是去水囊那裡）
-local function nearest_item_drop(pos, want, whole_name)
-	local best, bname, bscore, bd
+-- 地上對象指的那一堆（SPEC §4.3「對象怎麼認」）；對象空白＝最近的那一堆。回傳位置與物品 id
+-- strict＝對象裡要有那樣東西的完整名字才算（走路用：「水」是去溪邊，不是去水囊那裡）
+local function nearest_item_drop(pos, want, strict)
+	local drops = {}
 	for _, o in ipairs(core.get_objects_inside_radius(pos, 16)) do
 		local le = o:get_luaentity()
 		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
-			local iname = island_items.parse_stack(le.itemstring)
-			local sc
-			if whole_name then
-				sc = want:find(island_actors.item_zh(iname):gsub("（.*）", ""), 1, true) and 1 or nil
-			else
-				sc = name_score(iname, want)
-			end
-			local d = vector.distance(pos, o:get_pos())
-			if sc and (not bscore or sc > bscore or (sc == bscore and d < bd)) then
-				best, bname, bscore, bd = o:get_pos(), iname, sc, d
-			end
+			drops[#drops + 1] = { at = o:get_pos(), name = island_items.parse_stack(le.itemstring), d = vector.distance(pos, o:get_pos()) }
 		end
 	end
-	return best, bname
+	table.sort(drops, function(a, b) return a.d < b.d end)
+	if want == "" then
+		return drops[1] and drops[1].at, drops[1] and drops[1].name
+	end
+	local keys = {}
+	for i, dr in ipairs(drops) do
+		keys[i] = dr.name
+	end
+	local i = island_actors.pick_named(want, island_actors.item_entries(), keys, { strict = strict })
+	if i then
+		return drops[i].at, drops[i].name
+	end
 end
 
 -- 對象欄講的是哪個認得的人（只能用自己記得的稱呼指認）
@@ -812,19 +825,21 @@ local function find_person(st, text)
 	if not text or text == "" then
 		return nil
 	end
-	local best
+	-- 一模一樣的先；其次對象裡出現的稱呼取最長的（「陳阿福」不會認成叫「阿福」的另一個人）
+	local best, blen
 	for _, other in pairs(island_actors.all()) do
 		local label = st.known[other.id]
 		if label and other.id ~= st.id then
 			if label == text then
 				return other
-			elseif text:find(label, 1, true) then
-				best = best or other
+			elseif text:find(label, 1, true) and (not blen or #label > blen) then
+				best, blen = other, #label
 			end
 		end
 	end
 	return best
 end
+island_actors.find_person = find_person
 
 -- 朝 (ux,uz) 走 maxd 公尺，碰到深水之前能走多遠（公尺）、是不是被水擋下來的
 local function dry_reach(st, pos, ux, uz, maxd, swim)
@@ -1267,7 +1282,20 @@ dispatch = function(st, intent)
 			local bases = island_actors.tree_bases_near({ x = tx, y = pos.y, z = tz }, 3)
 			base = bases[1]
 		else
-			base = island_actors.tree_bases_near(pos, 20)[1]
+			-- 指名了樹種就找那一種（SPEC §4.3「對象怎麼認」）；沒指名＝最近的樹
+			local bases = island_actors.tree_bases_near(pos, 20)
+			local kinds = {}
+			for i, b in ipairs(bases) do
+				kinds[i] = island_actors.tree_kind(b)
+			end
+			local i, named = island_actors.pick_named(target, island_actors.tree_entries(), kinds,
+				{ extra = island_actors.item_vocab() })
+			if named then
+				st.wake = "附近沒看到" .. named
+				st.act = { kind = "idle" }
+				return
+			end
+			base = bases[i or 1]
 		end
 		if base then
 			island_actors.chop(st, base)
@@ -1283,14 +1311,17 @@ dispatch = function(st, intent)
 		local where, iname = nearest_item_drop(pos, want)
 		-- 地上沒有、附近的貨箱裡有：走到箱邊從箱裡拿
 		if not where then
-			local cname, cscore
+			local cname
 			local cpos = island_crate.near(pos, CRATE_REACH_M, function(p)
-				for _, it in ipairs(island_crate.contents(p)) do
-					local sc = want ~= "" and name_score(it.name, want)
-					if sc and (not cscore or sc > cscore) then
-						cname, cscore = it.name, sc
-					end
+				if want == "" then
+					return false
 				end
+				local keys = {}
+				for _, it in ipairs(island_crate.contents(p)) do
+					keys[#keys + 1] = it.name
+				end
+				local i = island_actors.pick_named(want, island_actors.item_entries(), keys)
+				cname = i and keys[i]
 				return cname ~= nil
 			end)
 			if cpos then
@@ -1327,17 +1358,13 @@ dispatch = function(st, intent)
 		table.sort(parts, function(a, b)
 			return vector.distance(pos, a) < vector.distance(pos, b)
 		end)
-		-- 指名的構件：名字對得上、而且對上的名字最長的那一個（「夯土牆」不能拆到旁邊的「土牆」）；一樣長取最近的
-		local hit, hit_len
-		for _, p in ipairs(parts) do
-			local desc = core.registered_nodes[core.get_node(p).name].description
-			if (target == "" or target:find(desc, 1, true)) and (not hit_len or #desc > hit_len) then
-				hit, hit_len = p, #desc
-				if target == "" then
-					break
-				end
-			end
+		-- 指名的構件照 SPEC §4.3「對象怎麼認」對名字（「夯土牆」不會拆到旁邊的「土牆」）；一樣的取最近的；沒指名＝最近的
+		local part_names = {}
+		for i, p in ipairs(parts) do
+			part_names[i] = core.get_node(p).name
 		end
+		local hi = target == "" and (parts[1] and 1) or island_actors.pick_named(target, part_entries(), part_names)
+		local hit = hi and parts[hi]
 		if hit then
 			local p = hit
 			st.act = { kind = "busy", left = island_actors.DISMANTLE_S, done = function(st2)
@@ -1378,12 +1405,9 @@ dispatch = function(st, intent)
 	if act == "put_down" then
 		local plain, into_crate = split_crate(target)
 		local want, n = parse_item_ref(plain)
-		local best, bscore
-		for _, it in ipairs(st.held) do
-			local sc = name_score(it.name, want)
-			if sc and (not bscore or sc > bscore) then
-				best, bscore = it.name, sc
-			end
+		local best, named = island_actors.pick_held(st, want)
+		if want == "" then
+			best = st.held[1] and st.held[1].name
 		end
 		if best and into_crate then
 			local cpos = island_crate.near(pos, CRATE_REACH_M)
@@ -1407,7 +1431,7 @@ dispatch = function(st, intent)
 			island_actors.do_put_down(st, best, n)
 			return
 		end
-		st.wake = "身上沒有那樣東西"
+		st.wake = named and ("身上沒有" .. named) or "身上沒有那樣東西"
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1421,16 +1445,16 @@ dispatch = function(st, intent)
 			return
 		end
 		local label = st.known[person.id]
-		local want, n = parse_item_ref((target:gsub(label, "")))
-		local best, bscore
-		for _, it in ipairs(st.held) do
-			local sc = name_score(it.name, want)
-			if sc and (not bscore or sc > bscore) then
-				best, bscore = it.name, sc
-			end
+		-- 對象裡的稱呼拿掉（照字面拿，不當成比對樣式：稱呼裡可能有括號、點）
+		local at = target:find(label, 1, true)
+		local rest = at and (target:sub(1, at - 1) .. target:sub(at + #label)) or target
+		local want, n = parse_item_ref(rest)
+		local best, named = island_actors.pick_held(st, want)
+		if want == "" then
+			best = st.held[1] and st.held[1].name
 		end
 		if not best then
-			st.wake = "身上沒有那樣東西"
+			st.wake = named and ("身上沒有" .. named) or "身上沒有那樣東西"
 			st.act = { kind = "idle" }
 			return
 		end
@@ -1451,6 +1475,11 @@ dispatch = function(st, intent)
 	end
 
 	if act == "drink" then
+		-- 對象指名了哪一種容器：就喝那個容器裡的（SPEC §4.3「對象怎麼認」）
+		if island_actors.container_named(target) then
+			island_actors.do_drink(st, target)
+			return
+		end
 		-- 身邊有淡水喝淡水；身上有裝滿的容器就地喝；否則才走向遠處的水
 		if island_actors.water_near(pos, 2.5, island_actors.FRESH)
 			or island_actors.water_near(pos, 2.5, island_actors.WELL)
@@ -1503,7 +1532,7 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "harvest" then
-		island_actors.do_harvest(st)
+		island_actors.do_harvest(st, target)
 		return
 	end
 	if act == "fish" then
@@ -1532,8 +1561,7 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "craft" then
-		island_actors.do_craft(st, (intent.target or "") .. " " .. (intent.reason or ""),
-			intent.target, intent.reason)
+		island_actors.do_craft(st, intent.target, intent.reason)
 		return
 	end
 	if act == "place" then
@@ -1549,20 +1577,30 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "attack" then
-		-- 先只獵動物（人與人的攻擊之後做）；目標＝最近的、名字對得上的動物
-		local prey, pd, pzh
+		-- 先只獵動物（人與人的攻擊之後做）；目標＝對象指名的那一種裡最近的，沒指名＝最近的
+		local near = {}
 		for _, ent in pairs(core.luaentities) do
-			local zh = island_animals and island_animals.zh_of
-				and island_animals.zh_of(ent.name or "")
-			local op = zh and ent.object:get_pos()
-			if op and (target == "" or target:find(zh, 1, true)
-				or target:find(zh:sub(-3), 1, true)) then
-				local d = vector.distance(pos, op)
-				if d <= 40 and (not pd or d < pd) then
-					prey, pd, pzh = ent.object, d, zh
-				end
+			local id = (ent.name or ""):match("^island_animals:(%w+)$")
+			local op = id and island_animals.SPECIES[id] and ent.object:get_pos()
+			local d = op and vector.distance(pos, op)
+			if d and d <= 40 then
+				near[#near + 1] = { obj = ent.object, id = id, d = d }
 			end
 		end
+		table.sort(near, function(a, b) return a.d < b.d end)
+		local ids = {}
+		for i, n in ipairs(near) do
+			ids[i] = n.id
+		end
+		local i, named = island_actors.pick_named(target, island_actors.animal_entries(), ids,
+			{ extra = island_actors.item_vocab() })
+		if named then
+			st.wake = "附近沒看到" .. named
+			st.act = { kind = "idle" }
+			return
+		end
+		local hit = near[i or 1]
+		local prey, pzh = hit and hit.obj, hit and island_animals.SPECIES[hit.id].zh
 		if prey then
 			st.act = { kind = "hunt", prey = prey }
 			island_actors.log_event(st, "開始追獵" .. pzh)

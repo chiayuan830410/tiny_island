@@ -14,22 +14,8 @@ local DIG_S = 720           -- 挖一格土（模擬秒；12 分鐘）【假設�
 island_actors.DISMANTLE_S = 720 -- 拆一個構件（模擬秒；12 分鐘）【假設】
 island_actors.HANDOVER_S = 1.5  -- 遞東西、放進箱子（模擬秒）
 
--- 物品中文名（顯示與 target 解析用）
-local ITEM_ZH = {}
-core.register_on_mods_loaded(function()
-	for name, def in pairs(core.registered_craftitems) do
-		if name:find("^island_items:") then
-			ITEM_ZH[name] = def.description
-		end
-	end
-end)
-island_actors.item_zh = function(name)
-	if ITEM_ZH[name] then
-		return ITEM_ZH[name]
-	end
-	local ndef = core.registered_nodes[name]
-	return (ndef and ndef.description ~= "" and ndef.description) or name
-end
+local short_zh = island_actors.short_zh
+local FIT_IN = island_actors.FIT_IN
 
 function island_actors.attach_body(st, weight, age)
 	st.body = island_body.new(weight or 58, age or 28)
@@ -433,6 +419,18 @@ local function held_pick(st, target, match, keep)
 	return first_c, first_name
 end
 
+-- 對象指名了哪一種裝水的容器（認法同 names.lua；要寫出完整的名字才算——「喝水」的「水」不算指名水囊）。
+-- 回傳那一種容器（容器表的一列）或 nil
+function island_actors.container_named(text)
+	local keys, of = {}, {}
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		keys[#keys + 1], of[c.empty] = c.empty, c
+	end
+	local i = island_actors.pick_named(text or "", island_actors.entries_of(keys), keys,
+		{ strict = true, extra = island_actors.item_vocab() })
+	return i and of[keys[i]]
+end
+
 function island_actors.held_water(st, target, keep)
 	return held_pick(st, target, function(c, name)
 		local w = island_items.WATER_ITEM[name]
@@ -472,13 +470,16 @@ end
 -- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
 function island_actors.do_drink(st, target)
 	local pos = st.obj:get_pos()
-	local fw = water_near(pos, 2.5, FRESH)
-	local sw = water_near(pos, 2.5, SEAW)
-	local c, name = island_actors.held_water(st, target)
+	-- 對象指名了哪一種容器（要寫出完整的名字）：就喝那個容器裡的，不因為旁邊有溪水就改喝溪水（SPEC §4.3「對象怎麼認」）
+	local only = island_actors.container_named(target)
+	local fw = not only and water_near(pos, 2.5, FRESH)
+	local well = not only and water_near(pos, 2.5, WELL)
+	local sw = not only and water_near(pos, 2.5, SEAW)
+	local c, name = island_actors.held_water(st, target, only and function(x) return x == only end)
 	if fw then
 		island_body.drink(st.body, 1.2, false)
 		st.wake = "捧起溪水喝了，口不渴了"
-	elseif water_near(pos, 2.5, WELL) then
+	elseif well then
 		island_body.drink(st.body, 1.2, false)
 		st.wake = "打起井水喝了，口不渴了"
 	elseif c then
@@ -488,6 +489,9 @@ function island_actors.do_drink(st, target)
 		island_body.drink(st.body, 1.0, true)
 		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
 		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
+	elseif only then
+		st.wake = island_actors.held_fillable(st, nil, function(x) return x == only end)
+			and (only.zh .. "是空的") or ("身上沒有" .. only.zh)
 	else
 		st.wake = "身邊沒有水，身上也沒有水"
 	end
@@ -589,20 +593,35 @@ end
 
 function island_actors.do_eat(st, target)
 	-- 吃是看得見的過程，手上拿著正在吃的東西。
-	-- 指名了就吃指名的（對得上、身上有）；沒指名照食物表的順序拿。
-	local pick_food
+	-- 指名了就吃指名的；指名的身上沒有就照實說，不拿別的頂替。沒指名照食物表的順序拿，沒有吃的就喝身上容器裡的水
+	local food_of, can = {}, {}
 	for _, f in ipairs(island_items.FOOD) do
 		if island_actors.holds(st, f.name) then
-			local zh = island_actors.item_zh(f.name):gsub("（.*）", "")
-			if target and target ~= "" and target:find(zh, 1, true) then
-				pick_food = f
-				break
-			end
-			pick_food = pick_food or f
+			food_of[f.name] = f
+			can[#can + 1] = f.name
 		end
 	end
-	if pick_food then
-		local f = pick_food
+	-- 身上裝著水的容器（照容器表的順序：水囊先）
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		for _, it in ipairs(st.held) do
+			local w = island_items.WATER_ITEM[it.name]
+			if w and w.c == c then
+				can[#can + 1] = it.name
+			end
+		end
+	end
+	local pick = can[1]
+	local i, named = island_actors.pick_named(target or "", island_actors.item_entries(), can)
+	if i then
+		pick = can[i]
+	elseif named then
+		local held = island_actors.pick_held(st, target)
+		st.wake = held and (short_zh(held) .. "不能直接吃") or ("身上沒有" .. named)
+		st.act = { kind = "idle" }
+		return
+	end
+	local f = food_of[pick]
+	if f then
 		st.act = { kind = "busy", left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
 				island_body.eat(st2.body, f.kcal, f.pathogen)
@@ -614,9 +633,8 @@ function island_actors.do_eat(st, target)
 		end }
 		return
 	end
-	local c, name = island_actors.held_water(st, target)
-	if c then
-		st.wake = drink_container(st, c, name)
+	if pick then -- 裝著水的容器
+		st.wake = drink_container(st, island_items.WATER_ITEM[pick].c, pick)
 	else
 		st.wake = "身上沒有能直接吃的東西"
 	end
@@ -630,6 +648,8 @@ island_actors.HEAR_M = 15 -- 說話聽得到多遠（公尺）
 function island_actors.do_speak(st, text, to_name, claimed)
 	local pos = st.obj:get_pos()
 	local n, who = 0, {}
+	-- 被叫到的是誰：跟走向人、給東西同一套認法（稱呼互相包含時取最長的）
+	local callee = to_name and island_actors.find_person(st, to_name)
 	island_actors.say(st, text)
 	island_actors.remember(st, "我說：「" .. text .. "」")
 	core.chat_send_all(island_actors.tag(st) .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名與編號）
@@ -641,8 +661,7 @@ function island_actors.do_speak(st, text, to_name, claimed)
 				n = n + 1
 				who[other.id] = true
 				-- 被指名叫到的人，一路走下去的路上會停下來（SPEC §4.3 移動）
-				if to_name and to_name ~= "" and st.known[other.id]
-					and (to_name == st.known[other.id] or to_name:find(st.known[other.id], 1, true)) then
+				if callee == other then
 					other.called = true
 				end
 				if claimed and claimed ~= "" then
@@ -703,17 +722,23 @@ function island_actors.do_start_fire(st, target)
 		st.act = { kind = "idle" }
 		return
 	end
-	-- 用哪一種柴：對象欄指名的；沒指名照柴表的順序（完好的先）
-	local fuel
+	-- 指名了哪一種柴就燒那一種（指名的身上沒有就照實說，不拿別的頂替）；沒指名照柴表的順序（完好的先）
+	local have, fuel_of, kinds = {}, {}, {}
 	for _, f in ipairs(island_items.FUEL) do
+		kinds[#kinds + 1] = f.name
 		if island_actors.holds(st, f.name) then
-			local zh = island_actors.item_zh(f.name):gsub("（.*）", "")
-			if (target or "") ~= "" and target:find(zh, 1, true) then
-				fuel = f
-				break
-			end
-			fuel = fuel or f
+			have[#have + 1], fuel_of[f.name] = f.name, f
 		end
+	end
+	local fuel = fuel_of[have[1]]
+	local i, named = island_actors.pick_named(target or "", island_actors.entries_of(kinds), have,
+		{ extra = island_actors.item_vocab() })
+	if i then
+		fuel = fuel_of[have[i]]
+	elseif named then
+		st.wake = "身上沒有" .. named
+		st.act = { kind = "idle" }
+		return
 	end
 	if not fuel then
 		st.wake = "手邊沒有柴（枝柴或竹竿）"
@@ -851,37 +876,131 @@ end
 
 local place_cell -- 定義在下面「建造」一節；就地砌的配方也用同一套落點規則
 
-function island_actors.do_craft(st, text, target_text, reason_text)
-	text = text or ""
-	-- 指名產物：取「最先出現」的配方名（「石斧：綁上木柄」要對到石斧，不是木柄）
-	local recipe, best_pos
-	for _, r in ipairs(island_items.RECIPES) do
-		local names = { r.zh }
+-- 認成品（SPEC §4.3.1「成品和材料分開認」）
+local UTF8_CHAR = "[\1-\127\194-\244][\128-\191]*"
+local CRAFT_USING = { ["用"] = true, ["拿"] = true } -- 後面接的是材料
+local CRAFT_VERBS = {} -- 材料那一段到這些字為止（「用纖維搓繩」＝材料是纖維、要做的是繩）
+for _, ch in ipairs({ "做", "製", "編", "搓", "削", "打", "綁", "烤", "舂", "磨", "蓋", "紮", "成", "砍", "鑿", "敲", "搭",
+	"：", ":", "，", ",", "；", ";", "。" }) do
+	CRAFT_VERBS[ch] = true
+end
+local CRAFT_MAKE = { "做", "製" } -- 這兩個字後面寫的東西＝要做的東西
+
+local function without_materials(text)
+	local out, skipping = {}, false
+	for ch in text:gmatch(UTF8_CHAR) do
+		if CRAFT_USING[ch] then
+			skipping = true
+		elseif not skipping or CRAFT_VERBS[ch] then
+			skipping = false
+			out[#out + 1] = ch
+		end
+	end
+	return table.concat(out)
+end
+
+-- 配方的叫法＝配方名稱、平常的叫法、成品的名字
+local recipe_entry_list, recipe_related
+local function recipe_entries()
+	if recipe_entry_list then
+		return recipe_entry_list, recipe_related
+	end
+	recipe_entry_list, recipe_related = {}, {}
+	local tool_groups = {}
+	for i, r in ipairs(island_items.RECIPES) do
+		local names = { r.zh, island_actors.item_zh(r.product), short_zh(r.product) }
 		for _, a in ipairs(r.also or {}) do
 			names[#names + 1] = a
 		end
-		for _, nm in ipairs(names) do
-			local p = text:find(nm, 1, true)
-			if p and (not best_pos or p < best_pos) then
-				recipe, best_pos = r, p
+		recipe_entry_list[i] = { key = i, names = names }
+		recipe_related[r.product] = true
+		for iname in pairs(r.ingredients) do
+			recipe_related[iname] = true
+		end
+		if r.tool then
+			recipe_related[r.tool] = true
+		end
+		if r.tool_group then
+			tool_groups[r.tool_group] = true
+		end
+	end
+	for name, def in pairs(core.registered_items) do
+		for g in pairs(tool_groups) do
+			if def.groups and (def.groups[g] or 0) > 0 then
+				recipe_related[name] = true
 			end
 		end
 	end
-	if not recipe then
-		for _, r in ipairs(island_items.RECIPES) do -- 或指出了全部材料
-			local all = true
-			for iname in pairs(r.ingredients) do
-				local zh = island_actors.item_zh(iname):gsub("（.*）", "")
-				if not text:find(zh, 1, true) then
-					all = false
-					break
-				end
+	return recipe_entry_list, recipe_related
+end
+
+-- 對象文字指的是哪一條配方：配方｜false＝寫了要做的東西但沒有做法（試做）｜nil＝一樣東西都認不出來
+local function craft_recipe(text)
+	local entries, related = recipe_entries()
+	local items = island_actors.item_entries()
+	local plain = without_materials(text)
+	local part = plain
+	for _, w in ipairs(CRAFT_MAKE) do
+		local p, last = 0, nil
+		while true do
+			p = plain:find(w, p + 1, true)
+			if not p then
+				break
 			end
-			if all then
-				recipe = r
+			last = p
+		end
+		local rest = last and plain:sub(last + #w)
+		if rest and rest ~= "" and (next(island_actors.mentions(rest, entries, island_actors.item_vocab()))
+			or next(island_actors.mentions(rest, items))) then
+			part = rest
+		end
+	end
+	-- 最先出現的配方名稱（「石斧：綁上木柄」＝石斧，不是木柄）；同一個位置取長的
+	local fit = island_actors.mentions(part, entries, island_actors.item_vocab())
+	local best, bf
+	for i, r in ipairs(island_items.RECIPES) do
+		local f = fit[i]
+		if f and f.tier >= FIT_IN and (not bf or f.tier > bf.tier
+			or (f.tier == bf.tier and (f.pos < bf.pos or (f.pos == bf.pos and f.len > bf.len)))) then
+			best, bf = r, f
+		end
+	end
+	if best then
+		return best
+	end
+	-- 寫的是跟任何配方都無關的東西（不是哪條配方的成品、材料、工具）＝要做的東西沒有做法
+	for key, f in pairs(island_actors.mentions(part, items)) do
+		if f.tier >= FIT_IN and not related[key] then
+			return false
+		end
+	end
+	-- 成品沒寫，但把某一條配方的材料全部點到了（「把竹竿削尖」）
+	local named = island_actors.mentions(text, items)
+	for _, r in ipairs(island_items.RECIPES) do
+		local all = true
+		for iname in pairs(r.ingredients) do
+			if not (named[iname] and named[iname].tier >= FIT_IN) then
+				all = false
 				break
 			end
 		end
+		if all then
+			return r
+		end
+	end
+	if next(named) then
+		return false
+	end
+	return nil
+end
+
+island_actors.craft_recipe = craft_recipe
+
+function island_actors.do_craft(st, target, reason)
+	-- 對象欄一樣東西都認不出來才看理由欄
+	local recipe = craft_recipe(target or "")
+	if recipe == nil then
+		recipe = craft_recipe(reason or "")
 	end
 	if not recipe then
 		-- 試做：世界不解釋，只給外觀級結果（探索的成本是時間）
@@ -942,7 +1061,7 @@ function island_actors.do_craft(st, text, target_text, reason_text)
 	local cell
 	if recipe.in_place then
 		local why
-		cell, why = place_cell(st, target_text or text, reason_text, recipe.product)
+		cell, why = place_cell(st, target, reason, recipe.product)
 		if not cell then
 			st.wake = why
 			st.act = { kind = "idle" }
@@ -1118,15 +1237,19 @@ function place_cell(st, target_text, reason_text, part)
 end
 
 function island_actors.do_place(st, target_text, reason_text)
-	local part = pick(target_text, reason_text, function(text)
-		for _, it in ipairs(st.held) do
-			local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
-			if text:find(zh, 1, true)
-				and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
-				return it.name
-			end
-		end
-	end)
+	local function placeable(name)
+		return core.registered_nodes[name] ~= nil or name == "island_items:dirt_pile"
+	end
+	-- 對象欄指名了就只看對象欄（理由欄常提到別的構件）；對象欄沒提到任何東西才看理由欄
+	local part, named = island_actors.pick_held(st, target_text or "", placeable)
+	if not part and not named then
+		part = island_actors.pick_held(st, reason_text or "", placeable)
+	end
+	if not part and named and not island_actors.pick_held(st, target_text) then
+		st.wake = "手上沒有" .. named
+		st.act = { kind = "idle" }
+		return
+	end
 	if not part then
 		st.wake = "手上沒有能擺出來的那樣東西"
 		st.act = { kind = "idle" }
@@ -1264,7 +1387,7 @@ function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
 	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do
 		island_crate.put(crate_pos, itemname, c.count, c.used)
 	end
-	st.wake = "把" .. (ITEM_ZH[itemname] or itemname) .. "放進了貨箱"
+	st.wake = "把" .. island_actors.item_zh(itemname) .. "放進了貨箱"
 end
 
 function island_actors.do_put_down(st, itemname, count)
@@ -1277,7 +1400,7 @@ function island_actors.do_put_down(st, itemname, count)
 	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do
 		island_items.drop(st.obj:get_pos(), itemname, c.count, c.used)
 	end
-	st.wake = "放下了" .. (ITEM_ZH[itemname] or itemname)
+	st.wake = "放下了" .. island_actors.item_zh(itemname)
 end
 
 function island_actors.do_sleep(st)
@@ -1371,24 +1494,23 @@ end
 
 function island_actors.do_sow(st, target_text, reason_text)
 	-- 種什麼：對象欄指名的；沒指名就看身上帶著哪一種種子
-	local crop_id = pick(target_text, reason_text, function(text)
-		for id, c in pairs(island_farm.CROPS) do
-			local seed_zh = island_actors.item_zh(c.seed):gsub("（.*）", "")
-			if text:find(c.zh, 1, true) or text:find(seed_zh, 1, true) or text:find(c.zh:sub(1, 3), 1, true) then
-				return id
-			end
-		end
-	end)
+	-- （以前拿作物名的第一個字也算，「這塊地」的「地」被認成地瓜）
+	local crop_id = pick(target_text, reason_text, island_actors.crop_named)
 	if not crop_id then
-		for id, c in pairs(island_farm.CROPS) do
-			if island_actors.holds(st, c.seed) then
-				crop_id = id
+		for _, e in ipairs(island_actors.crop_entries()) do
+			if island_actors.holds(st, island_farm.CROPS[e.key].seed) then
+				crop_id = e.key
 				break
 			end
 		end
 	end
 	local crop = crop_id and island_farm.CROPS[crop_id]
-	if not crop or not island_actors.holds(st, crop.seed) then
+	if crop and not island_actors.holds(st, crop.seed) then
+		st.wake = "身上沒有" .. short_zh(crop.seed)
+		st.act = { kind = "idle" }
+		return
+	end
+	if not crop then
 		st.wake = "身上沒有能拿來種的東西"
 		st.act = { kind = "idle" }
 		return
@@ -1420,9 +1542,11 @@ function island_actors.do_sow(st, target_text, reason_text)
 	}
 end
 
-function island_actors.do_harvest(st)
+function island_actors.do_harvest(st, target)
 	local pos = vector.round(st.obj:get_pos())
 	local unripe = false
+	-- 指名了哪一種就只收那一種（SPEC §4.3「對象怎麼認」）；沒指名＝身邊熟了的全收
+	local want = island_actors.crop_named(target)
 	local todo = cells_around(pos, REACH_FIELD, function(p)
 		local name = core.get_node(p).name
 		local def = core.registered_nodes[name]
@@ -1431,6 +1555,9 @@ function island_actors.do_harvest(st)
 		end
 		name = island_farm.update(p)
 		def = core.registered_nodes[name]
+		if want and def._crop ~= want then
+			return false
+		end
 		if def._stage == 4 or def._stage == 0 then -- 熟了的要收，枯了的要拔
 			return true
 		end
@@ -1438,7 +1565,9 @@ function island_actors.do_harvest(st)
 		return false
 	end, HARVEST_MAX)
 	if #todo == 0 then
-		st.wake = unripe and "田裡的還沒熟，收不得" or "附近沒有能收的作物"
+		local zh = want and island_farm.CROPS[want].zh
+		st.wake = unripe and ("田裡的" .. (zh or "") .. "還沒熟，收不得")
+			or (zh and ("附近沒有能收的" .. zh) or "附近沒有能收的作物")
 		st.act = { kind = "idle" }
 		return
 	end

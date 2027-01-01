@@ -312,3 +312,108 @@ case("生水與燒開過的水（SPEC §4.1）：燒開過的不帶病原；吃�
 	local weak_boiled = run(0.1, true)
 	T.eq(weak_boiled, 0, "同樣虛弱、喝燒開過的水：不會病")
 end)
+
+-- 對象指名（SPEC §4.3「對象怎麼認」）：2027-01-01 實局抓到的三個錯認
+local function fake(held)
+	return { held = held, act = { kind = "idle" }, body = island_body.new(58, 28), memory = {}, known = {} }
+end
+
+case("對象指名：指名熟鹿肉、身上只有生的，不會生吞生鹿肉", function()
+	local st = fake({ { name = "island_items:venison_raw", count = 30 } })
+	island_actors.do_eat(st, "熟鹿肉")
+	T.eq(st.act.kind, "idle", "沒有開始吃")
+	T.eq(st.wake, "身上沒有熟鹿肉", "照實回報沒有")
+	T.eq(st.held[1].count, 30, "生鹿肉沒動")
+	-- 兩樣都有：吃熟的
+	st.held[2] = { name = "island_items:venison_cooked", count = 1 }
+	island_actors.do_eat(st, "熟鹿肉")
+	T.eq(st.act.hand, "island_items:venison_cooked", "拿的是熟鹿肉")
+	-- 指名生的：吃生的（「生鹿肉」不會因為也有「鹿肉」兩字被認成熟的）
+	st.act = { kind = "idle" }
+	island_actors.do_eat(st, "生鹿肉（一塊）")
+	T.eq(st.act.hand, "island_items:venison_raw", "拿的是生鹿肉")
+end)
+
+case("對象指名：指名吃野果、身上沒有，不會改成喝水囊", function()
+	local st = fake({ { name = "island_items:waterskin_full", count = 1 } })
+	island_actors.do_eat(st, "九芎上的野果")
+	T.eq(st.wake, "身上沒有野果", "照實回報沒有")
+	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
+	-- 沒指名：照舊，沒有吃的就喝水囊
+	island_actors.do_eat(st, "")
+	T.eq(st.wake, "喝光了水囊裡的水，口不渴了；水囊空了", "沒指名的預設行為保留")
+end)
+
+case("對象指名：要做的東西沒有做法，不會把提到的材料當成品", function()
+	local st = fake({ { name = "island_items:cloth", count = 1 }, { name = "island_items:rope", count = 1 },
+		{ name = "island_items:bamboo_pole", count = 4 } })
+	for _, t in ipairs({ "水囊（空）：用布、繩子", "水囊（空）：用身上的竹竿和繩子試做", "用身上的布和繩子做水囊", "水囊（空）" }) do
+		st.act = { kind = "idle" }
+		st.wake = nil
+		island_actors.do_craft(st, t)
+		T.eq(st.act.done_wake, "弄了半天，不成個樣子", "「" .. t .. "」是試做（得到 " .. tostring(st.wake) .. "）")
+	end
+end)
+
+case("對象指名：加工的成品照最先出現的配方名稱認，材料段、說明文字不算", function()
+	local function id(t)
+		local r = island_actors.craft_recipe(t)
+		return r and r.id or r
+	end
+	T.eq(id("石斧：綁上木柄"), "stone_axe", "石斧：綁上木柄＝石斧")
+	T.eq(id("把竹竿削尖"), "sharp_bamboo", "只點到材料＝那一條")
+	T.eq(id("把稻穀舂成米"), "hull_rice", "舂成米")
+	T.eq(id("熟鹿肉（一塊）"), "roast_venison", "成品的全名也認")
+	T.eq(id("用纖維搓繩"), "twine_fiber", "材料段之後的是成品")
+	T.eq(id("竹牆片，放北邊"), "bamboo_wall", "竹牆片")
+	T.eq(id("用竹竿和繩子做竹籬"), "bamboo_fence", "「做」後面寫的是成品")
+	T.eq(id("漁網"), false, "沒有做法的東西＝試做")
+	T.eq(id("繩子和布做水囊"), false, "「做」後面的水囊沒有做法")
+	T.eq(id("把石頭磨成鏡子"), nil, "一樣也認不出來")
+end)
+
+case("對象指名：名字互相包住時挑對的、指名了卻沒有就說沒有", function()
+	local held = fake({ { name = "island_items:waterskin_full", count = 1 }, { name = "island_items:waterskin_empty", count = 1 },
+		{ name = "island_items:venison_raw", count = 2 } })
+	T.eq(island_actors.pick_held(held, "水囊（空）"), "island_items:waterskin_empty", "水囊（空）")
+	T.eq(island_actors.pick_held(held, "水囊（滿）"), "island_items:waterskin_full", "水囊（滿）")
+	T.eq(island_actors.pick_held(held, "水囊"), "island_items:waterskin_full", "只寫水囊：照身上的先後")
+	T.eq(island_actors.pick_held(held, "鹿肉"), "island_items:venison_raw", "只寫一部分")
+	local got, named = island_actors.pick_held(held, "熟鹿肉")
+	T.check(got == nil and named == "熟鹿肉", "熟鹿肉不會認成生鹿肉：" .. tostring(got))
+	got, named = island_actors.pick_held(held, "拿那個東西")
+	T.check(got == nil and named == nil, "一樣也認不出來")
+	-- 統稱只在沒有正式叫法對得上時才算；被更長的名字包住的不算
+	local trees = { { key = "coconut", names = { "椰子", "椰子樹" }, loose = { "果" } },
+		{ key = "wild", names = { "野果", "九芎" }, loose = { "果" } } }
+	local i, n = island_actors.pick_named("摘野果", trees, { "coconut" })
+	T.check(i == nil and n == "野果", "附近只有椰子樹時「野果」不會摘到椰子")
+	T.eq(island_actors.pick_named("摘果子", trees, { "coconut", "wild" }), 1, "統稱：最近的")
+	T.eq(island_actors.pick_named("九芎上的野果", trees, { "coconut", "wild" }), 2, "說明文字裡的樹名")
+	local beasts = { { key = "pig", names = { "豬" } }, { key = "boar", names = { "山豬" }, loose = { "豬" } } }
+	i, n = island_actors.pick_named("山豬", beasts, { "pig" })
+	T.check(i == nil and n == "山豬", "指名山豬不會打到豬")
+	T.eq(island_actors.pick_named("豬", beasts, { "boar", "pig" }), 2, "豬＝豬")
+	-- 喝：要寫出「水囊」才算指名水囊（喝水的「水」不算）
+	local skins = { "island_items:waterskin_full", "island_items:waterskin_empty" }
+	local function names_skin(t)
+		return island_actors.pick_named(t, island_actors.entries_of(skins), skins,
+			{ strict = true, extra = island_actors.item_vocab() }) ~= nil
+	end
+	T.check(names_skin("喝水囊裡的水"), "喝水囊裡的水＝水囊")
+	T.check(not names_skin("水"), "喝水不算指名水囊")
+	T.check(not names_skin("溪水"), "溪水不算指名水囊")
+	-- 生火：指名的柴
+	local st = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 },
+		{ name = "island_items:bamboo_pole", count = 1 } })
+	island_actors.do_start_fire(st, "竹竿")
+	T.check(st.act.kind == "busy", "有竹竿就開始生火")
+	st.held[3] = nil
+	st.act = { kind = "idle" }
+	island_actors.do_start_fire(st, "竹竿")
+	T.eq(st.wake, "身上沒有竹竿", "沒有指名的柴就照實說，不改燒枝柴")
+	-- 吃：身上的東西不能吃
+	local st2 = fake({ { name = "island_items:rice", count = 1 } })
+	island_actors.do_eat(st2, "米")
+	T.eq(st2.wake, "米不能直接吃", "身上有米，但米不是能直接吃的")
+end)

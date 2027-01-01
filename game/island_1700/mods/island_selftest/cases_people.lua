@@ -116,7 +116,7 @@ case("給東西：對方在幾十步外會先走過去再給，收到的人記�
 	T.eq(T.count(b, "island_items:waterskin_full"), 3, "沒寫幾個就給一個：" .. tostring(wake))
 	-- 身上沒有、找不到人
 	wake = T.intent(a, { action = "give", target = "水囊", to = "乙某" }, 60)
-	T.eq(wake, "身上沒有那樣東西", "沒有東西可給")
+	T.eq(wake, "身上沒有水囊", "沒有東西可給：照實講沒有哪樣")
 	a.held = { { name = "island_items:rice", count = 1 } }
 	b.obj:set_pos(T.ground(g.x + 150, g.z))
 	a.seen = nil
