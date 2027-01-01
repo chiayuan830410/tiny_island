@@ -43,10 +43,13 @@ item("cooked_rice", "熟飯（一餐）", "cooked_rice", 20)
 item("log", "原木", "log", 10)
 item("branches", "枝柴", "branches", 30)
 item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
--- 能當柴燒的東西（SPEC §3.5.1 火堆）。frac＝燒得了「一根完好枝柴燒到熄」的幾分之幾；
--- 順序＝生火沒指名用哪一種時先拿哪一種。
+-- 能當柴燒的東西（SPEC §3.5.1 火堆、添柴）。順序＝生火、添柴沒指名用哪一種時先拿哪一種。
+--   frac＝燒得了「一根完好枝柴燒到熄」的幾倍；
+--   kindle＝能不能拿來生火（nil＝能）；
+--   min_fire＝火上還沒燒的柴要超過這麼多（根完好的柴）才添得進去（nil＝任何燒著的火）
 -- 竹竿：能燒（SPEC §3.5.1，2027-01-01 加）；燒多久沒有文獻，暫與枝柴相同【假設】
 local BROKEN_HANDLE_FRAC = 0.25 -- 比例（一根完好枝柴燒到熄的幾分之幾）
+-- 原木排最後、照重量算的 frac 等 KG 表定了才補（見下面）
 island_items.FUEL = {
 	{ name = island_nodes.FIRE.whole_item, frac = 1 },
 	{ name = "island_items:bamboo_pole", frac = 1 },
@@ -60,7 +63,9 @@ function island_items.fuel_zh()
 	local out = {}
 	for _, f in ipairs(island_items.FUEL) do
 		local def = core.registered_items[f.name]
-		out[#out + 1] = (FUEL_UNIT[f.name] or "根") .. ((def and def.description or f.name):gsub("（.*）", ""))
+		if f.kindle ~= false then -- 點不著的（整根原木）不算生火用的柴
+			out[#out + 1] = (FUEL_UNIT[f.name] or "根") .. ((def and def.description or f.name):gsub("（.*）", ""))
+		end
 	end
 	return "一" .. table.concat(out, "、一", 1, #out - 1) .. "或一" .. out[#out]
 end
@@ -326,6 +331,14 @@ island_items.KG["island_items:broken_handle"] = 0.5
 island_items.KG["island_items:scrap_iron"] = 0.0375
 island_items.KG["island_items:fire_steel"] = 0.05
 island_items.KG["island_items:iron_pot_cracked"] = 5.0
+-- 原木當柴（SPEC §3.5.1 添柴）：燒多久照重量比枝柴【假設：跟重量成正比】；
+-- 整根沒劈開的點不著火，只添得進燒得正旺的火【假設：主代理對 Ken「火大就行」的讀法，待確認】
+island_items.FUEL[#island_items.FUEL + 1] = {
+	name = "island_items:log",
+	frac = island_items.KG["island_items:log"] / island_items.KG[island_nodes.FIRE.whole_item],
+	kindle = false,
+	min_fire = island_nodes.FIRE.lively_fuel,
+}
 island_items.KG["island_nodes:stove"] = 26
 island_items.KG["island_nodes:door"] = 17
 -- 就地砌的牆：重量＝用掉的材料（沒有人拿得動，這個數只給通則印）
@@ -423,7 +436,7 @@ island_items.USE = {
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）",
 	["island_items:knife"] = "削竹竿、削木柄的工具",
-	["island_items:flint_steel"] = "生火用（start_fire），每次用掉" .. island_items.fuel_zh(),
+	["island_items:flint_steel"] = "生火用（start_fire），每次用掉" .. island_items.fuel_zh() .. "；往燒著的火裡添柴（add_fuel）不用它",
 	["island_items:axe_head"] = "斧頭的木柄斷了剩下的鐵頭；裝上木柄又是一把斧頭",
 	["island_items:hoe_head"] = "鋤頭的木柄斷了剩下的鐵頭；裝上木柄又是一把鋤頭",
 	["island_items:knife_blade"] = "刀柄壞了剩下的刀身；裝上木柄又是一把刀",
@@ -438,11 +451,12 @@ island_items.USE = {
 	["island_items:cooked_rice"] = "用鐵鍋在火邊把米煮熟得到（cook_rice）",
 	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
 	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
-	["island_items:log"] = "砍倒樹得到的木料",
-	["island_items:branches"] = "生火的柴（start_fire）；砍倒樹會有（砍竹子沒有枝柴，竹竿本身能當柴）；一根燒到火熄，剩下一截殘柴",
-	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire，對象寫「殘柴」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
+	["island_items:log"] = ("砍倒樹得到的木料；整根點不著火（生不了火），火燒得正旺時可以添進去（add_fuel），燒得了一根枝柴的 %d 倍久")
+		:format(math.floor(island_items.KG["island_items:log"] / island_items.KG[island_nodes.FIRE.whole_item] + 0.5)),
+	["island_items:branches"] = "生火的柴（start_fire），也能添進燒著的火（add_fuel）；砍倒樹會有（砍竹子沒有枝柴，竹竿本身能當柴）；一根燒到火熄，剩下一截殘柴",
+	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire）或添進燒著的火（add_fuel），對象寫「殘柴」；只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
 		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
-	["island_items:bamboo_pole"] = "砍倒竹子得到（chop_tree）；也能當柴生火（start_fire），燒得跟一根枝柴一樣久",
+	["island_items:bamboo_pole"] = "砍倒竹子得到（chop_tree）；也能當柴生火（start_fire）、添進燒著的火（add_fuel），燒得跟一根枝柴一樣久",
 	["island_items:fruit"] = ("樹冠上掛著果子的雜樹摘得到（gather），一次約 %d 個，摘過要等約 %d 天才再有；砍倒這種樹也會掉下來")
 		:format(island_items.WILD_FRUIT.n, island_items.WILD_FRUIT.regrow_days),
 	["island_items:handle"] = "枝柴削成的木柄",
@@ -469,7 +483,7 @@ island_items.USE = {
 	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
 	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
 	["island_nodes:stove"] = ("石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得了 %d 個小時，"
-		.. "是露天火堆的 %d 倍久；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風")
+		.. "是露天火堆的 %d 倍久；灶裡燒著火時可以往裡面添柴（add_fuel）；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風")
 		:format(core.registered_nodes["island_nodes:stove_lit"]._burn_s / 3600,
 			core.registered_nodes["island_nodes:stove_lit"]._burn_s / core.registered_nodes["island_nodes:campfire"]._burn_s),
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",

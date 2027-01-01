@@ -285,6 +285,9 @@ island_actors.ACTS_ON = {
 		fits = function(t)
 			return (item_of(t) == FLINT and "ctx") or (item_of(t) and is_fuel(t.item) and t.item)
 		end },
+	-- 對象欄順帶講到的火（「添進灶裡的火」）是場所，不算對象
+	add_fuel = { on = "柴（枝柴、竹竿、殘柴、原木）", none = "沒添柴", unknown = HELD_NONE, plain = FIRE_PLAIN,
+		fits = function(t) return (t.kind == "fire" and "ctx") or (item_of(t) and is_fuel(t.item) and t.item) end },
 	cook_rice = { on = "米", none = "沒煮", unknown = HELD_NONE, plain = with(FIRE_PLAIN, { "飯", "熟飯" }),
 		fits = function(t)
 			if t.kind == "fire" or item_of(t) == COOKED_RICE then

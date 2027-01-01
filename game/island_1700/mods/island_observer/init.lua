@@ -89,9 +89,8 @@ function island_observer_show(player, st)
 		slots = slots
 			.. ("item_image[%g,%g;1,1;%s]"):format(x, y, it.name)
 			.. ("label[%g,%g;%s]"):format(x, y + 1.25,
-				core.formspec_escape(island_actors.item_zh(it.name)
-					.. ((it.count or 1) > 1 and (" ×" .. it.count) or "")
-					.. (left_pct(it) and (" 剩" .. left_pct(it)) or "")))
+				core.formspec_escape(island_items.label(it.name, it.used, it.hw)
+					.. ((it.count or 1) > 1 and (" ×" .. it.count) or "")))
 	end
 	local rows = math.max(1, math.ceil(#(st.held or {}) / 6))
 	local grid_h = 1.0 + rows * 1.5

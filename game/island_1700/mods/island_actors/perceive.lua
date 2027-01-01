@@ -1069,6 +1069,8 @@ function island_actors.snapshot(st)
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. sight_dist(d)
 			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "")
 			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "")
+			-- 燒著火的構件（灶）：接著講火的樣子（SPEC §3.5.1 添柴）
+			.. (island_core.fires.is_fire(ndef.name) and ("，" .. island_nodes.fire_size_zh(p)) or "")
 			.. ((ndef._rain_days and island_weather and island_weather.wall_hits(p) > 0)
 				and "，被雨沖得坑坑洞洞" or "") .. "）", p, { ndef.description, "構件" }, ndef.description)
 	end
@@ -1153,7 +1155,9 @@ function island_actors.snapshot(st)
 	if fire_near then
 		local fire, d = fire_near.pos, fire_near.d
 		sight["fire"] = "火"
-		saw(d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. sight_dist(d), fire, { "火" }, "火")
+		-- 看得出是一堆火就看得出火大火小（SPEC §3.5.1 添柴、§4.2）
+		saw(d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. sight_dist(d)
+			.. "，" .. island_nodes.fire_size_zh(fire), fire, { "火" }, "火")
 	end
 	local said = {}
 	for _, f in ipairs(fires_far) do
@@ -2446,6 +2450,10 @@ dispatch = function(st, intent)
 	end
 	if act == "start_fire" then
 		island_actors.do_start_fire(st, target)
+		return
+	end
+	if act == "add_fuel" then
+		island_actors.do_add_fuel(st, target)
 		return
 	end
 	if act == "cook_rice" then

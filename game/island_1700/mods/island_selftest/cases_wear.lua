@@ -162,7 +162,9 @@ case("生火磨火石、煮飯磨鐵鍋、裝水磨水囊：用一次算一次�
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "start_fire" }), "火生起來了", "最後一次還是生起來了")
 	T.check(just(st):find(W[flint].broken, 1, true), "剛剛講了火石沒了：" .. just(st))
+	-- 生火永遠要火石，身邊有火也一樣；添柴不用（SPEC §3.5.1 添柴）
 	T.eq(T.intent(st, { action = "start_fire" }), "沒有火石，生不了火", "沒火石了")
+	T.eq(T.intent(st, { action = "add_fuel" }), "把枝柴添進了火裡，燒得正旺", "火石沒了，燒著的火照樣添得了柴")
 	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))
 	T.remove(st)
 

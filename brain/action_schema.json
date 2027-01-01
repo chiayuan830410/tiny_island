@@ -12,6 +12,7 @@
         "fill_waterskin",
         "eat",
         "start_fire",
+        "add_fuel",
         "cook_rice",
         "attack",
         "stop_bleeding",

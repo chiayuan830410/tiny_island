@@ -47,6 +47,9 @@ function M.load(mods_dir, mods, extra)
 			rawget(core, "registered_nodes")[name] = def
 		end,
 		register_craftitem = function(name, def) rawget(core, "registered_items")[name] = def end,
+		-- 假世界是空的：找方塊、找身邊的東西一律什麼都沒有
+		find_nodes_in_area = function() return {} end,
+		get_objects_inside_radius = function() return {} end,
 	}
 	for k, v in pairs(extra or {}) do
 		real[k] = v

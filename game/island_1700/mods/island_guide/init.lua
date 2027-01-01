@@ -126,7 +126,9 @@ local function world_elements()
 	local camp = core.registered_nodes["island_nodes:campfire"]
 	local fuels = {}
 	for _, f in ipairs(island_items.FUEL) do
-		fuels[#fuels + 1] = bare(f.name)
+		if f.kindle ~= false then -- 整根原木點不著火，只添得進燒旺的火
+			fuels[#fuels + 1] = bare(f.name)
+		end
 	end
 	return {
 		{ "sea", "大海", ("鹹水，喝了更渴；近岸的淺水裡有魚；離海 %d 步內的作物會被鹽害死"):format(reach),
@@ -144,7 +146,9 @@ local function world_elements()
 		{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快；挖得起來（dig），得到一擔土堆", { "沙", "沙灘" } },
 		{ "field", "田", ("整好的空田可以撒種（sow）；作物靠雨水或 %d 步內的溪水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯；枯掉的作物收的時候會拔乾淨"):format(reach),
 			{ "空田", "作物", "田土" } },
-		{ "fire", "火", ("生火（start_fire）要火石，每次用掉一根柴（%s都行）；火邊可以煮飯、烤東西、把鍋裡的水燒開；人在火邊不會冷，沒淋雨的話濕衣服乾得快；"
+		{ "fire", "火", ("生火（start_fire）要火石，每次用掉一根柴（%s都行）；"
+			.. ("燒著的火（快熄了只剩餘燼的也算）可以添柴（add_fuel），不用火石，火多燒那根柴燒得了的時間；火上還沒燒的柴已經有 %d 根完好的柴那麼多就放不下；整根原木點不著火，只有火燒得正旺時添得進去；"):format(island_nodes.FIRE.max_fuel)
+			.. "火邊可以煮飯、烤東西、把鍋裡的水燒開；人在火邊不會冷，沒淋雨的話濕衣服乾得快；"
 			.. "一根完好的柴大約燒 %d 個小時，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地；頭上有東西遮著的火不會被雨澆熄；"
 			.. "夜裡的火光很遠都看得到，中間有山、有樹幹、有牆擋著就看不到；白天遠處看到的是煙，下雨、風大時煙會散掉"):format(
 				table.concat(fuels, "、"), camp._burn_s / 3600), { "營火", "火堆" } },
