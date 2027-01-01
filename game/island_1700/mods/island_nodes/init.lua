@@ -1,5 +1,6 @@
 -- island_nodes：世界的「元素週期表」。這裡沒註冊的東西，世界上就不存在。
--- 貼圖：16x16 像素雜訊（固定種子產生，Minecraft 風）。
+-- 貼圖：16x16 像素（Minecraft 風）。建築與地面的方塊各有自己的一張，照實物畫，由 tools/textures.sh
+-- 照 tools/textures/textures.json 產生；不拿別的貼圖染色湊（SPEC §10「方塊的樣子」）。
 
 island_nodes = {}
 
@@ -217,19 +218,34 @@ core.register_node("island_nodes:sea_water_flowing", {
 --   _rain_days 露天捱得住幾個大雨日（rain_soft 群組的牆才有；island_weather 結算）
 core.register_node("island_nodes:wooden_post", {
 	description = "木柱",
-	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
+	tiles = { "island_post_top.png", "island_post_top.png", "island_post_side.png" }, -- 削掉樹皮的木頭，不是活樹幹
 	drawtype = "nodebox",
 	node_box = { type = "fixed", fixed = { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 } },
 	paramtype = "light",
 	groups = { choppy = 2, buildpart = 1, porous = 1 },
 	_measure = "根",
 })
--- 竹籬：一格半高（碰撞箱比方塊高半格），最多跨一格的動物過不去
+-- 竹籬：一格半高（碰撞箱比方塊高半格），最多跨一格的動物過不去。
+-- 樣子：東西、南北兩向各兩根直竿（間隔半格，跟隔壁的籬接起來一樣疏）綁在兩道橫竿上，
+-- 竿子畫到一格半高，看起來跟擋得住的高度一樣。碰撞只看 collision_box，不看畫出來的竿子（透風、擋路照舊）
+local FENCE_POLE, FENCE_RAIL = 0.05, 0.03 -- 直竿、橫竿的半徑（格）
+local FENCE_RAILS_Y = { 0.05, 0.65 }      -- 兩道橫竿的高度（格，方塊中心為 0）
+local fence_boxes = {}
+for _, p in ipairs({ -0.25, 0.25 }) do
+	fence_boxes[#fence_boxes + 1] = { p - FENCE_POLE, -0.5, -FENCE_POLE, p + FENCE_POLE, 1.0, FENCE_POLE }
+	fence_boxes[#fence_boxes + 1] = { -FENCE_POLE, -0.5, p - FENCE_POLE, FENCE_POLE, 1.0, p + FENCE_POLE }
+end
+for _, y in ipairs(FENCE_RAILS_Y) do
+	fence_boxes[#fence_boxes + 1] = { -0.5, y - FENCE_RAIL, -FENCE_RAIL, 0.5, y + FENCE_RAIL, FENCE_RAIL }
+	fence_boxes[#fence_boxes + 1] = { -FENCE_RAIL, y - FENCE_RAIL, -0.5, FENCE_RAIL, y + FENCE_RAIL, 0.5 }
+end
 core.register_node("island_nodes:bamboo_fence", {
 	description = "竹籬",
-	tiles = { "island_bamboo_wall.png" },
+	tiles = { "island_bamboo_fence.png" },
 	drawtype = "nodebox",
-	node_box = { type = "fixed", fixed = {
+	node_box = { type = "fixed", fixed = fence_boxes },
+	-- 準星點得到的範圍維持原本的十字（不隨稀疏的竿子變成難點中）
+	selection_box = { type = "fixed", fixed = {
 		{ -0.5, -0.5, -0.06, 0.5, 0.5, 0.06 }, { -0.06, -0.5, -0.5, 0.06, 0.5, 0.5 },
 	} },
 	collision_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 1.0, 0.5 } },
@@ -239,7 +255,9 @@ core.register_node("island_nodes:bamboo_fence", {
 -- 竹門（SPEC §4.5 第二批）：《番俗六考》「織蓬為門」。
 -- door 群組＝可開關（1 關著、2 開著）；_toggle＝開關之後變成哪個方塊。
 -- tall 群組＝連上面那一格也占著：門有兩格高，門口要兩格高人才走得過
-local DOOR_TILES = { "island_bamboo_wall.png^[colorize:#b89a4a:110" }
+-- 形狀（node_box）不動：沒寫 collision_box 的 nodebox，引擎拿 node_box 當碰撞，改形狀就改了擋不擋路。
+-- 開著、關著是同一扇門，用同一套貼圖（竹框＋茅草編的門板），差別在形狀
+local DOOR_TILES = { "island_door_top.png", "island_door_top.png", "island_door.png" }
 core.register_node("island_nodes:door", {
 	description = "竹門",
 	tiles = DOOR_TILES,
@@ -261,33 +279,34 @@ core.register_node("island_nodes:door_open", {
 })
 core.register_node("island_nodes:bamboo_wall", {
 	description = "竹牆",
-	tiles = { "island_bamboo_wall.png" },
+	tiles = { "island_bamboo_wall_top.png", "island_bamboo_wall_top.png", "island_bamboo_wall.png" },
 	groups = { choppy = 3, buildpart = 1 },
 })
 core.register_node("island_nodes:thatch_roof", {
 	description = "茅草頂",
-	tiles = { "island_grass_dark.png^[colorize:#b89a4a:150" },
+	-- 上面一排排草束、底下（屋裡抬頭）是竹椽夾茅草、四邊是剪齊的簷口
+	tiles = { "island_thatch_top.png", "island_thatch_under.png", "island_thatch_side.png" },
 	groups = { snappy = 3, buildpart = 1 },
 })
 -- rain_soft＝露天淋大雨會被沖壞的牆（SPEC §4.5 牆的耐雨）。
 -- 《赤嵌筆談》：草寮「用土塗附；傾盆疾雨，沙土漂流」。捱得住幾場是【假設】
 core.register_node("island_nodes:earth_wall", {
 	description = "土牆",
-	tiles = { "island_dirt.png^[colorize:#9a7a50:90" },
+	tiles = { "island_earth_wall.png" }, -- 和了碎草的泥
 	groups = { crumbly = 2, buildpart = 1, rain_soft = 1 },
 	_rain_days = 3,
 })
 -- 夯土牆（版築）：土一層層夯實，比塗泥的牆耐雨得多【假設：10 倍】
 core.register_node("island_nodes:rammed_earth_wall", {
 	description = "夯土牆",
-	tiles = { "island_dirt.png^[colorize:#6e5638:120" },
+	tiles = { "island_rammed_earth_wall.png" }, -- 一層層的夯築紋
 	groups = { crumbly = 1, buildpart = 1, rain_soft = 1 },
 	_rain_days = 30,
 })
 -- 石砌牆：石塊乾砌（不用灰漿），不怕雨
 core.register_node("island_nodes:stone_wall", {
 	description = "石砌牆",
-	tiles = { "island_gravel.png^[colorize:#6a6a6a:90" },
+	tiles = { "island_stone_wall.png" }, -- 卵石乾砌、縫是黑的
 	groups = { cracky = 2, buildpart = 1 },
 })
 core.register_node("island_nodes:bamboo_roof", {
@@ -306,13 +325,14 @@ core.register_node("island_nodes:bamboo_roof", {
 --   tick_min     每這麼久記一次進度（模擬分鐘）；被打斷時挖好的留著
 core.register_node("island_nodes:well_pit", {
 	description = "挖到一半的井",
-	tiles = { "island_dirt.png^[colorize:#000000:150", "island_dirt.png" },
+	-- 四周和底下就是原本的土（井是挖在土裡的），只有頂面看得到坑
+	tiles = { "island_well_pit_top.png", "island_dirt.png" },
 	groups = { crumbly = 1, well_pit = 1 },
 	_well = { depth_m = 5, hours_per_m = 40, round_min = 120, tick_min = 10, done = "island_nodes:well" },
 })
 core.register_node("island_nodes:well", {
 	description = "井",
-	tiles = { "island_water.png^[verticalframe:4:0", "island_stone.png" },
+	tiles = { "island_well_top.png", "island_well_side.png" }, -- 石砌井欄圍著井水；四周是石襯的井壁
 	groups = { cracky = 1, well_water = 1 },
 })
 
@@ -337,11 +357,13 @@ core.register_node("island_nodes:campfire", {
 -- 灶（SPEC §4.5 第二批）：石塊圍起來、用泥糊住縫的爐（《番俗六考》「灶支三木，泥以上或用石甃」）。
 -- hearth 群組＝可以在裡面生火的爐；_lit／_unlit＝點著、熄掉之後變成哪個方塊。
 -- 火圍在石和泥裡，同一根柴燒得比露天的火堆久【假設：兩倍；文獻沒有數字】。矮矮一座，不擋風（porous）
+-- 形狀不動（理由同門：沒寫 collision_box，node_box 就是碰撞）。添柴的火口只開一面：
+-- 沒有 facedir，固定朝北（−z，tiles 的第六面）；燒著的灶只有頂面和火口看得到火，側面跟沒火的同一張
 local STOVE_BOX = { type = "fixed", fixed = { -0.45, -0.5, -0.45, 0.45, 0.1, 0.45 } }
-local STOVE_TILE = "island_gravel.png^[colorize:#7a5a3a:110"
+local STOVE_SIDE = "island_stove_side.png"
 core.register_node("island_nodes:stove", {
 	description = "灶",
-	tiles = { STOVE_TILE },
+	tiles = { "island_stove_top.png", STOVE_SIDE, STOVE_SIDE, STOVE_SIDE, STOVE_SIDE, "island_stove_front.png" },
 	drawtype = "nodebox",
 	node_box = STOVE_BOX,
 	paramtype = "light",
@@ -350,7 +372,7 @@ core.register_node("island_nodes:stove", {
 })
 core.register_node("island_nodes:stove_lit", {
 	description = "灶",
-	tiles = { "island_gravel.png^[colorize:#ff6a00:170", STOVE_TILE },
+	tiles = { "island_stove_lit_top.png", STOVE_SIDE, STOVE_SIDE, STOVE_SIDE, STOVE_SIDE, "island_stove_lit_front.png" },
 	drawtype = "nodebox",
 	node_box = STOVE_BOX,
 	paramtype = "light",
@@ -360,6 +382,27 @@ core.register_node("island_nodes:stove_lit", {
 	_burn_s = 12 * 3600, _same_part = "island_nodes:stove",
 	on_timer = fire_timer,
 })
+
+-- 確實該共用的貼圖（SPEC §10「方塊的樣子」）：不同的方塊原則上各用各的貼圖，例外只有這幾張，
+-- 每張寫明哪幾個方塊用、為什麼。不在這張表裡的共用＝自動測試報錯（同一個方塊自己的各面不算共用）。
+-- 植物（樹、竹、灌叢、作物）與遺體不在這條規則裡（植物另有分支處理；遺體照 §10 刻意用活人的貼圖上色）。
+island_nodes.SHARED_TEXTURES = {
+	["island_dirt.png"] = {
+		nodes = { "island_nodes:dirt", "island_nodes:grass", "island_nodes:grass_dark", "island_nodes:well_pit",
+			"island_farm:field", "island_farm:field_wet" },
+		why = "草地、深草地的底面，田土、挖到一半的井的四周與底面，就是底下那層土本身",
+	},
+	["island_door.png"] = { nodes = { "island_nodes:door", "island_nodes:door_open" },
+		why = "同一扇竹門，開著和關著只差形狀（門板收到一邊）" },
+	["island_door_top.png"] = { nodes = { "island_nodes:door", "island_nodes:door_open" },
+		why = "同一扇竹門的上緣" },
+	["island_stove_side.png"] = { nodes = { "island_nodes:stove", "island_nodes:stove_lit" },
+		why = "同一口灶；火在灶裡，從側面看不到，要從頂面和正面的火口才看得到" },
+	["island_water.png"] = { nodes = { "island_nodes:water_source", "island_nodes:water_flowing" },
+		why = "同一種淡水，引擎把靜水和流動的水分成兩個方塊" },
+	["island_sea.png"] = { nodes = { "island_nodes:sea_water_source", "island_nodes:sea_water_flowing" },
+		why = "同一種海水，引擎把靜水和流動的水分成兩個方塊" },
+}
 
 -- 消掉引擎對缺省 mapgen 別名的警告（singlenode 其實用不到，仍補齊）。
 core.register_alias("mapgen_stone", "island_nodes:stone")

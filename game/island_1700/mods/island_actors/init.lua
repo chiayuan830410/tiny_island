@@ -619,7 +619,7 @@ function island_actors.step(st, dt, real_dt, first)
 				minvel = { x = -1, y = 1, z = -1 }, maxvel = { x = 1, y = 2.5, z = 1 },
 				minacc = { x = 0, y = -8, z = 0 }, maxacc = { x = 0, y = -8, z = 0 },
 				minexptime = 0.4, maxexptime = 0.9, minsize = 1.5, maxsize = 2.5,
-				texture = "island_item_branches.png",
+				texture = "island_wood_chip.png", -- 斧頭劈下的淺色木片（不是枝柴）
 			})
 		end
 		if a.left <= 0 then
