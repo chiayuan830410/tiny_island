@@ -88,6 +88,10 @@ function island_brain.prepare(model, ship, input, cb)
 end
 
 local function ask(st)
+	-- 身體暫時不在而且放不回去（SPEC §7）：這一輪不問，下一輪再試
+	if not island_actors.body(st) then
+		return
+	end
 	st.awaiting = true
 	-- 站著想事情（D28：非同步等待）。thinking 標記讓別人看到的是「站著」，
 	-- 不是「在忙著做事」——視覺上他本來就只是站著。
@@ -98,8 +102,8 @@ local function ask(st)
 		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
 		guide_index = island_guide and island_guide.index() or nil }, function(res)
 		st.awaiting = false
-		if st.dead or not st.obj:get_pos() then
-			-- 實體暫時不在：這次的決定作廢，但不能讓他卡在「想事情」（放回原地後要能再問）
+		if not island_actors.body(st) then
+			-- 死了，或身體放不回去：這次的決定作廢，但不能讓他卡在「想事情」（放回去之後要能再問）
 			if not st.dead then
 				st.act = { kind = "idle" }
 			end
@@ -164,7 +168,7 @@ core.register_globalstep(function(dtime)
 	timer = 0
 	for _, st in pairs(island_actors.all()) do
 		if st.brain and not st.dead and st.act.kind == "idle" and not st.awaiting
-			and st.obj:get_pos() then
+			and island_actors.body(st) then
 			ask(st)
 		end
 	end

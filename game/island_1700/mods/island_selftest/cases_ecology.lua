@@ -51,8 +51,7 @@ case("動物存檔：鹿與魚群的狀態存得下來、放得回去", function
 	deer._due = 123.5
 	local rec = core.parse_json(core.write_json(island_animals.record_of(deer)))
 	local id = deer._id
-	island_animals.tracked()[id] = nil
-	deer.object:remove()
+	island_animals.remove(deer)
 	T.ground(rec.pos.x, rec.pos.z)
 	local back = island_animals.restore(rec)
 	T.check(back, "放回去")

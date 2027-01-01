@@ -361,6 +361,15 @@ function island_animals.die(le, def, cause)
 	le.object:remove()
 end
 
+-- 把動物從世界拿掉但不算死亡（自動測試清場用）：連清點名冊一起除名，不然會被當成無故消失放回來
+function island_animals.remove(le)
+	island_core.release_loaded(le)
+	if le._id then
+		tracked[le._id] = nil
+	end
+	le.object:remove()
+end
+
 -- 生產：小的出生在母親身邊
 function island_animals.birth(mother, def)
 	local p = mother.object:get_pos()

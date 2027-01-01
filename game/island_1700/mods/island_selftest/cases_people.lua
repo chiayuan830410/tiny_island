@@ -11,7 +11,7 @@ local function clear_animals(g)
 	for _, o in ipairs(core.get_objects_inside_radius(g, 120)) do
 		local le = o:get_luaentity()
 		if le and le._sp then
-			o:remove()
+			island_animals.remove(le)
 		end
 	end
 end
@@ -215,7 +215,7 @@ case("看過的動物走出視線後還記得在哪；竹竿能當柴生火", fu
 	local snap = island_actors.snapshot(st)
 	T.check(txt(snap["看到"]):find("豬", 1, true), "看得到豬：" .. txt(snap["看到"]))
 	T.check(not txt(snap["方位"]):find("最後看到豬", 1, true), "看得到的不列在方位欄")
-	pig.object:remove()
+	island_animals.remove(pig)
 	T.sleep(1)
 	snap = island_actors.snapshot(st)
 	T.check(txt(snap["方位"]):find("最後看到豬是在", 1, true), "記得豬在哪：" .. txt(snap["方位"]))

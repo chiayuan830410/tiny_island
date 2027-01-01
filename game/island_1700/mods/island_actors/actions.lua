@@ -369,8 +369,9 @@ function island_actors.do_speak(st, text, to_name, claimed)
 	island_actors.remember(st, "我說：「" .. text .. "」")
 	core.chat_send_all(island_actors.tag(st) .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名與編號）
 	for _, other in pairs(island_actors.all()) do
-		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
-			if vector.distance(pos, other.obj:get_pos()) <= island_actors.HEAR_M
+		local op = other.id ~= st.id and island_actors.pos_of(other)
+		if op then
+			if vector.distance(pos, op) <= island_actors.HEAR_M
 				and other.act.kind ~= "sleep" then -- 睡著的人聽不到
 				n = n + 1
 				who[other.id] = true
@@ -402,7 +403,7 @@ function island_actors.do_give(st, other, itemname, count)
 	st.act = { kind = "idle" }
 	local label = st.known[other.id] or "那個人"
 	local zh = island_actors.item_zh(itemname)
-	local pos, op = st.obj:get_pos(), not other.dead and other.obj:get_pos()
+	local pos, op = st.obj:get_pos(), island_actors.pos_of(other)
 	if not op or vector.distance(pos, op) > 4 then
 		st.wake = label .. "走開了，東西沒給出去"
 		return
@@ -793,11 +794,8 @@ function island_actors.do_sleep(st)
 	end
 	st.act = { kind = "sleep" }
 	-- 人躺平了，點選範圍也要跟著躺平，不然觀察者點不到睡著的人
-	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）",
-		selectionbox = island_actors.SELECT_LYING })
-	-- 躺平（臉朝上）；醒來由 step() 恢復站姿
-	st.obj:set_rotation({ x = -math.pi / 2, y = st.obj:get_yaw() or 0, z = 0 })
-	st.lying = true
+	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）" })
+	island_actors.pose(st, true) -- 躺平（臉朝上）；醒來由 step() 恢復站姿
 end
 
 -- ------------------------------------------------------------------

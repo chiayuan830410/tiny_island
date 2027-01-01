@@ -155,7 +155,10 @@ core.register_chatcommand("goto", {
 		if not target then
 			return false, "找不到角色「" .. param .. "」，用 /who 看名單"
 		end
-		local p = target.obj:get_pos()
+		local p = island_actors.pos_of(target)
+		if not p then
+			return false, target.name .. " 已經不在世界裡了"
+		end
 		-- 站到角色側後方兩格、高一點，落地看得到他
 		player:set_pos({ x = p.x + 2, y = p.y + 1, z = p.z + 2 })
 		return true, "到了 " .. target.name .. " 旁邊"
