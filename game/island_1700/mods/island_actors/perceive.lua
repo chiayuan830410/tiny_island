@@ -1157,6 +1157,10 @@ dispatch = function(st, intent)
 		island_actors.do_dig(st, intent.target, intent.reason)
 		return
 	end
+	if act == "open" or act == "close" then
+		island_actors.do_door(st, act == "open")
+		return
+	end
 	if act == "attack" then
 		-- 先只獵動物（人與人的攻擊之後做）；目標＝最近的、名字對得上的動物
 		local prey, pd, pzh

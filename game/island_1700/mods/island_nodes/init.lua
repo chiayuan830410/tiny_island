@@ -208,6 +208,30 @@ core.register_node("island_nodes:bamboo_fence", {
 	paramtype = "light",
 	groups = { choppy = 3, buildpart = 1, porous = 1 },
 })
+-- 竹門（SPEC §4.5 第二批）：《番俗六考》「織蓬為門」。
+-- door 群組＝可開關（1 關著、2 開著）；_toggle＝開關之後變成哪個方塊。
+-- tall 群組＝連上面那一格也占著：門有兩格高，門口要兩格高人才走得過
+local DOOR_TILES = { "island_bamboo_wall.png^[colorize:#b89a4a:110" }
+core.register_node("island_nodes:door", {
+	description = "竹門",
+	tiles = DOOR_TILES,
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 1.5, 0.5 } },
+	paramtype = "light",
+	groups = { choppy = 3, buildpart = 1, door = 1, tall = 1 },
+	_measure = "扇", _state_zh = "關著", _toggle = "island_nodes:door_open",
+})
+core.register_node("island_nodes:door_open", {
+	description = "竹門",
+	tiles = DOOR_TILES,
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, -0.38, 1.5, 0.5 } }, -- 門板收在一邊
+	paramtype = "light",
+	walkable = false, -- 開著：人和牲口都走得過、風也吹得過
+	groups = { choppy = 3, buildpart = 1, door = 2, tall = 1, not_in_creative_inventory = 1 },
+	_measure = "扇", _state_zh = "開著", _toggle = "island_nodes:door",
+	_salvage = { "island_nodes:door", 1 },
+})
 core.register_node("island_nodes:bamboo_wall", {
 	description = "竹牆",
 	tiles = { "island_bamboo_wall.png" },

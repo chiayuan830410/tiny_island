@@ -268,3 +268,84 @@ case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三�
 		error(err, 0)
 	end
 end)
+
+case("竹門：關著擋風擋路、開著走得過；門口有人關不上；要兩格高的門口", function()
+	local DOOR, OPEN = "island_nodes:door", "island_nodes:door_open"
+	local g = T.flat(-100, -250, 20)
+	local st = T.actor(g, { { name = "island_items:bamboo_pole", count = 2 }, { name = "island_items:thatch", count = 2 },
+		{ name = "island_items:rope", count = 1 }, { name = WALL, count = 1 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local here = ("樹#%d,%d"):format(base.x, base.z) -- 走回原位用（走路認得這種座標代號）
+	local north = vector.offset(base, 0, 0, -1)
+	-- 一道東西向的長牆（五格高，人爬不過、繞不過），只在正北留一個兩格高的門口
+	for dx = -18, 18 do
+		for dy = 0, 4 do
+			if not (dx == 0 and dy < 2) then
+				core.set_node(vector.offset(north, dx, dy, 0), { name = WALL })
+			end
+		end
+	end
+	T.eq(T.intent(st, { action = "craft", target = "門" }, 60), "做好了：竹門", "竹竿、茅草、繩做一扇門")
+	T.eq(T.intent(st, { action = "place", target = "竹門 北邊" }, 40), "把竹門安好了", "門立在門口")
+	T.eq(core.get_node(north).name, DOOR, "門口那格是關著的門")
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一扇竹門（北就在旁邊，關著）", 1, true), "快照看得到門關著：" .. txt)
+	-- 門占兩格：再往北邊擺東西，會疊到牆頂上去，不會塞進門的上半截
+	T.eq(T.intent(st, { action = "place", target = "竹牆 北邊" }, 40), "把竹牆安好了", "再擺一片牆")
+	T.eq(core.get_node(vector.offset(north, 0, 1, 0)).name, "air", "門的上半截沒有被塞東西")
+	T.eq(core.get_node(vector.offset(north, 0, 5, 0)).name, WALL, "牆疊到最上面去了")
+	island_weather.force = { rate = 0, temp = 20, wind = 8 }
+	T.eq(island_weather.env_at(base).wind, 6, "關著的門擋風")
+	-- 關著：走不過去
+	local w = T.intent(st, { action = "walk", target = "北邊幾步" }, 180)
+	T.check(st.obj:get_pos().z > north.z + 0.4, "關著的門走不過去（停在 z=" .. st.obj:get_pos().z .. "）")
+	T.eq(w, "被搭起來的東西擋著，繞了幾次都過不去", "講得出是被什麼擋住")
+	T.intent(st, { action = "walk", target = here }, 60)
+	-- 打開：風吹得進來、人走得過
+	T.eq(T.intent(st, { action = "open" }, 20), "把門打開了", "開門")
+	T.eq(core.get_node(north).name, OPEN, "門開著")
+	T.eq(T.intent(st, { action = "open" }, 20), "門本來就開著", "再開一次")
+	T.eq(island_weather.env_at(base).wind, 8, "開著的門不擋風")
+	island_weather.force = nil
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一扇竹門（北就在旁邊，開著）", 1, true), "快照看得到門開著：" .. txt)
+	T.intent(st, { action = "walk", target = "北邊幾步" }, 60)
+	T.check(st.obj:get_pos().z < north.z - 1, "開著的門走得過去（到了 z=" .. st.obj:get_pos().z .. "）")
+	T.intent(st, { action = "walk", target = here }, 60)
+	-- 門口站著人：關不上
+	local other = T.actor(north, {})
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "close" }, 20), "門口有東西擋著，關不上", "門口有人")
+	T.eq(core.get_node(north).name, OPEN, "門還開著")
+	T.remove(other)
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "close" }, 20), "把門關上了", "關門")
+	T.eq(core.get_node(north).name, DOOR, "門關著")
+	T.eq(T.intent(st, { action = "close" }, 20), "門本來就關著", "再關一次")
+	-- 關著的門關得住牲口：三面兩格高的牆、一面關著的門，豬放在裡面，過一陣子還在
+	local pen = vector.offset(base, 8, 0, 8)
+	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 } }) do
+		for dy = 0, 1 do
+			core.set_node(vector.offset(pen, d[1], dy, d[2]), { name = WALL })
+		end
+	end
+	core.set_node(vector.offset(pen, 0, 0, -1), { name = DOOR })
+	local pig = island_animals.spawn_at("pig", vector.offset(pen, 0, 0.5, 0), 1)
+	T.sleep(20)
+	local pp = pig.object:get_pos()
+	T.check(pp and math.abs(pp.x - pen.x) < 0.8 and math.abs(pp.z - pen.z) < 0.8,
+		"豬還關在門裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")
+	island_animals.die(pig, island_animals.SPECIES.pig, "測試結束")
+	-- 開著的時候拆下來，拿回手上的是一扇門
+	T.intent(st, { action = "open" }, 20)
+	T.eq(T.intent(st, { action = "pick_up", target = "竹門" }, 40), "把竹門拆了下來", "拆門")
+	T.eq(T.count(st, DOOR), 1, "門回到手上")
+	T.eq(core.get_node(north).name, "air", "門口空了")
+	T.eq(T.intent(st, { action = "open" }, 20), "身邊沒有門", "沒有門可開")
+	-- 上面只有一格高的地方立不起來
+	core.set_node(vector.offset(base, 1, 1, 0), { name = WALL })
+	T.eq(T.intent(st, { action = "place", target = "竹門 東邊" }, 40), "上面的空間不夠，立不起來", "門口不夠高")
+	T.check(island_guide.lookup("門"):find("做法", 1, true), "通則查得到門怎麼做")
+	T.remove(st)
+end)

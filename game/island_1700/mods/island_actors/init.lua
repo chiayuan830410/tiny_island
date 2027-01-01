@@ -27,6 +27,7 @@ local FOOT_REACH_M = 0.6     -- 人在水裡，腳下這麼近有地就算踩得
 local BLOCK_SEC = 6          -- 這麼久沒有往前進，算被擋住（秒）
 local STEEP_CHECK_SEC = 1.5  -- 沒往前進這麼久就先看是不是地勢太陡（秒）
 local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（公尺），左右輪流
+local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺）
 
 -- 往 target 的方向兩步之內，地面是不是一下子高出 CLIMB_M 以上（陡坡、崖壁）。
 -- 走不過去的時候要老實講是被什麼擋住：以前一律說成「樹木草叢」
@@ -441,7 +442,10 @@ function island_actors.step(st, lua, dtime)
 			end
 			st.queue = nil
 			st.act = { kind = "idle" }
+			-- 擋路的是什麼要照實講：身邊有搭起來的東西（牆、關著的門、籬笆）就不是樹木草叢
 			st.wake = st.in_water and "在水裡撲騰了半天，沒能游到那邊"
+				or core.find_node_near(pos, BUILT_NEAR_M, { "group:buildpart" })
+					and "被搭起來的東西擋著，繞了幾次都過不去"
 				or "被樹木草叢擋著，繞了幾次都擠不過去"
 			return
 		end

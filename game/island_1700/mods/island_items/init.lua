@@ -107,6 +107,7 @@ end
 island_items.KG["island_nodes:thatch_roof"] = 12
 island_items.KG["island_nodes:earth_wall"] = 40
 island_items.KG["island_nodes:bamboo_fence"] = 6
+island_items.KG["island_nodes:door"] = 17
 -- 就地砌的牆：重量＝用掉的材料（沒有人拿得動，這個數只給通則印）
 island_items.KG["island_nodes:rammed_earth_wall"] = 60
 island_items.KG["island_nodes:stone_wall"] = 16
@@ -228,6 +229,7 @@ island_items.USE = {
 	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨；拆掉（pick_up）得回石塊",
 	["island_items:rammer"] = "築夯土牆的工具",
 	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
+	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風；拆得回來（pick_up）",
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",

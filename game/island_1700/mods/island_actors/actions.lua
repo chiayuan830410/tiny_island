@@ -570,7 +570,7 @@ function island_actors.do_craft(st, text, target_text, reason_text)
 	local cell
 	if recipe.in_place then
 		local why
-		cell, why = place_cell(st, target_text or text, reason_text)
+		cell, why = place_cell(st, target_text or text, reason_text, recipe.product)
 		if not cell then
 			st.wake = why
 			st.act = { kind = "idle" }
@@ -650,9 +650,30 @@ local function pick(target, reason, fn)
 end
 island_actors.pick_from = pick
 
+local function def_at(pos)
+	return core.registered_nodes[core.get_node(pos).name]
+end
+-- tall 群組的構件（門）連它上面那一格也占著：回傳下面那個構件的定義
+local function tall_below(pos)
+	local def = def_at(vector.offset(pos, 0, -1, 0))
+	return def and (def.groups.tall or 0) > 0 and def or nil
+end
+-- 這一格是不是實心的（撐得住東西、東西要往上疊）
+local function solid_at(pos)
+	local def = def_at(pos)
+	if def and def.walkable then
+		return true
+	end
+	local tall = tall_below(pos)
+	return tall ~= nil and tall.walkable
+end
+-- 這一格是不是空的、擺得下東西
+local function free_at(pos)
+	return core.get_node(pos).name == "air" and not tall_below(pos)
+end
+
 local function has_support(target)
-	local below = core.registered_nodes[core.get_node(vector.offset(target, 0, -1, 0)).name]
-	if below and below.walkable then
+	if solid_at(vector.offset(target, 0, -1, 0)) then
 		return true
 	end
 	for _, v in pairs(PLACE_DIRS) do
@@ -666,8 +687,8 @@ local function has_support(target)
 end
 
 -- 構件要落在哪一格（放置和就地砌共用）：對象欄的方位＝身旁那格，那格有東西就往上疊；
--- 「上面」＝頭頂上方。講不清楚、擺不下、沒支撐：回傳 nil 和原因
-function place_cell(st, target_text, reason_text)
+-- 「上面」＝頭頂上方。講不清楚、擺不下、沒支撐：回傳 nil 和原因。part＝要擺的是哪一種方塊
+function place_cell(st, target_text, reason_text, part)
 	local up = pick(target_text, reason_text, function(text)
 		if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
 			return true
@@ -687,15 +708,18 @@ function place_cell(st, target_text, reason_text)
 		end
 		target = { x = pos.x + d[1], y = pos.y, z = pos.z + d[2] }
 		for _ = 1, 5 do -- 該格有東西就往上疊
-			local def = core.registered_nodes[core.get_node(target).name]
-			if not (def and def.walkable) then
+			if not solid_at(target) then
 				break
 			end
 			target = vector.offset(target, 0, 1, 0)
 		end
 	end
-	if core.get_node(target).name ~= "air" then
+	if not free_at(target) then
 		return nil, "那裡已經有東西了，擺不下"
+	end
+	local pdef = part and core.registered_nodes[part]
+	if pdef and (pdef.groups.tall or 0) > 0 and not free_at(vector.offset(target, 0, 1, 0)) then
+		return nil, "上面的空間不夠，立不起來"
 	end
 	if not has_support(target) then
 		return nil, "那裡沒有支撐，擺不住"
@@ -718,7 +742,7 @@ function island_actors.do_place(st, target_text, reason_text)
 		st.act = { kind = "idle" }
 		return
 	end
-	local target, why = place_cell(st, target_text, reason_text)
+	local target, why = place_cell(st, target_text, reason_text, part)
 	if not target then
 		st.wake = why
 		st.act = { kind = "idle" }
@@ -737,6 +761,60 @@ function island_actors.do_place(st, target_text, reason_text)
 			island_actors.log_event(st2, "放了" .. zh)
 		else
 			st2.wake = "手上沒有那樣東西了"
+		end
+	end }
+end
+
+-- 開門、關門（SPEC §4.3）：身邊最近的、還不是那個樣子的一扇門
+local DOOR_REACH_M = 3 -- 門在這麼近以內才搆得到（公尺）
+local DOOR_SEC = 3     -- 開、關一次花多久（真實秒，受倍速影響）
+
+-- 門口有沒有人或牲口站著（掉在地上的東西不算；觀察者沒有實體，不會擋）
+local function doorway_blocked(p)
+	for _, o in ipairs(core.get_objects_in_area(vector.offset(p, -0.5, -0.5, -0.5), vector.offset(p, 0.5, 1.5, 0.5))) do
+		local le = o:get_luaentity()
+		if le and le.name ~= "__builtin:item" and o:get_properties().physical then
+			return true
+		end
+	end
+	return false
+end
+
+function island_actors.do_door(st, want_open)
+	local pos = st.obj:get_pos()
+	local doors = core.find_nodes_in_area(vector.offset(pos, -DOOR_REACH_M, -2, -DOOR_REACH_M),
+		vector.offset(pos, DOOR_REACH_M, 2, DOOR_REACH_M), { "group:door" })
+	if #doors == 0 then
+		st.wake = "身邊沒有門"
+		st.act = { kind = "idle" }
+		return
+	end
+	table.sort(doors, function(a, b)
+		return vector.distance(pos, a) < vector.distance(pos, b)
+	end)
+	local from = want_open and 1 or 2 -- door 群組的值：1 關著、2 開著
+	local door
+	for _, p in ipairs(doors) do
+		if def_at(p).groups.door == from then
+			door = p
+			break
+		end
+	end
+	if not door then
+		st.wake = want_open and "門本來就開著" or "門本來就關著"
+		st.act = { kind = "idle" }
+		return
+	end
+	st.act = { kind = "busy", left = DOOR_SEC, done = function(st2)
+		local def = def_at(door)
+		if not (def and def.groups.door == from) then
+			st2.wake = "門已經不是剛才那個樣子了"
+		elseif not want_open and doorway_blocked(door) then
+			st2.wake = "門口有東西擋著，關不上"
+		else
+			core.swap_node(door, { name = def._toggle })
+			st2.wake = want_open and "把門打開了" or "把門關上了"
+			island_actors.log_event(st2, want_open and "開了門" or "關了門")
 		end
 	end }
 end
