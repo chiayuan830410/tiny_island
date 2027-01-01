@@ -44,6 +44,13 @@ DASHBOARD = read('dashboard.html')
 
 # 預設上限（SPEC §11）：先保守，Ken 看過第一次試跑再調
 DEFAULTS = {'daily_call_cap': 5000, 'daily_cost_cap_usd': 10.0}
+# claude 自己會加給模型的東西，能關的都關（SPEC §11、附錄 F）
+ISOLATION_ENV = {
+    'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
+    'CLAUDE_CODE_DISABLE_CLAUDE_MDS': '1',
+    'CLAUDE_CODE_DISABLE_ADVISOR_TOOL': '1',  # 不關的話 --tools '' 之下還有一個能問別的模型的 advisor 工具
+    'CLAUDE_CODE_DISABLE_ATTACHMENTS': '1',   # 剩餘 token 數的提示；快照裡的 @路徑 不當成檔案展開
+}
 # D21：模擬角色絕不用這些系列的模型
 FORBIDDEN_MODELS = ('fable', 'mythos')
 DEFAULT_MODEL = 'claude-haiku-5-5'
@@ -216,8 +223,7 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None
 
     env = dict(os.environ)
     env.pop('ANTHROPIC_API_KEY', None)
-    env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
-    env['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] = '1'
+    env.update(ISOLATION_ENV)
     system = SYSTEM[kind].replace('{NAME}', name)
     if guide and kind == 'decide':
         # 通則全文（SPEC 附錄 G）：由遊戲從資料產生、每次帶過來，這裡不存第二份——

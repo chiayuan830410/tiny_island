@@ -12,6 +12,8 @@ d = os.environ['ISLAND_BRAIN_DIR']
 json.dump({'argv': sys.argv[1:], 'cwd': os.getcwd(), 'has_key': 'ANTHROPIC_API_KEY' in os.environ,
            'no_memory': os.environ.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'),
            'no_claude_mds': os.environ.get('CLAUDE_CODE_DISABLE_CLAUDE_MDS'),
+           'no_advisor': os.environ.get('CLAUDE_CODE_DISABLE_ADVISOR_TOOL'),
+           'no_attachments': os.environ.get('CLAUDE_CODE_DISABLE_ATTACHMENTS'),
            'stdin': sys.stdin.read()}, open(os.path.join(d, 'last_call.json'), 'w'), ensure_ascii=False)
 mode = open(os.path.join(d, 'fake_mode')).read().strip()
 if mode == 'lost' and '--resume' in sys.argv:
@@ -89,6 +91,8 @@ class BrainServerTest(unittest.TestCase):
         self.assertFalse(seen['has_key'], '訂閱額度：ANTHROPIC_API_KEY 必須拿掉')
         self.assertEqual(seen['no_memory'], '1')
         self.assertEqual(seen['no_claude_mds'], '1', '任何 CLAUDE.md 都不載入（含使用者全域那一份）')
+        self.assertEqual(seen['no_advisor'], '1', '顧問工具要關掉：工具只能有 StructuredOutput')
+        self.assertEqual(seen['no_attachments'], '1', '剩餘 token 提示與 @檔案展開要關掉')
         self.assertEqual(argv[argv.index('--setting-sources') + 1], '', '使用者、專案、本機設定都不載入')
         self.assertIn('--disable-slash-commands', argv)
         self.assertEqual(os.listdir(seen['cwd']), [], '執行資料夾是空的')
@@ -173,7 +177,7 @@ class BrainServerTest(unittest.TestCase):
         self.assertEqual(argv[argv.index('--system-prompt') + 1],
                          self.srv_mod.SYSTEM['prepare'].replace('{NAME}', 'east'))
         self.assertNotIn('地瓜', argv[argv.index('--system-prompt') + 1])
-        self.assertEqual(seen['no_claude_mds'], '1')
+        self.assertEqual((seen['no_claude_mds'], seen['no_advisor'], seen['no_attachments']), ('1', '1', '1'))
         self.assertEqual(argv[argv.index('--setting-sources') + 1], '')
 
     def records(self):

@@ -543,6 +543,8 @@ mkdir -p /tmp/island-empty && cd /tmp/island-empty
 env -u ANTHROPIC_API_KEY \
   CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 \
   CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 \
+  CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
+  CLAUDE_CODE_DISABLE_ATTACHMENTS=1 \
   claude -p \
     --model claude-haiku-5-5 \
     --system-prompt "$SYSTEM" \          # 角色提示詞＋通則全文（附錄 G）；出發前的決定只有它自己的提示詞
@@ -562,6 +564,7 @@ env -u ANTHROPIC_API_KEY \
 
 - 走訂閱額度：移除 `ANTHROPIC_API_KEY`；不用 `--bare`。只供 Ken 本人、本機實驗；對外開放前改 API key 並重查條款。
 - 在專案外空資料夾執行；整個替換預設 system prompt；關閉**所有**工具（含 web、檔案、指令、MCP）。
+- **`claude` 自己會加的東西，能關的都關（2027-01-01 Ken 定，實測見附錄 F）**：`CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` 關掉「顧問」工具——不關的話，`--tools ""` 之下模型手上除了 `StructuredOutput` 還有一個能去問另一個模型（Opus）的 `advisor` 工具；`CLAUDE_CODE_DISABLE_ATTACHMENTS=1` 關掉「剩餘 token 數」的提示，並且讓快照文字裡的 `@路徑` 不會被當成檔案展開。**關不掉、角色仍看得到的**（沒有找到不影響訂閱登入的辦法，待 Ken 決定怎麼處理）：登入帳號的電子郵件、執行資料夾路徑與作業系統、模型名稱與知識截止日、今天的真實日期、系統提示詞最前面一句「You are a Claude agent, built on Anthropic's Claude Agent SDK.」。
 - **隔離測試**：寫自動化測試證明角色呼叫①載入不到本專案任何檔案與記憶、②叫不到任何工具。每次呼叫記錄；一旦出現 `StructuredOutput` 以外的工具呼叫 → 該局停止並標無效（`StructuredOutput` 是 `--json-schema` 的實作機制，不算違規，見附錄 F）。
 - 每次呼叫記錄模型、token、耗時。先看 `is_error` 再讀結果；限流＝存檔暫停。
 - Ken 可設每日呼叫上限（與 Ken 日常使用同帳號共存）。
@@ -804,7 +807,12 @@ env -u ANTHROPIC_API_KEY \
   - 放在 Claude Code 自己的暫存資料夾（路徑長得像 `claude/s/<12 位數字>/scratchpad`）裡的 `CLAUDE.md` 一律不載入——在那種資料夾做實驗會誤以為「不會載入」。
   - 結論：要角色每一輪看得到通則全文，接在 `--system-prompt` 後面就好，隔離設定不必動（§11）。
 - **延續對話裡的系統提示詞**（來源：cli-reference「System prompt flags in resumed conversations」）：第一輪送出的系統提示詞會記在對話裡，之後每一輪（含 `--resume`）原樣重送，後來的 `--system-prompt` 換了字也不生效，直到對話被換成摘要或開新對話。
-- **【待 Ken 決定】`claude -p` 自己附加、角色看得到的東西（2027-01-01 實測，現行設定下就有，與通則無關）**：即使整個替換系統提示詞，每次呼叫仍附上①系統提示詞最前面一句「You are a Claude agent, built on Anthropic's Claude Agent SDK.」②`# Environment`：執行資料夾路徑、作業系統、shell ③模型名稱與知識截止日 ④今天的真實日期 ⑤`# userEmail`：登入帳號的電子郵件 ⑥剩餘 token 數。這些不是專案檔案或記憶，但不符合「角色只知道快照裡的事」。怎麼關掉尚未查證。
+- **`claude -p` 自己附加、角色看得到的東西（2027-01-01 實測；看的是對話檔裡記下的實際請求，不只是問模型）**：即使整個替換系統提示詞、`--tools ""`、`--setting-sources ""`，每次呼叫仍附上①系統提示詞最前面一句「You are a Claude agent, built on Anthropic's Claude Agent SDK.」②`# Environment`：執行資料夾路徑、作業系統、shell，以及幾句處理下載檔案的注意事項 ③模型名稱與知識截止日 ④今天的真實日期 ⑤`# userEmail`：登入帳號的電子郵件（包在第一則使用者訊息的 `<system-reminder>` 裡）⑥剩餘 token 數 ⑦工具清單裡多一個 `advisor`（伺服器端的「顧問」工具，顧問模型是 Opus）。逐項試過的開關：
+  - `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`（文件有列）：⑦ 消失，工具只剩 `StructuredOutput`。✓ 採用。
+  - `CLAUDE_CODE_DISABLE_ATTACHMENTS=1`（文件有列：關掉附件處理，`@` 檔案提及當成純文字）：⑥ 消失。✓ 採用。兩個一起開，`--json-schema`、`--session-id`、`--resume` 照常。
+  - 沒有效果的：停用內建的 Privacy 外掛（`--settings '{"enabledPlugins":{"cc-plugin-privacy@builtin":false}}'`，它管的是「工具要把電子郵件送出去之前先問」，不是這一段）、`IS_DEMO=1`、`CLAUDE_CODE_HIDE_CWD=1`（這兩個只管畫面）、`CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1`，以及執行檔裡找得到、文件沒列的 `CLAUDE_CODE_USER_EMAIL`、`CLAUDE_CODE_OVERRIDE_DATE`、`CLAUDE_CODE_TOTAL_TOKENS_REMINDER`。`--exclude-dynamic-system-prompt-sections` 文件寫明搭配 `--system-prompt` 時無效，沒試。
+  - `CLAUDE_CODE_SIMPLE=1`（`--bare` 設的就是它）：回「Not logged in」，訂閱登入不能用，不採用。
+  - **①–⑤ 目前關不掉**，官方文件「Turn off the context your agent replaces」那張表也沒有列它們的開關。【待 Ken 決定】可能的方向（都沒試）：改走 API key 直接呼叫 Messages API（完全自己組請求，但要計費，§11 原本就列為對外開放前的做法）；或接受現況。
 - 訂閱帳號程式化呼叫的量化條款（頻率上限等）：**官方文件查無明確數字**，標【待確認】；維持「僅本人本機實驗、設每日上限」的保守用法，對外開放前改 API key 並查 https://www.anthropic.com/legal/commercial-terms。
 - 替代方案備註：Agent SDK（TypeScript/Python）對「大量短呼叫＋關工具＋自訂 prompt＋結構化輸出」比 `claude -p` 省進程啟動開銷、並發效率更高，**且同樣遵循上述認證優先序**。第三階段實測 `claude -p` 的每呼叫秒數後，若啟動開銷占比過高，提案改用 Agent SDK（介面層不變，屬 §6 大腦介面的實作細節）。
 
