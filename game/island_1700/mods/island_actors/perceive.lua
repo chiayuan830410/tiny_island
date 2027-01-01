@@ -539,8 +539,20 @@ function island_actors.snapshot(st)
 		if st.cargo_known then
 			me[#me + 1] = "出發時船上帶的東西（都裝在貨箱裡）：" .. st.cargo_known
 		end
+		if st.stock_known then
+			me[#me + 1] = "船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：" .. st.stock_known
+		end
 		if st.mates and #st.mates > 0 then
-			me[#me + 1] = "同船來的人：" .. table.concat(st.mates, "、")
+			local years, list = island_clock.years_since_landing(), {}
+			for i, m in ipairs(st.mates) do
+				if type(m) == "table" then
+					local rel = m.relation and m.relation ~= "" and ("；" .. m.relation) or ""
+					list[i] = ("%s（%s，%d 歲%s）"):format(m.name, m.sex, m.age + years, rel)
+				else
+					list[i] = m -- 舊存檔只記了名字
+				end
+			end
+			me[#me + 1] = "同船來的人（一起出發、一路同船，彼此都認識）：" .. table.concat(list, "、")
 		end
 	end
 	local wake = danger or st.wake or "（無）"

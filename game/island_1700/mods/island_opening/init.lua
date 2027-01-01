@@ -209,7 +209,7 @@ function island_opening.default_plan(ship_id)
 	for i = 1, PEOPLE do
 		local name = DEFAULT_NAMES[ship_id][i]
 		plan.people[i] = { name = name, sex = i % 2 == 1 and "男" or "女", age = 20 + (i * 7) % 25,
-			relation = "跟船上的人都不相識" }
+			relation = "" }
 	end
 	for _, g in ipairs(GOODS) do
 		if DEFAULT_CARGO[g.zh] then
@@ -250,7 +250,8 @@ function island_opening.land(ship, plan, model)
 	if not crate_pos then
 		return nil, ship.zh .. " 的貨箱放不上沙灘"
 	end
-	local items, known = {}, {}
+	-- 貨物和活的牲口分開記：牲口不在箱子裡（SPEC §8.3）
+	local items, known, stock = {}, {}, {}
 	for i, c in ipairs(plan.cargo) do
 		if c.good.animal then
 			-- 活的牲口放在貨箱旁（一母一公輪流），之後牠們自己過日子
@@ -259,11 +260,12 @@ function island_opening.land(ship, plan, model)
 				island_animals.spawn_at(c.good.animal,
 					vector.offset(crate_pos, math.cos(ang) * 3, 0.5, math.sin(ang) * 3), k)
 			end
+			stock[#stock + 1] = c.good.zh .. "×" .. c.count
 		else
 			items[#items + 1] = { name = c.good.item, count = c.count }
+			-- 講東西的全名（「水囊（滿）」不是「水囊」：有人以為帶的是空的）
+			known[#known + 1] = island_actors.item_zh(c.good.item) .. "×" .. c.count
 		end
-		-- 講東西的全名（「水囊（滿）」不是「水囊」：有人以為帶的是空的）
-		known[i] = (c.good.item and island_actors.item_zh(c.good.item) or c.good.zh) .. "×" .. c.count
 	end
 	island_crate.place(crate_pos, items)
 
@@ -282,15 +284,16 @@ function island_opening.land(ship, plan, model)
 		-- 東西是他們自己裝上船的：知道貨箱在哪、出發時帶了什麼（SPEC §8.3）
 		st.crate = { x = crate_pos.x, y = crate_pos.y, z = crate_pos.z }
 		st.cargo_known = table.concat(known, "、")
+		st.stock_known = #stock > 0 and table.concat(stock, "、") or nil
 		landed[i] = st
 	end
-	-- 同船的人彼此知道名字（初始事實，不是行為）
+	-- 同船的人彼此認識：名字、性別、年紀、關係（初始事實，不是行為；SPEC §8.3）
 	for _, a in ipairs(landed) do
 		a.mates = {}
 		for _, b in ipairs(landed) do
 			if a.id ~= b.id then
 				a.known[b.id] = b.name
-				a.mates[#a.mates + 1] = b.name
+				a.mates[#a.mates + 1] = { name = b.name, sex = b.sex, age = b.age, relation = b.relation }
 			end
 		end
 	end
