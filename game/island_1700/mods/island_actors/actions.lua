@@ -1151,10 +1151,16 @@ function island_actors.kindle(st)
 	return true
 end
 
+island_actors.fire_beside = fire_beside
+
 -- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火；身邊有燒著的火＝拿它引火，沒有就要身上有取火的東西。
 -- 往燒著的火裡加柴是另一個動作（do_add_fuel）。誰點得了火、缺什麼：island_items 的取火表與
 -- igniters_for／kindle_lack（炭坑、窯共用同一套，SPEC §3.5.1「對外的判斷」）
 function island_actors.do_start_fire(st, target)
+	-- 身邊有堆好的柴堆、窯：火生在那裡，燒的是它自己的柴（SPEC §4.5「黏土、陶與燒製」）
+	if island_firing.start_fire(st, target) then
+		return
+	end
 	local ready, lacking = island_items.igniters_for(st.held, fire_beside(st))
 	-- 對象寫了哪一種取火的東西就用那一種；沒寫（或寫的那一種用不上）照表的順序
 	local ig = ready[1]
@@ -1390,7 +1396,9 @@ function island_actors.do_add_fuel(st, target)
 		vector.offset(pos, NEAR_M, NEAR_M, NEAR_M), { "group:fire" })) do
 		local d = vector.distance(pos, p)
 		local side = not dir or ((p.x - pos.x) * dir[1] + (p.z - pos.z) * dir[2] > 0)
-		if d < NEAR_M and side and (not bd or d < bd) then
+		-- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆：方塊上沒寫一根柴燒多久）添不了柴
+		local addable = core.registered_nodes[core.get_node(p).name]._burn_s
+		if addable and d < NEAR_M and side and (not bd or d < bd) then
 			best, bd = p, d
 		end
 	end
@@ -1552,6 +1560,8 @@ local function use_material(st, itemname, count, with_ground)
 		end
 	end
 end
+
+island_actors.has_material, island_actors.use_material = has_material, use_material
 
 local place_cell -- 定義在下面「建造」一節；就地砌的配方也用同一套落點規則
 
@@ -2107,14 +2117,18 @@ function island_actors.do_door(st, want_open)
 end
 
 -- 可挖的地表 → 挖起來變什麼（土方守恆）
+-- { 物品, 幾個, 回報 }。一格挖起來都是 20 公斤上下【假設：一擔，不照一立方公尺的真實重量】；
+-- 黏土地、沙地挖起來是黏土、沙（SPEC §4.5「黏土、陶與燒製」），拿不動的落在腳邊
+local DIRT = { "island_items:dirt_pile", 1, "挖起了一堆土" }
 local DIGGABLE = {
-	["island_nodes:dirt"] = "island_items:dirt_pile",
-	["island_nodes:grass"] = "island_items:dirt_pile",
-	["island_nodes:grass_dark"] = "island_items:dirt_pile",
-	["island_nodes:scorched"] = "island_items:dirt_pile",
-	["island_nodes:scorched_dark"] = "island_items:dirt_pile",
-	["island_nodes:sand"] = "island_items:dirt_pile",
-	["island_nodes:gravel"] = "island_items:dirt_pile",
+	["island_nodes:dirt"] = DIRT,
+	["island_nodes:grass"] = DIRT,
+	["island_nodes:grass_dark"] = DIRT,
+	["island_nodes:scorched"] = DIRT,
+	["island_nodes:scorched_dark"] = DIRT,
+	["island_nodes:gravel"] = DIRT,
+	["island_nodes:sand"] = { "island_items:sand", 10, "挖起了一堆沙" },
+	["island_nodes:clay_ground"] = { "island_items:clay", 20, "挖起了一堆黏土" },
 }
 
 -- dig 的對象寫了這些字＝挖炭坑／開炭坑（SPEC §3.5.3 燒炭）
@@ -2153,8 +2167,8 @@ function island_actors.do_dig(st, target_text, reason_text)
 				local got = DIGGABLE[core.get_node(tp).name]
 				if got then
 					core.remove_node(tp)
-					island_actors.add_to_held(st2, got, 1)
-					st2.wake = "挖起了一堆土"
+					island_actors.add_to_held(st2, got[1], got[2])
+					st2.wake = got[3]
 					island_actors.log_event(st2, "挖了一格土")
 				end
 			end }
@@ -2611,7 +2625,8 @@ function island_actors.do_dig_pit(st, target_text, reason_text)
 			return
 		end
 		core.set_node(cell, { name = C.pit })
-		island_actors.add_to_held(st2, got, 1)
+		-- 挖坑挖出來的是蓋坑用的那一擔土（不管那一格原本是沙還是黏土：SPEC §3.5.3 燒炭）
+		island_actors.add_to_held(st2, C.cover, 1)
 		st2.wake = "挖好了一個炭坑"
 		island_actors.log_event(st2, "挖了炭坑")
 	end }

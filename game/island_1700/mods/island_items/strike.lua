@@ -48,9 +48,25 @@ island_items.STRIKE = {
 	[P .. "deadwood"] = { len = 0.5 },
 	[P .. "fire_drill"] = { len = 0.4 },
 	[P .. "iron_pot_cracked"] = { len = 0.35 },
+	-- 陶器、磚瓦、玻璃（SPEC §4.5）：燒成的、晾乾的都是硬的鈍物；長度【假設：照常見的尺寸】。
+	-- 打了會不會破沒做（陶器摔破列在以後再做）
+	[P .. "clay_pot"] = { len = 0.35 },
+	[P .. "clay_jar"] = { len = 0.4 },
+	[P .. "clay_bowl"] = { len = 0.15 },
+	[P .. "glass_bottle"] = { len = 0.25 },
+	[P .. "glass"] = { len = 0.2 },
+	[P .. "brick"] = { len = 0.2 },
+	[P .. "brick_dry"] = { len = 0.2 },
+	[P .. "roof_tile"] = { len = 0.3 },
+	[P .. "roof_tile_dry"] = { len = 0.3 },
+	[P .. "pot_clay_dry"] = { len = 0.35 },
+	[P .. "jar_dry"] = { len = 0.4 },
+	[P .. "bowl_dry"] = { len = 0.15 },
+	[P .. "potsherd"] = { len = 0.1 },
 }
 island_items.SOFT = {}
 for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "fruit", "salt", "cloth", "rope",
+	"clay", "sand", "pot_clay_raw", "jar_raw", "bowl_raw", "brick_raw", "roof_tile_raw",
 	"dirt_pile", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true
 end

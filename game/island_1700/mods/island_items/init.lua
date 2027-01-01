@@ -22,6 +22,10 @@ item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword") -- 打起來怎樣由屬性算（strike.lua）
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
+-- 島上自己燒的陶器、玻璃瓶（SPEC §4.5「黏土、陶與燒製」；怎麼來的在 firing.lua）。裝水、能不能放火上煮的屬性在下面的容器表
+item("clay_pot", "陶鍋", "pot")
+item("clay_jar", "陶罐", "pot")
+item("glass_bottle", "玻璃瓶", "skin_empty", 10)
 item("knife", "刀", "knife", 1, { blade = 1, carve = 1, steel = 1 })
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
@@ -311,6 +315,17 @@ island_items.WATER_CONTAINERS = {
 		water_l = 1.0, empty_kg = 0.9 }, -- 30 cm 一截，竹竿 1 m 3 kg 的三成【假設】
 	{ zh = "鐵鍋", short = "鍋", empty = "island_items:iron_pot", tex = "pot", -- short：回報裡的講法（「鍋裡還有 3 公升」）
 		water_l = 4, step_l = 1, empty_kg = 5.0, open_top = true, on_fire = true },
+	-- 陶鍋：《番俗六考》「木扣，陶土為之，圓底縮口」。容量比照鐵鍋取 4 L【假設】；
+	-- 重量＝3 公斤濕土燒成後的重量（firing.lua 的 WARES，算法見 SPEC 附錄 E）
+	{ zh = "陶鍋", short = "鍋", empty = "island_items:clay_pot", tex = "pot",
+		water_l = 4, step_l = 1, empty_kg = 2.1, open_top = true, on_fire = true },
+	-- 陶罐：縮口，背著走不會灑；10 L【假設】、6 公斤濕土。一次喝 2 L（格數少一點，物品才不會多到幾十樣）
+	{ zh = "陶罐", empty = "island_items:clay_jar", tex = "pot",
+		water_l = 10, step_l = 2, empty_kg = 4.2 },
+	-- 玻璃瓶：0.8 L、0.7 公斤【假設：十七、十八世紀的酒瓶約這個大小，憑印象、未查證】
+	{ zh = "玻璃瓶", empty = "island_items:glass_bottle", full = "island_items:glass_bottle_full",
+		boiled_one = "island_items:glass_bottle_boiled", tex = "skin_full", stack = 10,
+		water_l = 0.8, empty_kg = 0.7 },
 }
 -- 每一樣裝著水的物品 → { c＝哪一種容器, n＝幾格, l＝幾公升, boiled＝燒開過沒有 }
 island_items.WATER_ITEM = {}
@@ -590,6 +605,7 @@ island_items.USE = {
 	["island_items:stone_sword"] = "石頭打出來的長刃，有刃有尖（attack 的 with 寫它）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）",
+	["island_items:clay_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水，跟鐵鍋一樣用",
 	["island_items:knife"] = "削竹竿、削木柄、削火鑽的工具",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉" .. island_items.fuel_zh() .. "；往燒著的火裡添柴（add_fuel）不用它",
 	["island_items:axe_head"] = "斧頭的木柄斷了剩下的鐵頭；裝上木柄又是一把斧頭",
@@ -886,6 +902,7 @@ end
 
 dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/strike.lua")
+dofile(core.get_modpath("island_items") .. "/firing.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")
 dofile(core.get_modpath("island_items") .. "/charcoal.lua")

@@ -122,8 +122,36 @@ local function height(x, z)
 	return floor(h), channel, t
 end
 
--- 這一柱最上面那一格是什麼（節點名去掉 island_nodes: 的部分）。h, channel, t＝height() 的回傳
-local function surface(h, channel, t)
+-- 黏土地（SPEC §4.5「黏土、陶與燒製」）：溪岸的低地上一小片一小片。
+-- 只看摺疊後的座標，所以四個方向一模一樣；不碰高度、不碰植被的生成。數字集中在這張表：
+local CLAY = {
+	t_min = 0.60, t_max = 0.88, -- 離島心多遠的一帶（佔半徑的比例）：山腳以下、海灘以上的低地
+	bank_min = 3, bank_max = 10, -- 離溪道中線幾公尺之間（溪床本身是碎石）
+	patch_m = 6,                 -- 一小片多大（公尺）
+	patch_pct = 45,              -- 溪岸這一帶有幾成是黏土（百分比）【假設】
+}
+local function clay_at(x, z)
+	local t = sqrt(x * x + z * z) / R
+	if t < CLAY.t_min or t > CLAY.t_max then
+		return false
+	end
+	local fx, fz = fold(x, z)
+	local perp = abs(fx - fz) / 1.4142
+	if perp < CLAY.bank_min or perp > CLAY.bank_max then
+		return false
+	end
+	-- 一小片一小片：同一片裡的格子雜湊相同。只用 2^53 以內的整數乘法與取餘數——
+	-- bit 函式庫遇到超過 2^51 的數，結果在 LuaJIT 的直譯與編譯兩種執行方式下會不一樣
+	-- （自動測試抓到：同一格算兩次，一次是黏土、一次不是）
+	local h = (floor(fx / CLAY.patch_m) * 73856093 + floor(fz / CLAY.patch_m) * 19349663) % 2147483647
+	h = (h * 48271) % 2147483647
+	h = (h * 48271) % 2147483647
+	return h % 100 < CLAY.patch_pct
+end
+
+-- 這一柱最上面那一格是什麼（節點名去掉 island_nodes: 的部分）。h, channel, t＝height() 的回傳；
+-- x, z＝那一柱的座標（黏土地看座標；沒給就不算黏土）
+local function surface(h, channel, t, x, z)
 	if t >= 1.0 then
 		return (h <= SEA - 4) and "gravel" or "sand" -- 淺水鋪沙
 	elseif channel then
@@ -132,6 +160,8 @@ local function surface(h, channel, t)
 		return "sand" -- 海灘帶
 	elseif t < RIM_T then
 		return "gravel" -- 火口內
+	elseif x and clay_at(x, z) then
+		return "clay_ground" -- 溪岸的黏土地
 	elseif h > 90 then
 		return "stone" -- 高處岩坡
 	elseif t < 0.55 then
@@ -155,7 +185,7 @@ end
 
 -- 給別的 mod 查天然地形用（遠處的東西有沒有被山、被樹擋住，SPEC §4.2；步行時間的量測 tools/walktime.sh）：
 -- 不必把那一帶的區塊載進來
-island_mapgen = { height = height, surface = surface, water = water, R = R }
+island_mapgen = { height = height, surface = surface, water = water, R = R, clay_at = clay_at }
 
 -- 視線遮蔽用（island_sight.clear 的 env.ground）：(x,z) 的地面高度，以及那裡的樹有多密——
 -- 視線貼地走一公尺碰到樹幹的機率、穿過樹冠那一層走一公尺碰到枝葉的機率、樹冠底與頂離地多高。
@@ -398,7 +428,7 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	for z = minp.z, maxp.z do
 		for x = minp.x, maxp.x do
 			local h, channel, t = height(x, z)
-			local top = cid[surface(h, channel, t)]
+			local top = cid[surface(h, channel, t, x, z)]
 			local wtop, wname = water(h, channel, t)
 			local wid = wtop and cid[wname]
 			for y = y0, y1 do

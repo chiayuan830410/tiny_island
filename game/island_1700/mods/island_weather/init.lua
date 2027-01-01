@@ -313,7 +313,10 @@ local function douse_fires()
 	for _, rec in ipairs(island_core.fires.list()) do
 		local pos = vector.new(rec.x, rec.y, rec.z)
 		core.load_area(pos, vector.offset(pos, 0, SHELTER_SCAN, 0))
-		if island_core.fires.is_fire(core.get_node(pos).name) and not island_weather.sheltered(pos) then
+		local name = core.get_node(pos).name
+		-- _rain_proof＝火包在裡面的（窯，SPEC §4.5）：雨澆不到
+		if island_core.fires.is_fire(name) and not core.registered_nodes[name]._rain_proof
+			and not island_weather.sheltered(pos) then
 			island_nodes.fire_out(pos, true) -- 沒燒完的柴留在原地；灶本身還在
 			island_core.event("fire_doused", { x = pos.x, y = pos.y, z = pos.z })
 		end

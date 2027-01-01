@@ -47,6 +47,13 @@ function M.load(mods_dir, mods, extra)
 			rawget(core, "registered_nodes")[name] = def
 		end,
 		register_craftitem = function(name, def) rawget(core, "registered_items")[name] = def end,
+		-- 改寫已登記的定義（跟引擎一樣是把欄位蓋上去）：資料寫在 override 裡的屬性，純計算測試也要看得到
+		override_item = function(name, fields)
+			local def = rawget(core, "registered_nodes")[name] or rawget(core, "registered_items")[name]
+			for k, v in pairs(def and fields or {}) do
+				def[k] = v
+			end
+		end,
 		-- 假世界是空的：找方塊、找身邊的東西一律什麼都沒有
 		find_nodes_in_area = function() return {} end,
 		get_objects_inside_radius = function() return {} end,

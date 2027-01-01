@@ -299,6 +299,11 @@ for _, m in ipairs(island_items.MEATS) do
 	}
 end
 
+-- 黏土、陶、磚瓦、玻璃的配方（資料在 firing.lua）。要在下面算「拆除得回」之前併進來：窯、磚牆、瓦頂是構件
+for _, r in ipairs(island_items.FIRING_RECIPES) do
+	island_items.RECIPES[#island_items.RECIPES + 1] = r
+end
+
 -- ------------------------------------------------------------------
 -- 拆除得回（SPEC §4.5「拆除得回」）：照配方的 salvage 比例算好，填進每個構件方塊的 _salvage、_salvage_lost；
 -- 拆一件多久（dismantle_mins）換成模擬秒填進 _dismantle_s。

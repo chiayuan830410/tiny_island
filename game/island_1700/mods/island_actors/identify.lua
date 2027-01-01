@@ -271,7 +271,13 @@ do
 	table.sort(KINDLE_PLAIN) -- pairs 的順序不固定：排過才每次一樣
 end
 local COOKED_RICE = "island_items:cooked_rice" -- 煮飯煮出來的東西：對象欄寫到它是講要煮什麼
-island_actors.COOK_USES = { "island_items:rice", "island_items:iron_pot" } -- 煮飯用得上的（SPEC §4.3 表）
+-- 煮飯用得上的（SPEC §4.3 表）：米，和容器表上放得了火上的那幾種鍋（鐵鍋、陶鍋；不比名字）
+island_actors.COOK_USES = { "island_items:rice" }
+for _, c in ipairs(island_items.WATER_CONTAINERS) do
+	if c.on_fire then
+		island_actors.COOK_USES[#island_actors.COOK_USES + 1] = c.empty
+	end
+end
 
 island_actors.ACTS_ON = {
 	harvest = { on = "田裡種的作物", none = "沒有東西可收", unknown = SEEN_NONE, plain = { "田", "作物" },
@@ -333,6 +339,11 @@ island_actors.ACTS_ON = {
 		fits = function(t)
 			if t.kind == "fire" or item_of(t) == COOKED_RICE then
 				return "ctx"
+			end
+			-- 裝著水的鍋也是那口鍋（物品是另一個名字，認容器表）
+			local w = item_of(t) and island_items.WATER_ITEM[t.item]
+			if w and w.c.on_fire then
+				return t.item
 			end
 			return item_of(t) and one_of(island_actors.COOK_USES, t.item)
 		end },
