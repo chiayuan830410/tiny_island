@@ -1096,6 +1096,12 @@ function island_actors.do_craft(st, target, reason)
 		end
 		return
 	end
+	-- 第二個場所條件（煎鹽：火邊之外身邊還要有海水）。不自己走過去：火和海都要在身邊，世界不替人挑地方
+	if recipe.also_near and not at_hand(st.obj:get_pos(), { [recipe.also_near.node] = true }) then
+		st.wake = "這裡做不了——" .. recipe.also_near.zh
+		st.act = { kind = "idle" }
+		return
+	end
 	-- 就地砌的（土牆、夯土牆、石砌牆、灶）：做完直接立在那一格，不經過手上
 	local cell
 	if recipe.in_place then
@@ -1145,6 +1151,9 @@ function island_actors.do_craft(st, target, reason)
 			st2.wake = "做好了：" .. recipe.zh
 		elseif cell then
 			core.set_node(cell, { name = recipe.product })
+			if recipe.on_built then
+				recipe.on_built(cell) -- 石灰堆：堆好就點著
+			end
 			st2.wake = "做好了：" .. recipe.zh .. "，就立在那裡"
 		else
 			island_actors.add_to_held(st2, recipe.product, recipe.count)

@@ -25,7 +25,7 @@ local WORLD = {
 	{ "bamboo", "竹子", "用斧頭砍倒（chop_tree）得到竹竿", { "竹", "竹叢" } },
 	{ "grass", "草地", "可以整成田（till）；可以割茅草（gather），割多了草就少；鹿和牲口在這裡吃草", { "草", "深草地" } },
 	{ "gravel", "碎石地", "溪床和山上有；可以撿石塊（gather）", { "碎石", "溪床" } },
-	{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快", { "沙", "沙灘" } },
+	{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快；海邊浪打得到的沙灘上撿得到貝殼、珊瑚石（gather）", { "沙", "沙灘" } },
 	{ "field", "田", "整好的空田可以撒種（sow）；作物靠雨水或旁邊的淡水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯",
 		{ "空田", "作物", "田土" } },
 	{ "fire", "火", "生火（start_fire）要火石，每次用掉一根枝柴、一根竹竿或一截殘柴；火邊可以煮飯、烤東西、把鍋裡的水燒開，人不會冷、濕衣服會乾；一根完好的柴大約燒半天，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地；夜裡的火光很遠都看得到，中間有山、有樹幹、有牆擋著就看不到；白天遠處看到的是煙，下雨、風大時煙會散掉", { "營火", "火堆" } },
@@ -63,6 +63,17 @@ end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
 local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具" }
+-- 表上沒寫的工具群組：列出資料上有這個群組的東西（「鐵鍋或陶鍋」；別的 mod 之後加進來的也算）
+local function group_items_zh(g)
+	local out = {}
+	for name, def in pairs(core.registered_items) do
+		if def.groups and (def.groups[g] or 0) > 0 then
+			out[#out + 1] = (item_zh(name):gsub("（.*）", ""))
+		end
+	end
+	table.sort(out)
+	return #out > 0 and table.concat(out, "或") or g
+end
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do
@@ -73,10 +84,13 @@ local function recipe_line(r)
 	if r.tool then
 		s = s .. "；工具：" .. item_zh(r.tool)
 	elseif r.tool_group then
-		s = s .. "；工具：" .. (TOOL_GROUP_ZH[r.tool_group] or r.tool_group)
+		s = s .. "；工具：" .. (TOOL_GROUP_ZH[r.tool_group] or group_items_zh(r.tool_group))
 	end
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
+	end
+	if r.also_near then
+		s = s .. "；" .. r.also_near.zh
 	end
 	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
 	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份

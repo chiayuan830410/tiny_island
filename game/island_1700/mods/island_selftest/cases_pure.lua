@@ -197,9 +197,10 @@ case("拆除得回的取整：用量 × 比例無條件捨去；每一種構件�
 	-- 比例剛好整除時不因浮點誤差少一個（3 × 1 ＝ 3）
 	got = island_items.salvage_of({ ingredients = { ["island_items:dirt_pile"] = 3 }, salvage = { ["island_items:dirt_pile"] = 1 } })
 	T.eq(got[1][2], 3, "三擔土全回")
-	-- 做成構件（方塊）的配方都寫了 salvage
+	-- 做成構件的配方都寫了 salvage（構件＝buildpart 群組；燒著的石灰堆這種火不是構件，拆不了）
 	for _, r in ipairs(island_items.RECIPES) do
-		if r.product:find("^island_nodes:") then
+		local def = core.registered_nodes[r.product]
+		if def and ((def.groups or {}).buildpart or 0) > 0 then
 			T.check(r.salvage, r.zh .. " 的配方沒寫拆下來得回幾成")
 		end
 	end

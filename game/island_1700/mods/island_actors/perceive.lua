@@ -744,7 +744,9 @@ function island_actors.snapshot(st)
 	if fire_near then
 		local fire, d = fire_near.pos, fire_near.d
 		sight["fire"] = "火"
-		seen[#seen + 1] = { d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
+		-- 燒東西的火堆（石灰堆）近看得出是什麼（節點資料的 _fire_zh），不只是「一堆火」
+		local fdef = core.registered_nodes[core.get_node(fire).name]
+		seen[#seen + 1] = { d, "有" .. (fdef and fdef._fire_zh or "一堆火") .. "在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. dist_word(d) }
 	end
 	local said = {}
 	for _, f in ipairs(fires_far) do

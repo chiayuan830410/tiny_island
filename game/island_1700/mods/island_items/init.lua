@@ -19,7 +19,7 @@ item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
-item("iron_pot", "鐵鍋", "pot")
+item("iron_pot", "鐵鍋", "pot", 1, { boil_pot = 1 }) -- boil_pot＝能架在火上煎海水（煎鹽）；陶鍋在 crafts.lua 接上
 item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
@@ -274,6 +274,40 @@ item("egg", "雞蛋", "fruit", 60)
 island_items.KG["island_items:egg"] = 0.04
 table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, pathogen = 0.02, done = "吃了一顆雞蛋" })
 
+-- 鹽與石灰（SPEC §3.4、§3.5.1、附錄 B）。
+-- 粗鹽：島上把海水整鍋煎乾得到的，連苦滷一起結出來（苦、易受潮）；船上帶來的是「鹽」。兩種都能醃東西。
+item("salt_crude", "粗鹽（一斤，海水煎乾的）", "salt", 99)
+-- 海邊撿的：貝殼（牡蠣、蚶、螺的殼）、珊瑚石（打上岸的死珊瑚、礁岩碎塊）。成分九成五以上是碳酸鈣（附錄 B）
+item("shell", "貝殼（一斤）", "sharp_stone", 99)
+item("coral_stone", "珊瑚石（一塊）", "sharp_stone", 20)
+-- 石灰：殼燒成生石灰、再灑水化開的熟石灰（蚵殼灰）
+item("lime", "石灰（一斤，蚵殼灰）", "salt", 99)
+for name, kg in pairs({ salt_crude = 0.6, shell = 0.6, coral_stone = 2, lime = 0.6 }) do
+	island_items.KG["island_items:" .. name] = kg
+end
+-- 醃過的魚肉（SPEC §3.5.1）：生的東西抹鹽醃起來。熱量、病原跟生的一樣（鹽醃殺不完寄生蟲【假設】），
+-- 重量照生的算（醃了出水會變輕，沒算【假設】）。能醃什麼＝所有生魚、生肉，從肉的資料表產生
+island_items.SALTABLE = { { raw = "island_items:fish_raw", id = "fish_salted", zh = "鹹魚", unit = "一斤" },
+	{ raw = "island_items:venison_raw", id = "venison_salted", zh = "鹹鹿肉", unit = "一塊" } }
+for _, m in ipairs(island_items.MEATS) do
+	island_items.SALTABLE[#island_items.SALTABLE + 1] = { raw = "island_items:" .. m.id .. "_raw",
+		id = m.id .. "_salted", zh = "鹹" .. m.zh, unit = "一塊" }
+end
+do
+	local raw_food = {}
+	for _, f in ipairs(island_items.FOOD) do
+		raw_food[f.name] = f
+	end
+	for _, s in ipairs(island_items.SALTABLE) do
+		s.name = "island_items:" .. s.id
+		item(s.id, s.zh .. "（" .. s.unit .. "）", s.raw == "island_items:fish_raw" and "fish_raw" or "venison_raw", 60)
+		island_items.KG[s.name] = island_items.KG[s.raw]
+		local f = raw_food[s.raw]
+		island_items.FOOD[#island_items.FOOD + 1] = { name = s.name, kcal = f.kcal, pathogen = f.pathogen,
+			done = "生吃了一塊" .. s.zh .. "，又鹹又腥" }
+	end
+end
+
 -- 每樣東西的用法（SPEC §0 常識、附錄 G 通則）：只講它是什麼、拿它做某個動作會怎樣。
 -- 做法（配方）、重量、能不能吃、構件拆下來得回什麼由 island_guide 從資料自動補，這裡不重寫。
 island_items.USE = {
@@ -323,6 +357,22 @@ island_items.USE = {
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有立好的柱子或牆撐著，不然擺不住；頭上有它就淋不到雨",
 }
+
+-- 鹽與石灰（SPEC §3.4、§3.5.1）
+for name, use in pairs({
+	["island_items:salt"] = "船上帶來的鹽；抹在生魚、生肉上可以醃起來（craft）",
+	["island_items:shell"] = "海邊的沙灘上撿來（gather）；牡蠣、蚶、螺的殼，跟柴堆在一起燒得成石灰",
+	["island_items:coral_stone"] = "海邊的沙灘上撿來（gather）；打上岸的死珊瑚、礁岩碎塊，跟柴堆在一起燒得成石灰",
+	["island_items:lime"] = "貝殼或珊瑚石燒過、灑水化開的白色粉末；拌進土裡夯成三合土牆",
+	["island_nodes:lime_earth_wall"] = "土拌石灰、就地一層層夯實的牆；身邊哪一面有牆，那一面的風就吹不到；露天淋大雨也會壞，但比夯土牆捱得久得多",
+}) do
+	island_items.USE[name] = use
+end
+-- 三合土牆、石灰堆的重量照配方的材料算（crafts.lua）
+for _, s in ipairs(island_items.SALTABLE) do
+	local plain = s.zh:gsub("^鹹", "")
+	island_items.USE[s.name] = "用鹽醃過的生" .. plain .. "；生吃跟沒醃的一樣容易鬧肚子；可以在火邊烤熟"
+end
 
 -- 裝水的容器：用法從容器表產生，每一種講法一樣、數字照表；每一句都對得上 §3.5.1 的規則
 local function closed(c)

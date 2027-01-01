@@ -10,6 +10,25 @@ local STONE_N = 2           -- 一次撿幾塊石頭
 local WILD_FRUIT = { item = "island_items:fruit", n = 6, months = { 1, 12 }, regrow_days = 120 } -- 掛著果子的樹【假設】
 local FIBER_FROM_TREE = { n = 3, regrow_days = 120 } -- 林投葉【假設】
 
+-- 海邊撿得到的（沙灘上浪打得到的地方）：一次撿幾個。跟石塊一樣撿不完【假設：浪每天打上新的；實際上一片沙灘的殼有限】
+local BEACH = {
+	{ item = "island_items:shell", n = 6, measure = " 斤", loose = { "殼", "蚵殼", "蠔殼", "螺殼" } },  -- 半小時約 3.6 公斤【假設】
+	{ item = "island_items:coral_stone", n = 2, measure = " 塊", loose = { "珊瑚", "咾咕石" } },      -- 一塊 2 公斤，同石塊
+}
+local BEACH_SEA_M = 2 -- 沙離海水這麼近（公尺）才算浪打得到的沙灘
+
+-- 20 公尺內最近的一格露天的沙灘（旁邊就是海水）
+local function beach_near(pos)
+	local sands = core.find_nodes_in_area_under_air(vector.offset(pos, -GATHER_SEE_M, -6, -GATHER_SEE_M),
+		vector.offset(pos, GATHER_SEE_M, 6, GATHER_SEE_M), { "island_nodes:sand" })
+	table.sort(sands, function(a, b) return vector.distance(pos, a) < vector.distance(pos, b) end)
+	for _, p in ipairs(sands) do
+		if vector.distance(pos, p) <= GATHER_SEE_M and core.find_node_near(p, BEACH_SEA_M, { "group:sea" }) then
+			return p
+		end
+	end
+end
+
 local function key(kind, p)
 	return ("gather:%s:%d,%d"):format(kind, p.x, p.z)
 end
@@ -138,6 +157,15 @@ function island_actors.do_gather(st, target)
 			island_grass.eat(p2.x, p2.z, p2.y, n * THATCH_KG)
 			take(st2, "island_items:thatch", n, "割了茅草 " .. n .. " 捆")
 		end }
+	end
+	-- 海邊：浪打得到的沙灘上撿貝殼、珊瑚石（SPEC §3.5.3）
+	local beach = beach_near(pos)
+	if beach then
+		for _, b in ipairs(BEACH) do
+			cands[#cands + 1] = { names = { zh(b.item) }, loose = b.loose, at = vector.offset(beach, 0, 1, 0), run = function(st2)
+				take(st2, b.item, b.n, "在沙灘上撿了" .. zh(b.item) .. " " .. b.n .. b.measure)
+			end }
+		end
 	end
 	local gravel = core.find_node_near(pos, GATHER_SEE_M, { "island_nodes:gravel" }, true)
 	if gravel then

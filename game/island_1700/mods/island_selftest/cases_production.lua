@@ -411,3 +411,124 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.eq(island_actors.report(st, "give", "布", "身上沒有那樣東西"), "身上沒有那樣東西", "指名的東西不在場：照原本的回報")
 	T.remove(st)
 end)
+
+-- 地上 pos 附近 r 公尺內某一種掉落物有幾個
+local function on_ground(pos, itemname, r)
+	local n = 0
+	for _, o in ipairs(core.get_objects_inside_radius(pos, r or 3)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring:match("^(%S+)") == itemname then
+			n = n + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
+		end
+	end
+	return n
+end
+
+case("鹽：海邊生火架空鍋煎海水得粗鹽；沒火、火邊沒海水煎不成；船上的鹽、粗鹽都能醃魚醃肉；鹹魚烤得熟", function()
+	local SALT, CRUDE = "island_items:salt", "island_items:salt_crude"
+	local g = T.flat(-320, 200, 8)
+	island_weather.force = { rate = 0, temp = 25, wind = 2 }
+	local st = T.actor(g, { { name = "island_items:iron_pot", count = 1 }, { name = "island_items:flint_steel", count = 1 },
+		{ name = "island_items:branches", count = 6 }, { name = "island_items:fish_raw", count = 4 },
+		{ name = "island_items:venison_raw", count = 5 }, { name = SALT, count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "煎鹽" }, 40), "這裡做不了——附近要有燒著的火", "沒有火")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "生火")
+	T.eq(T.intent(st, { action = "craft", target = "煎鹽" }, 40), "這裡做不了——身邊要有海水（火生在海邊，就地舀海水）",
+		"火邊沒有海水：不替人去找海")
+	-- 把身邊那一排換成海水（等於火生在海邊）
+	local base = vector.round(st.obj:get_pos())
+	for dz = -1, 1 do
+		core.set_node(vector.offset(base, 2, -1, dz), { name = "island_nodes:sea_water_source" })
+	end
+	T.eq(T.intent(st, { action = "craft", target = "煮鹽" }, 700), "做好了：煎鹽", "在海邊火邊用鐵鍋煎鹽（平常的叫法也認）")
+	T.eq(T.count(st, CRUDE), 1, "煎出一斤粗鹽")
+	T.eq(T.count(st, "island_items:branches"), 6 - 1 - 3, "生火一根、煎鹽一路添三根柴")
+	T.eq(T.count(st, "island_items:iron_pot"), 1, "鍋還在")
+	local r = island_actors.craft_recipe("煎鹽")
+	T.check(r.mins >= 14 * 60 and r.mins <= 15 * 60, "一斤要煎十四個多小時（約 17 公升海水）：" .. r.mins)
+	-- 醃：船上的鹽先用，沒了用粗鹽
+	T.eq(T.intent(st, { action = "craft", target = "醃魚" }, 60), "做好了：醃魚", "一斤鹽醃四斤魚")
+	T.eq(T.count(st, "island_items:fish_salted"), 4, "四斤鹹魚")
+	T.eq(T.count(st, "island_items:fish_raw"), 0, "生魚用掉了")
+	T.eq(T.count(st, SALT), 0, "用的是船上的鹽")
+	T.eq(T.intent(st, { action = "craft", target = "醃鹿肉" }, 60), "做好了：醃鹿肉", "粗鹽也能醃")
+	T.eq(T.count(st, "island_items:venison_salted"), 5, "一斤鹽醃五塊鹿肉（鹽比肉約 1:4）")
+	T.eq(T.count(st, CRUDE), 0, "粗鹽用掉了")
+	-- 煎了十幾個小時，原來那堆火早燒完了：再生一堆烤鹹魚
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆火")
+	T.eq(T.intent(st, { action = "craft", target = "烤鹹魚" }, 60), "做好了：烤鹹魚", "鹹魚烤得熟")
+	T.eq(T.count(st, "island_items:fish_cooked"), 1, "烤好的是一條烤魚")
+	island_weather.force = nil
+	T.check(island_guide.lookup("粗鹽"):find("煎鹽", 1, true), "通則查得到粗鹽怎麼來")
+	T.check(island_guide.lookup("煎鹽"):find("海水", 1, true), "通則講得出煎鹽要在海水邊")
+	T.check(island_guide.lookup("鹹魚"):find("醃魚", 1, true), "通則查得到鹹魚怎麼醃")
+	T.remove(st)
+end)
+
+case("石灰：沙灘撿貝殼、珊瑚石；跟柴堆起來點著就自己燒，燒完原地留下石灰；露天被雨澆熄留下原來的殼；石灰拌土夯三合土牆", function()
+	local SHELL, CORAL, LIME = "island_items:shell", "island_items:coral_stone", "island_items:lime"
+	local HEAP = "island_nodes:lime_heap"
+	local g = T.flat(-200, 330, 10)
+	island_weather.force = { rate = 0, temp = 25, wind = 2 }
+	-- 東邊是浪打得到的沙灘，再過去是海
+	for dz = -4, 4 do
+		for dx = 3, 5 do
+			core.set_node(vector.offset(g, dx, -1, dz), { name = "island_nodes:sand" })
+		end
+		for dx = 6, 8 do
+			core.set_node(vector.offset(g, dx, -1, dz), { name = "island_nodes:sea_water_source" })
+		end
+	end
+	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 6 },
+		{ name = "island_items:rammer", count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "gather", target = "貝殼" }, 90), "在沙灘上撿了貝殼 6 斤", "沙灘上撿貝殼")
+	T.eq(T.intent(st, { action = "gather", target = "蚵殼" }, 90), "在沙灘上撿了貝殼 6 斤", "叫蚵殼也認")
+	T.eq(T.intent(st, { action = "gather", target = "珊瑚石" }, 90), "在沙灘上撿了珊瑚石 2 塊", "沙灘上撿珊瑚石")
+	T.eq(T.intent(st, { action = "gather", target = "珊瑚石" }, 90), "在沙灘上撿了珊瑚石 2 塊", "再撿兩塊")
+	T.eq(T.count(st, SHELL), 12, "十二斤貝殼")
+	-- 回到草地上（沙灘離海太近，草地才好堆）
+	T.intent(st, { action = "move", target = "西邊幾步" }, 30)
+	local base = vector.round(st.obj:get_pos())
+	local north, south = vector.offset(base, 0, 0, -1), vector.offset(base, 0, 0, 1)
+	T.eq(T.intent(st, { action = "craft", target = "燒石灰" }, 40), "要說清楚擺哪邊（北、南、東、西，或上面）", "要講堆在哪")
+	T.eq(T.intent(st, { action = "craft", target = "燒石灰 北邊" }, 90), "做好了：燒石灰，就立在那裡", "貝殼和柴堆起來點著")
+	T.eq(core.get_node(north).name, HEAP, "北邊是燒著的石灰堆")
+	T.eq(T.count(st, SHELL), 2, "用了十斤貝殼")
+	T.eq(T.count(st, "island_items:branches"), 3, "用了三根柴")
+	T.check(island_core.fires.is_fire(HEAP), "石灰堆是火（遠處看得到火光和煙、會被雨澆熄）")
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("石灰堆", 1, true), "近看得出是石灰堆：" .. txt)
+	T.check(core.get_meta(north):get_float("burn_s") == 30 * 3600, "要燒三十個小時")
+	-- 燒完：原地留下石灰
+	core.get_meta(north):set_float("out_at", island_clock.now()) -- 快轉到燒完的時刻
+	T.wait(function() return core.get_node(north).name == "air" end, 10, "燒完石灰堆就沒了")
+	T.eq(on_ground(north, LIME, 1.5), 7, "原地留下七斤石灰（六公斤殼燒成熟石灰約 4.2 公斤）")
+	T.eq(on_ground(north, "island_items:charred_wood", 1.5), 0, "柴跟殼一起燒光，不剩殘柴")
+	-- 貝殼不夠一堆：用珊瑚石；露天下雨澆熄，殼沒燒透
+	T.eq(T.intent(st, { action = "craft", target = "燒石灰 南邊" }, 90), "做好了：燒石灰，就立在那裡", "珊瑚石也堆得成")
+	T.eq(core.get_node(south).name, HEAP, "南邊是燒著的石灰堆")
+	T.eq(T.count(st, CORAL), 1, "用了三塊珊瑚石")
+	island_weather.force = { rate = 10, temp = 25, wind = 2 }
+	T.wait(function() return core.get_node(south).name == "air" end, 15, "露天下雨，石灰堆被澆熄")
+	T.eq(on_ground(south, CORAL, 1.5), 3, "殼沒燒透：留下原來的三塊珊瑚石")
+	T.eq(on_ground(south, LIME, 1.5), 0, "沒有石灰")
+	island_weather.force = { rate = 0, temp = 25, wind = 2 }
+	-- 三合土牆：三擔土拌十斤石灰夯起來
+	T.intent(st, { action = "pick_up", target = "石灰" }, 30)
+	T.eq(T.count(st, LIME), 7, "撿起七斤石灰")
+	core.add_item(base, "island_items:dirt_pile 3")
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "三合土牆 西邊" }, 60), "材料不夠，缺石灰", "石灰不夠十斤")
+	island_actors.add_to_held(st, LIME, 3)
+	T.eq(T.intent(st, { action = "craft", target = "三合土牆 西邊" }, 120), "做好了：三合土牆，就立在那裡", "夯三合土牆")
+	T.eq(core.get_node(vector.offset(base, -1, 0, 0)).name, "island_nodes:lime_earth_wall", "西邊是三合土牆")
+	T.eq(T.count(st, LIME), 0, "十斤石灰用掉了")
+	island_weather.force = nil
+	for _, name in ipairs({ "貝殼", "珊瑚石", "石灰", "三合土牆", "石灰堆" }) do
+		T.check(island_guide.lookup(name), "通則查得到" .. name)
+	end
+	T.check(island_guide.lookup("石灰堆"):find("30 個小時", 1, true), "通則講得出要燒多久")
+	T.remove(st)
+end)
