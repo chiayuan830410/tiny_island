@@ -59,7 +59,7 @@ local function add(key, cat, zh, brief, more, aliases)
 end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
-local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", mortar = "木臼" }
+local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具" }
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do

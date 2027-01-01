@@ -186,6 +186,7 @@ core.register_node("island_nodes:sea_water_flowing", {
 --   _measure   快照裡的量詞（沒寫＝「面」）
 --   _state_zh  現在的樣子（「開著」「燒著火」），快照會附在後面
 --   _salvage   拆下來得回什麼 { 物品, 幾個 }（沒寫＝整個構件拿回手上）
+--   _rain_days 露天捱得住幾個大雨日（rain_soft 群組的牆才有；island_weather 結算）
 core.register_node("island_nodes:wooden_post", {
 	description = "木柱",
 	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
@@ -217,11 +218,29 @@ core.register_node("island_nodes:thatch_roof", {
 	tiles = { "island_grass_dark.png^[colorize:#b89a4a:150" },
 	groups = { snappy = 3, buildpart = 1 },
 })
+-- rain_soft＝露天淋大雨會被沖壞的牆（SPEC §4.5 牆的耐雨）。
+-- 《赤嵌筆談》：草寮「用土塗附；傾盆疾雨，沙土漂流」。捱得住幾場是【假設】
 core.register_node("island_nodes:earth_wall", {
 	description = "土牆",
 	tiles = { "island_dirt.png^[colorize:#9a7a50:90" },
-	groups = { crumbly = 2, buildpart = 1 },
+	groups = { crumbly = 2, buildpart = 1, rain_soft = 1 },
 	_salvage = { "island_items:dirt_pile", 2 }, -- 拆掉得回土；和在泥裡的茅草收不回來
+	_rain_days = 3,
+})
+-- 夯土牆（版築）：土一層層夯實，比塗泥的牆耐雨得多【假設：10 倍】
+core.register_node("island_nodes:rammed_earth_wall", {
+	description = "夯土牆",
+	tiles = { "island_dirt.png^[colorize:#6e5638:120" },
+	groups = { crumbly = 1, buildpart = 1, rain_soft = 1 },
+	_salvage = { "island_items:dirt_pile", 3 },
+	_rain_days = 30,
+})
+-- 石砌牆：石塊乾砌（不用灰漿），不怕雨
+core.register_node("island_nodes:stone_wall", {
+	description = "石砌牆",
+	tiles = { "island_gravel.png^[colorize:#6a6a6a:90" },
+	groups = { cracky = 2, buildpart = 1 },
+	_salvage = { "island_items:stone", 8 },
 })
 core.register_node("island_nodes:bamboo_roof", {
 	description = "竹頂",

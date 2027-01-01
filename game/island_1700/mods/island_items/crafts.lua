@@ -89,6 +89,17 @@ island_items.RECIPES = {
 		known = true,
 	},
 	{
+		id = "rammer",
+		zh = "夯具",
+		also = { "夯杵", "模板" },
+		product = "island_items:rammer", count = 1,
+		-- 一段原木劈成夾土的模板和一根杵【假設：用料、工時查無】
+		ingredients = { ["island_items:log"] = 1 },
+		tool_group = "axe",
+		secs = 50,
+		known = true,
+	},
+	{
 		id = "hull_rice",
 		zh = "舂米",
 		also = { "去殼", "脫殼", "碾米", "舂成米" },
@@ -145,6 +156,13 @@ for _, r in ipairs({
 		ingredients = { ["island_items:bamboo_pole"] = 2 }, secs = 30 }, -- 【假設：工時查無】
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
 		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60, in_place = true },
+	-- 夯土：手工 4 人組一天 12–15 m² 牆面（約 3.5 m²/人日）；一人日算 8 小時【假設】→ 一格約 137 模擬分鐘。
+	-- 用土比土牆多：鬆土夯實後體積縮小【假設：3 擔】
+	{ id = "rammed_earth_wall", zh = "夯土牆", also = { "版築", "夯土" }, product = "island_nodes:rammed_earth_wall", count = 1,
+		ingredients = { ["island_items:dirt_pile"] = 3 }, tool_group = "rammer", secs = 114, in_place = true },
+	-- 石塊乾砌：工時查無，用 0.5 人日/m²【假設】→ 一格 240 模擬分鐘；用幾塊石也是【假設】
+	{ id = "stone_wall", zh = "石砌牆", also = { "石牆", "石垣", "砌石" }, product = "island_nodes:stone_wall", count = 1,
+		ingredients = { ["island_items:stone"] = 8 }, secs = 200, in_place = true },
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, secs = 30,
 		near_node = "island_nodes:campfire", near_zh = "附近要有燒著的火" },

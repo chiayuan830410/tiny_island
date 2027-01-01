@@ -52,6 +52,7 @@ item("sweet_potato_cooked", "烤地瓜", "sweet_potato_cooked", 30)
 item("fish_raw", "生魚（一斤）", "fish_raw", 30)
 item("fish_cooked", "烤魚", "fish_cooked", 30)
 item("mortar", "木臼", "mortar", 1, { mortar = 1 }) -- 木臼和杵：舂米去殼用
+item("rammer", "夯具（杵和模板）", "handle", 1, { rammer = 1 }) -- 版築用：木板夾成模、杵把土夯實
 
 -- ------------------------------------------------------------------
 -- 物品屬性資料（集中一處；單位寫在欄位名上）
@@ -106,6 +107,10 @@ end
 island_items.KG["island_nodes:thatch_roof"] = 12
 island_items.KG["island_nodes:earth_wall"] = 40
 island_items.KG["island_nodes:bamboo_fence"] = 6
+-- 就地砌的牆：重量＝用掉的材料（沒有人拿得動，這個數只給通則印）
+island_items.KG["island_nodes:rammed_earth_wall"] = 60
+island_items.KG["island_nodes:stone_wall"] = 16
+island_items.KG["island_items:rammer"] = 10 -- 【假設】
 -- 熱量：芋 123、花生仁 544（一斤帶殼約七成是仁）、椰肉 354（一顆約 300 克肉）、欖仁種仁 549（一把約 30 克仁）kcal/100 g；
 -- 林投果可食部分少【假設：一顆 300 大卡】。water_l＝吃下去同時補多少水（椰子水）
 table.insert(island_items.FOOD, 2, { name = "island_items:taro_cooked", kcal = 738, pathogen = 0.005, done = "吃了一份烤芋頭" })
@@ -218,7 +223,10 @@ island_items.USE = {
 	["island_items:taro"] = "能種在整好的田裡（sow）；生的不能吃，要在火邊烤過",
 	["island_items:peanut"] = "能種在整好的田裡（sow）；剝了殼就能吃",
 	["island_nodes:thatch_roof"] = "可以搭在頭上當屋頂（place，寫「上面」）；旁邊要先有柱子或牆撐著；頭上有它就淋不到雨",
-	["island_nodes:earth_wall"] = "和了茅草的泥就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；拆掉（pick_up）得回土堆",
+	["island_nodes:earth_wall"] = "和了茅草的泥就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；頭上沒有東西遮著的話，淋過幾場大雨泥就被沖掉、牆就垮了；拆掉（pick_up）得回土堆",
+	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到；露天淋大雨也會壞，但比土牆捱得久得多；拆掉（pick_up）得回土堆",
+	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨；拆掉（pick_up）得回石塊",
+	["island_items:rammer"] = "築夯土牆的工具",
 	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊；搭好的拆得回來（pick_up）",

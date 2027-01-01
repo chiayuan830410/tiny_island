@@ -440,7 +440,9 @@ function island_actors.snapshot(st)
 		seen[#seen + 1] = { d, "一" .. (ndef._measure or "面")
 			.. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. dist_word(d)
 			.. ((p.y - pos.y) >= 1.5 and "，高過頭頂" or "")
-			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "") .. "）" }
+			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "")
+			.. ((ndef._rain_days and island_weather and island_weather.wall_hits(p) > 0)
+				and "，被雨沖得坑坑洞洞" or "") .. "）" }
 	end
 	if #parts > 6 then
 		seen[#seen + 1] = { 10, "附近還有另外 " .. (#parts - 6) .. " 個搭起來的構件" }
@@ -972,24 +974,32 @@ dispatch = function(st, intent)
 		table.sort(parts, function(a, b)
 			return vector.distance(pos, a) < vector.distance(pos, b)
 		end)
+		-- 指名的構件：名字對得上、而且對上的名字最長的那一個（「夯土牆」不能拆到旁邊的「土牆」）；一樣長取最近的
+		local hit, hit_len
 		for _, p in ipairs(parts) do
-			local n = core.get_node(p).name
-			local desc = core.registered_nodes[n].description
-			if target == "" or target:find(desc, 1, true) then
-				st.act = { kind = "busy", left = 10, done = function(st2)
-					local n2 = core.get_node(p).name
-					local def2 = core.registered_nodes[n2]
-					if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
-						-- 拆下來得回什麼寫在方塊定義裡（_salvage）；沒寫＝整個構件拿回手上
-						local back = def2._salvage or { n2, 1 }
-						core.remove_node(p)
-						island_actors.add_to_held(st2, back[1], back[2])
-						st2.wake = "把" .. def2.description .. "拆了下來"
-						island_actors.log_event(st2, "拆回" .. def2.description)
-					end
-				end }
-				return
+			local desc = core.registered_nodes[core.get_node(p).name].description
+			if (target == "" or target:find(desc, 1, true)) and (not hit_len or #desc > hit_len) then
+				hit, hit_len = p, #desc
+				if target == "" then
+					break
+				end
 			end
+		end
+		if hit then
+			local p = hit
+			st.act = { kind = "busy", left = 10, done = function(st2)
+				local n2 = core.get_node(p).name
+				local def2 = core.registered_nodes[n2]
+				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
+					-- 拆下來得回什麼寫在方塊定義裡（_salvage）；沒寫＝整個構件拿回手上
+					local back = def2._salvage or { n2, 1 }
+					core.remove_node(p)
+					island_actors.add_to_held(st2, back[1], back[2])
+					st2.wake = "把" .. def2.description .. "拆了下來"
+					island_actors.log_event(st2, "拆回" .. def2.description)
+				end
+			end }
+			return
 		end
 		local crate_d = st.crate and vector.distance(pos, st.crate)
 		if target ~= "" and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then

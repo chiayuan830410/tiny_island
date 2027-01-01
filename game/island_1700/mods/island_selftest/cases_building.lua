@@ -175,3 +175,96 @@ case("土牆：土背不動就放腳邊，就地砌在指定那一邊；拆掉�
 	T.check(guide:find("加方位", 1, true) and guide:find("土堆×2", 1, true), "通則講得出土牆怎麼做：" .. guide)
 	T.remove(st)
 end)
+
+case("夯土牆、石砌牆：就地築起來；夯土要夯具；拆掉得回土和石", function()
+	local DIRT, STONE = "island_items:dirt_pile", "island_items:stone"
+	local g = T.flat(-150, -250, 8)
+	local st = T.actor(g, { { name = STONE, count = 8 }, { name = "island_items:log", count = 1 },
+		{ name = "island_items:axe", count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	core.add_item(base, DIRT .. " 3") -- 三擔土在腳邊
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "夯土牆 北邊" }, 60), "沒有趁手的工具，做不了", "沒有夯具")
+	T.eq(T.intent(st, { action = "craft", target = "夯具" }, 60), "做好了：夯具", "原木劈成夯具")
+	T.eq(T.intent(st, { action = "craft", target = "夯土牆 北邊" }, 90), "做好了：夯土牆，就立在那裡", "築夯土牆")
+	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, "island_nodes:rammed_earth_wall", "北邊是夯土牆")
+	T.eq(on_ground(base, DIRT), 0, "三擔土用掉了")
+	T.eq(T.count(st, "island_items:rammer"), 1, "夯具還在")
+	T.eq(T.intent(st, { action = "craft", target = "石牆 北邊" }, 120), "做好了：石砌牆，就立在那裡", "疊石砌牆")
+	T.eq(core.get_node(vector.offset(base, 0, 1, -1)).name, "island_nodes:stone_wall", "石砌牆疊在夯土牆上面")
+	T.eq(T.count(st, STONE), 0, "八塊石用掉了")
+	-- 兩種牆都擋風
+	island_weather.force = { rate = 0, temp = 20, wind = 8 }
+	T.eq(island_weather.env_at(base).wind, 6, "北面有牆：風剩四分之三")
+	island_weather.force = nil
+	-- 拆：先拆到的是上面的石砌牆還是下面的夯土牆都行，指名哪個拆哪個
+	T.eq(T.intent(st, { action = "pick_up", target = "石砌牆" }, 40), "把石砌牆拆了下來", "拆石砌牆")
+	T.eq(T.count(st, STONE), 8, "得回八塊石")
+	T.eq(T.intent(st, { action = "pick_up", target = "夯土牆" }, 40), "把夯土牆拆了下來", "拆夯土牆")
+	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 3, "得回三擔土")
+	for _, name in ipairs({ "夯土牆", "石砌牆", "夯具" }) do
+		T.check(island_guide.lookup(name):find("做法", 1, true), "通則查得到" .. name .. "怎麼做")
+	end
+	T.remove(st)
+end)
+
+case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三十個、石砌牆不怕；有頂遮著就沒事", function()
+	local EARTH, RAMMED, STONEW = "island_nodes:earth_wall", "island_nodes:rammed_earth_wall", "island_nodes:stone_wall"
+	local g = T.flat(-150, -220, 8)
+	local t_saved = island_clock.now()
+	local day0 = island_clock.day()
+	local open_earth, roofed_earth = vector.offset(g, 2, 0, 0), vector.offset(g, -2, 0, 0)
+	local rammed, stone = vector.offset(g, 0, 0, 2), vector.offset(g, 0, 0, -2)
+	core.set_node(open_earth, { name = EARTH })
+	core.set_node(roofed_earth, { name = EARTH })
+	core.set_node(vector.offset(roofed_earth, 0, 2, 0), { name = "island_nodes:thatch_roof" })
+	core.set_node(rammed, { name = RAMMED })
+	core.set_node(stone, { name = STONEW })
+	-- 從今天起第 n 個大雨日的隔天
+	local function after_heavy(n)
+		local d, seen = day0, 0
+		while seen < n do
+			if island_weather.heavy_days(d, d + 1) == 1 then
+				seen = seen + 1
+			end
+			d = d + 1
+			T.check(d - day0 < 365 * 40, "四十年內等不到 " .. n .. " 個大雨日")
+		end
+		return d
+	end
+	local function go(day)
+		island_clock.advance(day * 86400 + 6 * 3600 - island_clock.now())
+		for _, p in ipairs({ open_earth, roofed_earth, rammed, stone }) do
+			island_weather.settle_wall(p)
+		end
+	end
+	-- 中途失敗也要把時鐘撥回去，不然同一組後面的案例全在幾年後
+	local ok, err = pcall(function()
+	local d2, d3, d30 = after_heavy(2), after_heavy(3), after_heavy(30)
+	core.log("action", ("[selftest] 　從第 %d 天起：第 3 個大雨日在 %d 天後、第 30 個在 %d 天後"):format(day0, d3 - day0, d30 - day0))
+	go(d2)
+	T.eq(core.get_node(open_earth).name, EARTH, "兩個大雨日：露天的土牆還在")
+	local st = T.actor(g, {})
+	T.sleep(1)
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("土牆（東就在旁邊，被雨沖得坑坑洞洞）", 1, true), "快照看得出土牆被雨沖過：" .. txt)
+	T.check(txt:find("土牆（西就在旁邊）", 1, true), "有頂的那面沒事：" .. txt)
+	T.remove(st)
+	go(d3)
+	T.eq(core.get_node(open_earth).name, "air", "三個大雨日：露天的土牆被沖垮")
+	T.eq(on_ground(open_earth, "island_items:dirt_pile", 2), 2, "土堆在牆腳")
+	T.eq(core.get_node(roofed_earth).name, EARTH, "有頂遮著的土牆沒事")
+	T.eq(core.get_node(rammed).name, RAMMED, "夯土牆還在")
+	go(d30 - 1)
+	T.eq(core.get_node(rammed).name, RAMMED, "第三十個大雨日之前：夯土牆還在")
+	go(d30)
+	T.eq(core.get_node(rammed).name, "air", "三十個大雨日：露天的夯土牆也垮了")
+	T.eq(core.get_node(roofed_earth).name, EARTH, "有頂遮著的土牆還是沒事")
+	T.eq(core.get_node(stone).name, STONEW, "石砌牆不怕雨")
+	end)
+	island_clock.advance(t_saved - island_clock.now())
+	if not ok then
+		error(err, 0)
+	end
+end)

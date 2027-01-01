@@ -109,3 +109,11 @@ case("試跑人數：每船三個人時不核對男女名額，其餘照舊", fu
 	T.check(ok, tostring(err))
 	T.check(not island_opening.validate({ people = {}, cargo = {} }), "改回十人後照十人核對")
 end)
+
+case("大雨日：一年只有幾天（露天的泥牆靠這個數算壽命）", function()
+	local years = 30
+	local n = island_weather.heavy_days(400000, 400000 + 365 * years)
+	core.log("action", ("[selftest] 　30 年平均：大雨日 %.1f 天/年"):format(n / years))
+	T.check(n / years > 1 and n / years < 10, "大雨日/年 " .. n / years)
+	T.eq(island_weather.heavy_days(100, 100), 0, "空的區間沒有大雨日")
+end)
