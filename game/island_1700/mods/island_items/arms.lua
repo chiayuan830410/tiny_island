@@ -33,10 +33,22 @@ end
 --   draw_s      搭一發、拉開、瞄、放要多久（模擬秒）【假設】
 --   break_hit／break_miss  射中、沒射中時這一發折損的機率（0～1）【假設】；沒折的落在地上，撿得回來
 --   miss_past_m 沒射中的那一發落在目標後面多遠（公尺）【假設】
+--   thrown      擲出去的就是它自己（鏢槍）：不另外要彈藥，擲一支少一支
+--   hold_zh     不放的時候回報的結尾（「沒放箭」「沒擲」）
+--   two_hands   用它的時候兩手都佔著：拿在手上才擋的護具（木盾）這時候擋不了
+-- 弩：1700 年臺灣的方志沒有弩（查無），數字全是【假設】——比弓有力、好瞄、上弦慢；用的是同一種箭【假設】。
+-- 鏢槍：《諸羅縣志》卷八「鏢鎗，桿長五尺許，疏可及三、四十步」（一步五尺，約 48–64 公尺）；
+-- 動能【假設：0.8 公斤、約 13 m/s】、散布、折損【假設】；桿粗，不另外乘穿得深的倍數
 island_items.RANGED = {
-	[P .. "bow"] = { ammo = "arrow", verb = "射", unit = "箭",
+	[P .. "bow"] = { ammo = "arrow", verb = "射", unit = "箭", hold_zh = "沒放箭", two_hands = true,
 		energy_j = 37, pierce = 2.0, spread_rad = 0.02, range_m = 50, draw_s = 6,
 		break_hit = 0.3, break_miss = 0.15, miss_past_m = 5 },
+	[P .. "crossbow"] = { ammo = "arrow", verb = "射", unit = "箭", hold_zh = "沒放箭", two_hands = true,
+		energy_j = 50, pierce = 2.0, spread_rad = 0.015, range_m = 50, draw_s = 15,
+		break_hit = 0.3, break_miss = 0.15, miss_past_m = 5 },
+	[P .. "javelin"] = { thrown = true, verb = "擲", unit = "支", hold_zh = "沒擲",
+		energy_j = 70, pierce = 1.0, spread_rad = 0.03, range_m = 50, draw_s = 4,
+		break_hit = 0.1, break_miss = 0.05, miss_past_m = 3 },
 }
 -- 目標有多大：當成一個圓，半徑＝size_k × 體重（公斤）的立方根（公尺）
 -- 【假設：60 公斤的人軀幹約半徑 0.25 公尺；動物照同一條式子縮放】
@@ -67,6 +79,13 @@ function island_items.ranged_line(name)
 	local r = island_items.RANGED[name]
 	if not r then
 		return nil
+	end
+	if r.thrown then
+		return ("拿來%s（attack，with 寫它）：站在原地一%s一%s%s出去，不追上去，%s一%s身上就少一%s；要看得到對方；"
+			.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不%s；%s一%s約 %d 秒；%s中的是刺傷；"
+			.. "%s出去的有的折了，沒折的落在對方那邊的地上，撿得回來")
+			:format(r.verb, r.unit, r.unit, r.verb, r.verb, r.unit, r.unit, r.verb, r.range_m, r.verb,
+				r.verb, r.unit, r.draw_s, r.verb, r.verb)
 	end
 	return ("拿來%s（attack，with 寫它；身上要有箭）：站在原地一%s一%s放，不追上去；要看得到對方；"
 		.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不放；搭一%s、拉開到放出去約 %d 秒；"
@@ -102,6 +121,21 @@ island_items.STRIKE[P .. "bow"] = { len = 1.4 }
 island_items.FLAMMABLE[P .. "bow"] = true
 -- 弓用幾次會壞查無【假設：2000 發】
 island_items.WEAR[P .. "bow"] = { per = "use", life = 2000, broken = "竹弓的弓身裂了，不能用了" }
+-- 弩：木弩身、竹片弓、苧麻弦、鐵打的弩機。重量、長度、壽命【假設】
+add("crossbow", "弩", "bamboo_pole", 1, nil, 2.5,
+	"木頭削的弩身、竹片當弓、苧麻線當弦、鐵打的弩機；有箭才射得出去（attack，with 寫它）")
+add("crossbow_trigger", "弩機", "knife_blade", 20, nil, 0.1, "鐵打的弩機，裝在弩身上扣弦、放弦")
+island_items.STRIKE[P .. "crossbow"] = { len = 0.8 }
+island_items.STRIKE[P .. "crossbow_trigger"] = { len = 0.08 }
+island_items.FLAMMABLE[P .. "crossbow"] = true
+island_items.WEAR[P .. "crossbow"] = { per = "use", life = 2000, broken = "弩的弓片裂了，不能用了" }
+-- 鏢槍：竹桿、鐵鏢頭（《東番記》「鏢，竹棅鐵鏃，長五尺有咫，銛甚」）。重量【假設】；
+-- 利度同刀（鐵打的尖）。with 寫它＝擲；不另外記磨損（折了就是沒了）
+add("javelin", "鏢槍", "sharp_bamboo", 20, nil, 0.8, "竹桿裝了鐵鏢頭的鏢槍，擲出去的（attack，with 寫它）")
+add("javelin_head", "鐵鏢頭", "knife_blade", 60, nil, 0.1, "鐵打的鏢頭，綁在竹桿上就是鏢槍")
+island_items.STRIKE[P .. "javelin"] = { len = 1.6, point = true, sharp = 0.85 }
+island_items.STRIKE[P .. "javelin_head"] = { len = 0.08, point = true, sharp = 0.85 }
+island_items.FLAMMABLE[P .. "javelin"] = true
 
 -- ------------------------------------------------------------------
 -- 劍（Ken：「只做石頭、木頭、鐵、銅的劍」「劍最利，砍人最強」）。石劍在 init.lua／strike.lua
@@ -131,26 +165,44 @@ island_items.WEAR[P .. "wooden_sword"] = { per = "use", life = 200, broken = "�
 -- 一件一列。帶在身上就算穿著（跟衣服同一個規矩）。
 --   parts   護住哪些部位（island_body.INJURY.parts 的 id）
 --   blunt／cut／stab  打在護住的部位上，這一類的傷減幾成（0～1）；流的血、傷到大血管的機率跟著減
+--   worn    穿在身上別人看到的樣子（「戴著」「穿著」「拿著」；快照的「看到」欄用）
+--   in_hand 拿在手上才擋（木盾）：人醒著、當下不是在用兩手都佔著的東西射，才算數
 -- 好幾件護同一個部位：只算對這一下減得最多的那一件，擋的那一件磨損一次。
 -- 皮的：5 公釐厚的皮革擋得住約 50 焦耳的刃、30 焦耳的尖（Williams 2003，二手轉述）÷ 一下的力道上限 125 焦耳
--- → 砍減四成、刺減兩成半；鈍擊【假設】。藤的、鐵的沒有查到量測，全是【假設】，只照材料排了順序：鐵 ＞ 藤 ＞ 皮
+-- → 砍減四成、刺減兩成半；鈍擊【假設】。鐵的、銅的、鎖子甲、木盾沒有查到量測，全是【假設】，
+-- 只照材料排了順序：鐵 ＞ 銅 ＞ 皮；鎖子甲擋砍不擋刺；木盾是一整塊硬木
+local LEATHER = { blunt = 0.1, cut = 0.4, stab = 0.25 }
+local function row(parts, worn, k, extra)
+	local r = { parts = parts, worn = worn, blunt = k.blunt, cut = k.cut, stab = k.stab }
+	for key, v in pairs(extra or {}) do
+		r[key] = v
+	end
+	return r
+end
 island_items.ARMOR = {
-	[P .. "leather_cap"] = { parts = { "head" }, blunt = 0.1, cut = 0.4, stab = 0.25 },
-	[P .. "leather_armor"] = { parts = { "torso" }, blunt = 0.1, cut = 0.4, stab = 0.25 },
-	[P .. "leather_trousers"] = { parts = { "leg" }, blunt = 0.1, cut = 0.4, stab = 0.25 },
-	[P .. "rattan_helmet"] = { parts = { "head" }, blunt = 0.2, cut = 0.5, stab = 0.35 },
-	[P .. "rattan_armor"] = { parts = { "torso" }, blunt = 0.2, cut = 0.5, stab = 0.35 },
-	[P .. "iron_helmet"] = { parts = { "head" }, blunt = 0.3, cut = 0.8, stab = 0.6 },
-	[P .. "iron_armor"] = { parts = { "torso" }, blunt = 0.3, cut = 0.8, stab = 0.6 },
+	[P .. "leather_cap"] = row({ "head" }, "戴著", LEATHER),
+	[P .. "leather_armor"] = row({ "torso" }, "穿著", LEATHER),
+	[P .. "leather_bracers"] = row({ "arm" }, "戴著", LEATHER),
+	[P .. "leather_trousers"] = row({ "leg" }, "穿著", LEATHER),
+	[P .. "leather_boots"] = row({ "foot" }, "穿著", LEATHER),
+	[P .. "wooden_shield"] = row({ "torso", "arm" }, "拿著", { blunt = 0.5, cut = 0.6, stab = 0.6 }, { in_hand = true }),
+	[P .. "chainmail"] = row({ "torso", "arm" }, "穿著", { blunt = 0.1, cut = 0.8, stab = 0.4 }),
+	[P .. "copper_helmet"] = row({ "head" }, "戴著", { blunt = 0.3, cut = 0.7, stab = 0.5 }),
+	[P .. "copper_armor"] = row({ "torso" }, "穿著", { blunt = 0.3, cut = 0.7, stab = 0.5 }),
+	[P .. "iron_helmet"] = row({ "head" }, "戴著", { blunt = 0.3, cut = 0.8, stab = 0.6 }),
+	[P .. "iron_armor"] = row({ "torso" }, "穿著", { blunt = 0.3, cut = 0.8, stab = 0.6 }),
 }
 local KINDS = { "blunt", "cut", "stab" }
 
 -- 身上這些東西護住了什麼：part → kind → { frac＝減幾成, item＝擋的是哪一件 }（給 island_body.hit 的 guard）。
--- 什麼護甲都沒有＝nil
-function island_items.guard_of(held)
+-- hands_free＝拿在手上才擋的那幾件（木盾）現在舉不舉得起來；什麼護甲都沒有＝nil
+function island_items.guard_of(held, hands_free)
 	local g
 	for _, it in ipairs(held or {}) do
 		local a = island_items.ARMOR[it.name]
+		if a and a.in_hand and not hands_free then
+			a = nil
+		end
 		for _, part in ipairs(a and a.parts or {}) do
 			g = g or {}
 			g[part] = g[part] or {}
@@ -165,6 +217,19 @@ function island_items.guard_of(held)
 	return g
 end
 
+-- 別人看得出他身上穿戴著什麼（SPEC §3.5.1 護甲「旁人看得出來」）：照身上的順序、同一種只講一次；沒有＝nil
+function island_items.worn_zh(held)
+	local seen, out = {}, {}
+	for _, it in ipairs(held or {}) do
+		local a = island_items.ARMOR[it.name]
+		if a and not seen[it.name] then
+			seen[it.name] = true
+			out[#out + 1] = a.worn .. (core.registered_items[it.name].description:gsub("（.*）", ""))
+		end
+	end
+	return #out > 0 and table.concat(out, "、") or nil
+end
+
 -- 通則用的一句：只講護住哪裡，不講減幾成（那等於給角色一張護甲排行；第一原則）
 function island_items.armor_line(name)
 	local a = island_items.ARMOR[name]
@@ -175,35 +240,46 @@ function island_items.armor_line(name)
 	for _, p in ipairs(a.parts) do
 		parts[#parts + 1] = island_body.PART_ZH[p]
 	end
-	return "帶在身上就算穿著：" .. table.concat(parts, "、") .. "被打中、被抓咬、被射中時傷得輕一些，擋不掉全部；"
-		.. "好幾件護同一處只算一件；每擋一下磨損一次"
+	return (a.in_hand and "帶在身上就算拿在手上，人醒著才擋得了，拿弓、弩射的時候兩手都佔著、擋不了：" or "帶在身上就算穿著：")
+		.. table.concat(parts, "、") .. "被打中、被抓咬、被射中時傷得輕一些，擋不掉全部；"
+		.. "好幾件護同一處只算一件；每擋一下磨損一次；別人看得出來"
 end
 
--- 重量：皮的＝用掉的皮革；藤的照臺史博藏的蘭嶼藤帽＋藤甲一副合計 3.41 公斤（藏品 2003.012.0003，日治到戰後）
--- 分成帽 0.8、甲 2.6【怎麼分是假設】；鐵的＝成品含鐵＋皮條
+-- 重量：皮的＝用掉的皮革；鐵的、銅的＝成品含的金屬＋皮條；木盾【假設：高約一公尺、寬兩尺、一寸不到厚的硬木板】
 local function armor(id, zh, borrow, kg, use, life, broken, left)
 	add(id, zh, borrow, 1, { armor = 1 }, kg, use)
 	island_items.WEAR[P .. id] = { per = "use", life = life, broken = broken, left = left }
 end
--- 擋得了幾下查無【假設：皮、藤 200 下，鐵 2000 下】
+-- 擋得了幾下查無【假設：皮 200 下、木盾 500 下、銅 1000 下、鐵 2000 下】
 armor("leather_cap", "皮帽", "cloth", 0.4, "皮革縫的帽子，護頭", 200, "皮帽被打得裂開了，不能用了")
 armor("leather_armor", "皮甲（護身的皮背心）", "cloth", 1.6, "皮革縫的背心，護身上", 200, "皮甲被打得裂開了，不能用了")
+armor("leather_bracers", "護臂（皮的，一對）", "cloth", 0.4, "皮革縫的護臂，護手臂", 200, "護臂被打得裂開了，不能用了")
 armor("leather_trousers", "皮褲", "cloth", 1.6, "皮革縫的褲子，護腿", 200, "皮褲被打得裂開了，不能用了")
-armor("rattan_helmet", "藤盔", "rope", 0.8, "藤條編的硬帽，護頭", 200, "藤盔被打得散開了，不能用了")
-armor("rattan_armor", "藤甲", "rope", 2.6, "藤條編的背心，護身上", 200, "藤甲被打得散開了，不能用了")
+armor("leather_boots", "皮靴（一雙）", "cloth", 0.8, "皮革縫的靴子，護腳", 200, "皮靴被打得裂開了，不能用了")
+-- 文獻叫「木牌」「挨牌」；「木牌」在島上已經是刻字的牌子（island_nodes:sign），所以叫木盾
+armor("wooden_shield", "木盾", "handle", 6, "整塊硬木刳的盾，拿在手上擋身上和手臂", 500, "木盾被打得裂成兩半，不能用了")
+armor("chainmail", "鎖子甲", "iron_pot", 6, "鐵環一環扣一環串成的上衣，護身上和手臂", 2000,
+	"鎖子甲的鐵環斷了一大片，不能用了", { { P .. "scrap_iron", 144 } })
+armor("copper_helmet", "銅盔", "iron_pot", 1.5, "銅打的盔，護頭", 1000, "銅盔被打得裂開了，不能用了",
+	{ { P .. "copper_ingot", 13 } })
+armor("copper_armor", "銅甲（皮條串的銅片背心）", "iron_pot", 5.8, "銅片用皮條串起來的背心，護身上", 1000,
+	"銅甲的皮條斷了、銅片散了，不能用了", { { P .. "copper_ingot", 45 } })
 armor("iron_helmet", "鐵盔", "iron_pot", 1.5, "鐵打的盔，護頭", 2000, "鐵盔被打得裂開了，不能用了",
 	{ { P .. "scrap_iron", 36 } })
 armor("iron_armor", "鐵甲（皮條串的鐵片背心）", "iron_pot", 5.8, "鐵片用皮條串起來的背心，護身上", 2000,
 	"鐵甲的皮條斷了、鐵片散了，不能用了", { { P .. "scrap_iron", 120 } })
--- 護甲拿在手上打人：皮的、藤的是軟的（跟徒手一樣）；鐵的是硬的鈍物【長度是假設】
-for _, id in ipairs({ "leather_cap", "leather_armor", "leather_trousers", "rattan_helmet", "rattan_armor" }) do
+-- 護甲拿在手上打人：皮的是軟的（跟徒手一樣）；木的、金屬的是硬的鈍物【長度是假設】
+for _, id in ipairs({ "leather_cap", "leather_armor", "leather_bracers", "leather_trousers", "leather_boots" }) do
 	island_items.SOFT[P .. id] = true
 	island_items.FLAMMABLE[P .. id] = true
 end
-island_items.STRIKE[P .. "iron_helmet"] = { len = 0.25 }
-island_items.STRIKE[P .. "iron_armor"] = { len = 0.5 }
+island_items.FLAMMABLE[P .. "wooden_shield"] = true
+for id, len in pairs({ iron_helmet = 0.25, iron_armor = 0.5, copper_helmet = 0.25, copper_armor = 0.5,
+	chainmail = 0.5, wooden_shield = 0.6 }) do
+	island_items.STRIKE[P .. id] = { len = len }
+end
 -- 保暖（SPEC §4.1；island_items.WARMTH）：皮甲是一件厚背心
--- 【假設：比照 ASHRAE 55 表 5.2.2.2B 的厚背心 0.22 clo；皮革實際多少查無】。帽、褲、藤的、鐵的不算
+-- 【假設：比照 ASHRAE 55 表 5.2.2.2B 的厚背心 0.22 clo；皮革實際多少查無】。其餘的不算
 island_items.WARMTH[P .. "leather_armor"] = { clo = 0.22 }
 
 -- ------------------------------------------------------------------
@@ -239,11 +315,21 @@ local RECIPES = {
 		ingredients = { [P .. "leather"] = 4, [P .. "sinew"] = 2 }, tool_group = "awl", mins = 360 },
 	{ id = "leather_trousers", zh = "皮褲", product = P .. "leather_trousers", count = 1,
 		ingredients = { [P .. "leather"] = 4, [P .. "sinew"] = 2 }, tool_group = "awl", mins = 360 },
-	-- 藤的：藤條削成篾再編；有刃的東西剖藤
-	{ id = "rattan_helmet", zh = "藤盔", also = { "藤帽" }, product = P .. "rattan_helmet", count = 1,
-		ingredients = { [P .. "rattan"] = 2 }, tool_group = "blade", mins = 180 },
-	{ id = "rattan_armor", zh = "藤甲", product = P .. "rattan_armor", count = 1,
-		ingredients = { [P .. "rattan"] = 6 }, tool_group = "blade", mins = 480 },
+	{ id = "leather_boots", zh = "皮靴", also = { "皮鞋", "靴子" }, product = P .. "leather_boots", count = 1,
+		ingredients = { [P .. "leather"] = 2, [P .. "sinew"] = 1 }, tool_group = "awl", mins = 240 },
+	{ id = "leather_bracers", zh = "護臂", product = P .. "leather_bracers", count = 1,
+		ingredients = { [P .. "leather"] = 1, [P .. "sinew"] = 1 }, tool_group = "awl", mins = 120 },
+	-- 木盾：「刳木為牌，高齊膺，闊二尺許；取木之最堅者為之」（《諸羅縣志》卷八）
+	{ id = "wooden_shield", zh = "木盾", also = { "盾", "盾牌", "挨牌" }, product = P .. "wooden_shield", count = 1,
+		ingredients = { [P .. "log"] = 1 }, tool_group = "axe", mins = 300 },
+	-- 弩：弩身用枝柴削【假設】、竹片當弓、苧麻線當弦、鐵打的弩機
+	{ id = "crossbow", zh = "弩", product = P .. "crossbow", count = 1,
+		ingredients = { [P .. "branches"] = 2, [P .. "bamboo_pole"] = 1, [P .. "thread"] = 1, [P .. "crossbow_trigger"] = 1 },
+		tool_group = "carve", mins = 480 },
+	-- 鏢槍：竹桿綁上鐵鏢頭
+	{ id = "javelin", zh = "鏢槍", also = { "鏢", "標槍" }, product = P .. "javelin", count = 1,
+		ingredients = { [P .. "bamboo_pole"] = 1, [P .. "javelin_head"] = 1, [P .. "thread"] = 1 },
+		tool_group = "carve", mins = 60 },
 }
 for _, r in ipairs(RECIPES) do
 	r.known = true
@@ -259,6 +345,13 @@ for _, w in ipairs({
 		charcoal_kg = 5, mins = 120 },
 	{ id = "iron_helmet", zh = "鐵盔", kg = 1.5, charcoal_kg = 10, mins = 480 },
 	{ id = "iron_armor", zh = "鐵甲", kg = 5.0, charcoal_kg = 30, mins = 1200, extra = { [P .. "leather_thong"] = 4 } },
+	{ id = "crossbow_trigger", zh = "弩機", kg = 0.1, charcoal_kg = 5, mins = 120 },
+	{ id = "javelin_head", zh = "鐵鏢頭", also = { "鏢頭" }, kg = 0.1, charcoal_kg = 5, mins = 60 },
+	-- 鎖子甲：鐵打成細條、繞成小環、一環一環鉚合，極費工；島上沒有拉絲板【假設】
+	{ id = "chainmail", zh = "鎖子甲", also = { "鎖甲" }, kg = 6.0, charcoal_kg = 30, mins = 3000 },
+	{ id = "copper_helmet", zh = "銅盔", kg = 1.5, charcoal_kg = 10, mins = 480, metal = "copper" },
+	{ id = "copper_armor", zh = "銅甲", kg = 5.0, charcoal_kg = 30, mins = 1200, metal = "copper",
+		extra = { [P .. "leather_thong"] = 4 } },
 	-- 銅劍：清單上的做法是鑄（坩堝、石範）；鑄造還沒做，先用鍛爐打【假設】
 	{ id = "copper_sword", zh = "銅劍", kg = 1.0, charcoal_kg = 10, mins = 360, handle = 1, metal = "copper" },
 }) do

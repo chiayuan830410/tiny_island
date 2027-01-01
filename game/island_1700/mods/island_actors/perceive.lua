@@ -951,7 +951,10 @@ function island_actors.snapshot(st)
 				if carrying or island_family.is_small(other) then
 					gkeys_people = true
 				end
+				-- 身上穿戴著的護甲看得出來（SPEC §3.5.1 護甲；從護甲的資料印，不比名字）
+				local worn = island_items.worn_zh(other.held)
 				doing = doing .. (carrying and ("，" .. carrying) or "") .. (belly and ("，" .. belly) or "")
+					.. (worn and ("，" .. worn) or "")
 				local looks = other.body and island_body.looks(other.body)
 				saw(d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
 					.. "，" .. sight_dist(d) .. "）" .. doing .. (looks and ("，看起來" .. looks) or ""), op,

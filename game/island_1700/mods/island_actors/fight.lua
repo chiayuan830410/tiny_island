@@ -111,8 +111,12 @@ local function how_zh(with_zh)
 end
 
 -- 這個人身上的護甲護住了什麼（給 island_body.hit；沒有護甲＝nil）
+-- 拿在手上才擋的（木盾）：世界裡還沒有「手上拿著什麼」，用最小的做法——人醒著、
+-- 當下不是在用兩手都佔著的東西射（弓、弩），就算舉著（SPEC §3.5.1 護甲）
 function island_actors.guard_of(st)
-	return island_items.guard_of(st.held)
+	local a = st.act or {}
+	local hands_free = a.kind ~= "sleep" and a.kind ~= "down" and not (a.ranged and a.ranged.two_hands)
+	return island_items.guard_of(st.held, hands_free)
 end
 
 -- 護甲擋了這一下：擋的那一件磨損一次（SPEC §3.5.1 護甲），壞了照工具壞掉的規矩回報給穿的人
@@ -214,7 +218,7 @@ local function spent(a)
 	if (a.fallen or 0) > 0 then
 		out[#out + 1] = "有 " .. a.fallen .. " 支落在" .. a.pron .. "那邊的地上"
 	end
-	return #out > 0 and ("；射出去的" .. a.ammo_zh .. table.concat(out, "、")) or ""
+	return #out > 0 and ("；" .. a.ranged.verb .. "出去的" .. a.ammo_zh .. table.concat(out, "、")) or ""
 end
 
 function stop(st, a, tail)
@@ -288,8 +292,9 @@ function shoot(st, a, dt, pos, tp, d)
 		stop(st, a, a.label .. "離得太遠，" .. R.verb .. "不到了，停手了")
 		return false
 	end
-	local bow = island_actors.entry_by_name(st, a.with)
-	if not bow then
+	-- 擲的（鏢槍）：出去的就是它自己，沒有另一件「弓」
+	local bow = not R.thrown and island_actors.entry_by_name(st, a.with)
+	if not R.thrown and not bow then
 		stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
 		return false
 	end
@@ -319,7 +324,7 @@ function shoot(st, a, dt, pos, tp, d)
 	end
 	flog("shot", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh, ammo = a.ammo_zh,
 		dist = math.floor(d + 0.5), p = math.floor(p * 100 + 0.5) / 100, hit = hit, broken = lands == nil or nil })
-	return true, w, dead, island_actors.wear_tool(st, bow)
+	return true, w, dead, bow and island_actors.wear_tool(st, bow) or false
 end
 
 -- 每一小步：追、夠近就揮一下；射的不追，站在原地放
@@ -450,7 +455,7 @@ end
 local function begin(st, a, pos, tp)
 	local R = a.ranged
 	if R and vector.distance(pos, tp) > R.range_m then
-		idle(st, a.label .. "離得太遠，" .. R.verb .. "不到，沒放" .. R.unit)
+		idle(st, a.label .. "離得太遠，" .. R.verb .. "不到，" .. R.hold_zh)
 		return
 	end
 	a.kind, a.n, a.parts, a.part_seen = "hunt", 0, {}, {}
@@ -519,7 +524,9 @@ function island_actors.do_attack(st, intent, pos)
 			return
 		end
 	end
-	if ranged then
+	if ranged and ranged.thrown then
+		ammo = weapon -- 擲的：出去的就是它自己
+	elseif ranged then
 		-- 用哪一種箭：with 裡寫了就用那一種；沒寫＝身上排在最前面的那一種（世界不挑好壞）
 		local function is_ammo(name)
 			return island_items.is_ammo(name, ranged.ammo)
@@ -531,7 +538,7 @@ function island_actors.do_attack(st, intent, pos)
 			end
 		end
 		if not ammo then
-			idle(st, "身上沒有" .. ranged.unit .. "，沒放" .. ranged.unit)
+			idle(st, "身上沒有" .. ranged.unit .. "，" .. ranged.hold_zh)
 			return
 		end
 	end
@@ -563,7 +570,7 @@ function island_actors.do_attack(st, intent, pos)
 		end
 		if ranged then
 			-- 射的不追：看不到就不放（要不要走過去找，由他自己決定）
-			idle(st, "看不到" .. label .. "，沒放" .. ranged.unit)
+			idle(st, "看不到" .. label .. "，" .. ranged.hold_zh)
 			return
 		end
 		local how = island_actors.approach(st, pos, person, intent, STRIKE_REACH_M)

@@ -15,12 +15,14 @@ local I = {
 	-- 利刃、尖頭把力集中在一條線、一個點上，同樣的力道傷得深：傷再乘（1＋sharp_k × 利度）。
 	-- 利度是物品的資料（island_items.STRIKE 的 sharp，0..1）【假設：sharp_k 定成讓刀一下約 1.0，對上原本打動物的數字】
 	sharp_k = 1.05,
-	-- 打中哪裡：機率與這個部位的傷算幾倍（頭是要害）【假設；平均約 1 倍】
+	-- 打中哪裡：機率與這個部位的傷算幾倍（頭是要害）【假設；平均約 1 倍】。
+	-- 腳是從腿的 20% 分出來的（腿 15＋腳 5，倍數一樣，整體的傷不變）：皮靴要有地方護（SPEC §3.5.1 護甲）
 	parts = {
 		{ id = "head", zh = "頭", p = 0.15, mult = 2 },
 		{ id = "torso", zh = "身上", p = 0.45, mult = 1 },
 		{ id = "arm", zh = "手臂", p = 0.20, mult = 0.5 },
-		{ id = "leg", zh = "腿", p = 0.20, mult = 0.5 },
+		{ id = "leg", zh = "腿", p = 0.15, mult = 0.5 },
+		{ id = "foot", zh = "腳", p = 0.05, mult = 0.5 },
 	},
 	-- 身體受得了多少傷（單位同上）＝cap_k × 體重^cap_exp：傷加起來到這個數就死，到 down_frac 就倒下。
 	-- 兩個數是照原本每種動物「幾下倒」的數字擬合出來的【假設】（雞 1.5 kg→1、鹿 50 kg→5、水牛 350 kg→12）
@@ -34,8 +36,8 @@ local I = {
 	clot_half_min = 10,     -- 流血每過幾分鐘減半（自己凝住）【假設：小傷口 2–9 分鐘止血，大的久一些】
 	major_l_min = 0.13,     -- 傷到大血管：每分鐘流多少（公升），自己止不住（股動脈約 132 mL/分，Marrone 等 2023）
 	major_p = {             -- 這一下傷到大血管的機率【假設】
-		cut = { head = 0.05, torso = 0.10, arm = 0.10, leg = 0.10 },
-		stab = { head = 0.10, torso = 0.30, arm = 0.10, leg = 0.10 },
+		cut = { head = 0.05, torso = 0.10, arm = 0.10, leg = 0.10, foot = 0.05 },
+		stab = { head = 0.10, torso = 0.30, arm = 0.10, leg = 0.10, foot = 0.05 },
 	},
 	point_stab_p = 0.5,     -- 有刃又有尖的東西（刀），這一下是刺的機率【假設】
 	dizzy_frac = 0.15,      -- 失血到這個比例開始頭暈心悸（ATLS 第二級）
@@ -58,7 +60,7 @@ local I = {
 		hand = { min = 10, flow = 0.5, limb_p = 0.1, after = 0.2 },
 		cloth = { min = 10, flow = 0.3, limb_p = 0.5, after = 0.1 },
 	},
-	compressible = { arm = true, leg = true }, -- 哪些部位的大血管從外面壓得住
+	compressible = { arm = true, leg = true, foot = true }, -- 哪些部位的大血管從外面壓得住
 	seen_frac = 0.05,       -- 傷到受得了的幾成以上，別人看得出他受了傷【假設】
 	stagger_factor = 0.75,  -- 痛和失血讓他慢到幾成以下，別人看得出他搖搖晃晃【假設】
 }
@@ -287,7 +289,7 @@ for _, p in ipairs(I.parts) do
 end
 island_body.PART_ZH = PART_ZH
 
--- 哪些部位有傷（照頭、身上、手臂、腿的順序）
+-- 哪些部位有傷（照頭、身上、手臂、腿、腳的順序）
 local function hurt_parts(b)
 	local has, out = {}, {}
 	for _, w in ipairs(b.wounds or {}) do
