@@ -304,10 +304,10 @@ function island_actors.do_drink(st)
 	st.act = { kind = "idle" }
 end
 
-function island_actors.do_fill_skin(st)
+function island_actors.do_fill_skin(st, target)
 	local pos = st.obj:get_pos()
 	if not island_actors.holds(st, "island_items:waterskin_empty") then
-		st.wake = "沒有空水囊"
+		st.wake = island_actors.report(st, "fill_waterskin", target, "沒有空水囊")
 	elseif water_near(pos, 2.5, FRESH) then
 		island_actors.take_from_held(st, "island_items:waterskin_empty", 1)
 		island_actors.add_to_held(st, "island_items:waterskin_full", 1)
@@ -353,7 +353,7 @@ function island_actors.do_eat(st, target)
 		island_body.drink(st.body, 1.8, false)
 		st.wake = "喝光了水囊裡的水"
 	else
-		st.wake = "身上沒有能直接吃的東西"
+		st.wake = island_actors.report(st, "eat", target, "身上沒有能直接吃的東西")
 	end
 	st.act = { kind = "idle" }
 end
@@ -431,7 +431,7 @@ function island_actors.do_give(st, other, itemname, count)
 	island_actors.log_event(st, ("給 %s：%s %d"):format(other.name, zh, n))
 end
 
-function island_actors.do_start_fire(st)
+function island_actors.do_start_fire(st, target)
 	if not island_actors.holds(st, "island_items:flint_steel") then
 		st.wake = "沒有火石，生不了火"
 		st.act = { kind = "idle" }
@@ -442,7 +442,7 @@ function island_actors.do_start_fire(st)
 		fuel = fuel or (island_actors.holds(st, name) and name)
 	end
 	if not fuel then
-		st.wake = "手邊沒有柴（枝柴或竹竿）"
+		st.wake = island_actors.report(st, "start_fire", target, "手邊沒有柴（枝柴或竹竿）")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -473,7 +473,7 @@ function island_actors.do_start_fire(st)
 	end }
 end
 
-function island_actors.do_cook(st)
+function island_actors.do_cook(st, target)
 	local pos = st.obj:get_pos()
 	local fire = core.find_node_near(pos, 3, { "island_nodes:campfire" })
 	if not fire then
@@ -482,12 +482,12 @@ function island_actors.do_cook(st)
 		return
 	end
 	if not island_actors.holds(st, "island_items:iron_pot") then
-		st.wake = "沒有鍋"
+		st.wake = island_actors.report(st, "cook_rice", target, "沒有鍋")
 		st.act = { kind = "idle" }
 		return
 	end
 	if not island_actors.holds(st, "island_items:rice") then
-		st.wake = "沒有米"
+		st.wake = island_actors.report(st, "cook_rice", target, "沒有米")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -640,12 +640,16 @@ local function has_support(target)
 	return false
 end
 
+-- 能擺出來的東西：構件（本身就是方塊）和土堆
+function island_actors.placeable(itemname)
+	return core.registered_nodes[itemname] ~= nil or itemname == "island_items:dirt_pile"
+end
+
 function island_actors.do_place(st, target_text, reason_text)
 	local part = pick(target_text, reason_text, function(text)
 		for _, it in ipairs(st.held) do
 			local zh = island_actors.item_zh(it.name):gsub("（.*）", "")
-			if text:find(zh, 1, true)
-				and (core.registered_nodes[it.name] or it.name == "island_items:dirt_pile") then
+			if text:find(zh, 1, true) and island_actors.placeable(it.name) then
 				return it.name
 			end
 		end
@@ -659,7 +663,7 @@ function island_actors.do_place(st, target_text, reason_text)
 		end
 	end)
 	if not part then
-		st.wake = "手上沒有能擺出來的那樣東西"
+		st.wake = island_actors.report(st, "place", target_text, "手上沒有能擺出來的那樣東西")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -890,7 +894,7 @@ function island_actors.do_sow(st, target_text, reason_text)
 	end
 	local crop = crop_id and island_farm.CROPS[crop_id]
 	if not crop or not island_actors.holds(st, crop.seed) then
-		st.wake = "身上沒有能拿來種的東西"
+		st.wake = island_actors.report(st, "sow", target_text, "身上沒有能拿來種的東西")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -921,7 +925,7 @@ function island_actors.do_sow(st, target_text, reason_text)
 	}
 end
 
-function island_actors.do_harvest(st)
+function island_actors.do_harvest(st, target)
 	local pos = vector.round(st.obj:get_pos())
 	local unripe = false
 	local todo = cells_around(pos, REACH_FIELD, function(p)
@@ -939,7 +943,7 @@ function island_actors.do_harvest(st)
 		return false
 	end, HARVEST_MAX)
 	if #todo == 0 then
-		st.wake = unripe and "田裡的還沒熟，收不得" or "附近沒有能收的作物"
+		st.wake = unripe and "田裡的還沒熟，收不得" or island_actors.report(st, "harvest", target, "附近沒有能收的作物")
 		st.act = { kind = "idle" }
 		return
 	end

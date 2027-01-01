@@ -159,7 +159,9 @@ function island_actors.do_gather(st, target)
 		end
 	end
 	if not pick then
-		st.wake = target ~= "" and ("這附近沒有採得到的" .. target) or "這附近沒有採得到的東西"
+		-- 指名的東西在場（樹、灌叢，或根本不是長著的東西）：照實講它在哪、現在怎樣，不說成附近沒有
+		st.wake = target ~= "" and island_actors.report(st, "gather", target, "這附近沒有採得到的" .. target)
+			or "這附近沒有採得到的東西"
 		st.act = { kind = "idle" }
 		return
 	end
