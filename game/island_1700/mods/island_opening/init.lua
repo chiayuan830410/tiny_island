@@ -45,7 +45,7 @@ local GOODS = {
 	{ zh = "雞", unit = "隻", animal = "chicken", price = 0.05, kg = 2 },
 	{ zh = "豬", unit = "頭", animal = "pig", price = 1.5, kg = 95 },
 	{ zh = "山羊", unit = "頭", animal = "goat", price = 0.8, kg = 28 },
-	{ zh = "水牛", unit = "頭", animal = "buffalo", price = 8, kg = 350 },
+	{ zh = "水牛", unit = "頭", animal = "buffalo", price = 8, kg = 512 },
 }
 local GOODS_BY_ZH = {}
 for _, g in ipairs(GOODS) do

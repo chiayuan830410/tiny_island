@@ -325,11 +325,68 @@ case("動物的長相：每種都有自己的模型與貼圖、公母幼體照�
 		island_animals.remove(le)
 	end
 
-	-- 換模型不動走路的規則：身體佔多高、跨得過多高，還是原本那些數（公尺；SPEC §3.6）
-	local body_h = { deer = 1.2, boar = 0.9, muntjac = 0.6, chicken = 0.45, pig = 0.85, goat = 0.8, buffalo = 1.5,
-		bird = 0.4, rat = 0.25, lizard = 0.15, snake = 0.15, crab = 0.3, fish = 0.25, seafish = 0.4, bat = 0.4 }
-	for sp, h in pairs(body_h) do
-		T.eq(SP[sp].body_h, h, SP[sp].zh .. " 走動時身體佔的高度")
+	-- 停著與在動換姿勢（鳥、狐蝠）
+	T.eq(SP.bird.look.rest, "bird_perch", "鳥有停棲的姿勢")
+	T.eq(SP.bat.look.rest, "bat_roost", "狐蝠有倒掛的姿勢")
+	local bird = core.add_entity(vector.offset(g, 0, 6, 0), "island_animals:bird"):get_luaentity()
+	T.wait(function() return bird.object:get_properties().mesh == "island_bird_perch.obj" end, 20, "鳥停著的時候是收翅的樣子")
+	island_animals.remove(bird)
+end)
+
+case("動物走動時身體佔多高跟著模型：小動物爬得上高出水面一格的岸、貼著水面的東西擋不住蜥蜴與蛇", function()
+	local SP, SIZES = island_animals.SPECIES, island_animals.MODEL_SIZES
+	-- 身體佔多高＝成體模型的高度（公母不同取高的）；游水時八成在水面下
+	local want = { deer = "deer_stag", boar = "boar_m", muntjac = "muntjac_buck", chicken = "rooster", pig = "pig",
+		goat = "goat_billy", buffalo = "buffalo", bird = "bird", rat = "rat", lizard = "lizard", snake = "snake",
+		crab = "crab", fish = "fish", seafish = "seafish", bat = "bat" }
+	local rows = {}
+	for sp, model in pairs(want) do
+		local mv = island_animals.move_of(sp)
+		T.eq(mv.height, SIZES[model].height, SP[sp].zh .. " 身體佔的高度＝模型 " .. model .. " 的高度")
+		T.check(math.abs(mv.float - mv.height * 0.8) < 1e-9, SP[sp].zh .. " 游水時八成在水面下")
 		T.eq(island_animals.climb_of(sp), sp == "deer" and 2.3 or 1.1, SP[sp].zh .. " 跨得過的高度")
+		rows[sp] = mv.height > 1 and 2 or 1
+	end
+	-- 站在地上佔幾格高沒有變：鹿、水牛兩格，其餘一格（籬笆、屋簷下過不過得去照舊）
+	for sp, n in pairs(rows) do
+		T.eq(n, (sp == "deer" or sp == "buffalo") and 2 or 1, SP[sp].zh .. " 站著佔幾格高")
+	end
+
+	-- 一格深的水池，旁邊的岸高出水面一格
+	local g = T.flat(-300, 260, 8)
+	local pool = vector.offset(g, 3, -1, 0)
+	core.set_node(pool, { name = "island_nodes:water_source" })
+	core.set_node(vector.offset(g, 4, 0, 0), { name = "island_nodes:dirt" })
+	local surf_top = pool.y + 0.5
+	local function out_of_water(sp)
+		local mv = island_animals.move_of(sp)
+		local fy = island_move.stand(pool.x, pool.z, g.y, mv)
+		T.check(fy, SP[sp].zh .. " 進得了水池")
+		-- 浮著；吃水比池子深的（鹿、水牛）踩著池底站著
+		T.check(math.abs(fy - math.max(surf_top - mv.float, surf_top - 1)) < 0.01, SP[sp].zh .. " 在水裡的高度（腳在 " .. fy .. "）")
+		return island_move.stand(pool.x + 1, pool.z, fy, mv)
+	end
+	for _, sp in ipairs({ "rat", "lizard", "snake" }) do
+		T.eq(out_of_water(sp), g.y + 0.5, SP[sp].zh .. " 身體小、浮得高：爬得上高出水面一格的岸")
+	end
+	for _, sp in ipairs({ "crab", "chicken", "muntjac", "goat", "pig", "boar", "buffalo" }) do
+		T.eq(out_of_water(sp), nil, SP[sp].zh .. " 吃水深：爬不上高出水面一格的岸")
+	end
+	T.eq(out_of_water("deer"), g.y + 0.5, "梅花鹿跨得高，照樣上得去")
+
+	-- 水面正上方貼著一塊實心的東西：蜥蜴與蛇幾乎整隻在水面下，鑽得過去；其他的頭會撞到
+	local low = vector.offset(g, -3, -1, 0)
+	core.set_node(low, { name = "island_nodes:water_source" })
+	core.set_node(vector.offset(low, 0, 1, 0), { name = "island_nodes:dirt" })
+	local function under(sp)
+		local mv = island_animals.move_of(sp)
+		local fy = island_move.stand(low.x, low.z, surf_top - mv.float, mv)
+		return fy ~= nil and fy < surf_top -- 還在水裡＝從底下過；爬到那塊東西上面不算
+	end
+	for _, sp in ipairs({ "lizard", "snake" }) do
+		T.check(under(sp), SP[sp].zh .. " 鑽得過貼著水面的東西底下")
+	end
+	for _, sp in ipairs({ "rat", "crab", "chicken", "pig" }) do
+		T.eq(under(sp), false, SP[sp].zh .. " 鑽不過貼著水面的東西底下")
 	end
 end)

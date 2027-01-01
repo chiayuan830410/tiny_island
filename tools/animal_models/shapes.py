@@ -12,11 +12,12 @@ import math
 import numpy as np
 
 
-def _rot(rx, rz):
-    ax, az = math.radians(rx), math.radians(rz)
+def _rot(rx, ry, rz):
+    ax, ay, az = math.radians(rx), math.radians(ry), math.radians(rz)
     mx = np.array([[1, 0, 0], [0, math.cos(ax), -math.sin(ax)], [0, math.sin(ax), math.cos(ax)]])
+    my = np.array([[math.cos(ay), 0, math.sin(ay)], [0, 1, 0], [-math.sin(ay), 0, math.cos(ay)]])
     mz = np.array([[math.cos(az), -math.sin(az), 0], [math.sin(az), math.cos(az), 0], [0, 0, 1]])
-    return mx @ mz
+    return my @ mx @ mz
 
 
 def box(name, size, pos, color, paint=(), rot=(0, 0, 0), pivot=None, ornament=False):
@@ -31,13 +32,13 @@ def box(name, size, pos, color, paint=(), rot=(0, 0, 0), pivot=None, ornament=Fa
     return p
 
 
-def limb(name, base, length, thick, color, rx=0, rz=0, paint=(), ornament=False):
+def limb(name, base, length, thick, color, rx=0, rz=0, ry=0, paint=(), ornament=False):
     """從 base 長出去的一根（腿、脖子、尾巴、角）：沒轉之前朝正上方。
-    rx 正＝往前倒、rz 正＝往 −x 倒。回傳 (部件, 末端的位置)"""
+    rx 正＝往前倒、rz 正＝往 −x 倒，最後 ry 繞直立軸轉（正＝−x 那邊往前擺）。回傳 (部件, 末端的位置)"""
     b = np.array(base, dtype=float)
     part = box(name, (thick[0], length, thick[1]), (b[0], b[1] + length / 2, b[2]), color, paint,
-               rot=(rx, 0, rz), pivot=tuple(b), ornament=ornament)
-    return part, tuple(b + _rot(rx, rz) @ np.array([0, length, 0]))
+               rot=(rx, ry, rz), pivot=tuple(b), ornament=ornament)
+    return part, tuple(b + _rot(rx, ry, rz) @ np.array([0, length, 0]))
 
 
 def mirrored(part):
@@ -91,17 +92,17 @@ SIZE = {
                         ear=(0.07, 0.045, 0.015, 45, 10), tail=(0.08, 0.05, 0.03, 165)),
     # 臺灣野豬：頭體長 90–180、尾 13–20 cm（TaiEOL、臺北動物園）；肩高臺灣亞種查無，
     # 用日本野豬實測 公約 58、母約 54 cm（J-STAGE 1986，只看到摘要）→ 公 0.62、母 0.56【假設：公 90 kg 略大於日本樣本】
-    "boar_m": dict(back_h=0.62, trunk=(0.86, 0.34, 0.40), leg=(0.09, 0.10),
-                   neck=(0.15, 0.27, 0.32, 88), head=(0.23, 0.21, 0.23), snout=(0.19, 0.11, 0.115),
-                   ear=(0.11, 0.08, 0.02, 25, 10), tail=(0.18, 0.03, 0.03, 175)),
-    "boar_f": dict(back_h=0.56, trunk=(0.76, 0.30, 0.355), leg=(0.08, 0.09),
-                   neck=(0.13, 0.24, 0.285, 88), head=(0.205, 0.185, 0.20), snout=(0.17, 0.10, 0.10),
-                   ear=(0.10, 0.075, 0.02, 25, 10), tail=(0.16, 0.03, 0.03, 175)),
+    # back_h 在這裡是「臀高」；肩比臀高（shoulder_h），山豬前重後輕
+    "boar_m": dict(shoulder_h=0.62, back_h=0.54, trunk=(0.80, 0.32, 0.32), leg=(0.085, 0.10),
+                   neck=(0.14, 0.26, 0.30, 88), head=(0.20, 0.20, 0.22), snout=(0.13, 0.13, 0.14),
+                   ear=(0.10, 0.07, 0.02, 20, 5), tail=(0.18, 0.03, 0.03, 178),
+                   snout_tip=(0.11, 0.095, 0.10), tusk=0.07, mane=0.07),
+    # 母山豬＝公的按肩高比例（0.56／0.62）縮小，見下面 scaled()
     # 桃園豬：成年體尺查無。畜試所 7 月齡母豬（59.9 kg）體長 92.1、體高 46.1、胸深 28.1 cm，
-    # 依體重比的立方根放大到成年母 95 kg → 體長約 107、體高約 54 cm【推算】
-    "pig": dict(back_h=0.54, trunk=(0.90, 0.38, 0.34), leg=(0.09, 0.10),
-                neck=(0.12, 0.30, 0.32, 92), head=(0.21, 0.24, 0.23), snout=(0.10, 0.13, 0.12),
-                ear=(0.17, 0.14, 0.02, 100, -25), tail=(0.25, 0.03, 0.03, 178)),
+    # 依體重比的立方根放大到成年母 95 kg → 體長約 107、體高約 54 cm【推算】。背凹：back_h 是背中段的高
+    "pig": dict(shoulder_h=0.54, back_h=0.515, trunk=(0.78, 0.37, 0.35), leg=(0.10, 0.11),
+                neck=(0.15, 0.25, 0.27, 100), head=(0.21, 0.24, 0.25), snout=(0.11, 0.125, 0.115),
+                ear=None, tail=(0.13, 0.04, 0.04, 178), belly_clear=0.09),  # belly_clear：垂腹離地【假設：照片上幾乎貼地】
     # 臺灣黑山羊：1 歲體長 50–55、體高 45–47 cm、20–25 kg（養羊協會）；花蓮品系成熟體高 50–60 cm（只看到摘要）
     # → 成年母（28 kg）體高 0.52、公（35 kg）0.58【推算】
     "goat_billy": dict(back_h=0.58, trunk=(0.62, 0.24, 0.29), leg=(0.06, 0.07),
@@ -123,11 +124,26 @@ EXTRA = {
     "muntjac_antler": 0.07,        # 山羌角約 7 cm（玉山國家公園，只看到摘要；Wikipedia：通常 10 cm 以下）
     "muntjac_pedicel": 0.06,       # 角柄【假設：長度查無，照片目測與角差不多長】
     "muntjac_tusk": 0.025,         # 公山羌上犬齒露出 2.5–5 cm（ADW）取下緣
-    "boar_tusk": 0.06,             # 公山豬獠牙露出【假設：長度查無】
     "goat_horn_billy": 0.16, "goat_horn_nanny": 0.10,  # 角長 8–16 cm、公母都有（花蓮品系，只看到摘要）
     "goat_beard_billy": 0.07, "goat_beard_nanny": 0.04,  # 成熟公母都有鬚（農業知識入口網）；長度【假設】
     "buffalo_horn_half_span": 0.55,  # 水牛角：頭側到角尖的水平距離【假設：角展查無】
 }
+
+def scaled(g, k):
+    """同一副骨架整個放大縮小 k 倍（角度不變）"""
+    out = {}
+    for key, v in g.items():
+        if isinstance(v, tuple):
+            n_len = 3 if key in ("neck", "ear", "tail") else len(v)  # 這三項後面的數字是角度
+            out[key] = tuple(x * k if i < n_len else x for i, x in enumerate(v))
+        elif isinstance(v, (int, float)):
+            out[key] = v * k
+        else:
+            out[key] = v
+    return out
+
+
+SIZE["boar_f"] = scaled(SIZE["boar_m"], 0.56 / 0.62)
 
 PAL = {
     "deer": {"coat": "#b06a35", "back": "#6e3f20", "belly": "#efe3cc", "spot": "#f6efe0", "leg": "#b98a58",
@@ -136,13 +152,17 @@ PAL = {
     "muntjac": {"coat": "#9a5b2b", "back": "#7c4420", "belly": "#e6d2b4", "leg": "#5b3a24", "hoof": "#231c19",
                 "nose": "#2a2220", "eye": "#15110f", "ear_in": "#e2c9a8", "under_tail": "#f6f0e4",
                 "face_line": "#241a15", "pedicel": "#7c4420", "antler": "#cdb98d", "tusk": "#f3efe2"},
-    "boar": {"coat": "#3b302a", "back": "#2a221e", "belly": "#5a4a3f", "leg": "#241d1a", "hoof": "#151210",
-             "nose": "#6b5850", "eye": "#0e0c0b", "ear_in": "#5a4a3f", "mane": "#1b1614", "tusk": "#efe9d8",
-             "cheek": "#6e6258"},
+    # 山豬：灰黑色、毛粗硬（TaiEOL）——底色深灰褐，撒一點淺色雜毛，才不會糊成一團黑
+    "boar": {"coat": "#4a4038", "back": "#332b26", "belly": "#5e5248", "leg": "#2a2320", "hoof": "#151210",
+             "nose": "#2a2320", "disc": "#8a7668", "nostril": "#1a1512", "eye": "#0e0c0b", "ear_in": "#6e5e52",
+             "mane": "#1c1714", "mane_tip": "#6e6052", "tusk": "#f2ecd9", "grizzle": "#6b5d50"},
     "piglet": {"coat": "#8a623c", "back": "#6b4a2c", "belly": "#d9c09a", "leg": "#6b4a2c", "hoof": "#2a211c",
-               "nose": "#6b5850", "eye": "#0e0c0b", "ear_in": "#b08a62", "stripe": "#e2cfa4"},
-    "pig": {"coat": "#3d3c40", "back": "#343337", "belly": "#47454a", "leg": "#343337", "hoof": "#161517",
-            "nose": "#1c1b1e", "eye": "#0a0a0b", "ear_in": "#2c2b2f", "wrinkle": "#1f1e22", "teat": "#5e5358"},
+               "nose": "#6b4a2c", "disc": "#a58a72", "nostril": "#2a211c", "eye": "#0e0c0b", "ear_in": "#b08a62",
+               "stripe": "#e2cfa4", "grizzle": "#94693f"},
+    # 桃園豬：被毛黑色或暗灰色、鼻鏡黑色（農業知識入口網「豬圖鑑」轉引）
+    "pig": {"coat": "#5c5a61", "back": "#504e55", "belly": "#6c6971", "leg": "#4a484f", "hoof": "#141316",
+            "nose": "#4a484f", "disc": "#242227", "nostril": "#0c0c0d", "eye": "#0a0a0b", "ear": "#75727b",
+            "wrinkle": "#2a282e", "teat": "#8a7a80", "tail": "#4a484f"},
     "goat": {"coat": "#2c2927", "back": "#232120", "belly": "#363230", "leg": "#232120", "hoof": "#0f0e0d",
              "nose": "#3a3432", "eye": "#c9a24a", "ear_in": "#4a403c", "horn": "#6a6258", "horn_tip": "#a59c8c",
              "beard": "#171514"},
@@ -292,69 +312,108 @@ def muntjac(name, zh, male, fawn=False):
 
 # ------------------------------------------------------------------ 山豬、家豬
 
-def boar_paint(pal_has_stripes):
-    trunk = [{"c": "belly", "faces": ("-y",)}, {"c": "belly", "faces": SIDES, "y": (0, 0.15)},
-             {"c": "back", "faces": ("+y",)}, {"c": "back", "faces": SIDES, "y": (0.85, 1)}]
-    if pal_has_stripes:
-        # 小山豬：淺色縱條紋，從肩一路到臀
-        trunk += [{"c": "stripe", "faces": SIDES, "y": (0.2, 0.95), "bands": ("y", 0.09, 0.45)},
-                  {"c": "stripe", "faces": ("+y",), "bands": ("x", 0.09, 0.45)}]
-    return {
-        "trunk": trunk,
-        "leg": [{"c": "hoof", "y": (0, 0.1)}],
-        "head": [eye_rule((0.55, 0.75), (0.6, 0.85))],
-        "snout": [{"c": "nose", "faces": ("+z",)}, {"c": "nose", "z": (0.85, 1)}],
-        "tail": [{"c": "back", "y": (0.75, 1)}],
-    }
-
-
-def boar(name, zh, size_key, tusks, mane, piglet=False):
+def boar(name, zh, size_key, male, piglet=False):
+    """楔形頭、長吻、肩高臀低、背鬃豎起、尾直；公的有獠牙。小豬：沒有鬃與獠牙，身上淺色縱條紋"""
     g = SIZE[size_key]
-    m, a = quadruped(name, zh, 40, PAL["piglet" if piglet else "boar"], g, boar_paint(piglet))
+    k = g["shoulder_h"] / SIZE["boar_m"]["shoulder_h"]
+    coat = [{"c": "belly", "faces": ("-y",)}, {"c": "belly", "faces": SIDES, "y": (0, 0.18)},
+            {"c": "grizzle", "faces": SIDES, "speckle": 0.12}]
+    top = [{"c": "back", "faces": ("+y",)}, {"c": "grizzle", "faces": SIDES, "speckle": 0.12}]
+    if piglet:
+        stripes = [{"c": "stripe", "faces": SIDES, "bands": ("y", 0.08 * k, 0.42)},
+                   {"c": "stripe", "faces": ("+y",), "bands": ("x", 0.08 * k, 0.42)}]
+        coat, top = coat + stripes, top + stripes
+    paint = {
+        "trunk": coat,
+        "leg": [{"c": "hoof", "y": (0, 0.1)}],
+        "head": [eye_rule((0.5, 0.7), (0.6, 0.82)), {"c": "back", "faces": ("+y",)}],
+        "snout": [{"c": "belly", "faces": ("-y",)}],
+        "tail": [{"c": "back", "y": (0.7, 1)}],  # 尾直、末端一撮毛
+    }
+    m, a = quadruped(name, zh, 40, PAL["piglet" if piglet else "boar"], g, paint)
     length, width, depth = a["trunk"]
+    rise = g["shoulder_h"] - g["back_h"]
+    # 肩高臀低：肩上墊高一大塊，腰再墊半階，往臀部一路低下去
+    m["parts"].append(box("shoulder", (width * 1.04, rise + depth * 0.55, length * 0.42),
+                          (0, g["shoulder_h"] - (rise + depth * 0.55) / 2, length * 0.29), "coat", top))
+    m["parts"].append(box("loin", (width * 1.02, rise * 0.5 + depth * 0.3, length * 0.26),
+                          (0, g["back_h"] + rise * 0.5 - (rise * 0.5 + depth * 0.3) / 2, -length * 0.02), "coat", top))
+    # 長吻：一節比一節細，最前面一片鼻盤
+    sx, sy, sz = a["snout"]
+    sw, sh, sl = a["snout_size"]
+    tl, tw, th = g["snout_tip"]
+    tip_c = (0, sy - (sh - th) / 2, sz + sl / 2 + tl / 2 - 0.004)
+    m["parts"].append(box("snout_tip", (tw, th, tl), tip_c, "coat", [{"c": "belly", "faces": ("-y",)}]))
+    m["parts"].append(box("disc", (tw * 1.12, th * 1.1, 0.016 * k), (0, tip_c[1], tip_c[2] + tl / 2 + 0.006 * k), "disc",
+                          [{"c": "nostril", "faces": ("+z",), "x": (0.18, 0.4), "y": (0.35, 0.7)},
+                           {"c": "nostril", "faces": ("+z",), "x": (0.6, 0.82), "y": (0.35, 0.7)}]))
     if not piglet:
-        # 山豬前重後輕：肩隆起，往臀部低下去
-        m["parts"].append(box("shoulder", (width * 0.92, depth * 0.14, length * 0.5),
-                              (0, a["back"] + depth * 0.02, length * 0.22), "back"))
-        sx, sy, sz = a["snout"]
-        sw, sh, sl = a["snout_size"]
-        m["parts"] += pair(box("cheek", (0.03, sh * 0.8, sl * 0.5), (-sw / 2 - 0.01, sy, sz - sl * 0.2), "cheek"))
-    if mane:
-        # 頸背到肩一排豎起的鬃毛
-        m["parts"].append(box("mane", (0.03, 0.05, length * 0.62), (0, a["back"] + depth * 0.09 + 0.02, length * 0.2),
-                              "mane", ornament=True))
-    if tusks:
-        sx, sy, sz = a["snout"]
-        sw, sh, sl = a["snout_size"]
-        tusk, _ = limb("tusk", (-sw / 2 - 0.004, sy - sh * 0.2, sz + sl * 0.12), EXTRA["boar_tusk"], (0.018, 0.018),
-                       "tusk", rx=-15, rz=25)
+        # 背鬃：從後頸到腰一排豎起的硬毛，高高低低
+        n, z0, z1 = 7, length * 0.5, -length * 0.14
+        step = (z0 - z1) / n
+        for i in range(n):
+            z = z0 - step * (i + 0.5)
+            base_y = g["shoulder_h"] if z > length * 0.08 else g["back_h"] + rise * 0.5
+            h = g["mane"] * (1.0 if i % 2 == 0 else 0.65)
+            m["parts"].append(box(f"mane{i}", (0.035 * k, h, step * 0.8), (0, base_y + h / 2 - 0.005, z), "mane",
+                                  [{"c": "mane_tip", "y": (0.7, 1)}], ornament=True))
+    if male and not piglet:
+        # 獠牙：從吻的兩側往上往外翹
+        tusk, _ = limb("tusk", (-tw / 2 - 0.008 * k, tip_c[1] - th * 0.25, tip_c[2] - tl * 0.25), g["tusk"],
+                       (0.022 * k, 0.022 * k), "tusk", rx=-12, rz=22)
         m["parts"] += pair(tusk)
     return m
 
 
 def pig():
+    """桃園豬：圓筒身、短腿、垂腹、凹背、皺褶臉、短吻與鼻盤、大垂耳"""
     g = SIZE["pig"]
+    wrinkle_side = {"c": "wrinkle", "faces": ("+x", "-x", "+y"), "bands": ("z", 0.055, 0.3)}
     paint = {
-        "trunk": [{"c": "back", "faces": ("+y",)}],
-        "leg": [{"c": "hoof", "y": (0, 0.12)}],
-        # 臉上一道道深皺褶
-        "head": [eye_rule((0.55, 0.75), (0.6, 0.85)),
-                 {"c": "wrinkle", "faces": ("+x", "-x", "+y"), "bands": ("z", 0.07, 0.3)},
-                 {"c": "wrinkle", "faces": ("+z",), "bands": ("y", 0.07, 0.3)}],
-        "snout": [{"c": "nose", "faces": ("+z",)}, {"c": "wrinkle", "faces": ("+x", "-x", "+y"), "bands": ("z", 0.05, 0.35)}],
-        "ear": [],
+        "trunk": [{"c": "back", "faces": ("+y",)}, {"c": "belly", "faces": SIDES, "y": (0, 0.3)},
+                  ],
+        "leg": [{"c": "hoof", "y": (0, 0.14)}],
+        "neck": [wrinkle_side],
+        # 顏面平廣、皺襞明顯
+        "head": [wrinkle_side, {"c": "wrinkle", "faces": ("+z",), "bands": ("y", 0.06, 0.3)},
+                 eye_rule((0.55, 0.72), (0.55, 0.75))],
+        "snout": [{"c": "wrinkle", "faces": ("+x", "-x", "+y"), "bands": ("z", 0.045, 0.35)}],
+        "tail": [{"c": "wrinkle", "bands": ("y", 0.04, 0.3)}],   # 尾根膨大下垂、有環狀皺紋
     }
-    m, a = quadruped("pig", "豬（桃園豬）", 40, PAL["pig"], g, paint)
+    m, a = quadruped("pig", "豬（桃園豬）", 44, PAL["pig"], g, paint)
     length, width, depth = a["trunk"]
-    lw, lt, leg_len, leg_x, leg_z = a["leg"]
-    belly_bottom = 0.10  # 垂腹離地【假設：照片上幾乎貼地】
-    belly_top = a["back"] - depth + 0.02
-    # 垂腹：肚子在前後腿之間往下墜；背往下凹（肩與臀各墊高一塊，中間就凹了）
-    m["parts"].append(box("belly", (width * 1.04, belly_top - belly_bottom, length * 0.56),
-                          (0, (belly_top + belly_bottom) / 2, -length * 0.02), "belly",
-                          [{"c": "teat", "faces": ("-y",), "bands": ("z", 0.1, 0.25), "x": (0.2, 0.8)}]))
-    for tag, z in (("shoulder", length * 0.33), ("rump", -length * 0.33)):
-        m["parts"].append(box(tag, (width * 0.94, depth * 0.16, length * 0.32), (0, a["back"] + depth * 0.03, z), "back"))
+    back, rise = g["back_h"], g["shoulder_h"] - g["back_h"]
+    # 圓筒身：軀幹上面再蓋一條窄一點的背，兩側各貼一片鼓出去的肚側
+    m["parts"] += pair(box("flank", (0.03, depth * 0.62, length * 0.7), (-width / 2 - 0.012, back - depth * 0.55, -length * 0.02),
+                           "coat", [{"c": "belly", "y": (0, 0.35)}]))
+    # 凹背：肩與臀各墊高一塊，中間就凹下去
+    for tag, z, ln in (("shoulder", length * 0.3, length * 0.4), ("rump", -length * 0.32, length * 0.36)):
+        m["parts"].append(box(tag, (width * 0.96, rise + 0.03, ln), (0, back + (rise - 0.03) / 2, z), "coat",
+                              [{"c": "back", "faces": ("+y",)}]))
+    # 垂腹：肚子在前後腿之間往下墜，快要碰到地
+    belly_top = back - depth + 0.02
+    m["parts"].append(box("belly", (width * 0.86, belly_top - g["belly_clear"], length * 0.5),
+                          (0, (belly_top + g["belly_clear"]) / 2, -length * 0.02), "belly",
+                          [{"c": "teat", "faces": ("-y",), "bands": ("z", 0.08, 0.25), "x": (0.2, 0.8)},
+                           {"c": "coat", "faces": SIDES, "y": (0.6, 1)}]))
+    hx, hy, hz = a["head"]
+    hw, hh, hl = a["head_size"]
+    sx, sy, sz = a["snout"]
+    sw, sh, sl = a["snout_size"]
+    # 下巴垂肉
+    m["parts"].append(box("jowl", (hw * 0.8, 0.07, hl * 0.8), (0, hy - hh / 2 - 0.02, hz - hl * 0.1), "belly",
+                          [{"c": "wrinkle", "faces": SIDES, "bands": ("z", 0.055, 0.3)}]))
+    # 鼻盤（黑）與兩個鼻孔
+    m["parts"].append(box("disc", (sw * 1.12, sh * 1.1, 0.02), (0, sy, sz + sl / 2 + 0.008), "disc",
+                          [{"c": "nostril", "faces": ("+z",), "x": (0.18, 0.4), "y": (0.35, 0.7)},
+                           {"c": "nostril", "faces": ("+z",), "x": (0.6, 0.82), "y": (0.35, 0.7)}]))
+    # 大垂耳：從頭頂兩側垂下來、略往前，貼在臉的兩邊
+    ear, _ = limb("ear", (-hw / 2 - 0.014, hy + hh / 2 + 0.01, hz - hl * 0.05), 0.20, (0.024, 0.15), "ear",
+                  rx=164, rz=-16, paint=[{"c": "wrinkle", "y": (0.9, 1)}])
+    m["parts"] += pair(ear)
+    # 尾巴下垂，末端一個小勾
+    tip, _ = limb("tail_tip", a["tail_end"], 0.07, (0.025, 0.025), "tail", rx=-120)
+    m["parts"].append(tip)
     return m
 
 
@@ -483,47 +542,90 @@ def chicken(name, zh):
 
 # ------------------------------------------------------------------ 鳥、狐蝠（在空中：翅膀張開）
 
+BIRD_PAL = {"body": "#5f574e", "belly": "#e6e2d6", "breast": "#7a5a40", "head": "#9a9c9a", "ear": "#7a3f22",
+            "wing": "#4a4038", "wing_tip": "#2f2823", "tail": "#5a4632", "beak": "#1c1b1a", "eye": "#0d0d0d",
+            "leg": "#2f2622", "fleck": "#cfcabb"}
+# 棕耳鵯：全長 27–29 cm、尾 11–12 cm；頭頂灰、耳羽栗色、背暗棕灰、胸栗褐帶淺色斑點、腹中央白、
+# 尾棕色、嘴黑（TaiEOL、Wikipedia）。翼展查無【假設：約 0.4 m】
+BIRD_BODY_PAINT = [{"c": "belly", "faces": ("-y",), "z": (0, 0.55)}, {"c": "breast", "z": (0.55, 1), "y": (0, 0.6)},
+                   {"c": "breast", "faces": ("-y",), "z": (0.55, 1)},
+                   {"c": "fleck", "faces": SIDES + ("-y", "+z"), "z": (0.55, 1), "y": (0, 0.6), "speckle": 0.25}]
+BIRD_HEAD_PAINT = [eye_rule((0.55, 0.8), (0.5, 0.8)), {"c": "ear", "faces": SIDES, "z": (0.1, 0.5), "y": (0.2, 0.7)}]
+
+
 def bird():
-    # 棕耳鵯：全長 27–29 cm、尾 11–12 cm；頭頂灰、耳羽栗色、背暗棕灰、胸栗褐帶淺色斑點、腹中央白、
-    # 尾棕色、嘴黑（TaiEOL、Wikipedia）。翼展查無【假設：約 0.4 m】
-    pal = {"body": "#5f574e", "belly": "#e6e2d6", "breast": "#7a5a40", "head": "#9a9c9a", "ear": "#7a3f22",
-           "wing": "#4a4038", "tail": "#5a4632", "beak": "#1c1b1a", "eye": "#0d0d0d", "leg": "#2f2622",
-           "fleck": "#cfcabb"}
+    """飛著：身體有厚度，翅膀從肩往上揚再往外平伸"""
     parts = [
-        box("body", (0.075, 0.07, 0.13), (0, 0.05, 0), "body",
-            [{"c": "belly", "faces": ("-y",), "z": (0, 0.55)}, {"c": "breast", "z": (0.55, 1), "y": (0, 0.6)},
-             {"c": "breast", "faces": ("-y",), "z": (0.55, 1)},
-             {"c": "fleck", "faces": SIDES + ("-y", "+z"), "z": (0.55, 1), "y": (0, 0.6), "speckle": 0.25}]),
-        box("head", (0.055, 0.055, 0.06), (0, 0.075, 0.085), "head",
-            [eye_rule((0.55, 0.8), (0.5, 0.8)), {"c": "ear", "faces": SIDES, "z": (0.1, 0.5), "y": (0.2, 0.7)}]),
-        box("beak", (0.014, 0.014, 0.03), (0, 0.07, 0.128), "beak"),
-        box("tail", (0.05, 0.012, 0.12), (0, 0.06, -0.12), "tail"),
+        box("body", (0.078, 0.078, 0.15), (0, 0.05, 0), "body", BIRD_BODY_PAINT),
+        box("head", (0.056, 0.056, 0.062), (0, 0.078, 0.098), "head", BIRD_HEAD_PAINT),
+        box("crest", (0.03, 0.012, 0.03), (0, 0.11, 0.08), "head"),          # 頭頂羽毛細尖、略成羽冠
+        box("beak", (0.014, 0.014, 0.03), (0, 0.072, 0.142), "beak"),
+        box("tail", (0.05, 0.014, 0.12), (0, 0.062, -0.13), "tail", [{"c": "belly", "faces": ("-z",)}]),
     ]
-    wing, _ = limb("wing", (-0.035, 0.07, 0.0), 0.16, (0.012, 0.10), "wing", rz=80,
-                   paint=[{"c": "body", "y": (0, 0.3)}])
-    parts += pair(wing)
-    parts += pair(box("leg", (0.008, 0.02, 0.008), (-0.018, 0.008, -0.02), "leg"))
-    return {"name": "bird", "zh": "鳥（棕耳鵯）", "ppm": 200, "palette": pal, "parts": parts}
+    inner, elbow = limb("wing_in", (-0.034, 0.08, 0.005), 0.09, (0.016, 0.105), "wing", rz=58,
+                        paint=[{"c": "body", "y": (0, 0.35)}])
+    outer, _ = limb("wing_out", elbow, 0.10, (0.012, 0.085), "wing", rz=80, paint=[{"c": "wing_tip", "y": (0.55, 1)}])
+    parts += pair(inner) + pair(outer)
+    parts += pair(box("foot", (0.01, 0.012, 0.03), (-0.018, 0.008, -0.05), "leg"))   # 腳收在肚子下面
+    return {"name": "bird", "zh": "鳥（棕耳鵯，飛）", "ppm": 200, "palette": BIRD_PAL, "parts": parts}
+
+
+def bird_perch():
+    """停著：身體斜立、翅膀收在兩側、尾巴往後下垂、兩隻腳站著"""
+    tilt = -40
+    parts = [
+        box("body", (0.078, 0.078, 0.14), (0, 0.105, 0), "body", BIRD_BODY_PAINT, rot=(tilt, 0, 0)),
+        box("head", (0.056, 0.056, 0.062), (0, 0.178, 0.062), "head", BIRD_HEAD_PAINT),
+        box("crest", (0.03, 0.012, 0.03), (0, 0.21, 0.045), "head"),
+        box("beak", (0.014, 0.014, 0.03), (0, 0.172, 0.106), "beak"),
+    ]
+    parts += pair(box("wing", (0.012, 0.055, 0.12), (-0.044, 0.108, -0.012), "wing", [{"c": "wing_tip", "z": (0, 0.4)}],
+                      rot=(tilt, 0, 0)))
+    tail, _ = limb("tail", (0, 0.07, -0.045), 0.12, (0.045, 0.014), "tail", rx=-128)
+    parts.append(tail)
+    parts += pair(box("leg", (0.008, 0.055, 0.008), (-0.018, 0.0275, 0.012), "leg"))
+    parts += pair(box("foot", (0.02, 0.006, 0.034), (-0.018, 0.003, 0.02), "leg"))
+    return {"name": "bird_perch", "zh": "鳥（棕耳鵯，停）", "ppm": 200, "palette": BIRD_PAL, "parts": parts}
+
+
+# 臺灣狐蝠：頭體長約 20 cm、前臂 12–14 cm、翼展可達約 1 m；暗褐色，頸肩一圈金黃，
+# 吻突出、耳小、沒有尾巴（TaiEOL）
+BAT_PAL = {"body": "#3a2a20", "mantle": "#d9b46a", "head": "#4a3426", "snout": "#2a1e18", "ear": "#1f1613",
+           "wing": "#2a2422", "finger": "#4a403a", "eye": "#0a0a0a", "foot": "#1f1613", "belly": "#4a382c"}
 
 
 def bat():
-    # 臺灣狐蝠：頭體長約 20 cm、前臂 12–14 cm、翼展可達約 1 m；暗褐色，頸肩一圈金黃，
-    # 吻突出、耳小、沒有尾巴（TaiEOL）
-    pal = {"body": "#3a2a20", "mantle": "#d9b46a", "head": "#4a3426", "snout": "#2a1e18", "ear": "#1f1613",
-           "wing": "#2a2422", "finger": "#3f3632", "eye": "#0a0a0a", "foot": "#1f1613"}
+    """飛著：身體有厚度，上臂往上揚、翼尖略往下，翼膜上看得到指骨"""
     parts = [
-        box("body", (0.09, 0.08, 0.15), (0, 0.04, -0.03), "body", [{"c": "mantle", "z": (0.72, 1)}]),
-        box("head", (0.06, 0.06, 0.06), (0, 0.055, 0.075), "head", [eye_rule((0.5, 0.8), (0.45, 0.8))]),
-        box("snout", (0.034, 0.03, 0.04), (0, 0.045, 0.122), "snout"),
+        box("body", (0.09, 0.085, 0.17), (0, 0.0425, -0.03), "body",
+            [{"c": "mantle", "z": (0.68, 1)}, {"c": "belly", "faces": ("-y",), "z": (0, 0.68)}]),
+        box("head", (0.06, 0.06, 0.065), (0, 0.058, 0.085), "head", [eye_rule((0.5, 0.8), (0.45, 0.8))]),
+        box("snout", (0.032, 0.03, 0.045), (0, 0.048, 0.138), "snout"),
     ]
-    parts += pair(box("ear", (0.018, 0.03, 0.01), (-0.02, 0.098, 0.06), "ear"))
-    inner, elbow = limb("wing_in", (-0.04, 0.06, -0.01), 0.23, (0.008, 0.17), "wing", rz=78,
-                        paint=[{"c": "finger", "z": (0.88, 1)}])
-    outer, _ = limb("wing_out", elbow, 0.24, (0.008, 0.13), "wing", rz=96,
-                    paint=[{"c": "finger", "z": (0.85, 1)}, {"c": "finger", "bands": ("y", 0.08, 0.15)}])
+    parts += pair(box("ear", (0.018, 0.03, 0.01), (-0.02, 0.1, 0.07), "ear"))
+    inner, elbow = limb("wing_in", (-0.04, 0.07, 0.0), 0.22, (0.014, 0.17), "wing", rz=68,
+                        paint=[{"c": "finger", "z": (0.9, 1)}])
+    outer, _ = limb("wing_out", elbow, 0.25, (0.01, 0.15), "wing", rz=100,
+                    paint=[{"c": "finger", "z": (0.88, 1)}, {"c": "finger", "bands": ("y", 0.085, 0.14)}])
     parts += pair(inner) + pair(outer)
-    parts += pair(box("foot", (0.012, 0.012, 0.04), (-0.025, 0.03, -0.12), "foot"))
-    return {"name": "bat", "zh": "狐蝠", "ppm": 160, "palette": pal, "parts": parts}
+    parts += pair(box("foot", (0.012, 0.012, 0.045), (-0.025, 0.03, -0.13), "foot"))
+    return {"name": "bat", "zh": "狐蝠（飛）", "ppm": 160, "palette": BAT_PAL, "parts": parts}
+
+
+def bat_roost():
+    """倒掛著休息：腳在上、頭在下，翅膀收起來裹住身體"""
+    parts = [
+        box("body", (0.09, 0.16, 0.085), (0, 0.21, 0), "body", [{"c": "mantle", "y": (0, 0.32)}]),
+        box("head", (0.06, 0.065, 0.06), (0, 0.1, 0.012), "head", [eye_rule((0.45, 0.8), (0.3, 0.65))]),
+        box("snout", (0.032, 0.045, 0.03), (0, 0.048, 0.03), "snout"),
+    ]
+    parts += pair(box("ear", (0.018, 0.03, 0.01), (-0.02, 0.06, -0.018), "ear"))
+    parts += pair(box("foot", (0.014, 0.04, 0.014), (-0.022, 0.305, 0), "foot"))
+    parts += pair(box("wing_side", (0.02, 0.21, 0.1), (-0.055, 0.195, 0.005), "wing",
+                      [{"c": "finger", "bands": ("z", 0.05, 0.2)}], rot=(0, 0, -5)))
+    parts += pair(box("wing_front", (0.04, 0.17, 0.014), (-0.026, 0.2, 0.048), "wing",
+                      [{"c": "finger", "x": (0.8, 1)}]))
+    return {"name": "bat_roost", "zh": "狐蝠（倒掛）", "ppm": 160, "palette": BAT_PAL, "parts": parts}
 
 
 # ------------------------------------------------------------------ 老鼠、蜥蜴、蛇
@@ -601,30 +703,40 @@ def snake():
 def crab():
     # 椰子蟹：體長可達 40 cm、腳展最大約 1 m → 畫體長 0.3、腳展約 0.7【假設：取中等個體】；
     # 多數深藍、部分帶紅；第一對是大螯，左螯比右螯大（Wikipedia、ADW；臺灣族群實測查無）
-    pal = {"shell": "#3d3a78", "shell_hi": "#5a5aa0", "belly": "#b5774a", "leg": "#3a3570", "joint": "#c07a3c",
-           "claw": "#4a4488", "claw_tip": "#1c1a2e", "eye": "#0a0a0a", "stalk": "#c07a3c"}
+    pal = {"shell": "#3d3a78", "shell_hi": "#6a6ab5", "belly": "#b5774a", "leg": "#3a3570", "joint": "#d07a34",
+           "claw": "#4c4692", "claw_tip": "#17152a", "eye": "#0a0a0a", "stalk": "#d07a34", "edge": "#2a2758"}
     parts = [
-        box("carapace", (0.14, 0.085, 0.15), (0, 0.085, 0.03), "shell",
-            [{"c": "shell_hi", "faces": ("+y",), "speckle": 0.3}, {"c": "belly", "faces": ("-y",)}]),
-        box("abdomen", (0.16, 0.09, 0.12), (0, 0.07, -0.1), "shell",
-            [{"c": "shell_hi", "faces": ("+y", "-z"), "bands": ("z", 0.04, 0.3)}, {"c": "belly", "faces": ("-y",)}]),
+        # 寬的頭胸甲
+        box("carapace", (0.20, 0.09, 0.15), (0, 0.125, 0.045), "shell",
+            [{"c": "shell_hi", "faces": ("+y",), "speckle": 0.3}, {"c": "edge", "faces": ("+y",), "x": (0.46, 0.54)},
+             {"c": "belly", "faces": ("-y",)}, {"c": "edge", "faces": SIDES + ("+z", "-z"), "y": (0, 0.25)}]),
+        # 腹部：比頭胸甲低，往後往下捲到身體底下
+        box("abdomen", (0.17, 0.10, 0.13), (0, 0.085, -0.075), "shell",
+            [{"c": "shell_hi", "faces": ("+y", "-z"), "bands": ("z", 0.035, 0.3)}, {"c": "belly", "faces": ("-y",)}],
+            rot=(-28, 0, 0)),
+        box("tail_fold", (0.13, 0.05, 0.07), (0, 0.04, -0.06), "belly", [{"c": "edge", "bands": ("z", 0.03, 0.3)}]),
     ]
-    parts += pair(box("eye_stalk", (0.012, 0.03, 0.012), (-0.03, 0.135, 0.1), "stalk", [{"c": "eye", "y": (0.5, 1)}]))
-    # 三對步足：往外張再往下折
-    for k, (z, rx) in enumerate(((0.07, 28), (0.02, 0), (-0.03, -28))):
-        up, knee = limb(f"leg{k}_a", (-0.06, 0.09, z), 0.17, (0.03, 0.03), "leg", rz=62, rx=rx,
-                        paint=[{"c": "joint", "y": (0.85, 1)}])
-        down, _ = limb(f"leg{k}_b", knee, knee[1] + 0.005, (0.022, 0.022), "leg", rz=170,
-                       paint=[{"c": "claw_tip", "y": (0.8, 1)}])
+    parts += pair(box("eye_stalk", (0.014, 0.035, 0.014), (-0.035, 0.185, 0.11), "stalk", [{"c": "eye", "y": (0.55, 1)}]))
+    # 步足：從頭胸甲兩側往外上方拱起，再折下來踩地；前兩對長，第三對短，各往前後張開
+    for k, (z, ry, reach) in enumerate(((0.085, 38, 0.17), (0.035, 0, 0.18), (-0.01, -40, 0.12))):
+        up, knee = limb(f"leg{k}_a", (-0.095, 0.12, z), reach, (0.034, 0.034), "leg", rz=52, ry=ry,
+                        paint=[{"c": "joint", "y": (0.82, 1)}])
+        down, _ = limb(f"leg{k}_b", knee, knee[1] / math.cos(math.radians(22)), (0.024, 0.024), "leg", rz=158, ry=ry,
+                       paint=[{"c": "claw_tip", "y": (0.78, 1)}])
         parts += pair(up) + pair(down)
-    # 大螯（左大右小）：先往前外伸，再接一塊厚的鉗
-    for side, scale in ((-1, 1.35), (1, 1.0)):
-        arm, wrist = limb(f"claw_arm{side}", (side * 0.055, 0.07, 0.09), 0.10 * scale, (0.04 * scale, 0.04 * scale),
-                          "leg", rx=70, rz=-side * 35, paint=[{"c": "joint", "y": (0.8, 1)}])
+    # 一對大螯舉在身體前面，左大右小：臂、厚厚的掌、上下兩指
+    for side, k in ((-1, 1.3), (1, 1.0)):
+        ry = 28 * side
+        arm, wrist = limb(f"claw_arm{side}", (side * 0.075, 0.105, 0.105), 0.10 * k, (0.045 * k, 0.045 * k), "leg",
+                          rx=98, ry=ry, paint=[{"c": "joint", "y": (0.78, 1)}])
         parts.append(arm)
-        parts.append(box(f"claw{side}", (0.06 * scale, 0.065 * scale, 0.1 * scale),
-                         (wrist[0], max(0.035 * scale, wrist[1] - 0.01), wrist[2] + 0.04 * scale), "claw",
-                         [{"c": "claw_tip", "z": (0.75, 1)}, {"c": "claw_tip", "faces": ("+z",)}]))
+        wy = max(wrist[1], 0.045 * k)
+        palm = (wrist[0], wy, wrist[2] + 0.04 * k)
+        parts.append(box(f"claw_palm{side}", (0.07 * k, 0.085 * k, 0.09 * k), palm, "claw",
+                         [{"c": "shell_hi", "faces": ("+y",), "speckle": 0.3}], rot=(0, ry, 0), pivot=(wrist[0], wy, wrist[2])))
+        for tag, dy, th in (("up", 0.026, 0.032), ("down", -0.03, 0.022)):
+            parts.append(box(f"claw_{tag}{side}", (0.05 * k, th * k, 0.07 * k), (palm[0], wy + dy * k, palm[2] + 0.075 * k),
+                             "claw", [{"c": "claw_tip", "z": (0.45, 1)}], rot=(0, ry, 0), pivot=(wrist[0], wy, wrist[2])))
     return {"name": "crab", "zh": "椰子蟹", "ppm": 140, "palette": pal, "parts": parts}
 
 
@@ -684,9 +796,9 @@ def all_models():
         muntjac("muntjac_buck", "山羌（公）", male=True),
         muntjac("muntjac_doe", "山羌（母）", male=False),
         muntjac("muntjac_fawn", "山羌（初生）", male=False, fawn=True),
-        boar("boar_m", "山豬（公）", "boar_m", tusks=True, mane=True),
-        boar("boar_f", "山豬（母）", "boar_f", tusks=False, mane=True),
-        boar("boar_piglet", "山豬（小豬）", "boar_f", tusks=False, mane=False, piglet=True),
+        boar("boar_m", "山豬（公）", "boar_m", male=True),
+        boar("boar_f", "山豬（母）", "boar_f", male=False),
+        boar("boar_piglet", "山豬（小豬）", "boar_f", male=False, piglet=True),
         pig(),
         goat("goat_billy", "山羊（公）", "goat_billy", EXTRA["goat_horn_billy"], EXTRA["goat_beard_billy"]),
         goat("goat_nanny", "山羊（母）", "goat_nanny", EXTRA["goat_horn_nanny"], EXTRA["goat_beard_nanny"]),
@@ -695,5 +807,5 @@ def all_models():
         buffalo("buffalo_calf", "水牛（小牛）", calf=True),
         chicken("rooster", "雞（公）"),
         chicken("hen", "雞（母、小雞）"),
-        bird(), bat(), rat(), lizard(), snake(), crab(), fish(), seafish(),
+        bird(), bird_perch(), bat(), bat_roost(), rat(), lizard(), snake(), crab(), fish(), seafish(),
     ]
