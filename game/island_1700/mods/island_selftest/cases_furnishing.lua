@@ -265,7 +265,8 @@ case("木板與木作、木提桶：原木劈木板要斧頭；木板牆先做�
 		T.check(txt and txt:find(zh, 1, true), "通則查得到：" .. zh)
 	end
 	T.check(island_guide.lookup("竹籃"):find("整個拿得起來", 1, true), "通則講得出竹籃整個拿得起來")
-	T.check(not island_guide.lookup("竹籃"):find("拆掉（pick_up）得回", 1, true), "整個拿得起來的不講拆")
-	T.check(island_guide.lookup("木板牆"):find("拆掉（pick_up）得回木板×3；繩子收不回來", 1, true), "木板牆拆了得回什麼")
+	-- 通則的拆除句子講拆多久、得回什麼（SPEC §4.5「拆除得回」：D62 之後一律帶工時，跟 cases_building 的竹牆同一句型）
+	T.check(not island_guide.lookup("竹籃"):find("拆掉（pick_up）", 1, true), "整個拿得起來的不講拆")
+	T.check(island_guide.lookup("木板牆"):find("拆掉（pick_up）約要 30 分鐘，得回木板×3；繩子收不回來", 1, true), "木板牆拆了得回什麼")
 	T.remove(st)
 end)
