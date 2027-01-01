@@ -11,6 +11,7 @@ local function item(name, desc, tex, stackmax, groups)
 		groups = groups,
 	})
 end
+island_items.item = item -- food.lua 的食物表也用這一個註冊
 
 -- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）；
 -- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）；
@@ -744,8 +745,8 @@ island_items.USE = {
 	["island_items:stone_axe"] = ("砍樹用（chop_tree）；砍同一棵樹要花鐵斧 %s 倍的時間"):format(STONE_WORK_X),
 	["island_items:stone_sword"] = "石頭打出來的長刃，有刃有尖（attack 的 with 寫它）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
-	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）",
-	["island_items:clay_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水，跟鐵鍋一樣用",
+	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）；熬糖、蒸糕、烙餅也用它（craft）",
+	["island_items:clay_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水，跟鐵鍋一樣用；熬糖、蒸糕、烙餅也用它（craft）",
 	["island_items:knife"] = "削竹竿、削木柄、削火鑽的工具；割得開皮肉（butcher）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉" .. island_items.fuel_zh() .. "；往燒著的火裡添柴（add_fuel）不用它",
 	["island_items:axe_head"] = "斧頭沒裝柄的鐵頭（木柄斷了剩下的，或鍛爐打出來的斧刃）；裝上木柄又是一把斧頭",
@@ -772,7 +773,7 @@ island_items.USE = {
 	["island_items:fruit"] = "刺莓叢上結的紅色小果（gather）",
 	["island_items:melia_fruit"] = "苦楝樹上結的黃色小果（gather）；味道很苦",
 	["island_items:handle"] = "枝柴削成的木柄",
-	["island_items:rope"] = "綁東西用，用一次少一條；做的時候對象寫「繩子」，就照身上有的材料挑一種做法",
+	["island_items:rope"] = "綁東西用，用一次少一條；做的時候對象寫「繩子」，就照身上有的材料挑一種做法；也能拿來牽牲口、拴牲口（lead），解下來還是一條繩子",
 	["island_items:cloth"] = "一匹布，能裁成布條（craft，對象寫「裁布條」）",
 	["island_items:ramie_root"] = "苧麻的地下莖，種在整好的田裡（sow）；種一次年年割得到莖，旱的時候不長但不會死",
 	["island_items:ramie_stem"] = "在田裡割苧麻得到（harvest）；刮掉外皮剩下的是苧麻纖維",
@@ -808,7 +809,7 @@ island_items.USE = {
 		.. "是露天火堆的 %d 倍久；灶裡燒著火時可以往裡面添柴（add_fuel）；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風")
 		:format(core.registered_nodes["island_nodes:stove_lit"]._burn_s / 3600,
 			core.registered_nodes["island_nodes:stove_lit"]._burn_s / core.registered_nodes["island_nodes:campfire"]._burn_s),
-	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到",
+	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到；可以生吃，也可以在火邊煨熟",
 	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊",
 	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位），同一個方位再放一片會往上疊；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = ROOF_USE,
@@ -1074,6 +1075,7 @@ end
 dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/strike.lua")
 dofile(core.get_modpath("island_items") .. "/firing.lua")
+dofile(core.get_modpath("island_items") .. "/food.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/animal_parts.lua") -- 要接在配方表之後
 dofile(core.get_modpath("island_items") .. "/crate.lua")

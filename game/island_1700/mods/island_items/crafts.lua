@@ -382,6 +382,10 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		end
 	end
 end
+-- 食物、農產加工、放著等的加工（food.lua 的資料表）
+for _, r in ipairs(island_items.FOOD_RECIPES) do
+	island_items.RECIPES[#island_items.RECIPES + 1] = r
+end
 
 -- ------------------------------------------------------------------
 -- 煎鹽（SPEC §3.4、附錄 B）：在海邊架鍋、生火，一鍋一鍋舀海水煎到乾，結出連苦滷一起的粗鹽。
@@ -557,15 +561,23 @@ end
 table.sort(parts)
 for _, name in ipairs(parts) do
 	local def = core.registered_nodes[name]
-	local r = by_product(def._same_part or name)
-	assert(r, "構件 " .. name .. " 沒有配方，算不出拆下來得回什麼")
-	assert(r.salvage, "構件 " .. name .. " 的配方沒寫 salvage（拆下來每種材料得回幾成）")
-	for item, rate in pairs(r.salvage) do
-		assert(r.ingredients[item] and rate >= 0 and rate <= 1, "構件 " .. name .. " 的 salvage 寫錯：" .. item)
+	if def._yields then
+		-- 放著等、已經成了的東西（釀好的酒、曬好的肉乾）：收下來得到的是成品，定義上直接寫好了
+		-- 收下來多久：跟拆掉還在等的那一個同一個數（同一條配方的 dismantle_mins）
+		local r = by_product(def._made_from)
+		assert(r and (r.dismantle_mins or 0) > 0, "放著等的 " .. name .. " 的配方沒寫 dismantle_mins")
+		core.override_item(name, { _salvage = def._yields, _salvage_lost = {}, _dismantle_s = r.dismantle_mins * 60 })
+	else
+		local r = by_product(def._same_part or name)
+		assert(r, "構件 " .. name .. " 沒有配方，算不出拆下來得回什麼")
+		assert(r.salvage, "構件 " .. name .. " 的配方沒寫 salvage（拆下來每種材料得回幾成）")
+		for item, rate in pairs(r.salvage) do
+			assert(r.ingredients[item] and rate >= 0 and rate <= 1, "構件 " .. name .. " 的 salvage 寫錯：" .. item)
+		end
+		assert((r.dismantle_mins or 0) > 0, "構件 " .. name .. " 的配方沒寫 dismantle_mins（拆一件要多久）")
+		local got, lost = island_items.salvage_of(r)
+		core.override_item(name, { _salvage = got, _salvage_lost = lost, _dismantle_s = r.dismantle_mins * 60 })
 	end
-	assert((r.dismantle_mins or 0) > 0, "構件 " .. name .. " 的配方沒寫 dismantle_mins（拆一件要多久）")
-	local got, lost = island_items.salvage_of(r)
-	core.override_item(name, { _salvage = got, _salvage_lost = lost, _dismantle_s = r.dismantle_mins * 60 })
 end
 
 -- 講成一句話：「竹竿×4；繩子收不回來」（拆除的回報、通則共用）

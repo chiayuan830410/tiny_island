@@ -30,6 +30,12 @@ local GOODS = {
 	{ zh = "地瓜", unit = "斤", item = "island_items:sweet_potato", price = 0.0024 },
 	{ zh = "芋頭", unit = "斤", item = "island_items:taro", price = 0.003 },   -- 價錢查無【假設】
 	{ zh = "花生", unit = "斤", item = "island_items:peanut", price = 0.01 },  -- 價錢查無【假設】
+	-- 2027-01-01 加：清單定案的作物種（價錢全部查無【假設】）
+	{ zh = "小麥", unit = "斤", item = "island_items:wheat", price = 0.008 },
+	{ zh = "蘿蔔子", unit = "把", item = "island_items:radish_seed", price = 0.005 },
+	{ zh = "西瓜", unit = "顆", item = "island_items:watermelon", price = 0.01 },
+	{ zh = "金瓜", unit = "顆", item = "island_items:pumpkin", price = 0.008 },
+	{ zh = "甘蔗", unit = "根", item = "island_items:sugarcane", price = 0.002 },
 	{ zh = "鹽", unit = "斤", item = "island_items:salt", price = 0.009 },
 	{ zh = "斧頭", unit = "把", item = "island_items:axe", price = 0.07 },
 	{ zh = "鋤頭", unit = "把", item = "island_items:hoe", price = 0.09 },

@@ -112,7 +112,9 @@ function island_actors.identify(st, text)
 		local sp = le and le._sp and island_animals and island_animals.SPECIES[le._sp]
 		local op = sp and o:get_pos()
 		if op and island_actors.animal_seen(pos, le, cond) then
-			add({ sp.zh }, { kind = "animal", label = sp.zh, where = at(pos, op), pron = "牠", school = sp.school ~= nil }, op)
+			-- tame＝養著的牲口；milk＝這一刻擠得出奶（牽、擠奶作用在哪一類要看）
+			add({ sp.zh }, { kind = "animal", label = sp.zh, where = at(pos, op), pron = "牠", school = sp.school ~= nil,
+				tame = sp.tame, milk = island_animals.milk_ready(le) > 0 }, op)
 		end
 	end
 	for _, c in ipairs(island_actors.carcasses_near(pos, SEE_M, cond)) do
@@ -286,8 +288,8 @@ end
 island_actors.ACTS_ON = {
 	harvest = { on = "田裡種的作物", none = "沒有東西可收", unknown = SEEN_NONE, plain = { "田", "作物" },
 		fits = function(t) return t.kind == "crop" or (t.kind == "field" and "ctx") end },
-	gather = { on = "長著的草木或碎石地", none = "沒有東西可採", empty = "上面現在沒有採得到的東西",
-		fits = function(t) return PLANT[t.kind] or false end },
+	gather = { on = "長著的草木、碎石地或擠得出奶的母畜", none = "沒有東西可採", empty = "上面現在沒有採得到的東西",
+		fits = function(t) return PLANT[t.kind] or (t.kind == "animal" and t.milk) or false end },
 	-- 砍樹的對象欄常順帶講到身上的東西（「砍樹生火要枝柴」），物品不拿來講
 	chop_tree = { on = "樹或竹子", none = "沒砍", skip = { held = true, ground = true, crate = true },
 		unknown = SEEN_NONE, plain_items = true,
@@ -295,6 +297,14 @@ island_actors.ACTS_ON = {
 	-- 打的對象：人由稱呼認（fight.lua），這裡只管「寫的是在場的別的東西」；魚群不是一隻一隻打的
 	attack = { on = "打得到的人或動物", none = "沒動手", unknown = "認不出要打的是誰、是什麼，沒動手",
 		fits = function(t) return t.kind == "animal" and not t.school end },
+	-- 牽、拴、放開：作用在養著的牲口上；要用的繩子也算（不在身上就講它在哪）。「拴」「放開」是做法，不算指名
+	lead = { on = "養著的牲口", none = "沒牽", unknown = SEEN_NONE, plain = { "拴", "放開", "解開", "繩" },
+		fits = function(t)
+			if t.kind == "animal" then
+				return t.tame or false
+			end
+			return item_of(t) == "island_items:rope" and t.item
+		end },
 	-- 解體：對象是動物的屍體（「屍體」「骨骸」兩個字本身不算指名哪一具）
 	butcher = { on = "動物的屍體", none = "沒動手", unknown = SEEN_NONE, plain = { "屍體", "骨骸" },
 		fits = function(t) return t.kind == "carcass" end },

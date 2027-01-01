@@ -1193,7 +1193,7 @@ case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦�
 	-- 原始碼裡每一個「做一段時間」的動作（busy、work）都要寫強度：漏寫的會被照站著算，
 	-- 以前就是這樣把歇著、等大腦回覆全算成勞動
 	local files = { "island_actors/actions.lua", "island_actors/perceive.lua", "island_actors/gather.lua",
-		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_actors/family.lua", "island_actors/smelt.lua", "island_brain/init.lua" }
+		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_actors/husbandry.lua", "island_actors/family.lua", "island_actors/smelt.lua", "island_brain/init.lua" }
 	local found, marks = 0, {}
 	for _, f in ipairs(files) do
 		local mod, rel = f:match("^([^/]+)/(.+)$")
@@ -3345,4 +3345,96 @@ case("衣服的保暖（SPEC §4.1）：開局那身 0.67 clo＝乾的 24°C；�
 		island_body.tick(b2, "rest", 0.25, { temp = 21, rain = 0, wind = 0, clo_extra = 0.25 })
 	end
 	T.check(b2.cold < b1.cold and b2.reserve > b1.reserve, "穿布衣比較不冷、少燒熱量")
+end)
+
+case("食物表：每一樣新食物都是真的物品、有重量；能吃的都有保存天數；裝在竹筒裡的喝完留下空竹筒", function()
+	local food = {}
+	for _, f in ipairs(island_items.FOOD) do
+		food[f.name] = f
+		T.check(core.registered_items[f.name], "食物是真的物品：" .. f.name)
+		T.check(island_items.KEEP_DAYS[f.name], "食物有保存天數：" .. f.name)
+	end
+	for _, s in ipairs(island_items.FOODSTUFF) do
+		local name = "island_items:" .. s.id
+		T.check(core.registered_items[name], "物品註冊了：" .. name)
+		T.check((island_items.KG[name] or 0) > 0, "有重量：" .. name)
+		T.eq(food[name] ~= nil, s.eat ~= nil, "能不能直接吃照資料：" .. name)
+		T.check(island_items.USE[name] or s.eat, "有用法或能吃（通則印得出東西）：" .. name)
+	end
+	for sp, m in pairs(island_items.MILK) do
+		T.eq(food[m.item].leaves, m.vessel, sp .. " 的奶喝完留下裝它的容器")
+		T.check(math.abs(island_items.KG[m.item] - island_items.KG[m.vessel] - m.vessel_l * 1.03) < 1e-6, "奶的重量＝容器＋奶")
+	end
+	T.eq(food["island_items:bamboo_tube_wine"].leaves, "island_items:bamboo_tube_empty", "酒喝完留下空竹筒")
+	-- 不能直接吃的
+	for _, id in ipairs({ "wheat", "flour", "watermelon", "pumpkin", "radish_seed", "rice_straw", "cane_top" }) do
+		T.check(not food["island_items:" .. id], id .. " 不能直接吃")
+	end
+	-- 數字照 SPEC 附錄 E「食物表」
+	T.eq(food["island_items:flatbread"].kcal, 498, "麵餅一張")
+	T.eq(food["island_items:brown_sugar"].kcal, 369, "烏糖一塊")
+	T.eq(food["island_items:steamed_cake"].kcal, 486, "蒸糕一塊")
+	T.eq(food["island_items:watermelon_slice"].kcal, 90, "西瓜一片")
+	T.eq(food["island_items:bamboo_tube_buffalo_milk"].kcal, 999, "牛奶一筒")
+	-- 曬乾只少了水：熱量跟那一塊生的一樣
+	T.eq(food["island_items:pork_jerky"].kcal, food["island_items:pork_raw"].kcal, "豬肉脯＝一塊生豬肉的熱量")
+	T.eq(food["island_items:fish_dried"].kcal, food["island_items:fish_raw"].kcal, "魚乾＝一斤生魚的熱量")
+	T.check(food["island_items:pork_jerky"].ill_p < food["island_items:pork_raw"].ill_p, "曬過的比生的乾淨")
+end)
+
+case("食物的做法是資料：材料、成品都是真的物品；火邊的都寫了場所；熬糖要鍋和木臼兩樣；鐵鍋算鍋", function()
+	local by_id = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		by_id[r.id] = r
+	end
+	for _, r in ipairs(island_items.FOOD_RECIPES) do
+		T.eq(by_id[r.id], r, "併進配方表了：" .. r.id)
+		T.check(core.registered_items[r.product] or core.registered_nodes[r.product], "成品存在：" .. r.product)
+		for name, n in pairs(r.ingredients) do
+			T.check(core.registered_items[name] and n >= 1, r.id .. " 的材料存在：" .. name)
+		end
+		T.check(r.mins > 0 and r.count >= 1, r.id .. " 有工時、份數")
+		T.eq(r.near_node, r.fire and "group:fire" or nil, r.id .. " 的場所")
+	end
+	local sugar = by_id.boil_sugar
+	T.eq(sugar.tool_group, "on_fire", "熬糖要鍋（放得上火的容器）")
+	T.eq(sugar.tools[1], "mortar", "熬糖另外要木臼")
+	T.check((core.registered_items["island_items:iron_pot"].groups.on_fire or 0) > 0
+		and (core.registered_items["island_items:clay_pot"].groups.on_fire or 0) > 0, "鐵鍋、陶鍋都放得上火")
+	T.check((core.registered_items["island_items:mortar"].groups.mortar or 0) > 0, "木臼有「木臼」這個屬性")
+	-- 十根蔗（10 公斤）出 0.6 公斤糖：製成率 6%（SPEC 附錄 C）
+	local cane_kg = sugar.ingredients["island_items:sugarcane"] * island_items.KG["island_items:sugarcane"]
+	local sugar_kg = sugar.count * island_items.KG["island_items:brown_sugar"]
+	T.check(math.abs(sugar_kg / cane_kg - 0.06) < 1e-6, "製成率 6%")
+end)
+
+case("放著等的加工：兩個樣子的方塊都在；日子照世界時鐘算；要曬的下雨天不算數", function()
+	for _, p in ipairs(island_items.PROCESSES) do
+		local waiting, done = core.registered_nodes["island_nodes:" .. p.id], core.registered_nodes["island_nodes:" .. p.id .. "_done"]
+		T.check(waiting and done, p.id .. " 兩個樣子都註冊了")
+		T.eq(waiting._state_zh, p.waiting_zh, "還在等的樣子")
+		T.eq(done._state_zh, p.done_zh, "成了的樣子")
+		T.eq(done._yields, p.yields, "成了得到什麼")
+		T.check(p.recipe.in_place and p.recipe.salvage, p.id .. " 是就地擺的、寫了沒成就收得回什麼")
+		for _, y in ipairs(p.yields) do
+			T.check(core.registered_items[y[1]], "成品存在：" .. y[1])
+		end
+	end
+	local DAY = 86400
+	local wine = island_items.PROCESSES[1]
+	T.check(not wine.dry_mm, "酒不看天氣")
+	T.eq(island_nodes.process_days_done(wine, 10 * DAY, 13.5 * DAY), 3.5, "不看天氣的：過了幾天就是幾天")
+	local rack = island_items.PROCESSES[2]
+	T.check(rack.dry_mm, "曬架看天氣")
+	-- 找一段有雨的日子：整天過完、雨量不超過門檻的才算
+	local from = 400
+	local want = 0
+	for day = from + 1, from + 59 do
+		if island_weather.day_info(day).rain <= rack.dry_mm then
+			want = want + 1
+		end
+	end
+	T.eq(island_nodes.process_days_done(rack, from * DAY + 100, (from + 60) * DAY + 100), want, "60 天裡沒下雨的日子")
+	T.check(want < 59, "這段日子裡真的有下雨天（" .. want .. "/59）")
+	T.eq(island_nodes.process_days_done(rack, from * DAY + 100, from * DAY + 50000), 0, "擺下去當天不算")
 end)

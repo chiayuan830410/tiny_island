@@ -391,10 +391,16 @@ local function build()
 		if c.perennial then
 			more[#more + 1] = "收成（harvest）只割地上的部分，根留在土裡，割過的那一格從頭再長，不必再種"
 		end
-		if c.extra then
-			more[#more + 1] = ("收成時每格另外得到約 %s %s%s"):format(tostring(c.extra.per_m2),
-				c.extra.item == c.seed and (c.seed_unit or "斤") or "個",
-				bare(c.extra.item))
+		-- 有的作物才有的性質：從作物表的欄位印
+		if c.heat then
+			more[#more + 1] = ("怕熱：天氣比 %d 度熱的日子不長，連續熱 %d 天會熱死"):format(c.heat.above_c, c.heat.die_days)
+		end
+		if c.bolt then
+			more[#more + 1] = ("熟了不收、再放 %d 天會開花結莢，那時候收到的是%s，不是%s"):format(
+				c.bolt.after_days, bare(c.bolt.item), bare(c.product))
+		end
+		if c.byproduct then
+			more[#more + 1] = "收的時候另外得到" .. bare(c.byproduct.item)
 		end
 		add("crop:" .. id, "作物", c.zh,
 			("種子是%s，一%s種 %d 格（sow）；約 %d 天%s"):format(bare(c.seed), c.seed_unit or "斤",
@@ -442,6 +448,21 @@ local function build()
 			end
 			more[#more + 1] = lf.feed == "none" and ("母的附近有成年的公的才" .. young)
 				or ("吃的不夠會瘦，瘦到底會餓死；母的夠肥、附近有成年的公的才" .. young)
+			-- 放在地上牠會吃的東西：從草料表印（只列牠吃的那幾類）
+			local eats = {}
+			for name, f in pairs(island_animals.FODDER) do
+				if lf.fodder and lf.fodder[f.kind] and core.registered_items[name] then
+					eats[#eats + 1] = bare(name)
+				end
+			end
+			table.sort(eats)
+			if #eats > 0 then
+				more[#more + 1] = "放在牠身邊地上（put_down）牠會吃的：" .. table.concat(eats, "、")
+			end
+			if lf.milk then
+				more[#more + 1] = ("母的生了小的之後約 %d 天有奶，一天擠得到約 %s 公升（gather，要有空竹筒）；瘦的奶少")
+					:format(lf.milk.days, tostring(lf.milk.l_per_day))
+			end
 		end
 		-- 特有的行為：數字都從物種資料印（island_animals/species_added.lua）
 		local at = sp.attack
@@ -468,6 +489,9 @@ local function build()
 		if sp.season_doy then
 			more[#more + 1] = ("一年裡只有 %d 月到 %d 月在，其餘時候不在這一帶"):format(
 				month_of(sp.season_doy[1]), month_of(sp.season_doy[2]))
+		end
+		if sp.tame then
+			more[#more + 1] = "可以用繩子牽著走、拴在樹或柱子旁（lead）"
 		end
 		if sp.school then
 			more[#more + 1] = "用漁網捕得最多，削尖的竹竿其次，徒手最少"

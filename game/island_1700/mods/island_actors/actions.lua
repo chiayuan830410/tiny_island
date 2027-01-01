@@ -175,6 +175,7 @@ local EFFORT = {
 	door = "light",
 	start_fire = "light",
 	add_fuel = "light",
+	lead = "light", -- 繫繩、解繩、拴【假設】
 	stop_bleeding = "light", -- 站著或蹲著按住傷口【假設】
 	put_out = "moderate",    -- 潑水、拿枝柴或布拍火【假設：查無；取跟採集、搭建同一級】
 	bellows = "heavy",       -- 一下一下壓皮囊鼓風，連續幾個小時【假設：查無；比照舂米、挖掘這類持續出力的活】
@@ -1030,6 +1031,9 @@ function island_actors.do_eat(st, target)
 				if f.water_l then
 					-- 粥裡的水是煮開過的；椰子水封在果殼裡
 					island_body.drink(st2.body, f.water_l, f.water_boiled and "boiled" or "nut")
+				end
+				if f.leaves then -- 裝奶、裝酒的竹筒：喝完容器還在
+					island_actors.add_to_held(st2, f.leaves, 1)
 				end
 				st2.wake = f.done
 			end
@@ -2504,23 +2508,22 @@ function island_actors.do_harvest(st, target)
 	st.act = {
 		kind = "work", effort = island_actors.EFFORT.harvest, zh = "在田裡收成", todo = todo, i = 1, per = per, left = per, n = 0, got = 0,
 		each = function(st2, p, a)
-			local id, amount, extra = island_farm.harvest(p)
+			local id, got = island_farm.harvest(p)
 			if id then
 				a.n = a.n + 1
-				a.crop = id
-				-- 零頭累積成一整份才入手（零頭照物品記）；中途被打斷，已經割下的還是你的
-				local function gain(item, n)
-					local f = (st2.harvest_frac[item] or 0) + n
-					local whole = math.floor(f + 1e-9)
-					st2.harvest_frac[item] = f - whole
+				a.crop = a.crop or id
+				-- 零頭累積成整個單位才入手（照物品記，副產物的稻草、蔗梢也一樣）；中途被打斷，已經割下的還是你的
+				for i, g in ipairs(got) do
+					local f = (st2.harvest_frac[g[1]] or 0) + g[2]
+					local whole = math.floor(f)
+					st2.harvest_frac[g[1]] = f - whole
 					if whole > 0 then
-						island_actors.add_to_held(st2, item, whole)
+						island_actors.add_to_held(st2, g[1], whole)
+						if i == 1 then
+							a.got = a.got + whole
+							a.got_item = g[1]
+						end
 					end
-					return whole
-				end
-				a.got = a.got + gain(island_farm.CROPS[id].product, amount)
-				for item, n in pairs(extra or {}) do
-					gain(item, n)
 				end
 			end
 		end,
@@ -2528,9 +2531,10 @@ function island_actors.do_harvest(st, target)
 			if a.n == 0 then
 				return "把枯掉的都拔乾淨了，什麼也沒收到"
 			end
-			local zh = island_farm.CROPS[a.crop or first._crop].zh
-			island_actors.log_event(st2, "收了" .. zh .. " " .. a.n .. " 格，得 " .. a.got .. " "
-				.. (island_farm.CROPS[a.crop or first._crop].unit or "斤"))
+			local c = island_farm.CROPS[a.crop or first._crop]
+			local zh = c.zh
+			island_actors.log_event(st2, ("收了%s %d 格，得%s %d %s"):format(zh, a.n,
+				a.got_item and short_zh(a.got_item) or "", a.got, c.unit or "斤"))
 			island_core.event("harvest", { who = st2.name, crop = a.crop, cells = a.n, jin = a.got })
 			island_actors.remember(st2, "我收成了" .. zh)
 			return "把身邊熟了的" .. zh .. "收下來了"

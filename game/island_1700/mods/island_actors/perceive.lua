@@ -1174,7 +1174,7 @@ function island_actors.snapshot(st)
 	for i = 1, math.min(SIGHT.parts_max, #parts) do
 		local p = parts[i]
 		local d = vector.distance(pos, p)
-		local ndef = core.registered_nodes[core.get_node(p).name]
+		local ndef = core.registered_nodes[island_nodes.ripen(p)]
 		gkeys[#gkeys + 1] = "shelter"
 		sight["shelter"] = "搭起來的構件"
 		-- 現在的樣子多半寫死在定義裡；要看方塊身上記的東西才知道的（煉爐的泥乾了沒）問 _state_fn
@@ -1467,6 +1467,10 @@ function island_actors.snapshot(st)
 	local carried = island_actors.open_water_held(st)
 	if carried then
 		body_feel[#body_feel + 1] = island_items.CARRY.feel_zh:format(carried.short or carried.zh)
+	end
+	local leading = island_actors.leading_text(st)
+	if leading then
+		body_feel[#body_feel + 1] = leading
 	end
 	if island_actors.is_heavy(st) then
 		body_feel[#body_feel + 1] = "身上背的東西很重"
@@ -2459,7 +2463,7 @@ dispatch = function(st, intent)
 		-- 指名的構件照 SPEC §4.3「對象怎麼認」對名字（「夯土牆」不會拆到旁邊的「土牆」）；一樣的取最近的；沒指名＝最近的
 		local part_names = {}
 		for i, p in ipairs(parts) do
-			part_names[i] = core.get_node(p).name
+			part_names[i] = island_nodes.ripen(p) -- 放著等的東西：日子夠了，這一刻就是成了的樣子
 		end
 		-- 沒指名＝只拆就在旁邊最近的那一件：沒講要拆什麼，不會走過去拆別處的牆
 		local hi = target == "" and (parts[1] and vector.distance(pos, parts[1]) < NEAR_M and 1)
@@ -2488,7 +2492,7 @@ dispatch = function(st, intent)
 			-- 拆一件多久寫在構件的資料裡（SPEC §4.5「拆除得回」；island_items 照配方填 _dismantle_s）
 			st.act = { kind = "busy", effort = island_actors.EFFORT.dismantle, left = core.registered_nodes[core.get_node(p).name]._dismantle_s,
 				carry = "dismantle", done = function(st2)
-				local n2 = core.get_node(p).name
+				local n2 = island_nodes.ripen(p) -- 放著等的東西：做的這段時間裡日子夠了，收到的就是成了的
 				local def2 = core.registered_nodes[n2]
 				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
 					-- 拆下來得回的是材料、有損耗（SPEC §4.5「拆除得回」）：得回什麼由 island_items 照配方算好放在 _salvage
@@ -2496,7 +2500,8 @@ dispatch = function(st, intent)
 					for _, g in ipairs(def2._salvage) do
 						island_actors.add_to_held(st2, g[1], g[2])
 					end
-					st2.wake = "把" .. def2.description .. "拆了下來，得回" .. island_items.salvage_zh(n2)
+					-- 成了的（釀好的酒、曬好的肉乾）是收成品，不是拆東西：講法寫在方塊定義上
+					st2.wake = (def2._take_zh or ("把" .. def2.description .. "拆了下來")) .. "，得回" .. island_items.salvage_zh(n2)
 					island_actors.log_event(st2, "拆下" .. def2.description)
 				end
 			end }
@@ -2796,6 +2801,10 @@ dispatch = function(st, intent)
 	end
 	if act == "stop_bleeding" then
 		island_actors.do_stop_bleeding(st, intent, pos) -- aid.lua
+		return
+	end
+	if act == "lead" then
+		island_actors.do_lead(st, intent.target)
 		return
 	end
 	if act == "attack" then

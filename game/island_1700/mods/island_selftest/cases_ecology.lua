@@ -813,3 +813,151 @@ case("穿山甲蜷成一團、狗跟自家人與吠生人、貓抓老鼠、石�
 	island_animals.remove(dam)
 	island_animals.remove(sire)
 end)
+
+-- ------------------------------------------------------------------
+-- 養牲口（SPEC §3.6「養牲口」：餵、牽與拴、擠奶、抱窩）
+-- ------------------------------------------------------------------
+local function ground_count(pos, r, itemname)
+	local n = 0
+	for _, o in ipairs(core.get_objects_inside_radius(pos, r)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and ItemStack(le.itemstring):get_name() == itemname then
+			n = n + ItemStack(le.itemstring):get_count()
+		end
+	end
+	return n
+end
+
+case("餵牲口：草料表每一列都對得上物種的食性；沒草的時候地上有稻草的牛不會瘦、雞不吃稻草", function()
+	for name, f in pairs(island_animals.FODDER) do
+		T.check(f.dm_kg > 0 and f.kind, name .. " 有乾物量和類別")
+	end
+	local buffalo, chicken = island_animals.SPECIES.buffalo.life, island_animals.SPECIES.chicken.life
+	T.check(buffalo.feed.roughage and not chicken.feed.roughage, "牛吃粗料、雞不吃")
+	T.check(chicken.feed.grain, "雞吃穀")
+
+	local g = T.flat(-320, 240, 12)
+	T.set_day(40)
+	local cow = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 0), 1)
+	local hen = island_animals.spawn_at("chicken", vector.offset(g, 8, 0.5, 8), 1)
+	cow._cond, hen._cond = 0.8, 0.8
+	island_animals.tether(cow, cow.object:get_pos()) -- 拴著：走不開，測起來才知道牠吃的是哪一堆
+	island_grass.barren = true
+	-- 一頭 350 公斤的牛一天吃體重 2%＝7 公斤乾物；一捆稻草 2.79 公斤 → 一天約 2.5 捆
+	core.add_item(vector.offset(g, 1, 0.5, 0), "island_items:rice_straw 30")
+	core.add_item(vector.offset(g, 8, 0.5, 7), "island_items:rice_straw 5")
+	T.sleep(1)
+	T.pass_days(5)
+	local left = ground_count(g, 3, "island_items:rice_straw")
+	T.check(left < 30 and left >= 10, "五天吃掉十幾捆稻草（剩 " .. left .. " 捆）")
+	T.check(cow._cond >= 0.75, "有稻草吃的牛沒有瘦（" .. cow._cond .. "）")
+	T.eq(ground_count(vector.offset(g, 8, 0, 7), 2, "island_items:rice_straw"), 5, "雞身邊的稻草沒有少")
+	T.check(hen._cond < 0.8, "沒草、沒穀的雞瘦了")
+	-- 稻草吃完之後：拴著、沒草、沒人餵 → 一直瘦下去
+	for _, o in ipairs(core.get_objects_inside_radius(g, 4)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" then
+			o:remove()
+		end
+	end
+	T.pass_days(10)
+	T.check(cow._cond < 0.6, "沒得吃的牛瘦了（" .. cow._cond .. "）")
+	island_grass.barren = false
+	cow.object:remove()
+	hen.object:remove()
+end)
+
+case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快照看得到；放開拿回繩子；野的牽不了", function()
+	local g = T.flat(-340, 280, 16)
+	T.set_day(41)
+	local goat = island_animals.spawn_at("goat", vector.offset(g, 3, 0.5, 0), 1)
+	local st = T.actor(vector.offset(g, 0, 1, 0), {})
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "身上沒有繩子", "沒有繩子牽不了")
+	st.held[#st.held + 1] = { name = "island_items:rope", count = 1 }
+	local w = T.intent(st, { action = "lead", target = "山羊" }, 60)
+	T.eq(w, "用繩子繫住了山羊，牽在手上", "牽起來")
+	T.eq(T.count(st, "island_items:rope"), 0, "繩子在羊身上")
+	T.eq(island_animals.led_by(st.id), goat, "世界記著是誰牽著")
+	T.check(table.concat(island_actors.snapshot(st)["身體"], "｜"):find("手上用繩子牽著一隻山羊", 1, true), "身體欄看得到")
+	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "手上已經牽著山羊了", "一次只牽一隻")
+	-- 走三十公尺：羊跟著
+	T.intent(st, { action = "walk", target = "東邊不遠處" }, 60)
+	T.intent(st, { action = "walk", target = "東邊不遠處" }, 60)
+	T.sleep(2)
+	local d = vector.distance(goat.object:get_pos(), st.obj:get_pos())
+	T.check(d < 5, "羊跟在身邊（" .. d .. " 公尺）")
+	-- 拴：身邊沒有立著的東西拴不了；立一根木柱就行
+	T.eq(T.intent(st, { action = "lead", target = "拴起來" }), "身邊沒有立著、拴得住的東西", "沒東西可拴")
+	local sp = vector.round(st.obj:get_pos())
+	core.set_node(vector.offset(sp, 1, 0, 0), { name = "island_nodes:wooden_post" })
+	w = T.intent(st, { action = "lead", target = "把羊拴在柱子上" }, 60)
+	T.eq(w, "把山羊拴在旁邊的木柱上了", "拴住")
+	T.eq(island_animals.rope_state(goat), "tether", "拴著")
+	T.eq(island_animals.led_by(st.id), nil, "手上沒有牽著了")
+	local tied = goat.object:get_pos()
+	T.pass(6 * 3600, 120)
+	T.check(vector.distance(goat.object:get_pos(), tied) <= island_animals.TETHER_M + 1.5, "六小時後還在繩長以內")
+	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(snap:find("用繩子拴著", 1, true), "快照看得到拴著：" .. snap)
+	-- 放開：繩子回到手上
+	w = T.intent(st, { action = "lead", target = "放開山羊" }, 60)
+	T.eq(w, "把山羊身上的繩子解下來，放開了", "放開")
+	T.eq(T.count(st, "island_items:rope"), 1, "繩子拿回來了")
+	T.eq(island_animals.rope_state(goat), nil, "羊身上沒有繩子")
+	-- 野的牽不了
+	local deer = island_animals.spawn_at("deer", vector.offset(sp, 6, 0.5, 6), 1)
+	w = T.intent(st, { action = "lead", target = "梅花鹿" })
+	T.check(w:find("不是養著的牲口", 1, true), "野生的牽不了：" .. w)
+	-- 牲口死了，繩子掉在原地
+	island_animals.lead(goat, st.id)
+	local gp = goat.object:get_pos()
+	island_animals.die(goat, island_animals.SPECIES.goat, "測試")
+	T.sleep(1)
+	T.eq(ground_count(gp, 3, "island_items:rope"), 1, "繩子掉在原地")
+	deer.object:remove()
+	core.remove_node(vector.offset(sp, 1, 0, 0))
+	T.remove(st)
+end)
+
+case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、擠過要等；抱窩的母雞不下蛋", function()
+	local g = T.flat(-360, 320, 12)
+	T.set_day(50)
+	local cow = island_animals.spawn_at("buffalo", vector.offset(g, 2, 0.5, 0), 1)
+	local st = T.actor(vector.offset(g, 0, 1, 0), {})
+	T.sleep(1)
+	cow._cond = 1
+	T.eq(island_animals.milk_ready(cow), 0, "沒生過的沒有奶")
+	local w = T.intent(st, { action = "gather", target = "牛奶" })
+	T.check(w:find("沒有", 1, true), "沒有奶可擠：" .. w)
+	-- 生了小的：從這一天起有奶
+	local calf = island_animals.birth(cow, island_animals.SPECIES.buffalo)
+	T.check(calf and cow._milk_until, "生了小牛，母牛開始有奶")
+	T.pass_days(1)
+	cow._cond = 1
+	T.check(math.abs(island_animals.milk_ready(cow) - 2) < 0.2, "一天漲兩公升（" .. island_animals.milk_ready(cow) .. "）")
+	w = T.intent(st, { action = "gather", target = "牛奶" }, 120)
+	T.eq(w, "身上沒有空的竹筒可以裝奶，沒有擠", "沒有竹筒")
+	st.held[#st.held + 1] = { name = "island_items:bamboo_tube_empty", count = 3 }
+	w = T.intent(st, { action = "gather", target = "牛奶" }, 120)
+	T.check(w:find("裝滿了 2 個竹筒", 1, true) or w:find("裝滿了 1 個竹筒", 1, true), "擠奶：" .. w)
+	T.check(T.count(st, "island_items:bamboo_tube_buffalo_milk") >= 1, "牛奶入手")
+	T.check(island_animals.milk_ready(cow) < 0.3, "剛擠過，乳房是空的")
+	-- 泌乳期過了就沒有
+	cow._milk_until = island_clock.now() / 86400 - 1
+	T.eq(island_animals.milk_ready(cow), 0, "過了泌乳期沒有奶")
+
+	-- 抱窩：懷著（孵蛋）的母雞不下蛋
+	local hen = island_animals.spawn_at("chicken", vector.offset(g, -6, 0.5, -6), 1)
+	hen._cond = 1
+	hen._due = island_clock.now() / 86400 + 400 -- 一直抱著
+	local hp = hen.object:get_pos()
+	T.pass_days(120)
+	T.eq(ground_count(hp, 50, "island_items:egg"), 0, "抱窩的一百二十天一顆蛋都沒下")
+	cow.object:remove()
+	hen.object:remove()
+	if calf.object:get_pos() then
+		calf.object:remove()
+	end
+	T.remove(st)
+end)

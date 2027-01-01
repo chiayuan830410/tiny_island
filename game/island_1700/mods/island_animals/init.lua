@@ -20,6 +20,16 @@ dofile(MP .. "/carcass.lua")
 --   在動的時候播哪一段動畫、播多快：模型產生器寫在 model_sizes.lua 的 motion（見下面「動畫」）。
 --   走動時身體佔多高（過不過得去、游水吃水多深）＝成體模型的實際高度，不另外寫一個數（SPEC §3.6）。
 --   不同物種不共用模型（自動測試會檢查）。
+-- tame：養著的牲口（船上帶來的）——不怕人，可以用繩子牽、拴（SPEC §3.6「牽與拴」）。
+-- life.fodder：放在地上牠吃得下哪幾類東西（FODDER 表的 kind；沒寫＝只吃草和田裡的作物）。
+--   （life.feed = "none" 是另一回事：牠真正的食物世界裡還沒有，不結算吃，見 species_added.lua）
+-- life.milk：生過小的之後擠得出奶。l_per_day＝人一天擠得到幾公升（小的吃剩的）；days＝生產後擠得了幾天。
+--   出處與【假設】見 SPEC 附錄 C「牲口的奶」
+-- 泌乳（life.milk）：l_per_day＝肥的母畜一天擠得到幾公升、days＝生了之後有奶幾天。
+-- 【假設】：沼澤型水牛、非乳用本地山羊的泌乳量與泌乳期 2027-01-01 查無數字，
+-- 只有定性的一句「沼澤型水牛主要役用，只有少量的奶」（Singh & Barwal 2010）。取小的數
+local BUFFALO_MILK = { l_per_day = 2, days = 240 }
+local GOAT_MILK = { l_per_day = 0.5, days = 120 }
 local SPECIES = {
 	deer = { zh = "梅花鹿", guide = "吃草，也吃田裡的作物；跑得快但沒耐力，追久了會累垮",
 		look = { f = "deer_doe", m = "deer_stag" }, -- 公鹿成年才有角；小鹿跟母鹿同樣有白斑，用母鹿的模型縮小
@@ -41,6 +51,7 @@ local SPECIES = {
 			mate_range = 300,         -- 公鹿要在幾公尺內（發情期公鹿會四處找母鹿）【假設】
 			mate_min_cond = 0.5,      -- 身體狀況幾成以上才懷得上【假設】
 			birth_min_cond = 0.3,     -- 臨盆時低於這個就保不住【假設】
+			fodder = { roughage = true, vine = true },
 			max_age_days = 12 * 365,  -- 野外壽命約 10–12 年（弱出處）
 			starve_days = 40,         -- 完全沒得吃，幾天餓死【假設】
 			recover_days = 20,        -- 吃飽幾天養回來【假設】
@@ -58,6 +69,7 @@ local SPECIES = {
 			maturity_days = 334, gestation_days = 115, mating_doy = { 1, 365 }, litter = 3,
 			conceive_per_day = 0.004, mate_range = 300, mate_min_cond = 0.5, birth_min_cond = 0.3,
 			max_age_days = 10 * 365, starve_days = 40, recover_days = 20, move_below_frac = 0.3,
+			fodder = { grain = true, tuber = true, vine = true },
 		},
 		count = 6, band = { 150, 400 }, ground = { grass = true, grass_dark = true } },
 	muntjac = { zh = "山羌", guide = "吃草；個子小，很會躲",
@@ -70,10 +82,12 @@ local SPECIES = {
 			maturity_days = 150, gestation_days = 210, mating_doy = { 1, 365 }, litter = 1,
 			conceive_per_day = 0.01, mate_range = 300, mate_min_cond = 0.5, birth_min_cond = 0.3,
 			max_age_days = 10 * 365, starve_days = 30, recover_days = 20, move_below_frac = 0.3,
+			fodder = { roughage = true, vine = true },
 		},
 		count = 8, band = { 120, 380 }, ground = { grass = true, grass_dark = true } },
 	-- 家畜家禽（船上帶來的，count=0：島上原本沒有）。不怕人；吃草，也吃田裡的作物
-	chicken = { zh = "雞", guide = "母雞會下蛋，掉在牠附近的地上；啄食草葉，也吃田裡的作物",
+	chicken = { zh = "雞", guide = "母雞會下蛋，掉在牠附近的地上，抱窩孵蛋的那段日子不下；啄食草葉，也吃田裡的作物",
+		tame = true,
 		look = { f = "hen", m = "rooster" }, -- 小雞的絨羽顏色查無，用母雞的模型縮小
 		medium = "ground", active = "day",
 		wander = 0.8, flee_dist = 0, flee_speed = 0,
@@ -85,9 +99,11 @@ local SPECIES = {
 			max_age_days = 10 * 365, starve_days = 15, recover_days = 10, move_below_frac = 0.3,
 			eggs_per_year = 40, -- 傳統放養母雞（FAO：20–60）
 			hatch = true, -- 小的是孵出來的：gestation_days＝孵蛋天數、litter＝一窩孵出幾隻（通則講成「孵」不講「懷」）
+			fodder = { grain = true },
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	pig = { zh = "豬", guide = "吃草，也吃田裡的作物",
+		tame = true,
 		look = { f = "pig" }, -- 公母外形差不多，共用
 		medium = "ground", active = "day",
 		wander = 0.7, flee_dist = 0, flee_speed = 0, hide = true,
@@ -97,9 +113,11 @@ local SPECIES = {
 			maturity_days = 240, gestation_days = 116, mating_doy = { 1, 365 }, litter = 9,
 			conceive_per_day = 0.008, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
 			max_age_days = 10 * 365, starve_days = 40, recover_days = 20, move_below_frac = 0.3,
+			fodder = { grain = true, tuber = true, vine = true },
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	goat = { zh = "山羊", guide = "吃草，也吃田裡的作物",
+		tame = true,
 		look = { f = "goat_nanny", m = "goat_billy", young = "goat_kid" }, -- 小羊沒有角和鬚【假設：長到成年才換】
 		medium = "ground", active = "day",
 		wander = 0.9, flee_dist = 0, flee_speed = 0, hide = true,
@@ -109,9 +127,12 @@ local SPECIES = {
 			maturity_days = 242, gestation_days = 147, mating_doy = { 1, 365 }, litter = 2,
 			conceive_per_day = 0.007, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
 			max_age_days = 12 * 365, starve_days = 40, recover_days = 20, move_below_frac = 0.3,
+			fodder = { roughage = true, vine = true, tuber = true, grain = true },
+			milk = GOAT_MILK,
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	buffalo = { zh = "水牛", guide = "吃草，吃得多，也吃田裡的作物",
+		tame = true,
 		look = { f = "buffalo", young = "buffalo_calf", young_days = 365 }, -- 公母體型無顯著差異，共用；小牛沒有角【假設：滿一歲換】
 		medium = "ground", active = "day",
 		wander = 0.6, flee_dist = 0, flee_speed = 0, hide = true,
@@ -121,6 +142,8 @@ local SPECIES = {
 			maturity_days = 1000, gestation_days = 330, mating_doy = { 1, 365 }, litter = 1,
 			conceive_per_day = 0.004, mate_range = 60, mate_min_cond = 0.5, birth_min_cond = 0.3,
 			max_age_days = 20 * 365, starve_days = 50, recover_days = 30, move_below_frac = 0.3,
+			fodder = { roughage = true, vine = true, tuber = true, grain = true },
+			milk = BUFFALO_MILK,
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
 	bird = { look = { all = "bird", rest = "bird_perch" }, zh = "鳥", kg = 0.05, medium = "air", active = "day",
@@ -161,6 +184,14 @@ for sp, def in pairs(dofile(MP .. "/species_added.lua")) do
 	assert(not SPECIES[sp], "物種重複：" .. sp)
 	SPECIES[sp] = def
 end
+
+-- 牽與拴（SPEC §3.6）。單位：公尺、公尺／模擬秒
+local LEAD_SLACK_M = 2    -- 牽著走：離牽的人這麼遠以內就不用動（繩子是鬆的）
+local LEAD_BREAK_M = 10   -- 離得比這遠＝沒跟上（被擋住、人跑掉），繩子脫手
+local LEAD_SPEED = 3.0    -- 牽著走時跟得上的速度【假設：不拖慢牽的人；牛實際走得比人慢，沒做】
+local TETHER_M = 3        -- 拴著的牲口離拴的地方最遠幾公尺（繩長）【假設】
+island_animals.TETHER_M = TETHER_M
+local ROPE_ITEM = "island_items:rope" -- 牽、拴用的繩子（物品由 island_items 註冊；這裡只在牲口死掉時把它掉回地上）
 
 local STEP_LOW = 1.1 -- 一般走獸跨得過的高度（公尺）；一格半的竹籬過不去（SPEC §3.6）
 -- 閒晃：每隔一陣子決定一次要不要走動，要走就走一小段。
@@ -377,6 +408,14 @@ function island_animals.describe(le)
 		return nil -- 洄游的：不在季節裡就不在這裡
 	end
 	local text = "一" .. (sp.unit or "隻") .. sp.zh
+	-- 繩子看得到：拴著、有人牽著、身上拖著一條沒人拿的繩子
+	if le._tether then
+		text = text .. "，用繩子拴著"
+	elseif le._led_by then
+		text = text .. "，有人用繩子牽著"
+	elseif le._rope then
+		text = text .. "，身上繫著一條繩子"
+	end
 	if sp.school then
 		local frac = school_kg(le) / sp.school.k_kg
 		text = text .. (frac > 0.6 and "，密密麻麻" or frac < 0.25 and "，稀稀落落" or "")
@@ -434,6 +473,9 @@ local function record_of(le)
 		sex = le._sex, born = le._born, cond = le._cond, due = le._due, life_h = le._life_h,
 		inj = le._inj, -- 身上的傷（重開機帶著）
 		owner = le._owner, rest = le._rest,
+		-- 牽著的不存（重開機後沒有人拿著繩子）：繩子還在牠身上
+		rope = le._rope, tether = le._tether, fed = le._fed,
+		milk_until = le._milk_until, milked = le._milked,
 	}
 end
 island_animals.record_of = record_of
@@ -540,6 +582,69 @@ core.register_globalstep(function(dtime)
 	end
 end)
 
+-- ------------------------------------------------------------------
+-- 牽與拴（SPEC §3.6）。繩子是一件真的東西：拴上去就在牠身上，解下來才回到人手上。
+-- 這裡只管動物這一邊的狀態；誰來牽、有沒有繩子由 island_actors 決定。
+-- ------------------------------------------------------------------
+-- 牠身上有沒有繩子、現在怎樣：nil＝沒有｜"tether"＝拴著｜"led"＝有人牽著｜"loose"＝繫著沒人拿
+function island_animals.rope_state(le)
+	return le._tether and "tether" or le._led_by and "led" or le._rope and "loose" or nil
+end
+
+-- 由 actor_id 這個人牽著（繩子已經在牠身上或這一刻繫上）
+function island_animals.lead(le, actor_id)
+	le._rope, le._led_by, le._tether = true, actor_id, nil
+end
+
+-- 拴在 pos（樹、柱子、籬笆旁）：牠只能在繩長以內活動
+function island_animals.tether(le, pos)
+	le._rope, le._led_by, le._tether = true, nil, vector.round(pos)
+	le._home = le._tether
+end
+
+-- 放手（繩子留在牠身上）；untie＝把繩子也解下來
+function island_animals.release(le, untie)
+	le._led_by, le._tether = nil, nil
+	if untie then
+		le._rope = nil
+	end
+	local p = le.object:get_pos()
+	le._home = p and vector.round(p) or le._home
+end
+
+-- actor_id 現在牽著的那一隻（沒有＝nil）
+function island_animals.led_by(actor_id)
+	for _, le in pairs(island_animals.tracked()) do
+		if le._led_by == actor_id and le.object:get_pos() then
+			return le
+		end
+	end
+end
+
+-- ------------------------------------------------------------------
+-- 擠奶（SPEC §3.6）：生過小的、還在泌乳期的母畜才有。乳房裡的奶從上次擠過之後慢慢漲回來，
+-- 最多漲到一天的量【假設】。
+-- ------------------------------------------------------------------
+-- 現在擠得到幾公升（不是泌乳的母畜＝0）
+function island_animals.milk_ready(le)
+	local sp = SPECIES[le._sp or ""]
+	local m = sp and sp.life and sp.life.milk
+	local now = island_clock.now() / 86400
+	if not m or le._sex ~= "f" or not le._milk_until or now >= le._milk_until then
+		return 0
+	end
+	local since = math.min(1, now - (le._milked or now))
+	-- 瘦的母畜奶少：照身體狀況打折
+	return m.l_per_day * since * math.max(0, le._cond or 0)
+end
+
+-- 擠掉：回傳擠到幾公升
+function island_animals.take_milk(le)
+	local l = island_animals.milk_ready(le)
+	le._milked = island_clock.now() / 86400
+	return l
+end
+
 -- 這一隻現在多重（公斤）、身上有哪一種肉、幾塊（依體重與肥瘦；沒有肉的資料＝nil, 0）、
 -- 解體的副產物（骨、筋、脂肪、角、羽毛；island_items.animal_parts，脂肪跟肉用同一個體重肥瘦係數）
 function island_animals.carcass_of(le, def)
@@ -558,9 +663,12 @@ function island_animals.carcass_of(le, def)
 end
 
 -- 死亡：不論怎麼死（被獵、餓死、老死……都走這裡），原地留下屍體、從世界移除（SPEC §3.6 屍體）。
--- 肉和皮都還在屍體上，要解體才拿得到。魚群是一群、不是一具身體，不留屍體
+-- 肉和皮都還在屍體上，要解體才拿得到。魚群是一群、不是一具身體，不留屍體。身上的繩子掉在原地
 function island_animals.die(le, def, cause)
 	local p = le.object:get_pos()
+	if le._rope and p then
+		core.add_item(p, ROPE_ITEM)
+	end
 	if not def.school then
 		local kg, meat_item, meat, parts = island_animals.carcass_of(le, def)
 		island_carcass.place(p, island_carcass.new(le._sp, def.zh, kg, meat_item, meat, def.hide, cause,
@@ -608,6 +716,11 @@ function island_animals.birth(mother, def)
 	})
 	if le then
 		island_core.event("animal_birth", { sp = mother._sp, x = math.floor(p.x), z = math.floor(p.z) })
+		-- 生了小的才有奶（泌乳期從這一天算）
+		local m = def.life.milk
+		if m then
+			mother._milk_until, mother._milked = now_day + m.days, now_day
+		end
 	end
 	return le
 end
@@ -776,6 +889,31 @@ local function animal_step(self, dt, first)
 			return
 		end
 	end
+	-- 被人牽著：跟著那個人走，別的都不管（不閒晃、不分日夜）。跟丟了＝繩子脫手，繩子還在牠身上
+	if self._led_by then
+		local st = island_actors and island_actors.get(self._led_by)
+		local lp = st and not st.dead and st.last_pos
+		local d = lp and vector.distance(pos, lp)
+		if not d or d > LEAD_BREAK_M then
+			island_animals.release(self)
+			if st and not st.dead then
+				island_actors.add_note(st, "牽著的" .. def.zh .. "沒跟上，繩子脫手了")
+			end
+		else
+			self._going = nil
+			if d > LEAD_SLACK_M then
+				local dir = vector.normalize({ x = lp.x - pos.x, y = 0, z = lp.z - pos.z })
+				move(self, def, pos, dir, math.min((d - LEAD_SLACK_M) / dt, LEAD_SPEED), dt)
+			end
+			self._home = vector.round(pos)
+			return
+		end
+	end
+	-- 拴著：活動圈就是繩長
+	local leash = self._tether and TETHER_M or LEASH_M[def.medium]
+	if self._tether then
+		self._home = self._tether
+	end
 	self._timer = (self._timer or 0) - dt
 	self._flee = math.max(0, (self._flee or 0) - dt)
 	-- 這一小步裡還在走的時間：一段路剩不到一小步就只走剩下的（伺服器忙的時候一小步會變長，
@@ -839,7 +977,7 @@ local function animal_step(self, dt, first)
 				self._dir = vector.normalize({ x = self._dir.x, y = (math.random() - 0.45) * 0.5, z = self._dir.z })
 			end
 			-- 離家太遠就往回（魚困在自己那段溪、其他動物有活動圈）
-			if vector.distance(pos, self._home) > LEASH_M[def.medium] then
+			if vector.distance(pos, self._home) > leash then
 				self._dir = vector.direction(pos, self._home)
 				if def.medium ~= "air" then
 					self._dir = vector.normalize({ x = self._dir.x, y = 0, z = self._dir.z })
@@ -856,7 +994,7 @@ local function animal_step(self, dt, first)
 		if def.medium ~= "air" then
 			back.y = 0
 		end
-		if vector.length(back) > LEASH_M[def.medium] and vector.dot(back, self._dir) < 0 then
+		if vector.length(back) > leash and vector.dot(back, self._dir) < 0 then
 			self._dir = vector.normalize(back)
 		end
 		if not move(self, def, pos, self._dir, def.wander, walk_t) then
@@ -923,6 +1061,8 @@ for name, def in pairs(SPECIES) do
 				self._owner = rec.owner
 				self._rest = rec.rest
 				island_animals.apply_look(self, def, now_day)
+				self._rope, self._tether, self._fed = rec.rope, rec.tether, rec.fed
+				self._milk_until, self._milked = rec.milk_until, rec.milked
 			end
 			self._inj = type(rec.inj) == "table" and rec.inj or nil
 			if def.life or def.school then
