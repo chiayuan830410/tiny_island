@@ -10,6 +10,8 @@
 #                                   （--guide 放最前面；不加就不動 GUIDE.md——平常跑測試不該弄髒工作區）
 #
 # 完整日誌在 server/testdata/last-<組名>.log（單一容器時是 last-all.log）。
+# 同一個資料夾同時只能跑一份（server/testdata/.lock）；第二份會直接結束、回傳 2。
+# 平常用 make test（G=組 F=過濾）跑，開頭會先收掉中斷過的測試留下的容器。
 cd "$(dirname "$0")/.."
 
 # 案例分組＝island_selftest/cases_<組名>.lua；新增一組要同時加進那個 mod 的 init.lua
@@ -25,10 +27,33 @@ else
   filter="${1:-}"
 fi
 
+source tools/names.env
+# compose project＝固定前綴＋資料夾名，跟正式伺服器（主資料夾的 project tiny_island）分開：
+# 同名時在主資料夾對其中一邊 down --remove-orphans 會連另一邊的容器一起收掉（SPEC §13）
+project="${TEST_PROJECT_PREFIX}${${PWD:t}:l}"
+project=${project//[^a-z0-9_-]/-}
+
 mkdir -p server/testdata
+# 同一個資料夾同時只能跑一份：後開的那份開頭會把前一份正在用的世界刪掉。
+# mkdir 是原子的，拿得到才算搶到；上一份被 kill -9 留下的鎖，看裡面記的 pid 已經不在就接手
+lock=server/testdata/.lock
+if ! mkdir "$lock" 2>/dev/null; then
+  holder=$(<"$lock/pid" 2>/dev/null)
+  if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then
+    print -u2 "這個資料夾已經有一份 selftest 在跑（pid $holder），等它跑完再開"; exit 2
+  fi
+  print -u2 "（接手上一份沒收掉的鎖：pid ${holder:-不明} 已經不在）"
+fi
+print $$ > "$lock/pid"
+trap 'rm -rf "$lock"' EXIT
+trap 'exit 130' INT TERM
+
 # 每次用新的世界資料夾名稱：刪掉舊世界後馬上在同一路徑重建，
-# Docker Desktop 的檔案共享偶爾跟不上（sqlite 開檔失敗）
-rm -rf server/testdata/world-*(N) server/testdata/last-*.log(N) server/testdata/minetest-*.conf(N)
+# Docker Desktop 的檔案共享偶爾跟不上（sqlite 開檔失敗）。
+# 引擎的 debug.txt 是接著寫的，開機時超過 50 MB 才換成 debug.txt.1（引擎 debug_log_size_max 的預設）；
+# 24 組同時寫同一個檔，測試又用不到舊的，每次清掉
+rm -rf server/testdata/world-*(N) server/testdata/last-*.log(N) server/testdata/minetest-*.conf(N) \
+  server/testdata/.minetest/debug.txt(N) server/testdata/.minetest/debug.txt.1(N)
 stamp=$(date +%s)
 
 # run_one <標籤> <組（逗號分隔，空＝全部）> <過濾字串>
@@ -39,7 +64,7 @@ run_one() {
   { cat server/testconf/minetest.conf
     print "island_selftest_groups = $2"
     print "island_selftest_filter = $3" } > "server/testdata/minetest-$label.conf"
-  docker compose -f docker-compose.test.yml run --rm -T \
+  docker compose -p "$project" -f docker-compose.test.yml run --rm -T \
     luanti-test --world "/var/lib/minetest/$world" --gameid island_1700 \
     --config "/var/lib/minetest/minetest-$label.conf" > "server/testdata/last-$label.log" 2>&1
 }
