@@ -216,7 +216,8 @@ case("鹿的生死：沒草吃會變瘦、四十天餓死、每一頭都留下�
 end)
 
 case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬死了肉在屍體上不掉在地上、通則查得到", function()
-	local g = T.flat(-300, 200, 16)
+	-- 過六十天之後還要在這塊地上放山豬、山羌；雞會走開，不能靠牠們鎖著這塊地
+	local g = T.keep(T.flat(-300, 200, 16))
 	T.set_day(1)
 	-- 船貨裡的牲口：一母一公
 	local hen = island_animals.spawn_at("chicken", vector.offset(g, 2, 0.5, 0), 1)
@@ -293,7 +294,8 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 end)
 
 case("屍體：被打死、餓死、老死都在原地留下屍體，肉不掉在地上；老鼠也留；魚群不留；掉進深水沉底；資料跟著那一格存著", function()
-	local g = T.flat(-340, 140, 14)
+	-- 整個案例沒有人站著；動物一隻一隻死，最後一隻死了就沒有誰鎖著這塊地，後面還要在這裡放魚、讀屍體的資料
+	local g = T.keep(T.flat(-340, 140, 14))
 	T.set_day(30)
 	local function bodies(sp)
 		local list = {}

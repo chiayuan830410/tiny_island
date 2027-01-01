@@ -38,6 +38,7 @@ end
 -- 距離都取在 60 公尺內：這一段的遮蔽照實際的方塊算，結果不跟著平台外的天然地形變
 case("看人三級：三十幾公尺認得出是誰，五十八公尺只看得出是個人，牆擋住就什麼都沒有，站高了看得過牆", function()
 	local g, a, b = pair(-200, 380, 58)
+	T.keep(g) -- 等一下牆築在兩個人正中間，離兩邊各 29 公尺，不在任何一個人鎖住的那一圈裡
 	local s = seen(a)
 	T.check(s:find("一個人（東，幾十步外）", 1, true), "五十八公尺外只看得出是個人：" .. s)
 	T.check(not s:find("乙某", 1, true), "認識的人遠了也叫不出名字：" .. s)
@@ -110,7 +111,7 @@ case("火的樣子：三十公尺外白天看得出燒得正旺、火小了的�
 	local g = T.flat(-40, 300, 24)
 	clear_animals(g)
 	local st = T.actor(vector.offset(g, -15, 0, 0), {})
-	local fire = vector.offset(g, 15, 0, 0)
+	local fire = T.keep(vector.offset(g, 15, 0, 0)) -- 火離人 30 公尺，不在人鎖住的那一圈裡；下面隔著等待改它的資料
 	local per = core.registered_nodes["island_nodes:campfire"]._burn_s
 	local F = island_nodes.FIRE
 	core.set_node(fire, { name = "island_nodes:campfire" })
@@ -167,8 +168,10 @@ case("動物：大的遠遠認得出是哪一種，草裡的小動物只知道�
 	local g = T.flat(-120, 300, 50)
 	clear_animals(g)
 	local st = T.actor(vector.offset(g, -20, 0, 0), {})
-	local buffalo = island_animals.spawn_at("buffalo", vector.offset(g, 20, 0.5, 0), 1)
-	local lizard = island_animals.spawn_at("lizard", vector.offset(g, -20, 0.5, 30), 1)
+	-- 兩隻都放在離人 30、40 公尺的地方（不在人鎖住的那一圈裡）；那一塊不在記憶體的話放不上去
+	local buffalo = island_animals.spawn_at("buffalo", T.keep(vector.offset(g, 20, 0.5, 0)), 1)
+	local lizard = island_animals.spawn_at("lizard", T.keep(vector.offset(g, -20, 0.5, 30)), 1)
+	T.check(buffalo and lizard, "水牛和蜥蜴放得上去")
 	-- 量的是這兩個距離：等的這一秒真實時間就是好幾分鐘模擬時間，白天牠們會閒晃開好幾公尺
 	T.still(buffalo)
 	T.still(lizard)
@@ -219,6 +222,7 @@ case("遠處搭起來的東西：四十公尺外的一排牆講成一處；登�
 	local g = T.flat(-40, 420, 40)
 	clear_animals(g)
 	local st = T.actor(vector.offset(g, -25, 0, 0), {})
+	T.keep(vector.offset(g, 18, 0, 0)) -- 牆砌在離人 43 公尺的地方，不在人鎖住的那一圈裡
 	local function sites_near()
 		local n = 0
 		for _, s in ipairs(island_core.structures.sites()) do

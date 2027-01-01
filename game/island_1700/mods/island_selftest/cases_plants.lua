@@ -295,97 +295,99 @@ case("生成出來的地跟規則對得上：樹冠跨過區塊邊界也是完�
 	-- 挑別的案例不會去整地的地方：同一個世界裡別的案例鋪過平台的地上沒有樹
 	local boxes = { { -392, -313, 20, 99 }, { -262, -203, 60, 119 } }
 	local seen_kind = {}
-	local function emerge(minp, maxp)
-		local done = false
-		core.emerge_area(vector.offset(minp, -16, 0, -16), vector.offset(maxp, 16, 0, 16), function(_, _, remaining)
-			done = done or remaining == 0
-		end)
-		T.wait(function() return done end, 180, "生成")
+	-- 樹冠、整棵樹會伸出那一塊地：四周多要一個區塊
+	local MARGIN = 16
+	local function wider(minp, maxp)
+		return vector.offset(minp, -MARGIN, 0, -MARGIN), vector.offset(maxp, MARGIN, 0, MARGIN)
 	end
 	for _, b in ipairs(boxes) do
 		local minp, maxp = { x = b[1], y = -32, z = b[3] }, { x = b[2], y = 127, z = b[4] }
 		-- 轉 90 度：(x,z) → (-z,x)
 		local rmin, rmax = { x = -b[4], y = -32, z = b[1] }, { x = -b[3], y = 127, z = b[2] }
-		emerge(minp, maxp)
-		emerge(rmin, rmax)
-		local planned = 0
-		for z = b[3], b[4] do
-			for x = b[1], b[2] do
-				local p = island_mapgen.plant_at(x, z)
-				if p then
-					local at = { x = x, y = p.h + 1, z = z }
-					local rat = { x = -z, y = p.h + 1, z = x }
-					local name = core.get_node(at).name
-					local what = ("(%d,%d,%d) 該是 %s %s，實際是 %s"):format(at.x, at.y, at.z, p.kind, tostring(p.species), name)
-					if p.kind == "bush" then
-						T.eq(island_nodes.species_of(name) or "generic", p.species, what)
-						T.check(core.get_item_group(name, "bush") > 0, what)
-						seen_kind["bush:" .. p.species] = true
-					else
-						planned = planned + 1
-						local tree, rtree = island_items.collect_tree(at), island_items.collect_tree(rat)
-						T.check(tree and rtree, what)
-						T.eq(#tree.trunk, p.ht, what .. "：高度")
-						T.eq(#rtree.trunk, p.ht, what .. "：轉 90 度那一棵的高度")
-						T.eq(#rtree.leaves, #tree.leaves, what .. "：轉 90 度那一棵，收得到的樹葉一樣多")
-						if p.kind == "tree" then
-							local _, id = island_items.tree_species(at)
-							T.eq(id, p.species, what)
-							T.eq(select(2, island_items.tree_species(rat)), p.species, what .. "：轉 90 度那一棵")
-							-- 自己樹形上的每一格都長出來了（被地形或別棵樹佔住的除外），跨過區塊邊界也一樣
-							local ground = vector.offset(at, 0, -1, 0)
-							for _, c in ipairs(island_nodes.tree_cells(id, p.ht, p.turn)) do
-								local cp = vector.offset(ground, c[1], c[2], c[3])
-								T.check(core.get_node(cp).name ~= "air",
-									("%s：樹形上的 (%d,%d,%d) 是空的"):format(what, cp.x, cp.y, cp.z))
-							end
-							seen_kind["tree:" .. id] = true
+		-- 兩塊地都要讀，而且要在同一步裡讀完：等第二塊生成的時候，第一塊沒有人鎖著，照樣會閒置期滿被卸掉
+		-- （2027-01-02 機器很忙時「該是九芎，實際是 ignore」就是這樣；當時還直接用引擎的回報，SPEC §7）。
+		-- 整段比對都在兩塊地同時讀得到的那一步裡做
+		local diff = T.emerge_all({ { wider(minp, maxp) }, { wider(rmin, rmax) } }, function()
+			local planned = 0
+			for z = b[3], b[4] do
+				for x = b[1], b[2] do
+					local p = island_mapgen.plant_at(x, z)
+					if p then
+						local at = { x = x, y = p.h + 1, z = z }
+						local rat = { x = -z, y = p.h + 1, z = x }
+						local name = core.get_node(at).name
+						local what = ("(%d,%d,%d) 該是 %s %s，實際是 %s"):format(at.x, at.y, at.z, p.kind, tostring(p.species), name)
+						if p.kind == "bush" then
+							T.eq(island_nodes.species_of(name) or "generic", p.species, what)
+							T.check(core.get_item_group(name, "bush") > 0, what)
+							seen_kind["bush:" .. p.species] = true
 						else
-							T.check(tree.is_bamboo and rtree.is_bamboo, what)
-							seen_kind.bamboo = true
+							planned = planned + 1
+							local tree, rtree = island_items.collect_tree(at), island_items.collect_tree(rat)
+							T.check(tree and rtree, what)
+							T.eq(#tree.trunk, p.ht, what .. "：高度")
+							T.eq(#rtree.trunk, p.ht, what .. "：轉 90 度那一棵的高度")
+							T.eq(#rtree.leaves, #tree.leaves, what .. "：轉 90 度那一棵，收得到的樹葉一樣多")
+							if p.kind == "tree" then
+								local _, id = island_items.tree_species(at)
+								T.eq(id, p.species, what)
+								T.eq(select(2, island_items.tree_species(rat)), p.species, what .. "：轉 90 度那一棵")
+								-- 自己樹形上的每一格都長出來了（被地形或別棵樹佔住的除外），跨過區塊邊界也一樣
+								local ground = vector.offset(at, 0, -1, 0)
+								for _, c in ipairs(island_nodes.tree_cells(id, p.ht, p.turn)) do
+									local cp = vector.offset(ground, c[1], c[2], c[3])
+									T.check(core.get_node(cp).name ~= "air",
+										("%s：樹形上的 (%d,%d,%d) 是空的"):format(what, cp.x, cp.y, cp.z))
+								end
+								seen_kind["tree:" .. id] = true
+							else
+								T.check(tree.is_bamboo and rtree.is_bamboo, what)
+								seen_kind.bamboo = true
+							end
 						end
 					end
 				end
 			end
-		end
-		-- 反過來：地上每一棵樹、每一叢竹都是規則種的，沒有多出來的
-		local bases = 0
-		for _, p in ipairs(core.find_nodes_in_area(minp, maxp, island_nodes.TRUNK_GROUPS)) do
-			if not island_items.is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) then
-				bases = bases + 1
-			end
-		end
-		T.eq(bases, planned, "x=" .. b[1] .. " 這一塊的樹和竹的棵數")
-		-- 樹葉、灌叢是不是「有果」的樣子跟著季節走，由 ABM 慢慢換（每 20 真實秒輪到六分之一，island_actors/gather.lua）：
-		-- 剛生成的兩塊地換到哪裡看運氣，不是生成的事。兩塊都先照現在的規則換一次再比，比的才是生成本身
-		-- （這一條以前時好時壞：差 32 格、138 格，差的全是「有果／沒果」的葉和刺莓叢）
-		for _, box in ipairs({ { minp, maxp }, { rmin, rmax } }) do
-			local a, b = vector.offset(box[1], -2, 0, -2), vector.offset(box[2], 2, 0, 2) -- 樹冠伸出樹幹 2 格
-			for _, p in ipairs(core.find_nodes_in_area(a, b, island_nodes.TRUNK_GROUPS)) do
+			-- 反過來：地上每一棵樹、每一叢竹都是規則種的，沒有多出來的
+			local bases = 0
+			for _, p in ipairs(core.find_nodes_in_area(minp, maxp, island_nodes.TRUNK_GROUPS)) do
 				if not island_items.is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) then
-					island_actors.refresh_tree(p)
+					bases = bases + 1
 				end
 			end
-			for _, p in ipairs(core.find_nodes_in_area(a, b, { "group:bush" })) do
-				island_actors.refresh_bush(p)
+			T.eq(bases, planned, "x=" .. b[1] .. " 這一塊的樹和竹的棵數")
+			-- 樹葉、灌叢是不是「有果」的樣子跟著季節走，由 ABM 慢慢換（每 20 真實秒輪到六分之一，island_actors/gather.lua）：
+			-- 剛生成的兩塊地換到哪裡看運氣，不是生成的事。兩塊都先照現在的規則換一次再比，比的才是生成本身
+			-- （這一條以前時好時壞：差 32 格、138 格，差的全是「有果／沒果」的葉和刺莓叢）
+			for _, box in ipairs({ { minp, maxp }, { rmin, rmax } }) do
+				local a, b = vector.offset(box[1], -2, 0, -2), vector.offset(box[2], 2, 0, 2) -- 樹冠伸出樹幹 2 格
+				for _, p in ipairs(core.find_nodes_in_area(a, b, island_nodes.TRUNK_GROUPS)) do
+					if not island_items.is_trunk(core.get_node(vector.offset(p, 0, -1, 0)).name) then
+						island_actors.refresh_tree(p)
+					end
+				end
+				for _, p in ipairs(core.find_nodes_in_area(a, b, { "group:bush" })) do
+					island_actors.refresh_bush(p)
+				end
 			end
-		end
-		-- 整塊地一格一格比：轉過去的那一塊，每一格是同一種方塊
-		local diff = 0
-		for z = b[3], b[4], 1 do
-			for x = b[1], b[2] do
-				local h = island_mapgen.height(x, z)
-				for y = h - 1, h + 10 do
-					local a, r = core.get_node({ x = x, y = y, z = z }).name, core.get_node({ x = -z, y = y, z = x }).name
-					if a ~= r then
-						diff = diff + 1
-						if diff <= 5 then
-							core.log("action", ("[selftest] 　不一樣：(%d,%d,%d) %s ↔ (%d,%d,%d) %s"):format(x, y, z, a, -z, y, x, r))
+			-- 整塊地一格一格比：轉過去的那一塊，每一格是同一種方塊
+			local diff = 0
+			for z = b[3], b[4], 1 do
+				for x = b[1], b[2] do
+					local h = island_mapgen.height(x, z)
+					for y = h - 1, h + 10 do
+						local a, r = core.get_node({ x = x, y = y, z = z }).name, core.get_node({ x = -z, y = y, z = x }).name
+						if a ~= r then
+							diff = diff + 1
+							if diff <= 5 then
+								core.log("action", ("[selftest] 　不一樣：(%d,%d,%d) %s ↔ (%d,%d,%d) %s"):format(x, y, z, a, -z, y, x, r))
+							end
 						end
 					end
 				end
 			end
-		end
+			return diff
+		end)
 		T.eq(diff, 0, "x=" .. b[1] .. " 這一塊跟轉 90 度那一塊不一樣的格數")
 	end
 	for id, sp in pairs(island_items.TREE_SPECIES) do

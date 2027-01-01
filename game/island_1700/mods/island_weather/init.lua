@@ -234,11 +234,14 @@ end
 
 -- 頭上有沒有東西遮著（樹葉不算：久雨照樣淋透；柱子、籬笆、架子這類有縫的構件也不算，
 -- 資料上是 rain_open 群組，SPEC §4.5「構件總表」的「遮雨」欄）
+-- 頭上那一柱可能跨到上面一個區塊，而上面那一塊不一定在記憶體裡（人在下面一層、火在沒人的地方）：
+-- 讀不到就先讀回來，不然有頂的火、燈、泥牆會被當成露天的，被雨澆熄、沖垮。
+-- 還沒生成過的（讀回來還是沒有）：天然的地形上面不會憑空有頂，當成沒有遮
 function island_weather.sheltered(pos)
 	local p = vector.round(pos)
 	for dy = 1, SHELTER_SCAN do
-		local n = core.get_node({ x = p.x, y = p.y + dy, z = p.z }).name
-		local def = core.registered_nodes[n]
+		local node = island_core.node_at({ x = p.x, y = p.y + dy, z = p.z })
+		local def = node and core.registered_nodes[node.name]
 		if def and def.walkable and (def.groups.leaves or 0) == 0 and (def.groups.rain_open or 0) == 0 then
 			return true
 		end
