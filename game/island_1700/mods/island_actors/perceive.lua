@@ -292,6 +292,21 @@ local function visible(pos, target_pos, base_range, f)
 	return false
 end
 
+-- 看人（SPEC §4.2 看人看多遠）
+local PERSON_NEAR_M = 24  -- 這麼近的人一定看得到（公尺）
+local PERSON_SEE_M = 60   -- 再遠到這裡，中間沒東西擋著才看得到（公尺）【假設，跟貨箱同距離】
+local EYE_M = 1.5         -- 眼睛離腳多高（公尺）
+local SEEN_MAX = 6        -- 「方位」欄最多講幾個「最後看到的人」
+local function sees_person(pos, op, vf)
+	if visible(pos, op, PERSON_NEAR_M, vf) then
+		return true
+	end
+	if vector.distance(pos, op) > PERSON_SEE_M * vf then
+		return false
+	end
+	return core.line_of_sight(vector.offset(pos, 0, EYE_M, 0), vector.offset(op, 0, EYE_M, 0))
+end
+
 -- 眼睛看得到的範圍（公尺）：感知與找路之前先把這個範圍從磁碟載進來，
 -- 沒有玩家在線時遠處的區塊不會自己載入（還沒生成過的地不會因此生成）
 local SIGHT_LOAD = 64
@@ -304,6 +319,7 @@ function island_actors.snapshot(st)
 	local pos = st.obj:get_pos()
 	island_actors.load_sight(pos)
 	local seen = {}
+	local in_view = {}
 	local vf = vision_factor()
 
 	-- 人（其他角色；玩家＝觀察者，一律不可見）
@@ -311,13 +327,26 @@ function island_actors.snapshot(st)
 		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
 			local op = other.obj:get_pos()
 			local d = vector.distance(pos, op)
-			if visible(pos, op, 24, vf) then
+			if sees_person(pos, op, vf) then
 				local who = st.known[other.id] or "一個陌生人"
+				-- 走路的人看得出往哪邊走
+				local going = other.act.kind == "walk" and other.act.target
+					and vector.distance(op, other.act.target) > 2
+					and dir_word(other.act.target.x - op.x, other.act.target.z - op.z) or nil
+				in_view[other.id] = true
+				if st.known[other.id] then
+					-- 親眼看到的最後位置（SPEC §4.2 最後看到的人）
+					st.seen = st.seen or {}
+					st.seen[other.id] = { x = op.x, y = op.y, z = op.z, going = going, t = island_clock.now() }
+				end
 				local doing = ({
 					idle = "站著", sleep = "躺著睡覺", walk = "正在走路", work = other.act.zh,
 					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
 					rest = "坐著休息", observe = "在張望",
 				})[other.act.kind] or "站著"
+				if going then
+					doing = "正往" .. going .. "走"
+				end
 				if other.act.thinking then
 					doing = "站著" -- 思考中的人，外觀就是站著
 				elseif other.act.pose == "rest" then
@@ -473,6 +502,23 @@ function island_actors.snapshot(st)
 	if st.stream and vector.distance(pos, st.stream) > math.max(6, math.floor(20 * vf)) then
 		places[#places + 1] = "看過流水的地方在" .. dir_word(st.stream.x - pos.x, st.stream.z - pos.z)
 			.. "，" .. far_word(vector.distance(pos, st.stream))
+	end
+	-- 最後看到的人：認得、現在不在視線裡的，講他親眼看到的最後位置
+	local gone = {}
+	for id, rec in pairs(st.seen or {}) do
+		if not in_view[id] and st.known[id] then
+			gone[#gone + 1] = { id = id, rec = rec }
+		end
+	end
+	table.sort(gone, function(a, b)
+		return (a.rec.t or 0) > (b.rec.t or 0)
+	end)
+	for i = 1, math.min(SEEN_MAX, #gone) do
+		local rec = gone[i].rec
+		local d = vector.distance(pos, rec)
+		places[#places + 1] = "最後看到" .. st.known[gone[i].id] .. "是在"
+			.. (d < 6 and "這附近" or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)))
+			.. (rec.going and ("，那時他正往" .. rec.going .. "走") or "")
 	end
 	if #places == 0 then
 		places = nil
@@ -657,6 +703,92 @@ local function nearest_item_drop(pos, want, whole_name)
 	return best, bname
 end
 
+-- 對象欄講的是哪個認得的人（只能用自己記得的稱呼指認）
+local function find_person(st, text)
+	if not text or text == "" then
+		return nil
+	end
+	local best
+	for _, other in pairs(island_actors.all()) do
+		local label = st.known[other.id]
+		if label and other.id ~= st.id then
+			if label == text then
+				return other
+			elseif text:find(label, 1, true) then
+				best = best or other
+			end
+		end
+	end
+	return best
+end
+
+-- 朝 (ux,uz) 走 maxd 公尺，碰到深水之前能走多遠（公尺）、是不是被水擋下來的
+local function dry_reach(st, pos, ux, uz, maxd, swim)
+	if (st.in_water and not st.on_bottom) or swim then
+		return maxd, false
+	end
+	for d = 1, math.floor(maxd) do
+		if deep_water(math.floor(pos.x + ux * d + 0.5), math.floor(pos.z + uz * d + 0.5), pos.y) then
+			return d - EDGE_MARGIN, true
+		end
+	end
+	return maxd, false
+end
+
+-- 走向一個認得的人（小腦）：看得到就走向他，看不到就走向最後看到他的地方。
+-- 一次走一段，走完把同一個意圖再落地一次（他可能動了、可能出現在視線裡）。
+-- 回傳 "here"＝已經在 reach 內；"going"＝安排好了（或已經回報走不了）；
+-- "lost"＝到了最後看到他的地方卻沒看到；"unknown"＝不知道他在哪
+local APPROACH_LEGS = 16 -- 最多接幾段（一段 25 m；16 段＝400 m）
+local function approach(st, pos, other, intent, reach)
+	local label = st.known[other.id]
+	local op = not other.dead and other.obj:get_pos()
+	local goal, near
+	if op and sees_person(pos, op, vision_factor()) then
+		if vector.distance(pos, op) <= reach then
+			return "here"
+		end
+		goal, near = op, reach * 0.8
+	else
+		local rec = st.seen and st.seen[other.id]
+		if not rec then
+			return "unknown"
+		end
+		if vector.distance(pos, rec) < 3 then
+			st.seen[other.id] = nil -- 人不在這裡了：他不再知道那個人在哪
+			return "lost"
+		end
+		goal, near = rec, 0
+	end
+	local legs = (intent.legs or 0) + 1
+	if legs > APPROACH_LEGS then
+		st.wake = "走了好長一段路，還是沒走到" .. label .. "那裡"
+		st.act = { kind = "idle" }
+		return "going"
+	end
+	local ox, oz = goal.x - pos.x, goal.z - pos.z
+	local d = math.sqrt(ox * ox + oz * oz)
+	local step = math.min(d - near, WALK_STEP)
+	local can, wet = dry_reach(st, pos, ox / d, oz / d, step)
+	if can < 1 then
+		st.wake = "往" .. label .. "那邊是深水，沒有往前走"
+		st.act = { kind = "idle" }
+		return "going"
+	end
+	local again = {}
+	for k, v in pairs(intent) do
+		again[k] = v
+	end
+	-- 接下去的每一段不再重記一次、不清掉路上聽到的話
+	again.legs, again.after_speaking, again.remember = legs, true, nil
+	island_actors.walk_to(st, { x = pos.x + ox / d * can, y = pos.y, z = pos.z + oz / d * can },
+		wet and { kind = "busy", left = 0.1, done_wake = "走到水邊停下了，再往前水很深" }
+		or { now = true, done = function(st2)
+			island_actors.apply_intent(st2, again)
+		end })
+	return "going"
+end
+
 local dispatch
 
 -- 意圖落地。同一件「立刻就有結果」的事連做第三次起，每次要多花一段時間才知道結果：
@@ -716,14 +848,34 @@ dispatch = function(st, intent)
 		st.idle_streak = 0
 	end
 
-	-- 行動紀錄（觀察者面板用）：每個意圖落地都記一行
-	island_actors.log_event(st, "打算：" .. act
-		.. ((intent.target or "") ~= "" and ("→" .. intent.target) or "")
-		.. ((intent.say or "") ~= "" and "（開口說話）" or ""))
+	-- 行動紀錄（觀察者面板用）：每個意圖落地都記一行（小腦接的下一段不重記）
+	if not intent.legs then
+		island_actors.log_event(st, "打算：" .. act
+			.. ((intent.target or "") ~= "" and ("→" .. intent.target) or "")
+			.. ((intent.say or "") ~= "" and "（開口說話）" or ""))
+	end
 
 	if (intent.say or "") ~= "" or act == "speak" then
-		island_actors.do_speak(st, intent.say ~= "" and intent.say or "……",
+		-- 指名的人不在聽得到的地方：先走過去再開口（SPEC §4.3 說話）
+		-- 只有「專程說話」才走過去；手上另有別的事的人，話是順口說的
+		local listener = find_person(st, intent.to)
+		if listener and act == "speak" then
+			local how = approach(st, pos, listener, intent, island_actors.HEAR_M - 3)
+			if how == "going" then
+				return
+			elseif how == "lost" then
+				st.wake = "走到最後看到" .. st.known[listener.id] .. "的地方，沒看到他，話沒說出口"
+				st.act = { kind = "idle" }
+				return
+			end
+		end
+		local n, heard_by = island_actors.do_speak(st, intent.say ~= "" and intent.say or "……",
 			intent.to, intent.introduce_as)
+		if listener and not heard_by[listener.id] then
+			st.act.done_wake = "話說完了；" .. st.known[listener.id] .. "不在聽得到的地方"
+		elseif n == 0 then
+			st.act.done_wake = "話說完了；附近沒有人聽到"
+		end
 		-- 別的動作同時帶了話：說完接著做（SPEC §4.3 說話）。以前動作在這裡被丟掉
 		if act ~= "speak" and act ~= "" and st.act.kind == "busy" then
 			local rest = { action = act, target = intent.target, reason = intent.reason, after_speaking = true }
@@ -741,24 +893,41 @@ dispatch = function(st, intent)
 			island_actors.walk_to(st, { x = tx, y = pos.y, z = tz }, nil)
 			return
 		end
-		for _, other in pairs(island_actors.all()) do
-			-- 只能用「自己記得的稱呼」指認人；不認識的用「陌生人」指最近那位
-			local label = st.known[other.id]
-			local hit = (label and (label == target or target:find(label, 1, true)))
-				or (not label and other.id ~= st.id and target:find("陌生人", 1, true))
-			if hit then
-				local op = other.obj:get_pos()
-				if op then
-					-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）
-					if vector.distance(pos, op) > 1.6 then
-						local stop_at = vector.add(op, vector.multiply(vector.direction(op, pos), 1.4))
-						island_actors.walk_to(st, stop_at, nil)
-					else
-						st.wake = "就在" .. (st.known[other.id] or "那個陌生人") .. "身邊"
-						st.act = { kind = "idle" }
-					end
-					return
+		-- 認得的人：看得到就走向他，看不到就走向最後看到他的地方（SPEC §4.3 移動）
+		local person = find_person(st, target)
+		if person then
+			local how = approach(st, pos, person, intent, 1.6)
+			local label = st.known[person.id]
+			if how == "here" then
+				st.wake = "就在" .. label .. "身邊"
+			elseif how == "lost" then
+				st.wake = "走到最後看到" .. label .. "的地方，沒看到他"
+			elseif how == "unknown" then
+				st.wake = "不知道" .. label .. "現在在哪裡，沒有動"
+			end
+			if how ~= "going" then
+				st.act = { kind = "idle" }
+			end
+			return
+		end
+		-- 不認識的人用「陌生人」指：看得到的裡面最近那位
+		if target:find("陌生人", 1, true) then
+			local near, nd
+			for _, other in pairs(island_actors.all()) do
+				local op = other.id ~= st.id and not st.known[other.id] and not other.dead and other.obj:get_pos()
+				if op and sees_person(pos, op, vision_factor()) and (not nd or vector.distance(pos, op) < nd) then
+					near, nd = op, vector.distance(pos, op)
 				end
+			end
+			if near then
+				-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）
+				if nd > 1.6 then
+					island_actors.walk_to(st, vector.add(near, vector.multiply(vector.direction(near, pos), 1.4)), nil)
+				else
+					st.wake = "就在那個陌生人身邊"
+					st.act = { kind = "idle" }
+				end
+				return
 			end
 		end
 		-- 看得到的地上的東西：走到它旁邊

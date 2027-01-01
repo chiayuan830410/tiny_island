@@ -447,6 +447,14 @@ function island_actors.step(st, lua, dtime)
 		end
 		local wp = st.path and st.path[st.path_i]
 		if not wp then
+			-- 走完這一段馬上接下一段（小腦自己接的路）：不煞車，人不會每 25 公尺頓一下
+			if st.queue and st.queue.now then
+				local q = st.queue
+				st.queue = nil
+				st.act = { kind = "idle" }
+				q.done(st)
+				return
+			end
 			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 			st.act = st.queue or { kind = "idle" }
 			st.queue = nil

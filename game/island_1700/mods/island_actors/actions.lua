@@ -360,15 +360,20 @@ end
 
 -- 說話。claimed＝這句話裡自報的稱呼（可以不報；報什麼世界不驗證——
 -- 聽的人記住的就是那串字，真名假名是他們之間的事，SPEC §4.2）。
+-- 回傳：聽到的人數、聽到的人（id → true）
+island_actors.HEAR_M = 15 -- 說話聽得到多遠（公尺）
 function island_actors.do_speak(st, text, to_name, claimed)
 	local pos = st.obj:get_pos()
+	local n, who = 0, {}
 	island_actors.say(st, text)
 	island_actors.remember(st, "我說：「" .. text .. "」")
 	core.chat_send_all(island_actors.tag(st) .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名與編號）
 	for _, other in pairs(island_actors.all()) do
 		if other.id ~= st.id and not other.dead and other.obj:get_pos() then
-			if vector.distance(pos, other.obj:get_pos()) <= 15
+			if vector.distance(pos, other.obj:get_pos()) <= island_actors.HEAR_M
 				and other.act.kind ~= "sleep" then -- 睡著的人聽不到
+				n = n + 1
+				who[other.id] = true
 				if claimed and claimed ~= "" then
 					other.known[st.id] = claimed -- 記住的是他自報的稱呼
 				end
@@ -384,6 +389,7 @@ function island_actors.do_speak(st, text, to_name, claimed)
 	end
 	-- 說話本身花時間（D12）：依字數
 	st.act = { kind = "busy", left = math.max(1.5, #text * 0.05), done_wake = "話說完了" }
+	return n, who
 end
 
 function island_actors.do_start_fire(st)
