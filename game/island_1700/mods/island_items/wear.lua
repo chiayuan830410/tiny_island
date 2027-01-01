@@ -56,6 +56,9 @@ island_items.WEAR = {
 	-- 火石約敲 3000 下（出處弱）÷ 生一次火敲 10 下【假設】。用完的是火石，鋼片（火鐮）還在
 	["island_items:flint_steel"] = { per = "use", life = 300,
 		broken = "火石敲得只剩碎屑，捏不住，打不出火了", left = { { "island_items:fire_steel", 1 } } },
+	-- 火鑽：底板一個孔鑽幾次就穿、鑽桿越磨越短；用幾次查無【假設：20 次】。試一次算一次，沒鑽出火也算
+	["island_items:fire_drill"] = { per = "use", life = 20,
+		broken = "火鑽的底板鑽穿了、鑽桿也磨短了，不能用了" },
 	-- 沒處理過的棉、麻網泡在熱帶海水裡約 17 週爛掉（約 2,800 小時）；只算下網的時間【假設】
 	["island_items:fishing_net"] = { per = "min", life = 2000 * H,
 		broken = "漁網爛得到處是破洞，兜不住魚了" },

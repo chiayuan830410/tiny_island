@@ -237,7 +237,34 @@ local function with(list, more)
 	end
 	return out
 end
-local FLINT = "island_items:flint_steel" -- 生火用的工具：對象欄寫到它是講用什麼生火，不是拿它當柴
+-- 取火用的東西（取火表的器具、配的鐵器、火絨）：對象欄寫到它是講用什麼生火，不是拿它當柴。
+-- 照 island_items 的表列，表多一種這裡自動跟著認
+local KINDLES, KINDLE_PLAIN = {}, {}
+do
+	local function add(name)
+		local def = core.registered_items[name]
+		if def and not KINDLES[name] then
+			KINDLES[name] = true
+			KINDLE_PLAIN[#KINDLE_PLAIN + 1] = (def.description:gsub("（.*）", ""))
+		end
+	end
+	for _, ig in ipairs(island_items.IGNITERS) do
+		if ig.item then
+			add(ig.item)
+		end
+		if ig.with_group then
+			for name, def in pairs(core.registered_items) do
+				if ((def.groups or {})[ig.with_group] or 0) > 0 then
+					add(name)
+				end
+			end
+		end
+	end
+	for _, name in ipairs(island_items.TINDER) do
+		add(name)
+	end
+	table.sort(KINDLE_PLAIN) -- pairs 的順序不固定：排過才每次一樣
+end
 local COOKED_RICE = "island_items:cooked_rice" -- 煮飯煮出來的東西：對象欄寫到它是講要煮什麼
 island_actors.COOK_USES = { "island_items:rice", "island_items:iron_pot" } -- 煮飯用得上的（SPEC §4.3 表）
 
@@ -281,9 +308,10 @@ island_actors.ACTS_ON = {
 		fits = function(t)
 			return ((t.kind == "water" or t.kind == "sea") and "ctx") or (item_of(t) and is_container(t.item) and t.item)
 		end },
-	start_fire = { on = "柴（枝柴或竹竿）", none = "沒生火", unknown = HELD_NONE, plain = with(FIRE_PLAIN, { "火石" }),
+	start_fire = { on = "柴（" .. island_items.fuel_names("、", "或") .. "）", none = "沒生火", unknown = HELD_NONE,
+		plain = with(FIRE_PLAIN, KINDLE_PLAIN),
 		fits = function(t)
-			return (item_of(t) == FLINT and "ctx") or (item_of(t) and is_fuel(t.item) and t.item)
+			return (item_of(t) and KINDLES[t.item] and "ctx") or (item_of(t) and is_fuel(t.item) and t.item)
 		end },
 	-- 對象欄順帶講到的火（「添進灶裡的火」）是場所，不算對象
 	add_fuel = { on = "柴（枝柴、竹竿、殘柴、原木）", none = "沒添柴", unknown = HELD_NONE, plain = FIRE_PLAIN,

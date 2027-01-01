@@ -655,7 +655,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	T.eq(left_at(at, STUB), 6, "燒到一半熄掉：剩六截殘柴")
 	T.eq(left_at(at, BR), 0, "不是完好的柴")
 	-- 手上沒柴了
-	T.eq(T.intent(st, { action = "start_fire" }, 40), "手邊沒有柴（枝柴或竹竿）", "沒有柴")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "手邊沒有柴（枝柴、枯枝、竹竿或斷掉的木柄）", "沒有柴")
 	-- 剛生起來就熄：還是完好的一根
 	clear_ground()
 	island_actors.add_raw(st, BR, 1)
@@ -721,10 +721,10 @@ case("添柴（add_fuel）：延長、不耗火石、生火永遠另生一堆、
 	T.check(at, "旁邊有一堆火")
 	T.eq(flint_used(), 1, "生火用了一次火石")
 	T.check(seen_txt():find("燒得正旺", 1, true), "剛生的火燒得正旺：" .. seen_txt())
-	-- 生火永遠是生一堆新的火、要火石：身邊有火也一樣（Ken：可能就是想生好幾堆火）
+	-- 生火永遠是生一堆新的火：身邊有火也一樣（Ken：可能就是想生好幾堆火）；身邊有火＝拿它引火，不耗火石（SPEC §3.5.1 取火）
 	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "身邊有火，生火還是另生一堆")
 	T.eq(#fires_near(), 2, "兩堆火")
-	T.eq(flint_used(), 2, "生第二堆也用火石")
+	T.eq(flint_used(), 1, "引火不耗火石")
 	for _, p in ipairs(fires_near()) do
 		if not vector.equals(p, at) then core.remove_node(p) end
 	end
@@ -732,7 +732,7 @@ case("添柴（add_fuel）：延長、不耗火石、生火永遠另生一堆、
 	local out0 = core.get_meta(at):get_float("out_at")
 	add("", "把枝柴添進了火裡，燒得正旺", "添一根枝柴")
 	T.check(math.abs(core.get_meta(at):get_float("out_at") - out0 - per) < 1, "燒完的時刻往後延一根柴的時間（模擬秒）")
-	T.eq(flint_used(), 2, "添柴不耗火石")
+	T.eq(flint_used(), 1, "添柴不耗火石")
 	T.eq(T.count(st, BR), 5, "用掉一根枝柴")
 	T.eq(#fires_near(), 1, "還是只有一堆火")
 	-- 登記表照火記的時刻算燒完
@@ -787,10 +787,10 @@ case("添柴（add_fuel）：延長、不耗火石、生火永遠另生一堆、
 	local stubs = on_ground(at, STUB, 2)
 	T.check(stubs >= 8 and stubs <= 9, "剩八、九截殘柴（等雨的那幾秒也在燒）：" .. stubs)
 	clear_ground()
-	-- 火熄了：添柴照實講、不替他生火；生火要火石
+	-- 火熄了：添柴照實講、不替他生火；生火要取火的東西
 	add("", "附近沒有燒著的火", "沒有火，添柴不替他生火")
 	T.eq(T.count(st, BR), 2, "柴沒用掉")
-	T.eq(T.intent(st, { action = "start_fire" }, 40), "沒有火石，生不了火", "火熄了要火石")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "身上沒有取得了火的東西，生不了火", "火熄了、沒火石＝沒東西可點")
 	-- 灶：添柴延長的是灶的時間（一根 12 小時），燒完照添進去的根數剩殘柴
 	local stove = vector.offset(base, 0, 0, -1)
 	core.set_node(stove, { name = "island_nodes:stove" })

@@ -121,6 +121,16 @@ function island_actors.do_gather(st, target)
 			end
 		end
 	end
+	-- 樹下的枯枝（SPEC §3.5.3）：一棵樹各記各的，撿過要過一陣子才再有；竹子底下沒有
+	local dw = island_items.DEADWOOD
+	for _, base in ipairs(island_actors.tree_bases_near(pos, seen_r("tree"))) do
+		if core.get_node(base).name == "island_nodes:tree" and regrown("deadwood", base, dw.regrow_days) then
+			cands[#cands + 1] = { names = { zh(dw.item) }, loose = { "柴", "枯" }, at = base, run = function(st2)
+				storage:set_string(key("deadwood", base), tostring(island_clock.day()))
+				take(st2, dw.item, dw.n, "在樹下撿了" .. zh(dw.item) .. " " .. dw.n .. " 把")
+			end }
+		end
+	end
 	for _, b in ipairs(island_actors.named_bushes(pos, seen_r("bush"))) do
 		if regrown("bush", b.pos, b.sp.regrow_days) then
 			cands[#cands + 1] = { names = { b.zh, zh(b.sp.gives) }, loose = b.sp.loose, at = b.pos, run = function(st2)
@@ -152,7 +162,16 @@ function island_actors.do_gather(st, target)
 
 	-- 指名的照 SPEC §4.3「對象怎麼認」對名字（「野果」不會因為有個「果」字就摘到椰子）；
 	-- 同樣對得上的採最近的；沒指名就採最近的
-	table.sort(cands, function(a, b) return vector.distance(pos, a.at) < vector.distance(pos, b.at) end)
+	-- 一樣近的（同一棵樹的果、葉、樹下的枯枝）照上面列的先後，結果固定
+	for i, c in ipairs(cands) do
+		c.ord, c.d = i, vector.distance(pos, c.at)
+	end
+	table.sort(cands, function(a, b)
+		if a.d ~= b.d then
+			return a.d < b.d
+		end
+		return a.ord < b.ord
+	end)
 	local pick = target == "" and cands[1] or nil
 	if target ~= "" then
 		local keys = {}

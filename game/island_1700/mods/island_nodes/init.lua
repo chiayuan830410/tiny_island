@@ -33,9 +33,11 @@ end
 -- 點起一堆火，燒 burn_s 個模擬秒。燒到什麼時候記在節點上（世界時鐘的時刻），
 -- 不用引擎的計時器倒數：那是真實秒，中途換倍速就不準了。
 -- fuel_frac＝用的那種柴是「一根完好的柴」的幾分之幾（island_items.FUEL）；
--- wholes＝火上添過幾根完好的柴（每一根燒到熄都剩一截殘柴），熄的時候才算得出剩多少
-function island_nodes.light_fire(pos, burn_s, fuel_frac)
+-- wholes＝火上添過幾根完好的柴（每一根燒到熄都剩一截殘柴），熄的時候才算得出剩多少；
+-- fuel_item＝生火用的是哪一種柴（幾乎沒燒到就熄、又沒添過柴，留下的是原來那一份；沒給＝枝柴）
+function island_nodes.light_fire(pos, burn_s, fuel_frac, fuel_item)
 	local meta = core.get_meta(pos)
+	meta:set_string("fuel_item", fuel_item or "")
 	meta:set_float("out_at", island_clock.now() + burn_s)
 	meta:set_float("burn_s", burn_s)
 	meta:set_float("fuel_frac", fuel_frac or 1)
@@ -106,6 +108,7 @@ function island_nodes.add_fuel(pos, fuel)
 	local wholes = meta:contains("wholes") and meta:get_int("wholes")
 		or (leaves_stub(meta:get_float("fuel_frac") > 0 and meta:get_float("fuel_frac") or 1) and 1 or 0)
 	meta:set_int("wholes", wholes + (leaves_stub(frac) and 1 or 0))
+	meta:set_string("fuel_item", "") -- 添過柴＝不只一種柴混著燒：熄了不再還回「原來那一份」
 	core.get_node_timer(pos):start(FIRE_CHECK_EVERY)
 end
 
@@ -128,6 +131,14 @@ function island_nodes.fire_out(pos, doused)
 	local per_whole = math.floor(1 / F.stub_frac + 0.5) + 1 -- 一根完好的柴幾乎沒燒到＝這麼多截
 	local back = math.min(wholes, math.floor(stubs / per_whole))
 	stubs = stubs - back * per_whole
+	-- 只用一份柴生的、沒添過的火幾乎沒燒到：還是原來那一份（枯枝一把、竹竿一根；份量不同，門檻照那種柴的份量算）
+	local fuel_item = meta:get_string("fuel_item")
+	local frac = meta:get_float("fuel_frac")
+	local same = 0
+	if fuel_item ~= "" and fuel_item ~= F.whole_item and leaves_stub(frac)
+		and stubs >= math.floor(frac / F.stub_frac + 0.5) + 1 then
+		same, stubs = 1, 0
+	end
 	local unlit = def and def._unlit
 	if unlit then
 		core.set_node(pos, { name = unlit })
@@ -145,6 +156,7 @@ function island_nodes.fire_out(pos, doused)
 		end
 	end
 	drop(F.whole_item, back)
+	drop(fuel_item, same)
 	drop(F.stub_item, stubs)
 end
 

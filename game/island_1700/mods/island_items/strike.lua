@@ -39,6 +39,9 @@ island_items.STRIKE = {
 	[P .. "broken_handle"] = { len = 0.25 },
 	[P .. "scrap_iron"] = { len = 0.1 },
 	[P .. "fire_steel"] = { len = 0.08 },
+	-- 枯枝一把細枝、火鑽的鑽桿：長度沒有量過【假設】
+	[P .. "deadwood"] = { len = 0.5 },
+	[P .. "fire_drill"] = { len = 0.4 },
 	[P .. "iron_pot_cracked"] = { len = 0.35 },
 }
 island_items.SOFT = {}

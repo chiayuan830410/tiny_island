@@ -162,10 +162,11 @@ case("生火磨火石、煮飯磨鐵鍋、裝水磨水囊：用一次算一次�
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "start_fire" }), "火生起來了", "最後一次還是生起來了")
 	T.check(just(st):find(W[flint].broken, 1, true), "剛剛講了火石沒了：" .. just(st))
-	-- 生火永遠要火石，身邊有火也一樣；添柴不用（SPEC §3.5.1 添柴）
-	T.eq(T.intent(st, { action = "start_fire" }), "沒有火石，生不了火", "沒火石了")
+	-- 火石沒了，燒著的火照樣添得了柴（SPEC §3.5.1 添柴）
 	T.eq(T.intent(st, { action = "add_fuel" }), "把枝柴添進了火裡，燒得正旺", "火石沒了，燒著的火照樣添得了柴")
+	-- 火還燒著時再生火是用它引火（不必火石）；把火拿掉才是真的沒東西可點（剩下的火鐮沒有石英配，敲不出火）
 	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))
+	T.eq(T.intent(st, { action = "start_fire" }), "身上沒有取得了火的東西，生不了火", "沒火石了")
 	T.remove(st)
 
 	-- 水囊：裝一次算一次，喝空了還是那一件；另一個沒用過的不受影響
@@ -385,7 +386,8 @@ case("整件用到底留下的東西：鐵頭磨壞剩廢鐵和木柄、火石�
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "start_fire" }), "火生起來了", "最後一次生火")
 	T.eq(T.count(st, "island_items:fire_steel"), 1, "火鐮還在")
-	T.eq(T.intent(st, { action = "start_fire" }), "沒有火石，生不了火", "光有火鐮生不了火")
+	-- 身邊的火還燒著＝引火用不到火石；這裡柴用完了（光有火鐮、沒有火可引的情形在上面「火石」那一段測）
+	T.eq(T.intent(st, { action = "start_fire" }), "手邊沒有柴（" .. island_items.fuel_names("、", "或") .. "）", "柴用完了")
 	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了", "最後一鍋")
 	T.eq(T.count(st, pot), 0, "鐵鍋沒了")
 	T.eq(T.count(st, "island_items:iron_pot_cracked"), 1, "剩下裂了的鐵鍋")

@@ -8,7 +8,6 @@ local EAT_S = 360           -- 吃一份東西（模擬秒；6 分鐘）【假�
 island_actors.DRINK_L_PER_S = 0.01
 local SPEAK_S_PER_CHAR = 0.4 -- 說話每個字多久（模擬秒；SPEC §5 對話：0.3–0.5）【假設】
 local SPEAK_MIN_S = 1.5     -- 再短的話也要這麼久（模擬秒）
-local FIRE_START_S = 864    -- 生火（模擬秒；14.4 分鐘）【假設】
 local ADD_FUEL_S = 60       -- 添柴：把一根柴放進燒著的火（模擬秒；1 分鐘）【假設】
 local COOK_S = 1800         -- 煮一鍋飯（模擬秒；30 分鐘）【假設】
 local CRAFT_FAIL_S = 1440   -- 對不上配方、白忙一場（模擬秒；24 分鐘）【假設】
@@ -308,10 +307,21 @@ function island_actors.entry_by_name(st, itemname)
 	end)
 end
 
+-- 身上這個群組的工具。鐵的、石的都有時先拿做得快的那一種（island_items.WORK_X；SPEC §4.6），
+-- 同一種裡照 held_entry 的順序（最舊的先）
 function island_actors.entry_by_group(st, group)
-	return island_actors.held_entry(st, function(name)
-		local def = core.registered_craftitems[name]
+	local function in_group(name)
+		local def = core.registered_items[name]
 		return def and def.groups and (def.groups[group] or 0) > 0
+	end
+	local fastest
+	for _, it in ipairs(st.held) do
+		if in_group(it.name) then
+			fastest = math.min(fastest or math.huge, island_items.work_x(it.name))
+		end
+	end
+	return island_actors.held_entry(st, function(name)
+		return in_group(name) and island_items.work_x(name) == fastest
 	end)
 end
 
@@ -1061,21 +1071,65 @@ local function pick_fuel(st, act, target, ok)
 			return fuel_of[name]
 		end
 	end
-	return nil, island_actors.report(st, act, target, "手邊沒有柴（枝柴或竹竿）")
+	return nil, island_actors.report(st, act, target, "手邊沒有柴（" .. island_items.fuel_names("、", "或") .. "）")
 end
 
--- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火、要火石，身邊有沒有燒著的火都一樣。
--- 往燒著的火裡加柴是另一個動作（do_add_fuel）
+-- 生火的地方現在有多濕（取火表 IGNITERS 的 p 用的三種天氣；SPEC §3.5.1「取火」）：
+-- rain＝淋著雨；damp＝下著雨但頭上有遮蔽，或當天有雨；dry＝其餘
+local function fire_weather(pos)
+	if not island_weather then -- 天氣是選配的相依：沒有天氣的世界一律算乾
+		return "dry"
+	end
+	local raining = island_weather.rain_rate() > 0
+	if raining and not island_weather.sheltered(pos) then
+		return "rain"
+	end
+	return (raining or island_weather.dry_days() == 0) and "damp" or "dry"
+end
+
+-- 這個人的固定數字（同一刻好幾個人各擲各的；亂數的種子用）
+local function who_salt(st)
+	local n = 0
+	for _, b in ipairs({ tostring(st.id or st.name or ""):byte(1, -1) }) do
+		n = (n * 31 + b) % 1000003
+	end
+	return n
+end
+
+-- 身邊有沒有燒著的火（引火用；「就在旁邊」，跟煮飯、烤東西同一個距離）
+local function fire_beside(st)
+	local pos = st.obj and st.obj:get_pos()
+	return pos and at_hand(pos, FIRE) ~= nil or false
+end
+
+-- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火；身邊有燒著的火＝拿它引火，沒有就要身上有取火的東西。
+-- 往燒著的火裡加柴是另一個動作（do_add_fuel）。誰點得了火、缺什麼：island_items 的取火表與
+-- igniters_for／kindle_lack（炭坑、窯共用同一套，SPEC §3.5.1「對外的判斷」）
 function island_actors.do_start_fire(st, target)
-	if not island_actors.holds(st, "island_items:flint_steel") then
-		st.wake = "沒有火石，生不了火"
+	local ready, lacking = island_items.igniters_for(st.held, fire_beside(st))
+	-- 對象寫了哪一種取火的東西就用那一種；沒寫（或寫的那一種用不上）照表的順序
+	local ig = ready[1]
+	do
+		local items, of = {}, {}
+		for _, r in ipairs(ready) do
+			if r.item then
+				items[#items + 1], of[r.item] = r.item, r
+			end
+		end
+		local i = island_actors.pick_named(target or "", island_actors.entries_of(items), items,
+			{ extra = island_actors.item_vocab() })
+		ig = i and of[items[i]] or ig
+	end
+	local lack = island_items.kindle_lack(st.held, ig, lacking)
+	if lack then
+		st.wake = lack
 		st.act = { kind = "idle" }
 		return
 	end
-	local pos = st.obj:get_pos()
+	local pos = st.obj and st.obj:get_pos()
 	-- 對象寫了灶、身邊的灶卻都已經燒著：照實講，不另生一堆（灶的叫法看方塊資料的 description）
 	-- 「身邊」＝就在旁邊（NEAR_M，跟火生在灶裡的判斷同一把尺）
-	if not at_hand(pos, HEARTH) then
+	if pos and not at_hand(pos, HEARTH) then
 		for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -NEAR_M, -NEAR_M),
 			vector.offset(pos, NEAR_M, NEAR_M, NEAR_M), { "group:fire" }) or {}) do
 			local ldef = core.registered_nodes[core.get_node(p).name]
@@ -1096,7 +1150,7 @@ function island_actors.do_start_fire(st, target)
 		st.act = { kind = "idle" }
 		return
 	end
-	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = FIRE_START_S, hand = "island_items:flint_steel", done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item, done = function(st2)
 		local pos = st2.obj:get_pos()
 		-- 身邊（就在旁邊）有還沒生火的灶：火生在灶裡；沒有才在旁邊的空地上生一堆
 		local at = at_hand(pos, HEARTH)
@@ -1116,17 +1170,36 @@ function island_actors.do_start_fire(st, target)
 			at = at or vector.round(pos)
 			fire = core.get_node(at).name == "air" and "island_nodes:campfire" or nil
 		end
-		local flint = island_actors.entry_by_name(st2, "island_items:flint_steel")
-		if fire and not flint then
-			st2.wake = "火石不在手上了，生不了火"
-		elseif fire and not island_actors.take_from_held(st2, fuel.name, 1) then
+		local tool = ig.item and island_actors.entry_by_name(st2, ig.item)
+		local tinder = ig.tinder and island_items.tinder_held(st2.held)
+		-- 做的這段時間裡東西可能被放下、火可能熄了：做完那一刻這個法子還用不用得上
+		local still = false
+		for _, r in ipairs(island_items.igniters_for(st2.held, fire_beside(st2))) do
+			still = still or r == ig
+		end
+		-- 成不成：看當下的天氣，擲一次固定種子的亂數（世界時鐘的秒數＋這個人；不做個人熟練度）
+		local wet = fire_weather(pos)
+		local lit = island_clock.rand(math.floor(island_clock.now()), who_salt(st2)) < ig.p[wet]
+		if fire and not still then
+			st2.wake = ig.gone or (short_zh(ig.item) .. "不在手上了，生不了火")
+		elseif fire and ig.tinder and not tinder then
+			st2.wake = "手邊沒有火絨了"
+		elseif fire and not island_actors.holds(st2, fuel.name) then
 			st2.wake = "手邊沒有柴了"
+		elseif fire and not lit then
+			-- 沒生起來：工夫照花、取火的器具照耗，柴和火絨還在
+			st2.wake = wet == "rain" and ig.fail_rain or ig.fail
+			island_actors.wear_tool(st2, tool)
 		elseif fire then
-			island_actors.wear_tool(st2, flint) -- 打一次火算用一次；這一次打著了才壞也算生起來
+			island_actors.take_from_held(st2, fuel.name, 1)
+			if tinder then
+				island_actors.take_from_held(st2, tinder, 1)
+			end
+			island_actors.wear_tool(st2, tool) -- 試一次算用一次；這一次生著了才壞也算生起來
 			core.set_node(at, { name = fire })
 			-- 燒多久＝那種火燒一根完好的柴的時間（灶比露天的火堆久）× 這根柴還剩幾成；
-			-- 用的是哪種柴記在火上，熄的時候才算得出還剩多少
-			island_nodes.light_fire(at, core.registered_nodes[fire]._burn_s * fuel.frac, fuel.frac)
+			-- 用的是哪種柴記在火上，熄的時候才算得出還剩多少、留下什麼
+			island_nodes.light_fire(at, core.registered_nodes[fire]._burn_s * fuel.frac, fuel.frac, fuel.name)
 			local in_stove = fire ~= "island_nodes:campfire"
 			st2.wake = in_stove and "灶裡的火生起來了" or "火生起來了"
 			island_actors.remember(st2, in_stove and "我在灶裡生了火" or "我生了一堆火")
@@ -1530,8 +1603,11 @@ function island_actors.do_craft(st, target, reason)
 			return
 		end
 	end
-	st.act = { kind = "busy", effort = recipe.effort or island_actors.EFFORT.craft, left = recipe.mins * 60,
-		hand = recipe.tool or next(recipe.ingredients), done = function(st2)
+	-- 用石器做要幾倍的時間（SPEC §4.6）；照開工那一刻手上的工具算
+	local first_tool = needs_tool and tool_entry(st)
+	local mins = recipe.mins * (first_tool and island_items.work_x(first_tool.name) or 1)
+	st.act = { kind = "busy", effort = recipe.effort or island_actors.EFFORT.craft, left = mins * 60,
+		hand = recipe.tool or (first_tool and first_tool.name) or next(recipe.ingredients), done = function(st2)
 		if cell then
 			-- 做的這段時間裡，那一格被占了、材料被人拿走了：沒做成，材料不扣
 			if core.get_node(cell).name ~= "air" then
@@ -1577,7 +1653,7 @@ function island_actors.do_craft(st, target, reason)
 			end
 		end
 		-- 工具照這件東西的工時磨損；做到最後才壞的，東西還是做出來了
-		island_actors.wear_tool(st2, tool, recipe.mins)
+		island_actors.wear_tool(st2, tool, mins)
 		if same then
 			swap_held(st2, same, recipe.product)
 			st2.wake = "做好了：" .. recipe.zh

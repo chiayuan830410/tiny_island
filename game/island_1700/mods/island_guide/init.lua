@@ -80,6 +80,19 @@ local function tool_group_zh(g)
 	return table.concat(names, "、") .. "（哪一樣都行）"
 end
 
+-- 這一類工具裡有做得慢的（石器；island_items.WORK_X）：照資料補一句「用石斧要 3.6 倍的時間」
+local function slow_note(group)
+	local slow = {}
+	for name, x in pairs(island_items.WORK_X) do
+		local def = core.registered_items[name]
+		if x ~= 1 and def and def.groups and (def.groups[group] or 0) > 0 then
+			slow[#slow + 1] = "用" .. bare(name) .. "要 " .. x .. " 倍的時間"
+		end
+	end
+	table.sort(slow)
+	return #slow > 0 and ("；" .. table.concat(slow, "、")) or ""
+end
+
 -- 材料的講法：裝著水的容器照它裝著什麼講（「裝著 1 公升水的鐵鍋」），其餘去掉份量
 local function ingredient_zh(name)
 	local w = island_items.WATER_ITEM[name]
@@ -100,7 +113,7 @@ local function recipe_line(r)
 	if r.tool then
 		s = s .. "；工具：" .. item_zh(r.tool)
 	elseif r.tool_group then
-		s = s .. "；工具：" .. tool_group_zh(r.tool_group)
+		s = s .. "；工具：" .. tool_group_zh(r.tool_group) .. slow_note(r.tool_group)
 	end
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
@@ -110,7 +123,8 @@ local function recipe_line(r)
 	end
 	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
 	-- 要做多久：配方的模擬分鐘照實印（以前四捨五入到十分鐘，6、12、18、24 印成 10、10、20、20）
-	return s .. "；約要 " .. island_guide.duration_zh(r.mins)
+	-- 有石器做得慢的那一類工具：印的是鐵器的時間，講明白
+	return s .. "；" .. ((r.tool_group and slow_note(r.tool_group) ~= "") and "用鐵器" or "") .. "約要 " .. island_guide.duration_zh(r.mins)
 end
 
 -- 淡水（溪水、井水）共用的一句：喝、裝、走過去、生水的後果都是同一套規則（SPEC §4.3 喝水／裝水、§4.1）
@@ -136,7 +150,7 @@ local function world_elements()
 		{ "stream", "流水", fresh_water_zh() .. ("；溪裡有魚；旁邊 %d 步內的田土一直是濕的"):format(reach),
 			{ "溪", "溪水", "淡水", "湖", "河" } },
 		{ "deep", "深水", "腳踩不到底；頭泡在水裡太久會溺死", {} },
-		{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹葉擋不了雨", { "樹木" } },
+		{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹下的地上撿得到枯枝（gather），不必有工具；樹葉擋不了雨", { "樹木" } },
 		{ "bamboo", "竹子", "用斧頭砍倒（chop_tree）得到竹竿", { "竹", "竹叢" } },
 		{ "grass", "草地", "可以整成田（till）；可以割茅草（gather），割多了草就少；鹿和牲口在這裡吃草；挖得起來（dig），得到一擔土堆",
 			{ "草", "深草地" } },
@@ -146,8 +160,8 @@ local function world_elements()
 		{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快；挖得起來（dig），得到一擔土堆", { "沙", "沙灘" } },
 		{ "field", "田", ("整好的空田可以撒種（sow）；作物靠雨水或 %d 步內的溪水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯；枯掉的作物收的時候會拔乾淨"):format(reach),
 			{ "空田", "作物", "田土" } },
-		{ "fire", "火", ("生火（start_fire）要火石，每次用掉一根柴（%s都行）；"
-			.. ("燒著的火（快熄了只剩餘燼的也算）可以添柴（add_fuel），不用火石，火多燒那根柴燒得了的時間；火上還沒燒的柴已經有 %d 根完好的柴那麼多就放不下；整根原木點不著火，只有火燒得正旺時添得進去；"):format(island_nodes.FIRE.max_fuel)
+		{ "fire", "火", ("生火（start_fire）是生一堆新的火，要身邊有燒著的火、或身上有一樣取火的東西，每次用掉一份柴（%s都行）；"
+			.. ("燒著的火（快熄了只剩餘燼的也算）可以添柴（add_fuel），不用取火的東西，火多燒那根柴燒得了的時間；火上還沒燒的柴已經有 %d 根完好的柴那麼多就放不下；整根原木點不著火，只有火燒得正旺時添得進去；"):format(island_nodes.FIRE.max_fuel)
 			.. "火邊可以煮飯、烤東西、把鍋裡的水燒開；人在火邊不會冷，沒淋雨的話濕衣服乾得快；"
 			.. "一根完好的柴大約燒 %d 個小時，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地；頭上有東西遮著的火不會被雨澆熄；"
 			.. "夜裡的火光很遠都看得到，中間有山、有樹幹、有牆擋著就看不到；白天遠處看到的是煙，下雨、風大時煙會散掉"):format(
@@ -388,6 +402,9 @@ local function build()
 			parts[#parts + 1] = ("葉子撕得出纖維（gather），一次約 %d 束，撕過要等約 %d 天才再有"):format(
 				sp.fiber.n, sp.fiber.regrow_days)
 		end
+		local dw = island_items.DEADWOOD
+		parts[#parts + 1] = ("樹下撿得到%s（gather），一次約 %d 把，撿過要等約 %d 天才再有"):format(
+			item_zh(dw.item):gsub("（.*）", ""), dw.n, dw.regrow_days)
 		add("tree:" .. id, "樹木與野生植物", sp.zh, table.concat(parts, "；"), {}, {})
 	end
 	for _, sp in pairs(island_items.BUSH_SPECIES) do
@@ -398,6 +415,11 @@ local function build()
 	for _, w in ipairs(world_elements()) do
 		add(w[1], "地方與東西", w[2], w[3], {}, w[4])
 	end
+	-- 火：取火的法子一種一句，從取火表印（SPEC §3.5.1「取火」）
+	for _, line in ipairs(island_items.igniter_lines()) do
+		by_key.fire.more[#by_key.fire.more + 1] = "取火的法子——" .. line
+	end
+	by_key.fire.more[#by_key.fire.more + 1] = "用得上的有好幾種時照上面的先後用；對象寫了哪一種就用那一種"
 	-- 井：數字從「挖到一半的井」的定義印
 	local well = core.registered_nodes["island_nodes:well_pit"]._well
 	-- 井水比溪水乾淨多少：從身體模型的水源表印（SPEC §4.1）
