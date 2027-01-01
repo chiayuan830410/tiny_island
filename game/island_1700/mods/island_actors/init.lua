@@ -23,6 +23,10 @@ local CHOP_SEC_PER_CM = 1.0 -- 每公分胸徑揮斧秒數的占位值【假設�
 
 local CLIMB_M = 2.3 -- 人手腳並用爬得上去的落差（公尺）；實體的 stepheight 用同一個數
 island_actors.CLIMB_M = CLIMB_M
+-- 「就在旁邊」＝伸手搆得到（公尺，人腳下到那一格的直線距離、含高低差）。快照的遠近詞和
+-- 要在東西旁邊才做得成的動作（喝水、裝水、火邊煮食）共用這一個數（SPEC §4.2）：
+-- 以前快照用圓的 3 m、喝水裝水用方的一塊，快照說「幾步外」的有時搆得到、說看得到的卻回「身邊沒有水」
+island_actors.NEAR_M = 3
 local FOOT_REACH_M = 0.6     -- 人在水裡，腳下這麼近有地就算踩得到底（公尺）
 local BLOCK_SEC = 6          -- 這麼久沒有往前進，算被擋住（秒）
 local STEEP_CHECK_SEC = 1.5  -- 沒往前進這麼久就先看是不是地勢太陡（秒）

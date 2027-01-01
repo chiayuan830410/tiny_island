@@ -13,8 +13,9 @@ local function dir_word(dx, dz)
 	else return "西" end
 end
 
+local NEAR_M = island_actors.NEAR_M
 local function dist_word(d)
-	if d < 3 then return "就在旁邊"
+	if d < NEAR_M then return "就在旁邊" -- 伸手搆得到（SPEC §4.2）：要在東西旁邊才做得成的動作用同一個數
 	elseif d < 10 then return "幾步外"
 	elseif d < 25 then return "不遠處"
 	else return "遠處" end
@@ -82,7 +83,7 @@ function island_actors.shore_near(pos, r)
 	return best
 end
 
-local WATER_STANDOFF = 1.3  -- 走去水邊時，停在離水這麼遠的岸上（公尺；伸手搆得到水、腳不下水）
+local STANDOFF_M = 1.3      -- 走去水邊、火邊時，停在離那一格這麼遠的地方（公尺；伸手搆得到、腳不踩進去）
 local EDGE_MARGIN = 2       -- 朝一個方向走，離深水還有這麼遠就停（公尺）
 local WALK_STEP = 25        -- 走路每一段多長（公尺）；走完一段看一眼要不要停
 local WALK_FAR_M = 200      -- 只說方向時最多一路走多遠（公尺）
@@ -110,6 +111,8 @@ local GIVE_REACH_M = 2.5    -- 遞東西要走到對方這麼近（公尺）
 local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺）
 local KNOWN_WALK_MIN_GAIN = 5 -- 往認得的地方走，一段（25 m）至少要靠近這麼多才接著走（公尺）
 local FISH_SEE_M = 25       -- 這麼近的魚群，下 fish 會自己走到水邊（公尺）
+local FIRE_SEE_M = 20       -- 白天看得到多遠的火（公尺）；煮飯、烤東西看得到就先走過去
+local FIRE_SEE_DARK_M = 40  -- 晨昏、夜裡火光看得到多遠（公尺）
 local GROUND_KINDS_MAX = 4  -- 「地勢」欄最多列幾種別的地面
 local TERRAIN_MIN_RANGE = 6 -- 再黑也看得到腳邊這麼遠的地勢（公尺）
 local SCAN_M = 40           -- 找地面時往上、往下最多看多遠（公尺）
@@ -129,29 +132,60 @@ local function deep_water(x, z, y)
 end
 island_actors.deep_water = deep_water
 
--- 要去水邊的人該站的位置：水的這一側、離水 WATER_STANDOFF 的地方。
--- 直接走到水那一格會整個人踩進溪裡（深的溪就泡進去了）
-local function waterside(pos, w)
-	local dx, dz = pos.x - w.x, pos.z - w.z
+-- 要走到 p 旁邊的人該站的位置：p 的這一側、離 p STANDOFF_M 的地方（水平方向）。
+-- 直接走到水那一格會整個人踩進溪裡（深的溪就泡進去了）；火那一格會踩進火裡
+local function beside(pos, p)
+	local dx, dz = pos.x - p.x, pos.z - p.z
 	local d = math.sqrt(dx * dx + dz * dz)
-	if d <= WATER_STANDOFF then
-		return nil -- 已經在水邊
+	if d <= STANDOFF_M then
+		return nil -- 水平上已經夠近（搆不到就是高低差太大）
 	end
-	return { x = w.x + dx / d * WATER_STANDOFF, y = pos.y, z = w.z + dz / d * WATER_STANDOFF }
+	return { x = p.x + dx / d * STANDOFF_M, y = pos.y, z = p.z + dz / d * STANDOFF_M }
 end
-island_actors.waterside = waterside
--- 走到水邊；已經在水邊就原地回報
-local function go_waterside(st, pos, w, then_act)
-	local spot = not st.in_water and waterside(pos, w)
-	if spot then
-		island_actors.walk_to(st, spot, then_act)
-	elseif then_act then
-		st.act = then_act
-	else
-		st.wake = "已經在水邊了"
+
+-- 走到 p（kinds 的其中一格，zh＝「水」「火」）旁邊，到了搆得到才接著做 then_act。
+-- 算不算「已經在旁邊」、到了算不算搆得到，跟快照的「就在旁邊」、喝水裝水煮飯用的是同一把尺
+-- （island_actors.at_hand）。以前泡在海裡的人說去溪邊，一律回「已經在水邊了」（一局六次，溪在不遠處）
+local function go_beside(st, pos, p, kinds, zh, then_act)
+	-- 看得到、走不到搆得到的地方（岸比水面高太多）：照實講還差在哪裡，不說成「沒有水」
+	local function cannot(from, walked)
+		local hx, hz = p.x - from.x, p.z - from.z
+		local where = math.sqrt(hx * hx + hz * hz) <= STANDOFF_M and (zh .. "在下面，太低了，搆不到")
+			or (zh .. "在" .. dir_word(hx, hz) .. dist_word(vector.distance(from, p)) .. "，還搆不到")
+		st.wake = (walked and "走到了，可是" or "") .. where
 		st.act = { kind = "idle" }
 	end
+	if island_actors.at_hand(pos, kinds) then
+		if then_act then
+			st.act = then_act
+		else
+			st.wake = "已經在" .. zh .. "邊了"
+			st.act = { kind = "idle" }
+		end
+		return
+	end
+	local spot = beside(pos, p)
+	if not spot then
+		cannot(pos, false)
+		return
+	end
+	island_actors.walk_to(st, spot, { now = true, done = function(st2)
+		local p2 = st2.obj:get_pos()
+		if not p2 then
+			return
+		end
+		if island_actors.at_hand(p2, kinds) then
+			if then_act then
+				st2.act = then_act
+			else
+				st2.wake = "到了"
+			end
+		else
+			cannot(p2, true)
+		end
+	end })
 end
+island_actors.go_beside = go_beside
 
 
 -- 是不是「地」：站得住、而且不是樹（樹和葉子不算地形）
@@ -283,6 +317,12 @@ local function vision_factor()
 		return 0.6
 	end
 	return 0.3
+end
+
+-- 看得到的火（SPEC §4.2 視野隨光照：火光夜裡反而遠遠可見）；快照和「先走到火邊」共用
+function island_actors.fire_seen(pos)
+	local r = vision_factor() < 1 and FIRE_SEE_DARK_M or FIRE_SEE_M
+	return island_actors.water_near(pos, r, island_actors.CAMPFIRE, r)
 end
 
 -- 這個位置「看不看得到」：距離在視距內，或該處被光照亮（光級≥9）
@@ -496,8 +536,9 @@ function island_actors.snapshot(st)
 	end
 
 	-- 水與火（夜裡水難辨，火光反而遠遠可見）
-	local wr = math.max(6, math.floor(20 * vf))
-	local fw = island_actors.water_near(pos, wr, island_actors.FRESH)
+	-- 上下看的範圍至少跟「伸手搆得到」一樣大：「就在旁邊」才跟 island_actors.at_hand 對得上
+	local wr, wdy = math.max(6, math.floor(20 * vf)), math.max(3, NEAR_M)
+	local fw = island_actors.water_near(pos, wr, island_actors.FRESH, wdy)
 	if fw then
 		local d = vector.distance(pos, fw)
 		gkeys[#gkeys + 1] = "stream"
@@ -505,7 +546,7 @@ function island_actors.snapshot(st)
 		st.stream = fw -- 看過流水的地方：離開視線後還認得路（SPEC §4.3 移動）
 		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
 	end
-	local sw = island_actors.water_near(pos, wr, island_actors.SEAW)
+	local sw = island_actors.water_near(pos, wr, island_actors.SEAW, wdy)
 	if sw then
 		local d = vector.distance(pos, sw)
 		gkeys[#gkeys + 1] = "sea"
@@ -581,7 +622,7 @@ function island_actors.snapshot(st)
 			seen[#seen + 1] = { 0, "四周都是水，看不到岸" }
 		end
 	end
-	local fire = core.find_node_near(pos, vf < 1 and 40 or 20, { "island_nodes:campfire" })
+	local fire = island_actors.fire_seen(pos)
 	if fire then
 		local d = vector.distance(pos, fire)
 		gkeys[#gkeys + 1] = "fire"
@@ -990,16 +1031,16 @@ dispatch = function(st, intent)
 			return
 		end
 		if target:find("溪") or target:find("水") then
-			local w = island_actors.water_near(pos, 40, island_actors.FRESH)
+			local w = island_actors.water_near(pos, island_actors.WATER_FIND_M, island_actors.FRESH)
 			if w then
-				go_waterside(st, pos, w, nil)
+				go_beside(st, pos, w, island_actors.FRESH, "水", nil)
 				return
 			end
 		end
 		if target:find("海") then
-			local w = island_actors.water_near(pos, 60, island_actors.SEAW)
+			local w = island_actors.water_near(pos, island_actors.SEA_FIND_M, island_actors.SEAW)
 			if w then
-				go_waterside(st, pos, w, nil)
+				go_beside(st, pos, w, island_actors.SEAW, "水", nil)
 				return
 			end
 		end
@@ -1351,16 +1392,20 @@ dispatch = function(st, intent)
 	end
 
 	if act == "drink" then
-		-- 身邊有淡水喝淡水；有滿水囊就地喝水囊；否則才走向遠處的水
-		if island_actors.water_near(pos, 2.5, island_actors.FRESH)
+		-- 身邊有淡水喝淡水；有滿水囊就地喝水囊；否則才走向遠處的水（淡水優先）
+		if island_actors.at_hand(pos, island_actors.FRESH)
 			or island_actors.holds(st, "island_items:waterskin_full")
-			or island_actors.water_near(pos, 2.5, island_actors.SEAW) then
+			or island_actors.at_hand(pos, island_actors.SEAW) then
 			island_actors.do_drink(st)
 		else
-			local far = island_actors.water_near(pos, 40, island_actors.FRESH)
-				or island_actors.water_near(pos, 40, island_actors.SEAW)
+			local kinds = island_actors.FRESH
+			local far = island_actors.water_near(pos, island_actors.WATER_FIND_M, kinds)
+			if not far then
+				kinds = island_actors.SEAW
+				far = island_actors.water_near(pos, island_actors.WATER_FIND_M, kinds)
+			end
 			if far then
-				go_waterside(st, pos, far, { kind = "drinkarrive" })
+				go_beside(st, pos, far, kinds, "水", { kind = "drinkarrive" })
 			else
 				st.wake = "附近找不到水，身上也沒有水"
 				st.act = { kind = "idle" }
@@ -1369,6 +1414,15 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "fill_waterskin" then
+		-- 看得到淡水、不在身邊：先走到水邊再裝（SPEC §4.3 喝水／裝水；以前只回「身邊沒有水」）
+		local far = island_actors.holds(st, "island_items:waterskin_empty")
+			and not island_actors.at_hand(pos, island_actors.FRESH)
+			and island_actors.water_near(pos, island_actors.WATER_FIND_M, island_actors.FRESH)
+		if far then
+			go_beside(st, pos, far, island_actors.FRESH, "水",
+				{ kind = "busy", left = 0, done = island_actors.do_fill_skin })
+			return
+		end
 		island_actors.do_fill_skin(st)
 		return
 	end

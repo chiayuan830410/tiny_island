@@ -263,13 +263,20 @@ end
 local FRESH = { ["island_nodes:water_source"] = true, ["island_nodes:water_flowing"] = true }
 local SEAW = { ["island_nodes:sea_water_source"] = true, ["island_nodes:sea_water_flowing"] = true }
 
-local function water_near(pos, radius, kinds)
+local CAMPFIRE = { ["island_nodes:campfire"] = true }
+local NEAR_M = island_actors.NEAR_M
+island_actors.WATER_FIND_M = 40 -- 喝水、裝水、說去溪邊：這麼近的淡水會自己走過去（公尺）
+island_actors.SEA_FIND_M = 60   -- 說去海邊：這麼近的海會自己走過去（公尺）
+
+-- kinds（名稱 → true）裡離 pos 最近的一格；水平 radius、上下 dy（預設 3）公尺的範圍內找
+local function water_near(pos, radius, kinds, dy)
+	dy = dy or 3
 	local list = {}
 	for name in pairs(kinds) do
 		list[#list + 1] = name
 	end
 	local found = core.find_nodes_in_area(
-		vector.offset(pos, -radius, -3, -radius), vector.offset(pos, radius, 3, radius), list)
+		vector.offset(pos, -radius, -dy, -radius), vector.offset(pos, radius, dy, radius), list)
 	table.sort(found, function(a, b)
 		return vector.distance(pos, a) < vector.distance(pos, b)
 	end)
@@ -278,13 +285,24 @@ end
 island_actors.water_near = water_near
 island_actors.FRESH = FRESH
 island_actors.SEAW = SEAW
+island_actors.CAMPFIRE = CAMPFIRE
+
+-- 伸手搆得到的那一格：kinds 裡離 pos 最近、直線距離不到 NEAR_M 的（沒有＝nil）。
+-- 快照的「就在旁邊」是同一把尺（最近的那一格、同一個距離），快照這樣講，這裡就一定找得到
+local function at_hand(pos, kinds)
+	local p = water_near(pos, NEAR_M, kinds, NEAR_M)
+	if p and vector.distance(pos, p) < NEAR_M then
+		return p
+	end
+end
+island_actors.at_hand = at_hand
 
 -- 喝水。回饋必須講明來源（溪水／水囊／海水），不然角色會把帳記錯
 -- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
 function island_actors.do_drink(st)
 	local pos = st.obj:get_pos()
-	local fw = water_near(pos, 2.5, FRESH)
-	local sw = water_near(pos, 2.5, SEAW)
+	local fw = at_hand(pos, FRESH)
+	local sw = at_hand(pos, SEAW)
 	if fw then
 		island_body.drink(st.body, 1.2, false)
 		st.wake = "捧起溪水喝了，口不渴了"
@@ -308,11 +326,11 @@ function island_actors.do_fill_skin(st)
 	local pos = st.obj:get_pos()
 	if not island_actors.holds(st, "island_items:waterskin_empty") then
 		st.wake = "沒有空水囊"
-	elseif water_near(pos, 2.5, FRESH) then
+	elseif at_hand(pos, FRESH) then
 		island_actors.take_from_held(st, "island_items:waterskin_empty", 1)
 		island_actors.add_to_held(st, "island_items:waterskin_full", 1)
 		st.wake = "水囊裝滿了"
-	elseif water_near(pos, 2.5, SEAW) then
+	elseif at_hand(pos, SEAW) then
 		st.wake = "這水又鹹又苦，沒裝"
 	else
 		st.wake = "身邊沒有水"
@@ -473,14 +491,19 @@ function island_actors.do_start_fire(st)
 	end }
 end
 
+-- 火不在身邊：看得到火就先走到火邊，到了再做 redo（SPEC §4.3 生火/添柴）。看不到火回傳 false
+local function go_to_fire(st, pos, redo)
+	local fire = island_actors.fire_seen(pos)
+	if not fire then
+		return false
+	end
+	island_actors.go_beside(st, pos, fire, CAMPFIRE, "火", { kind = "busy", left = 0, done = redo })
+	return true
+end
+
 function island_actors.do_cook(st)
 	local pos = st.obj:get_pos()
-	local fire = core.find_node_near(pos, 3, { "island_nodes:campfire" })
-	if not fire then
-		st.wake = "附近沒有燒著的火"
-		st.act = { kind = "idle" }
-		return
-	end
+	-- 沒鍋沒米先講：不白走一趟火邊
 	if not island_actors.holds(st, "island_items:iron_pot") then
 		st.wake = "沒有鍋"
 		st.act = { kind = "idle" }
@@ -489,6 +512,13 @@ function island_actors.do_cook(st)
 	if not island_actors.holds(st, "island_items:rice") then
 		st.wake = "沒有米"
 		st.act = { kind = "idle" }
+		return
+	end
+	if not at_hand(pos, CAMPFIRE) then
+		if not go_to_fire(st, pos, island_actors.do_cook) then
+			st.wake = "附近沒有燒著的火"
+			st.act = { kind = "idle" }
+		end
 		return
 	end
 	st.act = { kind = "busy", left = 25, hand = "island_items:iron_pot", done = function(st2)
@@ -564,10 +594,16 @@ function island_actors.do_craft(st, text)
 		st.act = { kind = "idle" }
 		return
 	end
-	if recipe.near_node
-		and not core.find_node_near(st.obj:get_pos(), 3, { recipe.near_node }) then
-		st.wake = "這裡做不了——" .. (recipe.near_zh or "少了合適的場所")
-		st.act = { kind = "idle" }
+	if recipe.near_node and not at_hand(st.obj:get_pos(), { [recipe.near_node] = true }) then
+		-- 場所是火邊、看得到火：材料工具都齊了，先走到火邊再做（SPEC §4.3.1）
+		local walking = recipe.near_node == "island_nodes:campfire"
+			and go_to_fire(st, st.obj:get_pos(), function(st2)
+				island_actors.do_craft(st2, text)
+			end)
+		if not walking then
+			st.wake = "這裡做不了——" .. (recipe.near_zh or "少了合適的場所")
+			st.act = { kind = "idle" }
+		end
 		return
 	end
 	st.act = { kind = "busy", left = recipe.secs,
