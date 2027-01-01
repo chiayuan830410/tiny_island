@@ -41,8 +41,8 @@ local function with_cfg(over, fn)
 	end
 end
 
--- 不會出事的設定：案例要看的那件事以外，流產、死產、難產、夭折都關掉
-local SAFE = { early_loss = 0, loss_by_age = { { 0, 0 } }, stillbirth = 0, maternal_death = 0, neonatal_death = 0 }
+-- 不會出事的設定：案例要看的那件事以外，流產、死產、難產都關掉
+local SAFE = { early_loss = 0, loss_by_age = { { 0, 0 } }, stillbirth = 0, maternal_death = 0 }
 
 -- 讓這幾個人過 hours 個模擬小時（十分鐘一步，自己推身體與生育的規則，不等伺服器）
 local function live(hours, list)
@@ -335,15 +335,114 @@ case("生產：死產沒有孩子；產婦死亡時孩子留在她倒下的地�
 	cleanup(w, m)
 end)
 
-case("夭折：出生後頭二十八天有世界沒模擬的風險", function()
+case("新生兒沒有另外擲的死亡：有奶吃的嬰兒過了頭二十八天還活著（死活只靠身體規則）", function()
 	T.set_day(320)
 	local _, w, m = couple(220, 60)
 	with_cfg(SAFE, function()
-		local child = deliver(w, m)
-		F.neonatal_death = 0.999999
-		live(24 * 6, { w, child })
-		T.eq(child.dead, "夭折", "孩子夭折")
-		T.eq(#island_family.carried(w), 0, "母親懷裡沒有孩子了")
+		T.check(F.neonatal_death == nil and F.neonatal_days == nil, "沒有新生兒死亡率這個數字")
+		for n = 1, 12 do
+			local child = deliver(w, m)
+			days(40, { w, child }) -- 只過日子：不餓不渴的前提下，四十天裡沒有任何一天會擲死亡
+			T.check(not child.dead, "第 " .. n .. " 個孩子還活著")
+			island_family.set_down(child)
+			T.remove(child)
+		end
+	end)
+	cleanup(w, m)
+end)
+
+-- 紀錄裡最後一筆某一種事
+local function last(kind)
+	for i = #island_family.history, 1, -1 do
+		if island_family.history[i].k == kind then
+			return island_family.history[i]
+		end
+	end
+end
+
+case("紀錄：同房、懷上、陣痛、出生、取名、接模型、孩子死亡都留得下來，找得回父親是誰", function()
+	local _, w, m = couple(220, 20)
+	w.blood, m.blood = { ["claude-haiku-5-5"] = 1 }, { ["claude-sonnet-5-6"] = 1 }
+	with_cfg(SAFE, function()
+		-- 排卵後一天同房：沒懷上，紀錄裡寫得出為什麼
+		local day = fertile_day(w, 2000)
+		T.set_day(day + 1)
+		T.intent(m, { action = "lie_with", to = "阿珠" })
+		island_actors.apply_intent(w, { action = "lie_with", to = "阿石" })
+		T.wait(function() return m.act.kind == "idle" and w.act.kind == "idle" end, 30, "同房結束")
+		local e = last("lie_with")
+		T.check(e and (e.a.id == m.id or e.a.id == w.id) and (e.b.id == m.id or e.b.id == w.id) and e.a.id ~= e.b.id,
+			"同房：雙方編號")
+		T.check(e.a.name and e.b.name and e.pos and e.day, "同房：名字、地點、日期")
+		T.check(e.roll and e.roll.conceived == false and e.roll.p == 0 and e.roll.u and e.roll.cycle_day == F.ovulation_day + 1,
+			"沒懷上的算法也記：" .. core.write_json(e.roll))
+		-- 排卵當天：懷上
+		T.set_day(day + F.cycle_days)
+		local d2 = fertile_day(w, day + 2)
+		T.set_day(d2)
+		T.intent(m, { action = "lie_with", to = "阿珠" })
+		island_actors.apply_intent(w, { action = "lie_with", to = "阿石" })
+		T.wait(function() return m.act.kind == "idle" and w.act.kind == "idle" end, 30, "同房結束")
+		e = last("conception")
+		T.check(e and e.mother.id == w.id and e.father.id == m.id and e.father.name == "阿石", "懷上：母、父")
+		T.check(e.roll.conceived and e.roll.u < e.roll.p and e.roll.cycle and e.gestation_days >= F.gestation_min,
+			"懷上：抽到的數與機率 " .. core.write_json(e.roll))
+		T.check(last("lie_with").roll.conceived, "那一次同房的紀錄也帶著結果")
+		-- 陣痛、出生
+		w.preg.due = island_clock.now() / DAY
+		island_family.person_step(w)
+		e = last("labor")
+		T.check(e and e.mother.id == w.id and e.father.id == m.id and e.nth == 1, "陣痛")
+		island_clock.advance(F.labor_hours.first * 3600 + 60)
+		island_family.person_step(w)
+		e = last("birth")
+		T.check(e and e.mother.id == w.id and e.father.id == m.id and e.child.id and e.sex, "出生：母、父、孩子")
+		T.check(math.abs(e.blood["claude-haiku-5-5"] - 0.5) < 1e-9, "出生：血統成分")
+		local child = island_actors.get(e.child.id)
+		-- 取名
+		T.intent(w, { action = "speak", say = "叫你阿明", to = "孩子", name_child = "阿明" })
+		e = last("child_named")
+		T.check(e and e.child.id == child.id and e.name == "阿明" and e.by.id == w.id and e.own == true, "取名")
+		-- 接上模型
+		child.born_day = island_clock.now() / DAY - 365 * 3 - 1
+		island_family.person_step(child)
+		e = last("child_brain")
+		T.check(e and e.child.id == child.id and e.model == child.brain and e.u and e.seed.id == child.id and e.blood,
+			"接模型：血統、模型、抽的數、種子")
+		T.eq(island_lineage.draw(e.blood, e.u), e.model, "照紀錄重算得到同一個模型")
+		-- /family 查得到生父、生母、血統；角色的快照裡沒有生父
+		local _, fam = core.registered_chatcommands.family.func("x", "")
+		T.check(fam:find("阿明#" .. child.id, 1, true) and fam:find("生母 阿珠#" .. w.id, 1, true)
+			and fam:find("生父 阿石#" .. m.id, 1, true) and fam:find("血統 ", 1, true)
+			and fam:find("模型 " .. child.brain, 1, true), "/family：" .. fam)
+		local snap = core.write_json(island_actors.snapshot(child))
+		T.check(not snap:find("生父", 1, true) and not snap:find("父親", 1, true), "孩子的快照不講父親")
+		-- 孩子死了
+		island_actors.die(child, "測試")
+		e = last("child_death")
+		T.check(e and e.child.id == child.id and e.cause == "測試" and e.mother.id == w.id and e.father.id == m.id
+			and e.age_years > 3, "孩子的死亡：死因、幾歲、父母")
+		_, fam = core.registered_chatcommands.family.func("x", "")
+		T.check(fam:find("阿明#" .. child.id, 1, true) and fam:find("（測試）", 1, true)
+			and fam:find("生父 阿石#" .. m.id, 1, true), "死了的孩子 /family 還查得到生父：" .. fam)
+		-- 存檔裡有同一份
+		local saved = core.deserialize(island_family.saved_history())
+		T.eq(#saved, #island_family.history, "生育紀錄存進存檔")
+		T.eq(saved[#saved].k, "child_death", "最後一筆")
+	end)
+	-- 流產、死產、產婦死亡
+	with_cfg({ early_loss = 0, loss_by_age = { { 0, 0.999999 } } }, function()
+		make_pregnant(w, m, F.early_loss_days + 2)
+		days(30, { w })
+		local e = last("miscarriage")
+		T.check(e and e.mother.id == w.id and e.father.id == m.id and e.day_of and e.p, "流產")
+	end)
+	with_cfg({ stillbirth = 0.999999, maternal_death = 0.999999 }, function()
+		deliver(w, m)
+		local e = last("stillbirth")
+		T.check(e and e.mother.id == w.id and e.father.id == m.id, "死產")
+		e = last("maternal_death")
+		T.check(e and e.mother.id == w.id, "產婦死亡")
 	end)
 	cleanup(w, m)
 end)

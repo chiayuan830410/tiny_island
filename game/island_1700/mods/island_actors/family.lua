@@ -61,8 +61,6 @@ local F = {
 	maternal_death = 0.0134,  -- 每次生產產婦死亡的機率（英格蘭 1700–24；Wrigley 等 1997 表 6.29）
 	after_birth_fatigue = 0.9, -- 剛生完有多累（0–1）【假設】
 	boy_per_100_girls = 105,  -- 出生性別比
-	neonatal_death = 0.1063,  -- 出生後 neonatal_days 天內死亡的比例（英格蘭 1700–24；Wrigley 等 1997）
-	neonatal_days = 28,
 	-- 奶
 	milk_kcal_day = 520,      -- 一個女人一天最多出多少奶（大卡）：傳統社會約 780 克／天（FAO 2004）× 每克 0.67 大卡
 	milk_kcal_per_l = 670,    -- 一公升奶多少大卡（FAO 2004：2.8 kJ/g；這次沒有重新核對）
@@ -87,7 +85,7 @@ island_family.CFG = F
 
 -- 固定種子亂數的鹽（每件事一個，互不相干）
 local SALT = { cycle = 5101, conceive = 5102, gest1 = 5103, gest2 = 5104, early = 5105, loss = 5106,
-	still = 5107, maternal = 5108, sex = 5109, neonatal = 5110, model = 5111, back = 5112 }
+	still = 5107, maternal = 5108, sex = 5109, model = 5111, back = 5112 }
 
 local function now_day()
 	return island_clock.now() / DAY_S
@@ -156,6 +154,34 @@ local function save_people()
 	storage:set_string("people", core.serialize(people))
 end
 
+-- 生育紀錄（SPEC §4.7「紀錄」）：角色不知道的事（懷上了沒有、父親是誰），事後要找得回因果。
+-- 每件事寫三個地方：伺服器 log 一行、世界資料夾的 events.jsonl、存檔（重開機還在）
+local history = core.deserialize(storage:get_string("history") or "") or {}
+island_family.history = history
+
+-- 一個人在紀錄裡的寫法：編號＋名字（死了、不在場的從名冊查）
+local function who(id)
+	if not id then
+		return nil
+	end
+	local st = island_actors.get(id)
+	local rec = people[id]
+	return { id = id, name = st and st.name or rec and rec.name or nil }
+end
+
+local function record(kind, data)
+	island_core.event(kind, data) -- 會補上 k、day、hour、t
+	core.log("action", "[family] " .. core.write_json(data))
+	history[#history + 1] = data
+	storage:set_string("history", core.serialize(history))
+end
+island_family.record = record
+
+-- 存檔裡的生育紀錄原文（自動測試核對存檔用）
+function island_family.saved_history()
+	return storage:get_string("history")
+end
+
 -- 存檔裡的名冊原文（自動測試核對存檔用）
 function island_family.saved_people()
 	return storage:get_string("people")
@@ -216,27 +242,38 @@ end
 
 -- 一男一女同房之後：懷上了沒有。一個週期只擲一次（同一個週期同房幾次都是同一個數，
 -- 所以週期裡最接近排卵日的那一次算數）。程式不告訴任何人結果
-function island_family.would_conceive(woman, day)
-	if not ovulating(woman) then
-		return false
-	end
+-- 回傳這一次是怎麼算的（整份寫進紀錄）：週期、機率、抽到的數、結果
+function island_family.conceive_roll(woman, day)
 	local cday, cycle = cycle_of(woman.id, day)
-	local p = p_cycle_day(cday) * age_factor(island_actors.age_years(woman) or 0)
-	return island_clock.rand(woman.id * 1000 + cycle, SALT.conceive) < p, cycle
+	local roll = { cycle = cycle, cycle_day = cday, ovulating = ovulating(woman), conceived = false }
+	if not roll.ovulating then
+		roll.why = woman.preg and "懷著孕" or woman.anov and "產後還沒恢復" or "熱量儲備太低"
+		return roll
+	end
+	roll.age_factor = age_factor(island_actors.age_years(woman) or 0)
+	roll.p = p_cycle_day(cday) * roll.age_factor
+	roll.u = island_clock.rand(woman.id * 1000 + cycle, SALT.conceive)
+	roll.conceived = roll.u < roll.p
+	return roll
 end
 
+function island_family.would_conceive(woman, day)
+	return island_family.conceive_roll(woman, day).conceived
+end
+
+-- 回傳 懷上了沒有, 那一次是怎麼算的
 function island_family.try_conceive(woman, man)
-	local yes, cycle = island_family.would_conceive(woman, math.floor(now_day()))
-	if not yes then
-		return false
+	local roll = island_family.conceive_roll(woman, math.floor(now_day()))
+	if not roll.conceived then
+		return false, roll
 	end
-	woman.preg = { day0 = now_day(), father = man.id, due = now_day() + gestation_days(woman.id, cycle) }
+	local days = gestation_days(woman.id, roll.cycle)
+	woman.preg = { day0 = now_day(), father = man.id, due = now_day() + days }
 	woman.fam_day = math.floor(now_day())
 	enroll(woman)
 	enroll(man)
-	island_core.event("conception", { mother = woman.name, mother_id = woman.id, father = man.name, father_id = man.id })
-	core.log("action", ("[family] %s#%d 懷上了（父 %s#%d）"):format(woman.name, woman.id, man.name, man.id))
-	return true
+	record("conception", { mother = who(woman.id), father = who(man.id), roll = roll, gestation_days = days })
+	return true, roll
 end
 
 -- ------------------------------------------------------------------
@@ -273,15 +310,19 @@ function island_family.lie_with(st, other)
 			-- 一男一女才可能懷上；懷上了沒有，誰都不會被告知
 			local woman = st2.sex == "女" and st2 or other.sex == "女" and other or nil
 			local man = st2.sex == "男" and st2 or other.sex == "男" and other or nil
+			local roll
 			if woman and man and not woman.dead and not man.dead then
-				island_family.try_conceive(woman, man)
+				roll = select(2, island_family.try_conceive(woman, man))
 			end
+			local p = island_actors.pos_of(st2)
+			-- 同房這一筆寫在懷上那一筆之後也無妨：兩筆都帶同一份 roll
+			record("lie_with", { a = who(st2.id), b = who(other.id), roll = roll,
+				pos = p and { x = math.floor(p.x), y = math.floor(p.y), z = math.floor(p.z) } or nil })
 		end }
 		other.queue, other.path = nil, nil
 		other.act = { kind = "busy", left = F.lie_s, pose = "lie", state = "stand", done = function(o2)
 			lie_done(o2, st)
 		end }
-		island_actors.log_event(st, "跟 " .. other.name .. " 同房")
 		return true
 	end
 	st.consent = { to = other.id, until_s = now + F.consent_s }
@@ -467,6 +508,7 @@ function island_family.name_child(st, child, name, heard_by)
 			o.known[child.id] = name
 		end
 	end
+	local own = false
 	if child.named == false then
 		local parent_alive = false
 		for _, pid in ipairs({ child.mother, child.father }) do
@@ -474,15 +516,15 @@ function island_family.name_child(st, child, name, heard_by)
 			parent_alive = parent_alive or (p ~= nil and not p.dead)
 		end
 		if st.id == child.mother or st.id == child.father or not parent_alive then
-			child.name, child.named = name, true
+			child.name, child.named, own = name, true, true
 			enroll(child)
 			if child.obj and child.obj:get_pos() then
 				child.obj:set_properties({ nametag = island_actors.label(child) })
 			end
-			island_core.event("child_named", { id = child.id, name = name, by = st.name })
 			core.chat_send_all("※ " .. island_actors.tag(st) .. " 替孩子 #" .. child.id .. " 取名「" .. name .. "」")
 		end
 	end
+	record("child_named", { child = who(child.id), name = name, by = who(st.id), own = own })
 	return true
 end
 
@@ -513,16 +555,18 @@ local function pregnancy_day(st, day)
 		return false
 	end
 	if d <= F.early_loss_days then
-		if island_repro.chance(st.id, day, SALT.early, island_repro.per_day(F.early_loss, F.early_loss_days)) then
+		local p = island_repro.per_day(F.early_loss, F.early_loss_days)
+		if island_repro.chance(st.id, day, SALT.early, p) then
 			-- 本人還不知道有過這一胎：什麼感覺都沒有，只是月事照來
-			island_core.event("early_loss", { mother = st.name, mother_id = st.id, day_of = d })
+			record("early_loss", { mother = who(st.id), father = who(st.preg.father), day_of = d, p = p })
 			end_pregnancy(st)
 			return true
 		end
 		return false
 	end
-	if island_repro.chance(st.id, day, SALT.loss, clinical_loss_per_day(island_actors.age_years(st) or 0, d)) then
-		island_core.event("miscarriage", { mother = st.name, mother_id = st.id, day_of = d })
+	local p = clinical_loss_per_day(island_actors.age_years(st) or 0, d)
+	if island_repro.chance(st.id, day, SALT.loss, p) then
+		record("miscarriage", { mother = who(st.id), father = who(st.preg.father), day_of = d, p = p })
 		core.chat_send_all("※ " .. island_actors.tag(st) .. " 流產了（懷孕第 " .. d .. " 天）")
 		end_pregnancy(st)
 		-- 只講身體的感覺，不講這是什麼
@@ -578,16 +622,18 @@ local function give_birth(st)
 	local child = not stillborn and new_child(st, father) or nil
 	if child then
 		st.wake = "孩子生下來了，是個" .. (child.sex == "男" and "男嬰" or "女嬰") .. "，抱在懷裡"
-		island_core.event("birth", { mother = st.name, mother_id = st.id, father_id = father, child_id = child.id, sex = child.sex })
+		record("birth", { mother = who(st.id), father = who(father), child = who(child.id), sex = child.sex,
+			blood = child.blood, nth = st.births })
 		core.chat_send_all(("※ %s 生下了一個%s（#%d）"):format(island_actors.tag(st), child.sex == "男" and "男嬰" or "女嬰", child.id))
 	else
 		st.milk_until = nil
 		st.wake = "孩子生下來了，沒有氣息，也沒有哭"
-		island_core.event("stillbirth", { mother = st.name, mother_id = st.id, father_id = father })
+		record("stillbirth", { mother = who(st.id), father = who(father), nth = st.births })
 		core.chat_send_all("※ " .. island_actors.tag(st) .. " 生下的孩子是死產")
 	end
 	island_actors.remember(st, st.wake)
 	if island_repro.chance(st.id, day, SALT.maternal, F.maternal_death) then
+		record("maternal_death", { mother = who(st.id), child = child and who(child.id) or nil })
 		island_actors.die(st, "難產")
 	end
 end
@@ -597,10 +643,13 @@ island_family.give_birth = give_birth
 -- 孩子會說話了：接上模型（SPEC §4.7）
 -- ------------------------------------------------------------------
 local function hook_up(child)
-	local model = island_lineage.draw(child.blood, island_clock.rand(child.id, SALT.model))
+	local u = island_clock.rand(child.id, SALT.model)
+	local model = island_lineage.draw(child.blood, u)
 	if not model then
 		if not child.no_model_logged then
 			child.no_model_logged = true
+			record("child_brain", { child = who(child.id), blood = child.blood, u = u,
+				seed = { id = child.id, salt = SALT.model }, why = "血統裡沒有可用的模型（D21）" })
 			core.log("error", "[family] " .. child.name .. "#" .. child.id .. " 的血統裡沒有可用的模型，接不上大腦")
 		end
 		return false
@@ -641,7 +690,8 @@ local function hook_up(child)
 		child.brain = model -- 沒有大腦服務的環境（自動測試）：只記下抽到哪個模型
 	end
 	enroll(child)
-	island_core.event("child_brain", { id = child.id, name = child.name, model = model })
+	record("child_brain", { child = who(child.id), blood = child.blood, model = model, u = u,
+		seed = { id = child.id, salt = SALT.model } })
 	core.chat_send_all(("※ %s 會說話了，接上模型 %s"):format(island_actors.tag(child), model))
 	return true
 end
@@ -820,14 +870,6 @@ local function day_step(st, day)
 			st.anov = nil
 		end
 	end
-	-- 出生後頭幾天的風險（世界沒有模擬的原因：早產、產傷、先天）
-	if st.born_day then
-		local age_d = day - math.floor(st.born_day)
-		if age_d >= 1 and age_d <= F.neonatal_days
-			and island_repro.chance(st.id, day, SALT.neonatal, island_repro.per_day(F.neonatal_death, F.neonatal_days)) then
-			island_actors.die(st, "夭折")
-		end
-	end
 end
 
 local function person_step(st)
@@ -856,6 +898,7 @@ local function person_step(st)
 		if not st.preg.labor_end and now_day() >= st.preg.due then
 			local hours = (st.births or 0) == 0 and F.labor_hours.first or F.labor_hours.later
 			st.preg.labor_end = now_day() + hours / 24
+			record("labor", { mother = who(st.id), father = who(st.preg.father), nth = (st.births or 0) + 1 })
 			rouse(st, "肚子一陣一陣地痛起來，越來越密")
 		elseif st.preg.labor_end and now_day() >= st.preg.labor_end then
 			give_birth(st)
@@ -906,7 +949,16 @@ island_clock.on_tick(function(dt)
 end)
 
 -- 有人死了：抱著的孩子落在他腳邊；被抱著的孩子從大人身上除名；名冊記一筆
-island_actors.death_hooks[#island_actors.death_hooks + 1] = function(st)
+island_actors.death_hooks[#island_actors.death_hooks + 1] = function(st, cause)
+	cause = cause or st.dead
+	if st.born_day then
+		record("child_death", { child = who(st.id), cause = cause, age_years = island_actors.age_years(st),
+			mother = who(st.mother), father = who(st.father), carried_by = who(st.carried_by) })
+	end
+	if st.preg then
+		record("died_pregnant", { mother = who(st.id), father = who(st.preg.father), cause = cause,
+			day_of = math.floor(now_day() - st.preg.day0) })
+	end
 	for _, c in ipairs(carried_list(st)) do
 		set_down(c)
 	end
@@ -914,9 +966,34 @@ island_actors.death_hooks[#island_actors.death_hooks + 1] = function(st)
 		set_down(st)
 	end
 	if people[st.id] then
-		people[st.id].died = now_day()
+		people[st.id].died, people[st.id].cause = now_day(), cause
 		save_people()
 	end
+end
+
+-- 每個島上出生的人是誰生的（觀察者的 /family 用；死了的也列，角色看不到）
+function island_family.parent_lines()
+	local function name_of(id)
+		local w = who(id)
+		return w and ((w.name or "？") .. "#" .. id) or "不明"
+	end
+	local ids = {}
+	for id, rec in pairs(people) do
+		if rec.born_day then
+			ids[#ids + 1] = id
+		end
+	end
+	table.sort(ids)
+	local out = {}
+	for _, id in ipairs(ids) do
+		local rec = people[id]
+		local st = island_actors.get(id)
+		local state = rec.died and ("死於第 %d 天（%s）"):format(rec.died, rec.cause or "？")
+			or st and island_actors.age_text(st) or "？"
+		out[#out + 1] = ("%s　%s　%s　生母 %s｜生父 %s｜血統 %s｜模型 %s"):format(name_of(id), rec.sex or "？", state,
+			name_of(rec.mother), name_of(rec.father), island_lineage.text(rec.blood), rec.model or "還沒接")
+	end
+	return out
 end
 
 -- ------------------------------------------------------------------

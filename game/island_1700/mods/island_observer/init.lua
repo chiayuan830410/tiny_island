@@ -141,12 +141,18 @@ core.register_chatcommand("family", {
 	func = function()
 		local lines = {}
 		for _, st in pairs(island_actors.all()) do
-			if not st.dead and (st.preg or st.born_day) then
-				lines[#lines + 1] = ("#%d　%s　%s %s　%s"):format(st.id, st.name, st.sex or "？",
-					island_actors.age_text(st) or "？", island_family.status(st) or "")
+			if not st.dead and st.preg then
+				local f = island_actors.get(st.preg.father)
+				lines[#lines + 1] = ("#%d　%s　%s %s　%s｜孩子的父親 %s#%d"):format(st.id, st.name, st.sex or "？",
+					island_actors.age_text(st) or "？", island_family.status(st) or "",
+					f and f.name or (island_family.people[st.preg.father] or {}).name or "？", st.preg.father)
 			end
 		end
 		table.sort(lines)
+		lines[#lines + 1] = "【島上出生】（死了的也列）"
+		for _, l in ipairs(island_family.parent_lines()) do
+			lines[#lines + 1] = "　" .. l
+		end
 		lines[#lines + 1] = "【模型】使用中＝由它扮演的活人；帶著＝血統成分裡有它的活人（含還沒接模型的孩子）"
 		for _, r in ipairs(island_family.census()) do
 			lines[#lines + 1] = ("　%s　使用中 %d 人｜帶著 %d 人｜佔全島血統 %.1f%%"):format(r.model, r.users, r.carriers, r.share * 100)
