@@ -82,7 +82,8 @@ case("通則：世界裡有的物品、構件、方塊、動物、作物、樹�
 	local e = by_key()
 	for name, def in pairs(core.registered_craftitems) do
 		if name:find("^island_") then
-			T.check(e[name], "物品沒有條目：" .. name .. "（" .. tostring(def.description) .. "）")
+			-- entry()：裝著水的容器每一格水量的條目不在全文裡，但條目要有（快照的「通則」欄用）
+			T.check(island_guide.entry(name), "物品沒有條目：" .. name .. "（" .. tostring(def.description) .. "）")
 		end
 	end
 	for name in pairs(core.registered_nodes) do

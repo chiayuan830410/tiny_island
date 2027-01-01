@@ -451,8 +451,9 @@ function island_nodes.register_process(id, def)
 		end,
 	})
 	waiting.groups.waiting = 1
-	core.register_node(name, waiting)
-	core.register_node(name .. "_done", node(def.done_zh, { _yields = def.yields, _take_zh = def.take_zh, _made_from = name }))
+	-- 前面的「:」：別的 mod（island_items 的食物表）也用這個函式登記 island_nodes: 開頭的方塊，引擎要這樣才收
+	core.register_node(":" .. name, waiting)
+	core.register_node(":" .. name .. "_done", node(def.done_zh, { _yields = def.yields, _take_zh = def.take_zh, _made_from = name }))
 	processes[name] = def
 end
 

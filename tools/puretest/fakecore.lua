@@ -25,6 +25,16 @@ function M.load(mods_dir, mods, extra)
 	local storage = { get_string = function() return "" end, set_string = function() end,
 		get_int = function() return 0 end, set_int = function() end,
 		get_float = function() return 0 end, set_float = function() end }
+	-- 跟引擎同一條規矩：登記的名字要是「自己這個 mod:…」，替別的 mod 登記要在前面加「:」。
+	-- 不照做引擎開不了機，純計算測試要先抓到（2027-01-01：island_items 替 island_nodes 登記曬架）
+	local function own(name)
+		if name:sub(1, 1) == ":" then
+			return name:sub(2)
+		end
+		assert(not current_mod or name:sub(1, #current_mod + 1) == current_mod .. ":",
+			("%s 在 %s 裡登記：名字要以「%s:」開頭，或前面加「:」"):format(name, tostring(current_mod), tostring(current_mod)))
+		return name
+	end
 	local real = {
 		settings = {
 			get = function() return nil end,
@@ -44,9 +54,9 @@ function M.load(mods_dir, mods, extra)
 			if def.walkable == nil then
 				def.walkable = true -- 引擎的預設：沒寫就是實心的
 			end
-			rawget(core, "registered_nodes")[name] = def
+			rawget(core, "registered_nodes")[own(name)] = def
 		end,
-		register_craftitem = function(name, def) rawget(core, "registered_items")[name] = def end,
+		register_craftitem = function(name, def) rawget(core, "registered_items")[own(name)] = def end,
 		-- 改寫已登記的定義（跟引擎一樣是把欄位蓋上去）：資料寫在 override 裡的屬性，純計算測試也要看得到
 		override_item = function(name, fields)
 			local def = rawget(core, "registered_nodes")[name] or rawget(core, "registered_items")[name]
