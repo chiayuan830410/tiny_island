@@ -205,7 +205,7 @@ local function world_elements()
 		{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件；茅草頂、竹搭的、木頭的會燒，土牆、夯土牆、石砌牆不會",
 			{ "構件", "屋頂", "遮蔽" } },
 		-- 受傷（SPEC §4.1 受傷與失血）：數字從受傷模型的資料印
-		{ "wound", "傷", ("被打中（attack）會受傷：鈍的東西打出瘀傷；有刃、有尖的東西打出會流血的傷口。傷越重越痛，走路做事越慢，"
+		{ "wound", "傷", ("被打中（attack）會受傷：鈍的東西打出瘀傷；有刃、有尖的東西打出會流血的傷口；被箭射中是刺傷。打中的地方有穿著的護甲護著，傷得輕一些。傷越重越痛，走路做事越慢，"
 			.. "重到一個程度人會倒在地上不省人事，再重會死。淺的傷口血自己會止，傷到大血管的止不住；"
 			.. "血流多了會頭暈、站不穩、昏過去，流掉約 %d 成會死。按住在流血的傷口一陣子（stop_bleeding，約 %d 分鐘），一般的傷口血會止住；"
 			.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（stop_bleeding，with 寫布，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
@@ -402,9 +402,15 @@ local function build()
 				.. "垮下來的材料跟拆掉得回的一樣，落在牆腳"):format(island_weather.HEAVY_DAY_MM, ndef._rain_days)
 		end
 		-- 拿來打會怎樣：從物品的屬性算（island_items/strike.lua）
-		local strike = island_items.strike_line(name)
+		-- 射的東西（弓）講怎麼射：with 寫它是射，不是拿它打（island_items/arms.lua）
+		local strike = island_items.ranged_line(name) or island_items.strike_line(name)
 		if strike then
 			more[#more + 1] = strike
+		end
+		-- 護甲：護哪裡（只講部位，不講減幾成）
+		local armor = island_items.armor_line(name)
+		if armor then
+			more[#more + 1] = armor
 		end
 		if island_items.DRESSING[name] then
 			more[#more + 1] = "能拿來把在流血的傷口包紮綁緊（stop_bleeding，with 寫它），包一次用掉一個"
@@ -699,6 +705,18 @@ local function build()
 	local function months(years)
 		return math.floor(years * 12 + 0.5)
 	end
+	-- 穿戴（SPEC §3.5.1「穿戴」）：數字從 island_items.DRESS 印
+	local dress = island_items.DRESS
+	add("dress", "人", "穿戴",
+		"衣物和護甲要穿上（put_on，對象寫哪一件）才算數，帶在身上沒穿的不擋、不保暖；脫下用 take_off（對象寫哪一件）。木盾是舉起來（put_on）、收起來（take_off）",
+		{
+			"同一層同時只穿得了一件（頭上一頂、上衣一件、鎖子甲一件、甲一件、手臂、腿、腳各一件、手上一面盾）；不同層可以疊",
+			("穿上一件約 %d 秒，脫下約 %d 秒；木盾舉起、收起各約 %d 秒"):format(dress.on_s, dress.off_s, dress.hand_on_s),
+			"穿著、帶著都一樣重",
+			"舉著木盾佔一隻手，要兩手的弓、弩放不了",
+			"穿著的那一件要先脫下，才放得下、給得出去",
+			"「身上」欄裡穿戴的東西後面註明穿著沒有",
+		}, { "穿", "脫", "穿上", "脫下", "穿衣", "舉盾" })
 	add("lie_with", "人", "同房",
 		"向一個人表示想同房（lie_with，to 寫那個人）；對方也這樣表示了才成立。一男一女同房，女的可能懷上孩子",
 		{

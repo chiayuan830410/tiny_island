@@ -180,7 +180,7 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	local text = island_guide.text() .. island_guide.full_text()
 	-- 括號裡的動作名都是真的有的動作（brain/character_system.txt 的動作清單）
 	local ACTIONS = {}
-	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire write add_fuel put_out bellows lead cook_rice craft place open close "
+	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire write add_fuel put_out put_on take_off bellows lead cook_rice craft place open close "
 		.. "dig till sow harvest fish attack butcher stop_bleeding speak sleep rest observe consult gather give"):gmatch("%S+") do
 		ACTIONS[a] = true
 	end

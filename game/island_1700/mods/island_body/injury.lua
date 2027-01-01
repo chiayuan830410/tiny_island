@@ -15,12 +15,14 @@ local I = {
 	-- 利刃、尖頭把力集中在一條線、一個點上，同樣的力道傷得深：傷再乘（1＋sharp_k × 利度）。
 	-- 利度是物品的資料（island_items.STRIKE 的 sharp，0..1）【假設：sharp_k 定成讓刀一下約 1.0，對上原本打動物的數字】
 	sharp_k = 1.05,
-	-- 打中哪裡：機率與這個部位的傷算幾倍（頭是要害）【假設；平均約 1 倍】
+	-- 打中哪裡：機率與這個部位的傷算幾倍（頭是要害）【假設；平均約 1 倍】。
+	-- 腳是從腿的 20% 分出來的（腿 15＋腳 5，倍數一樣，整體的傷不變）：皮靴要有地方護（SPEC §3.5.1 護甲）
 	parts = {
 		{ id = "head", zh = "頭", p = 0.15, mult = 2 },
 		{ id = "torso", zh = "身上", p = 0.45, mult = 1 },
 		{ id = "arm", zh = "手臂", p = 0.20, mult = 0.5 },
-		{ id = "leg", zh = "腿", p = 0.20, mult = 0.5 },
+		{ id = "leg", zh = "腿", p = 0.15, mult = 0.5 },
+		{ id = "foot", zh = "腳", p = 0.05, mult = 0.5 },
 	},
 	-- 身體受得了多少傷（單位同上）＝cap_k × 體重^cap_exp：傷加起來到這個數就死，到 down_frac 就倒下。
 	-- 兩個數是照原本每種動物「幾下倒」的數字擬合出來的【假設】（雞 1.5 kg→1、鹿 50 kg→5、水牛 350 kg→12）
@@ -34,8 +36,8 @@ local I = {
 	clot_half_min = 10,     -- 流血每過幾分鐘減半（自己凝住）【假設：小傷口 2–9 分鐘止血，大的久一些】
 	major_l_min = 0.13,     -- 傷到大血管：每分鐘流多少（公升），自己止不住（股動脈約 132 mL/分，Marrone 等 2023）
 	major_p = {             -- 這一下傷到大血管的機率【假設】
-		cut = { head = 0.05, torso = 0.10, arm = 0.10, leg = 0.10 },
-		stab = { head = 0.10, torso = 0.30, arm = 0.10, leg = 0.10 },
+		cut = { head = 0.05, torso = 0.10, arm = 0.10, leg = 0.10, foot = 0.05 },
+		stab = { head = 0.10, torso = 0.30, arm = 0.10, leg = 0.10, foot = 0.05 },
 	},
 	point_stab_p = 0.5,     -- 有刃又有尖的東西（刀），這一下是刺的機率【假設】
 	dizzy_frac = 0.15,      -- 失血到這個比例開始頭暈心悸（ATLS 第二級）
@@ -58,7 +60,7 @@ local I = {
 		hand = { min = 10, flow = 0.5, limb_p = 0.1, after = 0.2 },
 		cloth = { min = 10, flow = 0.3, limb_p = 0.5, after = 0.1 },
 	},
-	compressible = { arm = true, leg = true }, -- 哪些部位的大血管從外面壓得住
+	compressible = { arm = true, leg = true, foot = true }, -- 哪些部位的大血管從外面壓得住
 	seen_frac = 0.05,       -- 傷到受得了的幾成以上，別人看得出他受了傷【假設】
 	stagger_factor = 0.75,  -- 痛和失血讓他慢到幾成以下，別人看得出他搖搖晃晃【假設】
 }
@@ -76,11 +78,14 @@ end
 
 -- 拿這樣東西打一下是幾個單位的傷（還沒算打中哪裡）、是哪一類的傷（kinds：可能的類別）
 -- props＝{ kg, len, edge＝有利刃, point＝有尖, sharp＝利度 }；nil＝徒手。
--- props.dmg＝不是人揮出來的（動物的爪牙）：直接給幾個單位的傷，不照出手的力道算
+-- props.dmg＝不是人揮出來的（動物的爪牙）：直接給幾個單位的傷，不照出手的力道算。
+-- props.energy_j＝不是手揮出來的（弓射出去的箭）：力道直接給（焦耳），其餘照同一條式子；
+-- props.pierce＝這一下的傷再乘幾倍（箭細、穿得深；island_items.RANGED）
 function island_body.strike_of(props)
 	local sharp = props and (props.edge or props.point) and (props.sharp or 0) or nil
+	local energy = props and props.energy_j or island_body.strike_energy(props)
 	local dmg = props and props.dmg
-		or island_body.strike_energy(props) / I.j_per_dmg * (sharp and (1 + I.sharp_k * sharp) or 1)
+		or energy / I.j_per_dmg * (sharp and (1 + I.sharp_k * sharp) or 1) * (props and props.pierce or 1)
 	local kinds = {}
 	if props and props.edge then
 		kinds[#kinds + 1] = "cut"
@@ -143,8 +148,10 @@ end
 
 -- 打中一下。props＝手上東西的屬性（nil＝徒手）；r1、r2、r3＝三個 0..1 的固定種子亂數
 --（打中哪裡、是砍是刺、有沒有傷到大血管）；by＝誰、用什麼（記在傷口上，死因用）。
+-- guard＝挨打的人穿著的護甲護住了什麼（part → kind → { frac＝合起來減幾成, items＝哪幾件 }；island_items.guard_of）：
+-- 打在護住的部位上，傷減那幾成，流的血、傷到大血管的機率跟著減；擋到的是哪幾件記在傷口的 guard 上（磨損用）。
 -- 回傳這個傷口，以及 "傷重"（當場死）或 nil
-function island_body.hit(b, props, r1, r2, r3, by)
+function island_body.hit(b, props, r1, r2, r3, by, guard)
 	local dmg, kinds = island_body.strike_of(props)
 	local kind = kinds[1]
 	if #kinds > 1 and r2 < I.point_stab_p then
@@ -159,11 +166,14 @@ function island_body.hit(b, props, r1, r2, r3, by)
 			break
 		end
 	end
+	local g = guard and guard[part.id] and guard[part.id][kind]
+	local pass = g and (1 - g.frac) or 1
+	dmg = dmg * pass
 	local w = { part = part.id, kind = kind, dmg = dmg * part.mult, dmg0 = dmg * part.mult,
-		by = by and by.id, by_name = by and by.name, with = by and by.with }
+		by = by and by.id, by_name = by and by.name, with = by and by.with, guard = g and g.items or nil }
 	local rate = I.bleed_l_min[kind]
 	if rate then
-		w.major = r3 < I.major_p[kind][part.id] or nil
+		w.major = r3 < I.major_p[kind][part.id] * pass or nil
 		w.bleed = w.major and I.major_l_min or rate * dmg
 	end
 	local list = wounds(b)
@@ -279,7 +289,7 @@ for _, p in ipairs(I.parts) do
 end
 island_body.PART_ZH = PART_ZH
 
--- 哪些部位有傷（照頭、身上、手臂、腿的順序）
+-- 哪些部位有傷（照頭、身上、手臂、腿、腳的順序）
 local function hurt_parts(b)
 	local has, out = {}, {}
 	for _, w in ipairs(b.wounds or {}) do

@@ -434,7 +434,8 @@ end
 -- st 看 other（站在 op）看得到什麼程度。認出來之後只要一直看得出是個人，就還知道那是誰
 --（看著他走遠的人不會走到一半變成「一個人」）；st.tracked 由快照更新
 local function person_seen(st, pos, other, op, cond)
-	local moving = other.act.kind == "walk" or other.act.kind == "hunt"
+	-- 追著打的人在跑；拿弓射的人站在原地（fight.lua）
+	local moving = other.act.kind == "walk" or (other.act.kind == "hunt" and not other.act.ranged)
 	local lvl, d = look(pos, op, { size = PERSON_SIZE, detail = BODY.face, moving = moving }, cond,
 		vector.offset(op, 0, EYE_M, 0))
 	if lvl == Sg.RECOGNIZE and st.tracked and st.tracked[other.id] then
@@ -930,8 +931,11 @@ function island_actors.snapshot(st)
 				if other.act.kind == "hunt" then
 					-- 正在打誰、手上拿著什麼，旁人看得出來（SPEC §4.2）
 					local v = other.act.victim
-					doing = "正在追打" .. (v == st and "我" or v and (st.known[v.id] or "一個陌生人") or other.act.label)
-						.. (other.act.with_zh and ("，手上拿著" .. other.act.with_zh) or "")
+					local whom = v == st and "我" or v and (st.known[v.id] or "一個陌生人") or other.act.label
+					local R = other.act.ranged
+					-- 射的不追：站著拿弓朝誰放箭
+					doing = R and ("正在用" .. other.act.with_zh .. R.verb .. whom)
+						or ("正在追打" .. whom .. (other.act.with_zh and ("，手上拿著" .. other.act.with_zh) or ""))
 				end
 				if going then
 					doing = "正往" .. going .. "走"
@@ -957,7 +961,10 @@ function island_actors.snapshot(st)
 				if carrying or island_family.is_small(other) then
 					gkeys_people = true
 				end
+				-- 身上穿戴著的護甲看得出來（SPEC §3.5.1 護甲；從護甲的資料印，不比名字）
+				local worn = island_items.worn_zh(other.held, island_actors.awake(other))
 				doing = doing .. (carrying and ("，" .. carrying) or "") .. (belly and ("，" .. belly) or "")
+					.. (worn and ("，" .. worn) or "")
 				local looks = other.body and island_body.looks(other.body)
 				saw(d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
 					.. "，" .. sight_dist(d) .. "）" .. doing .. (looks and ("，看起來" .. looks) or ""), op,
@@ -1502,7 +1509,7 @@ function island_actors.snapshot(st)
 	st.recall_at = recall
 
 	-- 工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
-	local held = island_items.list_zh(st.held)
+	local held = island_items.list_zh(st.held, nil, true) -- 穿戴類的註明穿著沒有（SPEC §3.5.1「穿戴」）
 	held[#held + 1] = island_actors.carried_carcass_zh(st) -- 扛著的屍體（SPEC §3.6）
 	local carrying = island_family.carrying_text(st, st)
 	if carrying then
@@ -2967,6 +2974,10 @@ dispatch = function(st, intent)
 	end
 	if act == "put_out" then
 		island_actors.do_put_out(st, target)
+		return
+	end
+	if act == "put_on" or act == "take_off" then
+		island_actors.do_dress(st, target, act == "put_on") -- dress.lua
 		return
 	end
 	if act == "butcher" then

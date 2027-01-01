@@ -35,6 +35,8 @@
         "gather",
         "give",
         "put_out",
+        "put_on",
+        "take_off",
         "lie_with",
         "bellows",
         "write"
