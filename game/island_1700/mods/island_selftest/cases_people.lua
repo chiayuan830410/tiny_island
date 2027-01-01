@@ -160,7 +160,8 @@ case("一路走下去：只說方向不會每二十五公尺停一次，看到�
 	island_actors.load_sight(vector.offset(g, 30, 0, 0))
 	T.sleep(2)
 	clear_animals(g)
-	core.add_item(vector.offset(g, 22, 0.5, 0), "island_items:waterskin_full")
+	-- 水囊放在離人 50 公尺的地方，不在人鎖住的那一圈裡：那一塊不在記憶體的話東西放不上去
+	T.check(core.add_item(T.keep(vector.offset(g, 22, 0.5, 0)), "island_items:waterskin_full"), "水囊放得上去")
 	T.sleep(1)
 	local from = st.obj:get_pos()
 	local wake = T.intent(st, { action = "walk", target = "東邊" }, 180)
@@ -275,6 +276,14 @@ local function beach_and_hill_fire()
 	return a, fire
 end
 
+-- 把那堆火拿掉。火在山坡上、人在 255 公尺外的沙灘，火那一塊沒有人鎖著，案例跑到這裡多半已經被卸掉：
+-- 不先讀回來，拿不掉（引擎對不在記憶體的格什麼都不做），火留在登記表裡，後面看遠處火光的案例就多看到一堆
+local function remove_fire(fire)
+	core.load_area(fire)
+	core.remove_node(fire)
+	T.check(core.get_node(fire).name ~= FIRE, "那堆火拿掉了")
+end
+
 -- 看一眼。剛放到新地方的人，實體偶爾會被引擎收走再放回（幾秒內）；等他站穩再看
 local function look(st)
 	T.wait(function() return st.obj and st.obj:get_pos() end, 15, "角色站穩")
@@ -323,16 +332,17 @@ case("火光與煙：夜裡遠處看得到火光，白天看到的是煙，下�
 
 	island_weather.force = nil
 	core.set_timeofday(0.5)
-	core.remove_node(fire)
+	remove_fire(fire)
 	T.remove(a)
 end)
 
 case("火光與煙：被山擋住看不到；火旁有牆，光透不出來、煙照樣看得到", function()
 	local a, fire = beach_and_hill_fire()
+	T.keep(fire) -- 後面要在這堆火旁邊築牆、再拆掉，人一直在 255 公尺外
 	-- 島另一頭的火：中間隔著整座山
 	local behind = T.ground(-225, 0)
 	core.set_node(behind, { name = FIRE })
-	core.remove_node(fire)
+	remove_fire(fire)
 	core.set_timeofday(0)
 	T.check(no_far_fire(look(a)), "山另一邊的火光看不到：" .. txt(look(a)["看到"]))
 	core.set_timeofday(0.5)
@@ -343,7 +353,7 @@ case("火光與煙：被山擋住看不到；火旁有牆，光透不出來、�
 	local hidden = no_far_fire(look(a))
 	C.smoke_m = smoke_m
 	T.check(hidden, "山另一邊的煙看不到")
-	core.remove_node(behind)
+	remove_fire(behind)
 
 	-- 這一邊的火，朝人的那一面築一道牆
 	core.set_node(fire, { name = FIRE })
@@ -358,7 +368,7 @@ case("火光與煙：被山擋住看不到；火旁有牆，光透不出來、�
 	T.check(txt(look(a)["看到"]):find("有一道煙", 1, true), "牆後的火，煙看得到")
 
 	island_weather.force = nil
-	core.remove_node(fire)
+	remove_fire(fire)
 	for z = -2, 2 do
 		for y = 0, 3 do
 			core.remove_node(vector.offset(fire, 3, y, z))
@@ -387,7 +397,7 @@ case("火光與煙：火熄了就看不到、方位欄記得最後看到的地�
 	T.check(not txt(snap["方位"]):find("最後看到火光", 1, true), "看得到的火不列在方位欄")
 
 	-- 火熄了
-	core.remove_node(fire)
+	remove_fire(fire)
 	snap = look(a)
 	T.check(no_far_fire(snap), "火熄了就看不到：" .. txt(snap["看到"]))
 	T.check(txt(snap["方位"]):find("最後看到火光是在西，很遠，要走好一陣子", 1, true), "記得最後看到的地方：" .. txt(snap["方位"]))
@@ -413,7 +423,7 @@ case("火光與煙：對象寫火光，朝看得到的火光走；近了走到�
 		return a.act.kind == "idle" or vector.distance(a.obj:get_pos(), fire) < d0 - 30
 	end, 90, "朝火光走")
 	T.check(vector.distance(a.obj:get_pos(), fire) < d0 - 20, "朝火光靠近了：" .. tostring(a.wake))
-	core.remove_node(fire)
+	remove_fire(fire)
 	T.remove(a)
 	-- 近到看得出是一堆火：走到火邊停下，不踩進火裡（換一個人在平地上做）
 	core.set_timeofday(0.5)

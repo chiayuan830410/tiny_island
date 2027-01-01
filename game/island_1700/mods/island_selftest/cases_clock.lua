@@ -198,7 +198,8 @@ end)
 
 case("時鐘：最高倍速走路不穿牆、不掉進水裡、停在目的地", function()
 	T.speed("5")
-	local g = T.flat(200, 200, 36)
+	-- 人走到三十幾公尺外、拿掉之後，才回頭在場地中央砌牆：那時中央不在誰鎖住的那一圈裡
+	local g = T.keep(T.flat(200, 200, 36))
 	-- 目的地：80 公尺外的一個點，停得準
 	local st = T.actor(vector.offset(g, -30, 0, -20), {})
 	local goal = vector.offset(g, 30, 0, 22)

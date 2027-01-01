@@ -133,6 +133,18 @@ function T.emerge_all(boxes, fn)
 	end)
 end
 
+-- 把 pos 身邊 3×3×3 個區塊（四周至少 16 公尺）鎖在記憶體裡，到這個案例結束為止——跟有人站在那裡一樣。
+-- 案例要在「沒有角色、沒有動物站著」的地方隔一陣子再讀、再放東西時用：T.flat／T.ground 只保證回來的當下讀得到，
+-- 之後那塊地閒置期滿就被卸掉（要過地形時它已經在記憶體的話，閒置時間不會重新起算，所以可能幾秒後就卸），
+-- 讀出來是 ignore、放方塊放不上、放實體回 nil
+local holds = {}
+function T.keep(pos)
+	local hold = { pos = vector.round(pos) }
+	island_core.keep_loaded(hold, hold.pos)
+	holds[#holds + 1] = hold
+	return pos
+end
+
 -- 載入一塊地（半徑 r，預設 24）並回傳 (x,z) 的地表上方座標
 local GROUND_SCAN_Y = { 168, -10 } -- 從多高往下找到多低（公尺）
 function T.ground(x, z, r)
@@ -346,7 +358,17 @@ core.register_globalstep(function()
 		co = coroutine.create(current.fn)
 		lost_before = island_actors.lost
 	end
+	-- 鎖定要等引擎下一輪才生效，生效前每一步都要盯著（island_core.keep_loaded 的說明）
+	for _, hold in ipairs(holds) do
+		island_core.keep_loaded(hold, hold.pos)
+	end
 	local ok, err = coroutine.resume(co, T)
+	if not ok or coroutine.status(co) == "dead" then
+		for _, hold in ipairs(holds) do
+			island_core.release_loaded(hold)
+		end
+		holds = {}
+	end
 	if not ok then
 		results.fail = results.fail + 1
 		results.failed[#results.failed + 1] = current.name
