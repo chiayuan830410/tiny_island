@@ -4,9 +4,12 @@
 -- 名字只用來認「對象欄寫的是哪一個」，跟快照「看到」欄是同一份叫法。
 -- 回報只講事實：它在哪、它不是這個動作作用的東西；不講該改做什麼（SPEC §0）。
 
-local SEE_M = 20  -- 樹、灌叢、動物、水、火這麼近算在場（公尺；跟採集會自己走過去的距離一樣）
-local ITEM_M = 16 -- 地上的東西、貨箱這麼近算在場（公尺；跟拿取會自己走過去的距離一樣）
-local FIELD_M = 14 -- 田這麼近算在場（公尺；跟快照看田的距離一樣）
+-- 在場＝這麼近、而且看得到（看不看得到一律問 island_sight，跟快照「看到」欄同一個函式，SPEC §4.2）
+local SEE_M = 20  -- 樹、灌叢、動物、水、火最遠這麼近算在場（公尺；跟採集會自己走過去的距離一樣）
+local ITEM_M = 16 -- 地上的東西、貨箱最遠這麼近算在場（公尺；跟拿取會自己走過去的距離一樣）
+local function seen_r(kind, cond)
+	return math.min(SEE_M, island_actors.sight_r(kind, cond))
+end
 
 local FRESH_NAMES = { "溪水", "流水", "淡水", "溪" } -- 對象欄怎麼叫流水、大海（也是喝水、裝水「不算指名」的字）
 local SEA_NAMES = { "海水", "大海", "海" }
@@ -39,6 +42,7 @@ function island_actors.identify(st, text)
 	if text == "" or not pos then
 		return out
 	end
+	local cond = island_actors.sight_cond()
 	local function add(names, t, p)
 		local bp, bl
 		for _, n in ipairs(names) do
@@ -62,20 +66,20 @@ function island_actors.identify(st, text)
 		local le = o:get_luaentity()
 		local iname = le and le.name == "__builtin:item" and le.itemstring ~= "" and island_items.parse_stack(le.itemstring)
 		local op = iname and o:get_pos()
-		if op then
+		if op and island_actors.item_seen(pos, op, iname, select(2, island_items.parse_stack(le.itemstring)), cond) then
 			local w = place_of(pos, op)
 			add({ bare(iname), island_actors.item_zh(iname) }, { kind = "ground", item = iname,
 				label = island_actors.item_zh(iname), where = w == "旁邊" and "就在旁邊的地上" or ("在" .. w .. "的地上") }, op)
 		end
 	end
-	local cpos = island_crate.near(pos, ITEM_M)
-	if cpos then
+	local cpos, cd = island_actors.crate_seen(pos, cond)
+	if cpos and cd <= ITEM_M then
 		for _, it in ipairs(island_crate.contents(cpos)) do
 			add({ bare(it.name), island_actors.item_zh(it.name) },
 				{ kind = "crate", item = it.name, label = island_actors.item_zh(it.name), where = "在貨箱裡" }, cpos)
 		end
 	end
-	for _, base in ipairs(island_actors.tree_bases_near(pos, SEE_M)) do
+	for _, base in ipairs(island_actors.tree_bases_near(pos, seen_r("tree", cond))) do
 		local code = ("樹#%d,%d"):format(base.x, base.z)
 		if core.get_node(base).name == "island_nodes:bamboo" then
 			add({ code, "竹子", "竹叢" }, { kind = "bamboo", label = "竹子", where = at(pos, base) }, base)
@@ -95,20 +99,21 @@ function island_actors.identify(st, text)
 				fruit_where = "結在" .. (w == "旁邊" and "旁邊" or w) .. "的" .. label .. "上" }, base)
 		end
 	end
-	for _, b in ipairs(island_actors.named_bushes(pos, SEE_M)) do
+	for _, b in ipairs(island_actors.named_bushes(pos, seen_r("bush", cond))) do
 		add({ b.zh, bare(b.sp.gives) }, { kind = "bush", label = b.zh, where = at(pos, b.pos) }, b.pos)
 	end
 	for _, o in ipairs(core.get_objects_inside_radius(pos, SEE_M)) do
 		local le = o:get_luaentity()
 		local sp = le and le._sp and island_animals and island_animals.SPECIES[le._sp]
 		local op = sp and o:get_pos()
-		if op then
+		if op and island_actors.animal_seen(pos, le, cond) then
 			add({ sp.zh }, { kind = "animal", label = sp.zh, where = at(pos, op), pron = "牠", school = sp.school ~= nil }, op)
 		end
 	end
 	if island_farm then
 		local near = {}
-		local minp, maxp = vector.offset(pos, -FIELD_M, -4, -FIELD_M), vector.offset(pos, FIELD_M, 4, FIELD_M)
+		local fr = island_actors.sight_r("field", cond)
+		local minp, maxp = vector.offset(pos, -fr, -4, -fr), vector.offset(pos, fr, 4, fr)
 		for _, p in ipairs(core.find_nodes_in_area(minp, maxp, { "group:crop" })) do
 			local crop = core.registered_nodes[core.get_node(p).name]._crop or "dead"
 			if not near[crop] or vector.distance(pos, p) < vector.distance(pos, near[crop]) then
@@ -125,16 +130,16 @@ function island_actors.identify(st, text)
 			add({ "空田", "田" }, { kind = "field", label = "整好的空田", where = at(pos, fields[1]) }, fields[1])
 		end
 	end
-	local fw = island_actors.water_near(pos, SEE_M, island_actors.FRESH)
+	local fw = island_actors.water_near(pos, seen_r("water", cond), island_actors.FRESH)
 	if fw then
 		add(FRESH_NAMES, { kind = "water", label = "流水", where = at(pos, fw) }, fw)
 	end
-	local sw = island_actors.water_near(pos, SEE_M, island_actors.SEAW)
+	local sw = island_actors.water_near(pos, seen_r("water", cond), island_actors.SEAW)
 	if sw then
 		add(SEA_NAMES, { kind = "sea", label = "大海", where = at(pos, sw) }, sw)
 	end
-	local fire = core.find_node_near(pos, SEE_M, { "group:fire" }) -- 營火、灶裡的火
-	if fire then
+	local fire = island_actors.fire_seen(pos) -- 看得出是一堆火的（營火、灶裡的火）
+	if fire and vector.distance(pos, fire) <= SEE_M then
 		-- 不收單一個「火」字：「火石」裡也有
 		add({ "火堆", "營火" }, { kind = "fire", label = "火堆", where = at(pos, fire) }, fire)
 	end

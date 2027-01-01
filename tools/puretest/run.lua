@@ -6,7 +6,7 @@
 local MODS_DIR = "/game/mods/"
 -- 案例用得到的 mod，照相依順序
 local LOAD = { "island_core", "island_nodes", "island_items", "island_body", "island_weather",
-	"island_actors", "island_brain", "island_opening" }
+	"island_mapgen", "island_actors", "island_brain", "island_opening" }
 
 local function json(v)
 	local t = type(v)
@@ -42,6 +42,8 @@ local real = {
 	get_us_time = function() return os.clock() * 1e6 end,
 	get_timeofday = function() return 0.5 end,
 	write_json = json,
+	-- 地形雜訊一律回 0：島的形狀只剩基準剖面（山、谷、溪都在），每次算出來都一樣
+	get_perlin = function() return { get_2d = function() return 0 end } end,
 	log = function(level, msg) if (msg or level):find("%[selftest%] 　") then print(msg or level) end end,
 	register_node = function(name, def) rawget(core, "registered_nodes")[name] = def end,
 	register_craftitem = function(name, def) rawget(core, "registered_items")[name] = def end,
@@ -50,6 +52,10 @@ local real = {
 core = setmetatable(real, { __index = function() return function() end end })
 minetest = core
 
+-- 引擎在別的檔裡補的數學函式（vector.round 用得到）
+math.round = math.round or function(x)
+	return x >= 0 and math.floor(x + 0.5) or math.ceil(x - 0.5)
+end
 dofile("/builtin/vector.lua")
 dofile("/builtin/misc_helpers.lua")
 

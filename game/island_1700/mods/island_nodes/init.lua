@@ -86,11 +86,14 @@ core.register_node("island_nodes:grass", {
 	description = "草地",
 	tiles = { "island_grass.png", "island_dirt.png", "island_grass_side.png" },
 	groups = { crumbly = 3 },
+	-- _cover_m＝這種地面上長的草有多高（公尺）；比它矮的東西埋在草裡，要走近才看得到（SPEC §4.2 對比與背景）
+	_cover_m = 0.3, -- 【假設：短草，沒有量過】
 })
 core.register_node("island_nodes:grass_dark", {
 	description = "深草地",
 	tiles = { "island_grass_dark.png", "island_dirt.png", "island_grass_dark_side.png" },
 	groups = { crumbly = 3 },
+	_cover_m = 0.5, -- 【假設：山坡的草比平地高】
 })
 
 -- 樹：砍伐規則之後在 island_actors 做（AI 的動作），這裡先定義材質。

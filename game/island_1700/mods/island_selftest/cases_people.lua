@@ -57,9 +57,12 @@ case("看人：走路的人看得出往哪邊走；走出視線後記得他那�
 	island_actors.snapshot(a)
 	local far = T.ground(g.x + 150, g.z)
 	b.obj:set_pos(far)
+	-- 他是被直接搬過去的，不是甲看著走過去的：甲不會還認得出遠處那個人是他
+	--（看著走遠的人認得出來是另一條規則，vision 組有案例）
+	a.tracked = nil
 	T.sleep(1)
 	snap = island_actors.snapshot(a)
-	T.check(not txt(snap["看到"]):find("乙某", 1, true), "走遠了看不到")
+	T.check(not txt(snap["看到"]):find("乙某", 1, true), "走遠了認不出是他：" .. txt(snap["看到"]))
 	T.check(txt(snap["方位"]):find("最後看到乙某是在東", 1, true), "方位欄：" .. txt(snap["方位"]))
 	-- 去找他：走到最後看到他的地方，沒看到人；之後就不知道他在哪了
 	local wake = T.intent(a, { action = "walk", target = "乙某" }, 120)
@@ -89,9 +92,9 @@ case("說話：指名的人在幾十步外會先走近才開口；不知道他�
 	T.eq(wake, "話說完了", "他聽到了")
 	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) <= island_actors.HEAR_M, "走到聽得到的距離才說")
 	T.check(txt(b.heard):find("分我一口水", 1, true), "乙聽到了：" .. txt(b.heard))
-	-- 乙不見了，甲也不知道他在哪
+	-- 乙不見了，甲也不知道他在哪（直接搬走的：甲沒有看著他走遠）
 	b.obj:set_pos(T.ground(g.x + 150, g.z))
-	a.seen = nil
+	a.seen, a.tracked = nil, nil
 	T.sleep(1)
 	wake = T.intent(a, { action = "speak", say = "你在哪", to = "乙某" }, 60)
 	T.eq(wake, "話說完了；乙某不在聽得到的地方", "指名的人聽不到")
@@ -140,7 +143,7 @@ case("給東西：對方在幾十步外會先走過去再給，收到的人記�
 	T.eq(wake, "身上沒有水囊", "沒有東西可給：照實講沒有哪樣")
 	a.held = { { name = "island_items:rice", count = 1 } }
 	b.obj:set_pos(T.ground(g.x + 150, g.z))
-	a.seen = nil
+	a.seen, a.tracked = nil, nil -- 直接搬走的：甲沒有看著他走遠
 	T.sleep(1)
 	wake = T.intent(a, { action = "give", target = "米", to = "乙某" }, 60)
 	T.eq(wake, "不知道乙某現在在哪裡，東西沒給出去", "找不到人")
@@ -222,6 +225,7 @@ case("身體感覺附十分制；別人很渴看得出來，走開後還記得�
 	local snap = island_actors.snapshot(a)
 	T.check(txt(snap["看到"]):find("看起來很渴", 1, true), "看得出他很渴：" .. txt(snap["看到"]))
 	b.obj:set_pos(T.ground(g.x + 150, g.z))
+	a.tracked = nil -- 直接搬走的：甲沒有看著他走遠
 	T.sleep(1)
 	snap = island_actors.snapshot(a)
 	T.check(txt(snap["方位"]):find("那時他看起來很渴", 1, true), "記得他那時很渴：" .. txt(snap["方位"]))
@@ -411,7 +415,7 @@ case("火光與煙：對象寫火光，朝看得到的火光走；近了走到�
 	T.check(vector.distance(a.obj:get_pos(), fire) < d0 - 20, "朝火光靠近了：" .. tostring(a.wake))
 	core.remove_node(fire)
 	T.remove(a)
-	-- 近到看得出是一堆火：走到火邊停下，不踩進火裡（換一個人在平地上做；從看得到煙的距離走起）
+	-- 近到看得出是一堆火：走到火邊停下，不踩進火裡（換一個人在平地上做）
 	core.set_timeofday(0.5)
 	island_weather.force = { rate = 0, temp = 26, wind = 3 }
 	local g = T.flat(300, 60, 30)
@@ -419,7 +423,8 @@ case("火光與煙：對象寫火光，朝看得到的火光走；近了走到�
 	core.set_node(by, { name = FIRE })
 	a = T.actor(vector.offset(g, 14, 0, 0), {}, { name = "近火" })
 	T.sleep(1)
-	T.check(txt(look(a)["看到"]):find("有一道煙", 1, true), "二十八公尺外白天看到的是煙")
+	-- 原本白天 20 公尺外就只看得到煙；照火焰的大小算，白天六十幾公尺內看得出是一堆火
+	T.check(txt(look(a)["看到"]):find("有一堆火在西幾十步外", 1, true), "二十八公尺外白天看得出是一堆火：" .. txt(look(a)["看到"]))
 	T.intent(a, { action = "walk", target = "火" }, 60)
 	local d = vector.distance(a.obj:get_pos(), by)
 	T.check(d < 3.5 and d > 0.8, "停在火邊：離火 " .. d)
@@ -717,7 +722,7 @@ end)
 -- 起因：2027-01-01 一局 32 次，快照寫著看得到火、月桃、竹子、竹牆，走路對象寫它卻回「看不到那個地方」。
 -- 這條把快照「看到」「方位」欄實際出現的每一行都拿來走：快照加了新東西、忘了登記或忘了接走路，這裡就失敗
 -- ------------------------------------------------------------------
-case("走路認得快照裡講到的每一樣東西：看到欄、方位欄每一行的叫法和整行原文都走得過去", function()
+case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、方位欄每一行的叫法和整行原文都走得過去", function()
 	core.set_timeofday(0.5)
 	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 火要燒著、煙要看得到：固定成晴天
 	local g = T.flat(-200, 230, 16)
@@ -797,6 +802,8 @@ case("走路認得快照裡講到的每一樣東西：看到欄、方位欄每�
 	end
 
 	local seen = txt(every_line("看到", function() return st.sight_at end, "在場景中間："))
+	-- 「遠處」欄（山、海、樹林；視覺函式加的）每一行也要登記、也走得過去
+	every_line("遠處", function() return st.far_at end, "在場景中間：")
 	for _, want in ipairs({ "一棵", "一叢竹子", "一叢月桃", "豬", "地上有原木", "一個貨箱", "整好的空田",
 		"竹牆", "有流水", "一口井", "是大海", "有一堆火", "丁某", "一個陌生人" }) do
 		T.check(seen:find(want, 1, true), "場景裡的東西看得到（" .. want .. "）：" .. seen)
@@ -815,6 +822,7 @@ case("走路認得快照裡講到的每一樣東西：看到欄、方位欄每�
 		T.check(where:find(want, 1, true), "方位欄記得（" .. want .. "）：" .. where)
 	end
 	every_line("看到", function() return st.sight_at end, "走遠了：")
+	every_line("遠處", function() return st.far_at end, "走遠了：")
 	island_weather.force = nil
 	T.remove(stranger)
 	T.remove(st)

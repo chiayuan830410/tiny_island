@@ -114,7 +114,7 @@ local function struck(victim, st, w, with_zh)
 		victim.obj:set_properties({ nametag = island_actors.label(victim) })
 	else
 		local vp, ap = island_actors.pos_of(victim), island_actors.pos_of(st)
-		local sees = vp and ap and island_actors.sees_person(vp, ap, island_actors.vision_factor())
+		local sees = vp and ap and island_actors.sees_person(victim, vp, st, ap, island_actors.sight_cond())
 		text = "被" .. (sees and (label_for(victim, st) .. how_zh(with_zh)) or "看不到的人")
 			.. island_body.WOUND_VERB[w.kind] .. "中" .. part
 		island_actors.remember(victim, text)
@@ -143,13 +143,13 @@ local function witnesses(st, victim, with_zh, a)
 	if not vp or not ap then
 		return
 	end
-	local vf = island_actors.vision_factor()
+	local cond = island_actors.sight_cond()
 	a.heard_by = a.heard_by or {}
 	for _, other in pairs(island_actors.all()) do
 		local op = other ~= st and other ~= victim and island_actors.pos_of(other)
 		local k = op and other.act.kind
 		if op and other.body and k ~= "sleep" and k ~= "down" then
-			if island_actors.sees_person(op, vp, vf) or island_actors.sees_person(op, ap, vf) then
+			if island_actors.sees_person(other, op, victim, vp, cond) or island_actors.sees_person(other, op, st, ap, cond) then
 				local text = "看到" .. label_for(other, st) .. how_zh(with_zh) .. "打" .. label_for(other, victim)
 				island_actors.remember(other, text)
 				other.wake = other.wake or text
@@ -303,11 +303,11 @@ end
 
 -- 看得到的、不認識的人裡最近的那位（「陌生人」這個寫法指的人；止血也用）
 function island_actors.nearest_stranger(st, pos)
-	local vf = island_actors.vision_factor()
+	local cond = island_actors.sight_cond()
 	local near, nd
 	for _, other in pairs(island_actors.all()) do
 		local op = other.id ~= st.id and not st.known[other.id] and island_actors.pos_of(other)
-		if op and island_actors.sees_person(pos, op, vf) and (not nd or vector.distance(pos, op) < nd) then
+		if op and island_actors.sees_person(st, pos, other, op, cond) and (not nd or vector.distance(pos, op) < nd) then
 			near, nd = other, vector.distance(pos, op)
 		end
 	end
@@ -361,7 +361,7 @@ function island_actors.do_attack(st, intent, pos)
 		idle(st, "看不出要打幾下，沒動手")
 		return
 	end
-	local vf = island_actors.vision_factor()
+	local cond = island_actors.sight_cond()
 	-- 認得的人：寫他的稱呼。看得到＝追上去；看不到＝走到最後看到他的地方（跟走向人、給東西同一套）
 	local person = island_actors.find_person(st, target)
 	if person then
@@ -371,7 +371,7 @@ function island_actors.do_attack(st, intent, pos)
 			return
 		end
 		local op = island_actors.pos_of(person)
-		if op and island_actors.sees_person(pos, op, vf) then
+		if op and island_actors.sees_person(st, pos, person, op, cond) then
 			a.victim, a.label, a.pron, a.target_log = person, label, "他", who(person)
 			begin(st, a)
 			return
@@ -402,8 +402,8 @@ function island_actors.do_attack(st, intent, pos)
 		local sp = id and island_animals.SPECIES[id]
 		local op = sp and not sp.school and ent.object:get_pos()
 		local d = op and vector.distance(pos, op)
-		-- 只追看得到的（跟「看到」欄同一套，SPEC §4.3「自動走過去」）
-		if d and d <= ANIMAL_M and island_actors.animal_seen(pos, op) then
+		-- 只追看得到、認得出是哪一種的（跟「看到」欄同一個函式，SPEC §4.2 認出級、§4.3「自動走過去」）
+		if d and d <= ANIMAL_M and island_actors.animal_seen(pos, ent, cond) then
 			near[#near + 1] = { obj = ent.object, id = id, d = d }
 		end
 	end

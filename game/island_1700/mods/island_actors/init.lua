@@ -56,7 +56,8 @@ end
 local FOOT_REACH_M = 0.6     -- 人在水裡，腳下這麼近有地就算踩得到底（公尺）
 local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（公尺），左右輪流
 -- 人怎麼走（island_move 的參數）：爬得上多高、身體多高、浮在水裡時腳在水面下多深（頭露在外面）
-local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0 }
+-- width、face＝別人看他時的大小（SPEC §4.2 看不看得到）：身體多寬、臉多大（公尺；認出是誰要看清楚臉）
+local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2 }
 island_actors.BODY = BODY
 local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺；講的是什麼擋住路，不是搆不搆得到）
 
@@ -902,8 +903,8 @@ local TRANSIENT = {
 	fl_set = true, fl_block = true, fl_settling = true, fl_refill_at = true,
 	awaiting = true, hand_shown = true, last_pos = true, last_yaw = true, lost = true, embody_fail_at = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
-	sight = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
-	sight_at = true, recall_at = true, fetch_legs = true,
+	sight = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
+	sight_at = true, far_at = true, recall_at = true, fetch_legs = true,
 }
 
 function island_actors.record(st)
