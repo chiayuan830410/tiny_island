@@ -164,7 +164,9 @@ function island_actors.spawn(name, pos, skin, id)
 		queue = nil, -- 走到之後要做的事
 		path = nil,
 		path_i = 1,
-		held = {}, -- { {name="island_items:axe", count=1}, ... }
+		-- 身上的東西：{ {name="island_items:axe", count=1, used=用掉多少}, ... }
+		-- 沒用過的同種疊成一筆，用過的工具一件一筆（island_items/wear.lua）
+		held = {},
 		wake = "剛醒來",
 		log = {}, -- 給觀察者的動作紀錄
 	}
@@ -483,8 +485,16 @@ function island_actors.step(st, lua, dtime)
 	if a.kind == "chop" then
 		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
-		a.left = a.left - dtime * island_speed.simmult()
+		local swing = dtime * island_speed.simmult()
 			* (st.body and island_body.stamina_factor(st.body) or 1) -- 累了掄斧變慢
+		a.left = a.left - swing
+		-- 斧頭照揮了多久磨損（SPEC §4.6）；砍到一半用壞了，樹沒倒
+		local axe = island_actors.entry_by_group(st, "axe")
+		if not axe or island_actors.wear_tool(st, axe, island_actors.secs_to_min(swing)) then
+			st.act = { kind = "idle" }
+			st.wake = axe and "砍到一半停下了，樹還沒倒" or "斧頭不在手上了，樹還沒倒"
+			return
+		end
 		-- 揮斧的可見回饋：木屑粒子
 		a.ptimer = (a.ptimer or 0) - dtime
 		if a.ptimer <= 0 then
@@ -540,7 +550,10 @@ function island_actors.step(st, lua, dtime)
 			a.cool = (a.cool or 0) - dtime
 			if a.cool <= 0 then
 				a.cool = 1.2
-				local dead, zh = island_animals.hurt(a.prey, island_actors.strike_damage(st))
+				local dmg, weapon = island_actors.strike_damage(st)
+				local dead, zh = island_animals.hurt(a.prey, dmg)
+				-- 手上的傢伙每揮中一下磨損一次；壞了下一下就換身上次好的（或空手）
+				island_actors.wear_tool(st, weapon and island_actors.entry_by_name(st, weapon))
 				if dead then
 					island_actors.log_event(st, "獵倒了一隻" .. (zh or "動物"))
 					st.wake = (zh or "獵物") .. "倒下了，東西散落在地上"
@@ -617,36 +630,35 @@ function island_actors.step(st, lua, dtime)
 			local got, taken, left_behind = {}, 0, false
 			-- 從貨箱拿（a.crate＝箱子的位置）：一樣拿得動多少算多少
 			if a.crate and island_crate.is_crate(a.crate) then
-				for _, it in ipairs(island_crate.contents(a.crate)) do
-					if it.name == a.want then
-						local take = math.min(it.count, island_actors.fits(st, it.name), a.n or it.count)
-						left_behind = take < (a.n or it.count) and take < it.count
-						take = island_crate.take(a.crate, it.name, take)
-						if take > 0 then
-							island_actors.add_raw(st, it.name, take)
-							got[1] = it.name .. " " .. take
-						end
-					end
+				local there = island_crate.count(a.crate, a.want)
+				local wanted = math.min(a.n or there, there)
+				local take = math.min(wanted, island_actors.fits(st, a.want))
+				left_behind = take < wanted
+				for _, c in ipairs(island_crate.take(a.crate, a.want, take)) do
+					island_actors.add_raw(st, a.want, c.count, c.used)
+					taken = taken + c.count
+				end
+				if taken > 0 then
+					got[1] = a.want .. " " .. taken
 				end
 			end
 			for _, o in ipairs(a.crate and {} or core.get_objects_inside_radius(pos, 2.2)) do
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
-					local iname = le.itemstring:match("^(%S+)")
-					local cnt = tonumber(le.itemstring:match("%s(%d+)$")) or 1
+					local iname, cnt, used = island_items.parse_stack(le.itemstring)
 					if (not a.want or iname == a.want) and (not a.n or taken < a.n) then
 						local take = math.min(cnt, island_actors.fits(st, iname), a.n and (a.n - taken) or cnt)
 						if take < cnt and not (a.n and taken + take >= a.n) then
 							left_behind = true
 						end
 						if take > 0 then
-							island_actors.add_raw(st, iname, take)
+							island_actors.add_raw(st, iname, take, used)
 							taken = taken + take
 							got[#got + 1] = iname .. " " .. take
 							if take >= cnt then
 								o:remove()
 							else
-								le:set_item(iname .. " " .. (cnt - take))
+								le:set_item(island_items.make_stack(iname, cnt - take, used))
 							end
 						end
 					end

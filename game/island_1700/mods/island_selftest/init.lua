@@ -157,13 +157,9 @@ function T.intent(st, intent, timeout)
 	return st.wake
 end
 
+-- 身上某一種東西共幾個（用過的工具一件一筆，要加總）
 function T.count(st, itemname)
-	for _, it in ipairs(st.held) do
-		if it.name == itemname then
-			return it.count or 1
-		end
-	end
-	return 0
+	return island_actors.held_count(st, itemname)
 end
 
 function T.remove(st)
@@ -179,7 +175,7 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water" }) do
+for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water", "wear" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end

@@ -132,3 +132,56 @@ case("構件工時：土牆、茅草頂一格半個人日，夯土牆照文獻�
 		"夯土牆一格 " .. mins.rammed_earth_wall .. " 分鐘，要落在 120–160")
 	T.check(mins.rammed_earth_wall < mins.earth_wall, "夯土牆比塗泥的土牆快")
 end)
+
+case("工具磨損表：每一列都是真的物品、單位和數字齊全；看得出來的樣子照用掉幾成分級", function()
+	local n = 0
+	for name, w in pairs(island_items.WEAR) do
+		n = n + 1
+		T.check(core.registered_items[name], name .. " 是登記過的物品")
+		T.check(w.per == "min" or w.per == "use", name .. " 的單位")
+		T.check(type(w.life) == "number" and w.life > 0, name .. " 的耐用度")
+		T.check(type(w.broken) == "string" and w.broken ~= "", name .. " 壞掉時的回報")
+		T.check(island_items.wear_line(name), name .. " 在通則裡有一句")
+		-- 能當兵器的工時制工具要寫揮中一下算多少
+		local g = core.registered_items[name].groups or {}
+		if w.per == "min" and ((g.weapon or 0) > 0 or (g.axe or 0) > 0) then
+			T.check((w.hit_min or 0) > 0, name .. " 揮中一下算多少工時")
+		end
+	end
+	T.check(n >= 12, "表裡有 " .. n .. " 種")
+	T.eq(island_items.WEAR["island_items:waterskin_full"], island_items.WEAR["island_items:waterskin_empty"],
+		"水囊滿的空的是同一列")
+
+	local axe = "island_items:axe"
+	local life = island_items.WEAR[axe].life
+	T.eq(island_items.wear_grade(axe, nil), nil, "沒用過：不加註")
+	T.eq(island_items.wear_grade(axe, life * 0.3), nil, "用掉三成：不加註")
+	T.eq(island_items.wear_grade(axe, life * 0.34), "用舊了", "用掉三分之一以上")
+	T.eq(island_items.wear_grade(axe, life * 0.67), "很舊了", "用掉三分之二以上")
+	T.eq(island_items.wear_grade(axe, life * 0.9), "快壞了", "用掉九成以上")
+	T.eq(island_items.wear_grade("island_items:rice", 999), nil, "不會磨損的東西沒有這回事")
+	T.eq(island_items.label(axe, life * 0.5), "斧頭（用舊了）", "名字後面加註")
+end)
+
+case("磨損怎麼算：照工時的耗工時、照次數的一次耗一、揮中一下另有定數；持有物併成一列", function()
+	local W = island_items.WEAR
+	T.eq(island_items.wear_cost("island_items:axe", 43.2), 43.2, "斧頭砍 43.2 分鐘耗 43.2")
+	T.eq(island_items.wear_cost("island_items:axe"), W["island_items:axe"].hit_min, "斧頭揮中一下")
+	T.eq(island_items.wear_cost("island_items:flint_steel", 14.4), 1, "火石不看工時，一次耗一")
+	T.eq(island_items.wear_cost("island_items:stone_sword"), 1, "石劍揮中一下耗一")
+	T.eq(island_items.wear_cost("island_items:hoe"), 0, "鋤頭不是兵器，沒有揮擊的耗損")
+	T.eq(island_items.wear_cost("island_items:rice", 10), 0, "不會磨損的東西不耗")
+	-- 石斧的石刃跟石劍是同一種：揮到碎的下數一樣
+	local sa = W["island_items:stone_axe"]
+	T.check(math.abs(sa.life / sa.hit_min - W["island_items:stone_sword"].life) < 1e-6, "石斧、石劍揮到碎的下數相同")
+
+	local axe = "island_items:axe"
+	local life = W[axe].life
+	local list = island_items.list_zh({
+		{ name = axe, count = 2 }, { name = "island_items:rice", count = 7 },
+		{ name = axe, count = 1, used = life * 0.5 }, { name = axe, count = 1, used = life * 0.4 },
+		{ name = axe, count = 1, used = life * 0.95 }, { name = "island_items:knife", count = 1 },
+	})
+	T.eq(table.concat(list, "｜"), "斧頭×2｜米（一斤裝）×7｜斧頭（用舊了）×2｜斧頭（快壞了）｜刀", "同一種同一個樣子的併一筆")
+	T.eq(island_items.list_zh({ { name = axe, count = 1 } }, true)[1], "斧頭×1", "貨箱的寫法一個也寫數量")
+end)

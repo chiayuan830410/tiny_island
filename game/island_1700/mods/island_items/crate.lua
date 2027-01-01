@@ -1,6 +1,7 @@
 -- 貨箱（SPEC §8.3）：上岸時一船一個，船上帶來的東西都裝在裡面。
 -- 搬不動、挖不掉、沒有鎖：誰走到旁邊都拿得到、放得進去。
--- 內容存在節點的 meta（跟著世界存檔）；一樣一筆，照裝進去的順序。
+-- 內容存在節點的 meta（跟著世界存檔）；照裝進去的順序。一筆＝{ name, count, used }：
+-- 沒用過的同種疊成一筆，用過的工具一件一筆、記著用掉多少（island_items/wear.lua）。
 
 island_crate = {}
 
@@ -20,8 +21,7 @@ core.register_node(NODE, {
 		end
 		local rows = {}
 		for _, it in ipairs(core.deserialize(core.get_meta(pos):get_string("items")) or {}) do
-			rows[#rows + 1] = core.formspec_escape((core.registered_items[it.name] or {}).description or it.name)
-				.. "," .. it.count
+			rows[#rows + 1] = core.formspec_escape(island_items.label(it.name, it.used)) .. "," .. it.count
 		end
 		core.show_formspec(clicker:get_player_name(), "island_crate:view",
 			"formspec_version[6]size[7,8]label[0.4,0.5;貨箱裡的東西（" .. #rows .. " 種）]"
@@ -38,10 +38,7 @@ local function save(pos, items)
 	local meta = core.get_meta(pos)
 	meta:set_string("items", core.serialize(items))
 	-- 觀察者把準星對著箱子看得到內容（角色看不到這行，他們走近才知道，SPEC §4.2）
-	local parts = {}
-	for i, it in ipairs(items) do
-		parts[i] = (core.registered_items[it.name] or {}).description .. "×" .. it.count
-	end
+	local parts = island_items.list_zh(items, true)
 	meta:set_string("infotext", "貨箱：" .. (#parts > 0 and table.concat(parts, "、") or "空的"))
 end
 
@@ -60,33 +57,55 @@ function island_crate.contents(pos)
 	return load(pos)
 end
 
--- 拿出最多 n 個；回傳實際拿到幾個
+-- 拿出最多 n 個（同一種有好幾筆就照順序拿）；回傳拿到的每一批 { {count=, used=}, ... }
 function island_crate.take(pos, name, n)
-	local items = load(pos)
-	for i, it in ipairs(items) do
+	local items, out = load(pos), {}
+	local i = 1
+	while items[i] and n > 0 do
+		local it = items[i]
 		if it.name == name then
 			local got = math.min(n, it.count)
+			out[#out + 1] = { count = got, used = it.used }
 			it.count = it.count - got
-			if it.count <= 0 then
-				table.remove(items, i)
-			end
-			save(pos, items)
-			return got
+			n = n - got
+		end
+		if it.count <= 0 then
+			table.remove(items, i)
+		else
+			i = i + 1
 		end
 	end
-	return 0
+	if #out > 0 then
+		save(pos, items)
+	end
+	return out
 end
 
-function island_crate.put(pos, name, n)
-	local items = load(pos)
-	for _, it in ipairs(items) do
+-- 裡面某一種東西總共有幾個
+function island_crate.count(pos, name)
+	local n = 0
+	for _, it in ipairs(load(pos)) do
 		if it.name == name then
-			it.count = it.count + n
-			save(pos, items)
-			return
+			n = n + it.count
 		end
 	end
-	items[#items + 1] = { name = name, count = n }
+	return n
+end
+
+-- 放進去。used＝那一件用掉多少（用過的工具一件一筆，不跟別的疊）
+function island_crate.put(pos, name, n, used)
+	local items = load(pos)
+	if (used or 0) <= 0 then
+		for _, it in ipairs(items) do
+			if it.name == name and (it.used or 0) <= 0 then
+				it.count = it.count + n
+				save(pos, items)
+				return
+			end
+		end
+		used = nil
+	end
+	items[#items + 1] = { name = name, count = n, used = used }
 	save(pos, items)
 end
 
