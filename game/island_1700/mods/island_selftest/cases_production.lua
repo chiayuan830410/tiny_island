@@ -126,6 +126,41 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	T.remove(st)
 end)
 
+case("煮飯、烤東西：看得到火在幾步外，會先走到火邊；看不到火才說沒有", function()
+	local p = T.flat(260, 170)
+	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天
+	local fire = vector.offset(p, 6, 0, 0)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	local st = T.actor(p, {
+		{ name = "island_items:iron_pot", count = 1 }, { name = "island_items:rice", count = 2 },
+		{ name = "island_items:sweet_potato", count = 2 },
+	})
+	T.sleep(1)
+	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(seen:find("有一堆火在東幾步外", 1, true), "快照說火在幾步外：" .. seen)
+	-- 以前這裡回「附近沒有燒著的火」，跟看到欄對不起來
+	T.eq(T.intent(st, { action = "cook_rice" }, 90), "飯煮好了", "走到火邊煮好了")
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FIRE), "人在火邊")
+	T.check(core.get_node(st.obj:get_pos()).name ~= "island_nodes:campfire", "沒有踩進火裡")
+	st.obj:set_pos(p)
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 90), "做好了：烤地瓜", "烤東西也先走到火邊")
+	-- 看不到火：照實講（不白走）
+	core.remove_node(fire)
+	st.obj:set_pos(p)
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "cook_rice" }, 20), "附近沒有燒著的火", "沒有火就說沒有")
+	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 20), "這裡做不了——附近要有燒著的火", "烤不了")
+	-- 沒鍋先講，不為了煮飯白走到火邊
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	st.held = { { name = "island_items:rice", count = 1 } }
+	T.eq(T.intent(st, { action = "cook_rice" }, 20), "沒有鍋", "沒鍋先講")
+	T.check(vector.distance(st.obj:get_pos(), p) < 1, "沒有走過去")
+	island_weather.force = nil
+	core.remove_node(fire)
+	T.remove(st)
+end)
+
 case("捕魚：網比尖竹竿多、沒魚沒水捕不了、魚群越捕越少、會慢慢長回來", function()
 	T.ground(515, 0)
 	-- 等近岸魚群就位（開機 15 秒後才放動物）

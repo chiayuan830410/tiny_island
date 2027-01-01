@@ -45,7 +45,7 @@ case("水邊：說要去溪邊，停在岸上不走進水裡", function()
 	local st = T.actor({ x = g.x + 5.5, y = g.y, z = g.z }, {})
 	T.intent(st, { action = "walk", target = "溪邊" }, 60)
 	T.check(not st.in_water, "人沒有泡進水裡（剛剛：" .. tostring(st.wake) .. "）")
-	T.check(island_actors.water_near(st.obj:get_pos(), 2.5, island_actors.FRESH), "伸手搆得到水")
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "伸手搆得到水")
 	T.check(st.obj:get_pos().x > g.x + 2.8, "整個人站在岸上、沒踩到水那一格（x 差 " .. (st.obj:get_pos().x - g.x) .. "）")
 	T.intent(st, { action = "drink" }, 60)
 	T.check(not st.in_water, "喝水也沒有掉進去")
@@ -715,4 +715,101 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 	island_weather.force = nil
 	core.remove_node(fire)
 	T.remove(st)
+end)
+-- 以下三個案例重現 2027-01-01 實局：看得到流水在幾步外的人下「裝水」只得到「身邊沒有水」（3 次）、
+-- 站在海裡說去溪邊連得六次「已經在水邊了」（溪在不遠處）、快照說「幾步外」卻伸手就裝得到（2 次）
+local function seen_text(st)
+	return table.concat(island_actors.snapshot(st)["看到"], "｜")
+end
+
+case("裝水、喝水：看得到流水在幾步外，會先走過去再做", function()
+	-- 跟「看過流水的地方」同一塊地：那個案例查過 45 m 內沒有天然的溪（它挖的那段水這裡會被鋪平）
+	local g = T.flat(-330, -200, 12)
+	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 6, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
+	T.sleep(1)
+	T.check(seen_text(st):find("東幾步外有流水", 1, true), "快照說流水在幾步外：" .. seen_text(st))
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 60), "水囊裝滿了", "走過去裝滿了")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "身上有滿水囊")
+	T.check(not st.in_water, "沒有踩進水裡")
+	T.check(seen_text(st):find("就在旁邊有流水", 1, true), "裝得到的地方，快照也說就在旁邊：" .. seen_text(st))
+	-- 喝水一樣：回到原地、身上沒水
+	st.obj:set_pos(g)
+	st.held = {}
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，口不渴了", "喝水也先走過去")
+	-- 看不到水：照實講
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 6, -1, dz), { name = "island_nodes:grass" })
+	end
+	st.held = { { name = "island_items:waterskin_empty", count = 1 } }
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身邊沒有水", "沒有水就說沒有")
+	T.remove(st)
+end)
+
+case("快照說流水就在旁邊，裝水就不用走；說幾步外，裝水會先走過去——兩邊同一把尺", function()
+	local g = T.flat(-330, -260, 10) -- 同上，查過 45 m 內沒有天然的溪
+	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
+	-- 一格水放在不同的位置（東西、南北、上下）；(2,-1,2) 是斜角：以前快照說幾步外、裝水卻伸手就搆得到
+	for _, o in ipairs({ { 1, -1, 0 }, { 2, -1, 0 }, { 2, -1, 2 }, { 1, -3, 1 }, { 3, -1, 0 }, { 0, -1, 4 } }) do
+		local w = vector.offset(g, o[1], o[2], o[3])
+		core.set_node(w, { name = "island_nodes:water_source" })
+		local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
+		T.sleep(1)
+		local p0 = st.obj:get_pos()
+		local near = seen_text(st):find("就在旁邊有流水", 1, true) ~= nil
+		local tag = core.pos_to_string(vector.subtract(w, g)) .. "：" .. seen_text(st)
+		T.eq(island_actors.at_hand(p0, island_actors.FRESH) ~= nil, near, "快照的就在旁邊＝伸手搆得到 " .. tag)
+		T.eq(T.intent(st, { action = "fill_waterskin" }, 60), "水囊裝滿了", "裝得到 " .. tag)
+		local moved = vector.distance(p0, st.obj:get_pos()) > 0.5
+		T.eq(moved, not near, (near and "就在旁邊不用走 " or "不在旁邊先走過去 ") .. tag)
+		T.remove(st)
+		core.set_node(w, { name = w.y < g.y - 1 and "island_nodes:dirt" or "island_nodes:grass" })
+	end
+end)
+
+case("站在海裡說去溪邊：走到溪邊，不是回「已經在水邊了」", function()
+	local g = T.flat(-250, -230, 18)
+	-- 平台鋪平了 18 m：十二步外挖的那段溪一定是最近的淡水
+	T.check(not island_actors.water_near(g, 16, island_actors.FRESH), "平台上本來沒有流水")
+	-- 腳下一片一格深的海水（站得到底）；東邊十幾步外一段溪
+	for dx = -3, 3 do
+		for dz = -3, 3 do
+			core.set_node(vector.offset(g, dx, -1, dz), { name = "island_nodes:sea_water_source" })
+		end
+	end
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 12, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local st = T.actor(g, {})
+	T.wait(function() return st.in_water end, 10, "人站在海裡")
+	T.check(seen_text(st):find("有流水", 1, true) and not seen_text(st):find("就在旁邊有流水", 1, true),
+		"看得到溪、不在旁邊：" .. seen_text(st))
+	local said = T.intent(st, { action = "walk", target = "溪邊" }, 60)
+	T.check(said ~= "已經在水邊了", "泡在海裡不算已經在溪邊：" .. tostring(said))
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "走到了溪邊（剛剛：" .. tostring(said) .. "）")
+	T.eq(T.intent(st, { action = "drink" }, 30), "捧起溪水喝了，口不渴了", "喝到的是溪水")
+	-- 已經在溪邊再說一次：原地回報
+	T.eq(T.intent(st, { action = "walk", target = "溪邊" }, 30), "已經在水邊了", "搆得到水就是已經在水邊")
+	T.remove(st)
+end)
+
+case("走到水邊卻搆不到（岸比水面高太多）：照實講差在哪，不說成沒有水", function()
+	local g = T.flat(-250, -300, 10)
+	-- 一格水埋在東邊六步、地面下四格深的地方（伸手搆不到）
+	local w = vector.offset(g, 6, -5, 0)
+	core.set_node(w, { name = "island_nodes:water_source" })
+	local st = T.actor(g, {})
+	T.sleep(1)
+	island_actors.go_beside(st, st.obj:get_pos(), w, island_actors.FRESH, "水", nil)
+	T.wait(function() return st.act.kind == "idle" end, 30, "走完")
+	-- 停的地方離那一格水平一步上下：落在一步以內講「在下面」，再遠一點講方向和遠近，兩種都是照實講
+	local said = tostring(st.wake)
+	T.check(said == "走到了，可是水在下面，太低了，搆不到" or said == "走到了，可是水在東幾步外，還搆不到",
+		"到了照實講：" .. said)
+	T.remove(st)
+	core.set_node(w, { name = "island_nodes:dirt" })
 end)
