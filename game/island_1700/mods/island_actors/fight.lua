@@ -14,6 +14,11 @@ local GENERIC_ANIMAL = { "獵物", "動物", "野獸" }
 -- with 欄寫這些字＝徒手
 local BARE_WORDS = { "徒手", "空手", "拳", "手", "腳" }
 local STRANGER = "陌生人"
+-- times 欄（打幾下）：寫這些字＝一直打到對方倒下
+local UNTIL_DOWN_WORDS = { "倒下", "到倒", "不停", "一直" }
+local NUM_ZH = { ["一"] = 1, ["二"] = 2, ["兩"] = 2, ["三"] = 3, ["四"] = 4, ["五"] = 5,
+	["六"] = 6, ["七"] = 7, ["八"] = 8, ["九"] = 9, ["十"] = 10 }
+local DEFAULT_TIMES = 1      -- times 沒寫：打一下就停、回報（最保守；要不要再打由他決定）
 island_actors.FIGHT = { reach_m = STRIKE_REACH_M, every_s = STRIKE_EVERY_S, give_up_s = HUNT_GIVE_UP_S }
 
 -- 每件事一行（SPEC §7）：伺服器日誌的 [fight] 與世界資料夾的 events.jsonl，給事後找因果用，角色看不到
@@ -92,8 +97,10 @@ local function how_zh(with_zh)
 	return with_zh and ("用" .. with_zh) or "徒手"
 end
 
+local stop
+
 -- 被打中的人知道什麼（SPEC §4.1 被打的人）：醒著、看得到對方＝知道是誰、用什麼、打中哪裡；
--- 睡著＝被痛醒，只知道哪裡痛；不省人事＝什麼都不知道。打斷他手上的事，讓他重新想
+-- 睡著＝被痛醒，只知道哪裡痛；不省人事＝什麼都不知道。每挨一下都打斷他手上的事，讓他重新想
 local function struck(victim, st, w, with_zh)
 	local k = victim.act.kind
 	if k == "down" then
@@ -112,12 +119,22 @@ local function struck(victim, st, w, with_zh)
 			.. island_body.WOUND_VERB[w.kind] .. "中" .. part
 		island_actors.remember(victim, text)
 	end
-	-- 自己正在打人的不打斷（他手上的事就是打）；其餘的事都停下來
-	if k ~= "hunt" then
-		victim.act = { kind = "idle" }
-		victim.queue = nil
-		victim.wake = text
+	-- 他正在等模型回覆、而且那一問已經是挨打之後才問的：不再作廢（不然一直挨打的人永遠回不了話），
+	-- 這一下只進「記得」。island_brain 問的時候把 hit_fresh 收進 act.knows_hit
+	if victim.act.thinking and victim.act.knows_hit then
+		if k ~= "sleep" then
+			return
+		end
 	end
+	victim.hit_fresh = true
+	victim.queue = nil
+	if k == "hunt" then
+		-- 他自己正在打人：一樣停下來，「剛剛」＝他打到哪裡了，接上挨的這一下
+		stop(victim, victim.act, text)
+		return
+	end
+	victim.act = { kind = "idle" }
+	victim.wake = text
 end
 
 -- 旁邊的人（SPEC §4.1 旁人）：看得到的記住看到了什麼；看不到、在說話聽得到的距離內的聽到聲音（一場只講一次）
@@ -147,14 +164,20 @@ local function witnesses(st, victim, with_zh, a)
 	end
 end
 
+-- 打的人的回報開頭：用什麼、打了幾下、打中哪裡（照打中的先後，同一處只講一次）
 local function summary(a)
-	return how_zh(a.with_zh) .. "打了" .. a.label .. " " .. a.n .. " 下"
+	return how_zh(a.with_zh) .. "打了" .. a.label .. " " .. a.n .. " 下，打中" .. table.concat(a.parts, "、")
 end
 
-local function stop(st, a, tail)
+function stop(st, a, tail)
 	st.act = { kind = "idle" }
 	st.wake = (a.n > 0 and (summary(a) .. "，") or "") .. tail
 	flog("attack_end", { by = who(st), by_id = st.id, target = a.target_log, hits = a.n, result = tail })
+end
+
+-- 對方現在看起來怎樣（只有打的人看得到的：站著、搖搖晃晃、倒著）
+local function standing(a, body)
+	return a.pron .. (body and island_body.staggering(body) and "搖搖晃晃" or "還站著")
 end
 
 -- 每一小步：追、夠近就揮一下
@@ -217,6 +240,11 @@ function island_actors.fight_step(st, a, dt, pos)
 		dead, _, w = island_animals.hurt(a.prey, props, r1, r2, r3, by)
 	end
 	a.n = a.n + 1
+	local part_zh = island_body.PART_ZH[w.part]
+	if not a.part_seen[part_zh] then
+		a.part_seen[part_zh] = true
+		a.parts[#a.parts + 1] = part_zh
+	end
 	flog("hit", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh or "徒手",
 		part = w.part, kind = w.kind, dmg = math.floor(w.dmg0 * 100 + 0.5) / 100, major = w.major, dead = dead or nil })
 	-- 手上的東西每揮中一下磨損一次（SPEC §4.6）；軟的東西打中的是手，不算用它
@@ -241,16 +269,31 @@ function island_actors.fight_step(st, a, dt, pos)
 		stop(st, a, "牠倒下了，東西散落在地上")
 		return
 	end
+	-- 被打的人剛剛可能把他也打停了（兩邊互打）：那就已經回報過了
+	if st.act ~= a then
+		return
+	end
+	local body = a.victim and a.victim.body or island_animals.body_of(a.prey:get_luaentity())
+	if not a.victim and body and not island_body.conscious(body) then
+		stop(st, a, "牠倒在地上不動了")
+		return
+	end
 	if broke and not island_actors.entry_by_name(st, a.with) then
-		stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
+		stop(st, a, standing(a, body) .. "；手上沒有" .. a.with_zh .. "了，停手了")
+		return
+	end
+	-- 打完他寫的那幾下就停：把看得到的結果告訴他，要不要再打由他下一輪決定
+	if a.n >= a.times then
+		stop(st, a, standing(a, body))
 	end
 end
 
 local function begin(st, a)
-	a.kind, a.n = "hunt", 0
+	a.kind, a.n, a.parts, a.part_seen = "hunt", 0, {}, {}
 	st.act = a
 	island_actors.log_event(st, "開始追打" .. a.label .. "（" .. how_zh(a.with_zh) .. "）")
-	flog("attack_start", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh or "徒手" })
+	flog("attack_start", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh or "徒手",
+		times = a.times < math.huge and a.times or "打到倒下" })
 end
 
 local function idle(st, wake)
@@ -258,7 +301,30 @@ local function idle(st, wake)
 	st.act = { kind = "idle" }
 end
 
--- attack 落地。target＝打誰、打什麼（一定要寫）；with＝用身上哪一樣（不寫＝徒手）
+-- times 欄寫的是幾下：數字、國字數字；「打到倒下」＝math.huge；沒寫＝一下；看不出來＝nil
+local function parse_times(text)
+	text = tostring(text or "")
+	if text == "" then
+		return DEFAULT_TIMES
+	end
+	for _, w in ipairs(UNTIL_DOWN_WORDS) do
+		if text:find(w, 1, true) then
+			return math.huge
+		end
+	end
+	local n = tonumber(text:match("%d+"))
+	if not n then
+		for zh, v in pairs(NUM_ZH) do
+			if text:find(zh, 1, true) and (not n or v > n) then
+				n = v
+			end
+		end
+	end
+	return n and n >= 1 and math.floor(n) or nil
+end
+island_actors.parse_times = parse_times
+
+-- attack 落地。target＝打誰、打什麼（一定要寫）；with＝用身上哪一樣（不寫＝徒手）；times＝打幾下（不寫＝一下）
 function island_actors.do_attack(st, intent, pos)
 	local target, with_txt = intent.target or "", intent.with or ""
 	-- 用什麼打：指名了卻不在身上＝照實講，不改成徒手、不換別的
@@ -272,9 +338,14 @@ function island_actors.do_attack(st, intent, pos)
 			return
 		end
 	end
-	local a = { with = weapon, with_zh = weapon and island_actors.short_zh(weapon) or nil }
+	local a = { with = weapon, with_zh = weapon and island_actors.short_zh(weapon) or nil,
+		times = parse_times(intent.times) }
 	if target == "" then
 		idle(st, "沒寫要打誰、打什麼，沒動手")
+		return
+	end
+	if not a.times then
+		idle(st, "看不出要打幾下，沒動手")
 		return
 	end
 	local vf = island_actors.vision_factor()

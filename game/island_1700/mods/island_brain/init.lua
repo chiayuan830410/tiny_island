@@ -96,7 +96,9 @@ local function ask(st)
 	-- 站著想事情（D28：非同步等待）。thinking 標記讓別人看到的是「站著」，
 	-- 不是「在忙著做事」——視覺上他本來就只是站著。
 	local wake = st.wake
-	st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true }
+	-- knows_hit：這一問是挨打之後才問的（「剛剛」已經寫著），再挨打不用作廢它（fight.lua struck）
+	st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true, knows_hit = st.hit_fresh }
+	st.hit_fresh = nil
 	local snap = island_actors.snapshot(st)
 	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
 		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
@@ -109,8 +111,8 @@ local function ask(st)
 			end
 			return
 		end
-		-- 等回覆的這段時間裡他被打了、或倒下了（SPEC §4.1 受傷與失血）：這個決定是照舊的情況想的，作廢；
-		-- 被打的人「剛剛」已經寫著誰打了他，下一輪照新的情況重新想
+		-- 等回覆的這段時間裡他被打了（而這一問是挨打之前問的）、或倒下了（SPEC §4.1 受傷與失血）：
+		-- 這個決定是照舊的情況想的，作廢；被打的人「剛剛」已經寫著誰打了他，下一輪照新的情況重新想
 		if not st.act.thinking then
 			core.log("action", "[island_brain] " .. st.name .. " 想到一半被打斷，這次的決定作廢")
 			return

@@ -485,11 +485,35 @@ case("拿來打：每樣拿得起來的東西都有屬性（硬的有長度、�
 	T.eq(pk, "stab", "削尖的竹竿是刺")
 	T.eq(lk, "blunt", "原木是鈍的")
 	T.eq(sk, "cut+stab", "石劍有刃有尖")
-	-- 對上原本打動物的數字：徒手 0.4、刀 1.0；斧頭又長又重，比刀重得多
+	-- 對上原本打動物的數字：徒手 0.4、刀 1.0
 	T.check(math.abs(bare - 0.4) < 0.03, "徒手約 0.4：" .. bare)
 	T.check(math.abs(knife - 1.0) < 0.05, "刀約 1.0：" .. knife)
-	T.check(axe > knife * 1.5 and sword > knife and spear > knife, "長的、重的利器比刀重")
 	T.check(log > bare and log < axe, "原木比徒手重、比不上有刃的")
+	-- 利度（Ken：「重點不是重不重，是劍利」）：劍 ＞ 斧 ＞ 農具；同一種東西鐵的比石的利
+	local stone_axe, hoe = dmg("stone_axe"), dmg("hoe")
+	T.check(sword > axe and axe > stone_axe and stone_axe > hoe, ("劍 %.2f ＞ 斧 %.2f ＞ 石斧 %.2f ＞ 鋤頭 %.2f")
+		:format(sword, axe, stone_axe, hoe))
+	for name, s in pairs(island_items.STRIKE) do
+		if s.edge or s.point then
+			T.check(s.sharp and s.sharp > 0 and s.sharp <= 1, name .. " 有刃或有尖，要填利度")
+			T.check(island_body.strike_of(island_items.strike_props(name)) <= sword, name .. " 不會比劍傷得重")
+		else
+			T.eq(s.sharp, nil, name .. " 是鈍的，沒有利度")
+		end
+	end
+	local S = island_items.STRIKE
+	T.check(S["island_items:stone_sword"].sharp > S["island_items:knife"].sharp
+		and S["island_items:knife"].sharp > S["island_items:axe"].sharp
+		and S["island_items:axe"].sharp > S["island_items:stone_axe"].sharp
+		and S["island_items:stone_axe"].sharp > S["island_items:hoe"].sharp, "利度：劍、刀、斧、石斧、鋤頭")
+	-- 打幾下（times 欄）
+	T.eq(island_actors.parse_times(nil), 1, "沒寫＝一下")
+	T.eq(island_actors.parse_times(""), 1, "空的＝一下")
+	T.eq(island_actors.parse_times("3"), 3, "數字")
+	T.eq(island_actors.parse_times("三下"), 3, "國字")
+	T.eq(island_actors.parse_times("打到倒下"), math.huge, "打到倒下")
+	T.eq(island_actors.parse_times("用力"), nil, "看不出幾下")
+	T.eq(island_actors.parse_times("0"), nil, "零下不算")
 	-- 軟的東西跟徒手一樣
 	T.eq(island_items.strike_props("island_items:cloth"), nil, "布是軟的")
 	T.check(island_items.strike_line("island_items:axe"):find("有刃", 1, true), "通則講得出斧頭有刃")

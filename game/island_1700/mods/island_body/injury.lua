@@ -12,7 +12,9 @@ local I = {
 	arm_m = 0.7,            -- 手臂長（公尺）：東西越長，末端越快
 	energy_max_j = 125,     -- 一下揮擊最多多少焦耳【假設：受過訓練的人全力刀刺最大 126 J（Leova 等 2021）、球棒打頭約 112 J】
 	j_per_dmg = 125,        -- 幾焦耳算 1 個單位的傷（徒手一拳約 0.4、刀約 1.0——對上原本打動物的數字）【假設】
-	edge_mult = 1.9,        -- 利刃、尖頭把力集中在一條線、一個點上，同樣的力道傷得深（倍）【假設：讓刀一下約 1.0，對上原本打動物的數字】
+	-- 利刃、尖頭把力集中在一條線、一個點上，同樣的力道傷得深：傷再乘（1＋sharp_k × 利度）。
+	-- 利度是物品的資料（island_items.STRIKE 的 sharp，0..1）【假設：sharp_k 定成讓刀一下約 1.0，對上原本打動物的數字】
+	sharp_k = 1.05,
 	-- 打中哪裡：機率與這個部位的傷算幾倍（頭是要害）【假設；平均約 1 倍】
 	parts = {
 		{ id = "head", zh = "頭", p = 0.15, mult = 2 },
@@ -45,6 +47,7 @@ local I = {
 	pain_slow = 0.5,        -- 傷到倒地那條線時慢掉幾成
 	dizzy_slow = 0.8, weak_slow = 0.5,
 	seen_frac = 0.05,       -- 傷到受得了的幾成以上，別人看得出他受了傷【假設】
+	stagger_factor = 0.75,  -- 痛和失血讓他慢到幾成以下，別人看得出他搖搖晃晃【假設】
 }
 island_body.INJURY = I
 
@@ -59,10 +62,10 @@ function island_body.strike_energy(props)
 end
 
 -- 拿這樣東西打一下是幾個單位的傷（還沒算打中哪裡）、是哪一類的傷（kinds：可能的類別）
--- props＝{ kg, len, edge＝有利刃, point＝有尖 }；nil＝徒手
+-- props＝{ kg, len, edge＝有利刃, point＝有尖, sharp＝利度 }；nil＝徒手
 function island_body.strike_of(props)
-	local sharp = props and (props.edge or props.point)
-	local dmg = island_body.strike_energy(props) / I.j_per_dmg * (sharp and I.edge_mult or 1)
+	local sharp = props and (props.edge or props.point) and (props.sharp or 0) or nil
+	local dmg = island_body.strike_energy(props) / I.j_per_dmg * (sharp and (1 + I.sharp_k * sharp) or 1)
 	local kinds = {}
 	if props and props.edge then
 		kinds[#kinds + 1] = "cut"
@@ -210,6 +213,11 @@ function island_body.injury_factor(b)
 	local f = 1 - I.pain_slow * math.min(1, island_body.hurt_level(b) / I.down_frac)
 	local bf = island_body.blood_frac(b)
 	return f * (bf >= I.weak_frac and I.weak_slow or bf >= I.dizzy_frac and I.dizzy_slow or 1)
+end
+
+-- 站著的人（或動物）看起來怎樣：傷和失血讓他慢到一個程度＝搖搖晃晃（打的人看得到的只有這個）
+function island_body.staggering(b)
+	return island_body.injury_factor(b) <= I.stagger_factor
 end
 
 local PART_ZH = {}

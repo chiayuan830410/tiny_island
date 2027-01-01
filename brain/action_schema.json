@@ -51,6 +51,9 @@
     },
     "with": {
       "type": "string"
+    },
+    "times": {
+      "type": "string"
     }
   },
   "required": [

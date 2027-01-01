@@ -3,19 +3,22 @@
 --   len    握著揮的時候，手到打中的那一端有多長（公尺）【假設：照常見的尺寸】
 --   edge   有利刃（砍得出口子）
 --   point  有尖（刺得進去）
+--   sharp  利度 0..1（有刃或有尖的才有）：刃是做來幹什麼的（劍是砍人的長薄刃，最利；刀次之；
+--          斧頭是劈木頭的厚刃；鋤頭是翻土的鈍刃）× 材質（同一種東西鐵的比石的利）【假設，見 SPEC 附錄 D】。
+--          砍、刺的傷由利度和力道一起決定（island_body.strike_of）：重的不一定傷得重，利的才是
 -- 兩個都沒有＝鈍的。軟的、散的東西（布、繩、一袋米、肉）不在這張表，列在 SOFT：
 -- 拿它打人跟徒手一樣（打中的是手）。每樣拿得起來的東西一定在兩張表的其中一張（自動測試核對）。
 -- 這個檔只有資料和算數，不碰世界。
 local P = "island_items:"
 island_items.STRIKE = {
-	[P .. "axe"] = { len = 0.7, edge = true },
-	[P .. "stone_axe"] = { len = 0.6, edge = true },
-	[P .. "stone_pick"] = { len = 0.6, point = true },
-	[P .. "stone_sword"] = { len = 0.6, edge = true, point = true },
-	[P .. "knife"] = { len = 0.25, edge = true, point = true },
-	[P .. "hoe"] = { len = 1.2, edge = true },
-	[P .. "sharp_bamboo"] = { len = 1.0, point = true },
-	[P .. "sharp_stone"] = { len = 0.1, edge = true },
+	[P .. "stone_sword"] = { len = 0.6, edge = true, point = true, sharp = 0.9 },
+	[P .. "knife"] = { len = 0.25, edge = true, point = true, sharp = 0.85 },
+	[P .. "axe"] = { len = 0.7, edge = true, sharp = 0.6 },
+	[P .. "stone_axe"] = { len = 0.6, edge = true, sharp = 0.5 },
+	[P .. "sharp_stone"] = { len = 0.1, edge = true, sharp = 0.5 },
+	[P .. "sharp_bamboo"] = { len = 1.0, point = true, sharp = 0.5 },
+	[P .. "stone_pick"] = { len = 0.6, point = true, sharp = 0.4 },
+	[P .. "hoe"] = { len = 1.2, edge = true, sharp = 0.3 },
 	[P .. "iron_pot"] = { len = 0.35 },
 	[P .. "flint_steel"] = { len = 0.08 },
 	[P .. "god_statue"] = { len = 0.3 },
@@ -49,7 +52,7 @@ end
 -- 拿在手上的構件（木柱、牆片…）：又大又重的硬東西【假設：一律當一公尺長的鈍物】
 local PART_LEN_M = 1.0
 
--- 這樣東西拿來打的屬性：{ kg, len, edge, point }；軟的東西＝nil（跟徒手一樣）；
+-- 這樣東西拿來打的屬性：{ kg, len, edge, point, sharp }；軟的東西＝nil（跟徒手一樣）；
 -- 第二個回傳值＝這樣東西有沒有資料（沒有＝漏填，自動測試會抓）
 function island_items.strike_props(name)
 	local s = island_items.STRIKE[name]
@@ -57,7 +60,7 @@ function island_items.strike_props(name)
 		s = { len = PART_LEN_M }
 	end
 	if s then
-		return { kg = island_items.kg(name), len = s.len, edge = s.edge, point = s.point }, true
+		return { kg = island_items.kg(name), len = s.len, edge = s.edge, point = s.point, sharp = s.sharp }, true
 	end
 	return nil, island_items.SOFT[name] == true
 end
