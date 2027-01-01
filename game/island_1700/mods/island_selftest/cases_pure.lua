@@ -393,7 +393,8 @@ case("拆除得回的取整：用量 × 比例無條件捨去；每一種構件�
 	-- 比例剛好整除時不因浮點誤差少一個（3 × 1 ＝ 3）
 	got = island_items.salvage_of({ ingredients = { ["island_items:dirt_pile"] = 3 }, salvage = { ["island_items:dirt_pile"] = 1 } })
 	T.eq(got[1][2], 3, "三擔土全回")
-	-- 做成構件（方塊）的配方都寫了 salvage，也寫了拆一件多久：一律 30 模擬分鐘（SPEC §4.5「拆除得回」，Ken 定）
+	-- 做成構件（方塊）的配方都寫了 salvage，也寫了拆一件多久：一律 30 模擬分鐘（SPEC §4.5「拆除得回」，Ken 定）。
+	-- 牛車是方塊但不是構件（拆不了，SPEC §3.5.4），看群組不看名字
 	for _, r in ipairs(island_items.RECIPES) do
 		-- 堆燒的柴堆是方塊但不是構件（拆不了）
 		local pdef = r.product and core.registered_nodes[r.product] -- 開爐、重打沒有固定的成品
@@ -1193,7 +1194,7 @@ case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦�
 	-- 原始碼裡每一個「做一段時間」的動作（busy、work）都要寫強度：漏寫的會被照站著算，
 	-- 以前就是這樣把歇著、等大腦回覆全算成勞動
 	local files = { "island_actors/actions.lua", "island_actors/perceive.lua", "island_actors/gather.lua",
-		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_actors/husbandry.lua", "island_actors/family.lua", "island_actors/smelt.lua", "island_brain/init.lua" }
+		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_actors/firing.lua", "island_actors/butcher.lua", "island_actors/husbandry.lua", "island_actors/cart.lua", "island_actors/family.lua", "island_actors/smelt.lua", "island_brain/init.lua" }
 	local found, marks = 0, {}
 	for _, f in ipairs(files) do
 		local mod, rel = f:match("^([^/]+)/(.+)$")
@@ -3455,7 +3456,8 @@ case("第三批構件：每一條做法的成品都是真的東西、有重量�
 	local stores, lights = 0, 0
 	for name, def in pairs(core.registered_nodes) do
 		local g = def.groups or {}
-		if (g.crate or 0) > 0 and name ~= island_crate.NODE then
+		-- 牛車也放得了東西，但不是構件（拆不了，SPEC §3.5.4）
+		if (g.crate or 0) > 0 and name ~= island_crate.NODE and (g.cart or 0) == 0 then
 			stores = stores + 1
 			T.check(def._store and def._store.kg > 0, "放得下幾公斤寫在資料上：" .. name)
 			T.check((g.buildpart or 0) > 0, "自己做的存放物是構件：" .. name)
@@ -3510,4 +3512,58 @@ case("對象指名：點火把、油燈要寫出名字；生火不寫就是一�
 	-- 沒寫「火把」「油燈」：不去找身邊的火把（這個假角色沒有身體，去找就會出錯）
 	island_actors.do_start_fire(st, "")
 	T.eq(st.act.kind, "busy", "一般的生火照原樣")
+end)
+
+case("牛車：載重、空車重量從資料算；牛拉不拉得動、走多快照體重、載重、坡度算（SPEC §3.5.4）", function()
+	local C = island_cart.CART
+	T.eq(C.capacity_kg, 420, "最多載 700 斤＝420 公斤")
+	-- 空車＝兩個車輪＋車架＋四根竹竿＋一條繩
+	T.eq(C.empty_kg, 2 * 60 + 55 + 4 * 3 + 5, "空車重量是組裝配方的材料加起來")
+	T.eq(island_items.kg(island_cart.NODE), C.empty_kg, "通則印的牛車重量跟空車重量是同一個數")
+	-- 一頭 400 公斤的牛：平地滿載拉得動、全速（文獻：一牛約運六七百斤；牛車時速 3–4 公里）
+	local v = island_cart.pull(C.capacity_kg, 0, 400)
+	T.check(v and math.abs(v - C.ox_mps) < 1e-6, "400 公斤的牛平地滿載全速：" .. tostring(v))
+	T.check(C.ox_mps * 3.6 >= 3 and C.ox_mps * 3.6 <= 4, "平地時速在 3–4 公里")
+	-- 牛小一點（350 公斤）滿載就慢一些，但還拉得動
+	local v350 = island_cart.pull(C.capacity_kg, 0, 350)
+	T.check(v350 and v350 < C.ox_mps and v350 > C.ox_mps * 0.8, "350 公斤的牛滿載慢一點：" .. tostring(v350))
+	-- 上坡：滿載 16 公尺升一格（6.25%）上得去但慢；升兩格（12.5%）上不去；空車上得去
+	local up1 = island_cart.pull(C.capacity_kg, 1 / 16, 400)
+	T.check(up1 and up1 < C.ox_mps * 0.6, "滿載緩上坡慢很多：" .. tostring(up1))
+	local up2, why = island_cart.pull(C.capacity_kg, 2 / 16, 400)
+	T.check(up2 == nil and why == "up", "滿載 12.5% 的坡拉不上去")
+	T.check(island_cart.pull(0, 2 / 16, 400), "空車 12.5% 的坡上得去")
+	T.check(island_cart.pull(0, 0.5, 400) == nil, "空車也上不了 50% 的坡")
+	-- 下坡：牛往後撐。滿載 12.5% 撐得住、25% 撐不住
+	T.check(island_cart.pull(C.capacity_kg, -2 / 16, 400), "滿載 12.5% 的下坡撐得住")
+	local dn, why2 = island_cart.pull(C.capacity_kg, -0.25, 400)
+	T.check(dn == nil and why2 == "down", "滿載 25% 的下坡撐不住")
+	-- 載得越重，上得去的坡越緩
+	T.check(island_cart.max_grade(0, 400) > island_cart.max_grade(200, 400)
+		and island_cart.max_grade(200, 400) > island_cart.max_grade(C.capacity_kg, 400), "越重越上不了坡")
+	T.check(island_cart.max_grade(C.capacity_kg, 400) > 1 / 16 and island_cart.max_grade(C.capacity_kg, 400) < 2 / 16,
+		"滿載上得去的坡在 6.25% 和 12.5% 之間")
+end)
+
+case("牛車：三條配方的材料對得上；車輪、車架的材料放腳邊也算；放東西跟箱籃架櫃同一套；牽牛套車都是 lead", function()
+	local C = island_cart.CART
+	local by = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		by[r.id] = r
+	end
+	T.eq(by.cart_wheel.ingredients["island_items:log"], 4, "車輪用四根原木")
+	T.check(by.cart_wheel.ground and by.cart_frame.ground, "車輪、車架的材料放腳邊也算（四根原木一個人拿不齊）")
+	T.check(by.ox_cart.in_place and by.ox_cart.product == island_cart.NODE, "牛車就地組裝，做出來是牛車那個方塊")
+	T.eq(by.ox_cart.ingredients["island_items:cart_wheel"], 2, "兩個車輪")
+	-- 零件比一個人背得動的重（60 公斤的人最多背 30）
+	T.check(island_items.kg("island_items:cart_wheel") > 30 and island_items.kg("island_items:cart_frame") > 30, "零件背不動")
+	-- 車上放東西跟箱籃架櫃同一套（crate 群組＋_store）：載重上限就是 _store.kg，東西是放在車「上」
+	local cdef = core.registered_nodes[island_cart.NODE]
+	T.check((cdef.groups.crate or 0) > 0 and (cdef.groups.buildpart or 0) == 0, "牛車放得了東西、不是構件（拆不了）")
+	T.eq(cdef._store.kg, C.capacity_kg, "載重上限寫在 _store.kg")
+	T.check(cdef._store.on, "東西是放在車上")
+	-- 牽牛、套車都是 lead（不另做一種牽法）；只有役畜（物種資料 draught）套得上車
+	T.check(island_animals.SPECIES.buffalo.draught and island_animals.SPECIES.buffalo.tame, "水牛牽得了、套得上車")
+	T.check(island_items.USE[island_cart.NODE]:find("lead", 1, true)
+		and not island_items.USE[island_cart.NODE]:find("pick_up 對象寫「牛車」", 1, true), "通則講的是 lead")
 end)

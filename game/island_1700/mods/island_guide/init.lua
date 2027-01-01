@@ -132,6 +132,7 @@ local function recipe_line(r)
 		s = s .. "；" .. r.note
 	end
 	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	s = s .. (r.ground and "；材料放在腳邊的地上也算" or "")
 	-- 要做多久：配方的模擬分鐘照實印（以前四捨五入到十分鐘，6、12、18、24 印成 10、10、20、20）
 	-- 有石器做得慢的那一類工具：印的是鐵器的時間，講明白
 	return s .. "；" .. ((r.tool_group and slow_note(r.tool_group) ~= "") and "用鐵器" or "") .. "約要 " .. island_guide.duration_zh(r.mins)

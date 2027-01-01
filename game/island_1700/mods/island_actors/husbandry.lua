@@ -79,6 +79,10 @@ end
 function island_actors.do_lead(st, target)
 	target = target or ""
 	local pos = st.obj:get_pos()
+	-- 對象講的是牛車：套車、卸車（cart.lua；SPEC §3.5.4）
+	if island_actors.lead_cart(st, pos, target) then
+		return
+	end
 	local mine = island_animals.led_by(st.id)
 
 	-- 拴：把手上牽著的那一隻拴在身邊立著的東西上
@@ -174,7 +178,7 @@ end
 -- 快照「身體」欄：手上牽著什麼（沒有＝nil）
 function island_actors.leading_text(st)
 	local le = island_animals and island_animals.led_by and island_animals.led_by(st.id)
-	return le and ("手上用繩子牽著一隻" .. island_animals.SPECIES[le._sp].zh) or nil
+	return le and ("手上用繩子牽著一隻" .. island_animals.SPECIES[le._sp].zh .. (island_actors.cart_zh(st) or "")) or nil
 end
 
 -- ------------------------------------------------------------------

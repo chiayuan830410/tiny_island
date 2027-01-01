@@ -92,6 +92,7 @@ local function die(st, cause)
 		island_carcass.place(pos, st.carcass)
 		st.carcass = nil
 	end
+	island_actors.drop_lead(st) -- 手上牽著的牛放開，車停在原地（SPEC §3.5.4）
 	island_remains.place(pos, st, cause)
 	island_actors.release_loaded(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
@@ -145,6 +146,7 @@ end
 
 -- 把角色從世界拿掉但不算死亡（自動測試收場用；東西不掉落）
 function island_actors.despawn(st)
+	island_actors.drop_lead(st)
 	island_actors.release_loaded(st)
 	island_actors.far_release(st)
 	if st.hand_ent and st.hand_ent:get_pos() then
@@ -1909,7 +1911,7 @@ function island_actors.do_craft(st, target, reason)
 	-- 同名的配方（燒開水：鍋裡有幾公升各一條）：挑身上材料湊得齊的那一條
 	local function has_all(r)
 		for iname, cnt in pairs(r.ingredients) do
-			if not has_material(st, iname, cnt, r.in_place or r.pit) then
+			if not has_material(st, iname, cnt, r.in_place or r.pit or r.ground) then
 				return false
 			end
 		end
@@ -1924,7 +1926,7 @@ function island_actors.do_craft(st, target, reason)
 		end
 	end
 	for iname, cnt in pairs(recipe.ingredients) do
-		if not has_material(st, iname, cnt, recipe.in_place or recipe.pit) then
+		if not has_material(st, iname, cnt, recipe.in_place or recipe.pit or recipe.ground) then
 			-- 材料是「裝著水的容器」時講清楚缺的是水，不然身上明明有空鍋卻說缺鐵鍋
 			local w = island_items.WATER_ITEM[iname]
 			st.wake = "材料不夠，缺" .. (w and ("裝著水的" .. w.c.zh) or island_actors.item_zh(iname):gsub("（.*）", ""))
@@ -2041,12 +2043,13 @@ function island_actors.do_craft(st, target, reason)
 			island_actors.log_event(st2, "燒炭（" .. recipe.pit .. "）")
 			return
 		end
-		if cell then
-			-- 做的這段時間裡，那一格被占了、材料被人拿走了：沒做成，材料不扣
-			if core.get_node(cell).name ~= "air" then
-				st2.wake = "那裡已經有東西了，擺不下"
-				return
-			end
+		if cell and core.get_node(cell).name ~= "air" then
+			-- 做的這段時間裡，那一格被占了：沒做成，材料不扣
+			st2.wake = "那裡已經有東西了，擺不下"
+			return
+		end
+		if cell or recipe.ground then
+			-- 地上的材料這段時間裡可能被人拿走：沒做成，材料不扣
 			for iname, cnt in pairs(recipe.ingredients) do
 				if not has_material(st2, iname, cnt, true) then
 					st2.wake = "材料不見了，沒做成"
@@ -2089,7 +2092,7 @@ function island_actors.do_craft(st, target, reason)
 		if not same then
 			for iname, cnt in pairs(recipe.ingredients) do
 				if iname ~= recipe.keep_wear and not (recipe.keep_wear and iname == island_items.HANDLE) then
-					use_material(st2, iname, cnt, recipe.in_place)
+					use_material(st2, iname, cnt, recipe.in_place or recipe.ground)
 				end
 			end
 		end
@@ -2401,6 +2404,7 @@ function island_actors.do_dig(st, target_text, reason_text)
 end
 
 -- 把身上的東西放進貨箱（人已經站在箱邊）
+-- 牛車也走這裡（SPEC §3.5.4）：多一條載重上限，放得上多少放多少
 function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
 	if not island_crate.is_crate(crate_pos) then
 		st.wake = "貨箱不在那裡了"
@@ -2411,7 +2415,7 @@ function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
 		st.wake = "身上沒有那樣東西"
 		return
 	end
-	-- 自己做的箱籃架櫃放得下多重是有限的（方塊資料 _store.kg，SPEC §3.5.1 存放）；開局的貨箱不限
+	-- 自己做的箱籃架櫃、牛車放得下多重是有限的（方塊資料 _store.kg，SPEC §3.5.1 存放、§3.5.4 牛車）；開局的貨箱不限
 	local zh = island_crate.zh(crate_pos)
 	local want = math.min(count or have, have)
 	local n = math.min(want, island_crate.fits(crate_pos, itemname))

@@ -206,7 +206,7 @@ local function is_ground(x, y, z)
 	local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
 	-- 竹叢、貨箱也不是地形（以前竹叢被講成「地勢陡升，爬不上去」、貨箱被當成一種地面）
 	return def and def.walkable and not (def.groups.tree or def.groups.leaves
-		or def.groups.bamboo or def.groups.crate) or false
+		or def.groups.bamboo or def.groups.crate or def.groups.cart) or false
 end
 -- (x,z) 這一柱的地面高度；從 near_y 附近找起（相鄰兩柱的高度通常差不多）。找不到回 nil
 local function ground_y(x, z, near_y)
@@ -1145,6 +1145,27 @@ function island_actors.snapshot(st)
 		end
 	end
 
+	-- 牛車（SPEC §3.5.4）：一格大的東西，看不看得到跟箱籃架櫃同一套（store_seen）；走近才看得到車上有什麼
+	for _, kpos in ipairs(island_crate.all_near(pos, SIGHT.crate_m, island_cart.is_cart)) do
+		if island_actors.store_seen(pos, kpos, cond) then
+			local kd = vector.distance(pos, kpos)
+			gkeys[#gkeys + 1] = island_cart.NODE
+			sight[island_cart.NODE] = "牛車"
+			local puller = island_actors.cart_pulled(kpos)
+			local extra = ""
+			if kd <= CRATE_LOOK_M then
+				local inside = island_crate.contents(kpos)
+				for _, it in ipairs(inside) do
+					gkeys[#gkeys + 1] = it.name
+				end
+				local list = island_items.list_zh(inside, true)
+				extra = "，車上" .. (#list > 0 and ("有：" .. table.concat(list, "、")) or "是空的")
+			end
+			saw(kd, "一輛牛車（" .. dir_word(kpos.x - pos.x, kpos.z - pos.z) .. "，" .. sight_dist(kd) .. "）"
+				.. (puller and ("，套著牛" .. (puller == st and "，牽在我手上" or "，有人牽著")) or "，沒有套牛") .. extra,
+				kpos, { "牛車" })
+		end
+	end
 	-- 一格大的東西（田、構件、水）現在看得出來的距離，各自夾在掃描範圍裡（sight_r）
 	-- 田（整好的地、作物長到哪了）
 	if island_farm then
@@ -2456,6 +2477,12 @@ dispatch = function(st, intent)
 	if act == "pick_up" then
 		local plain, _, store = split_crate(target)
 		local want, n = parse_item_ref(plain)
+		if store == island_cart.NODE and want == "" then
+			-- 牛車不是拿得起來的東西（牽著走是 lead，SPEC §3.5.4）
+			st.wake = "牛車太重，搬不動"
+			st.act = { kind = "idle" }
+			return
+		end
 		if store and want == "" then
 			-- 對象只寫了「竹籃」：要拿的是那個籃子本身，不是裡面的東西
 			want, n = parse_item_ref(target)

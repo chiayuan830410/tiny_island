@@ -442,9 +442,16 @@ local function walk_blocked(st, a, pos, why)
 		st.path, st.path_i = {}, 1
 		return true
 	end
+	-- 牽著牛車（SPEC §3.5.4）：比輪軸深的水，照實講是車過不去
+	local lead = island_actors.leading(st)
+	if lead and why == "deep" then
+		stop_walk(st, "前面的水太深，牛車過不去")
+		return false
+	end
 	-- 大障礙交還給人（SPEC §4.3）：前面是爬不上去的陡坡崖壁就立刻停，不左右亂試
 	if why == "steep" and not st.in_water then
-		stop_walk(st, "前面的地勢太陡，爬不上去")
+		stop_walk(st, lead and "前面的坎太高，牛車上不去"
+			or "前面的地勢太陡，爬不上去")
 		return false
 	end
 	-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
@@ -516,6 +523,22 @@ local function walk_some(st, budget)
 		a.slow_said = true
 		island_actors.add_note(st, island_items.CARRY.slow_zh:format(carried.short or carried.zh))
 	end
+	-- 牽著牛車（SPEC §3.5.4）：走不快過牛拉車的速度（跟人自己這一柱的速度取較小），也只走得到牛和車過得去的地方
+	local body = BODY
+	local lead = island_actors.leading(st)
+	local wp0 = lead and st.path and st.path[st.path_i]
+	if wp0 then
+		local cap, lopts, stuck = island_actors.lead_move(st, lead, pos, wp0)
+		if not cap then
+			stop_walk(st, stuck)
+			return nil
+		end
+		local own = pace
+		pace = function(...)
+			return math.min(own(...), cap)
+		end
+		body = lopts
+	end
 	local left = budget
 	local leftover
 	for _ = 1, 64 do -- 一小步裡最多換幾次目標點（路徑點、繞路）
@@ -538,7 +561,7 @@ local function walk_some(st, budget)
 			end
 			break
 		end
-		local np, moved, status, used, up, down = island_move.advance(pos, wp.x, wp.z, left, BODY, pace)
+		local np, moved, status, used, up, down = island_move.advance(pos, wp.x, wp.z, left, body, pace)
 		-- 一步高過、落過 step_m：手腳並用爬上去、跳下去，端著的水灑了
 		if up > island_items.CARRY.step_m then
 			island_actors.carry_check(st, "climb")
@@ -547,6 +570,7 @@ local function walk_some(st, budget)
 		end
 		if moved > 0 then
 			obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = np.x, y = pos.y, z = np.z }))) -- 面向走的方向
+			island_actors.drag(st, np, obj:get_yaw()) -- 牛和車跟在後面
 		end
 		pos, left = np, left - used
 		if status == "arrived" then
@@ -937,6 +961,7 @@ dofile(core.get_modpath("island_actors") .. "/family.lua")
 dofile(core.get_modpath("island_actors") .. "/remains.lua")
 dofile(core.get_modpath("island_actors") .. "/actions.lua")
 dofile(core.get_modpath("island_actors") .. "/firing.lua")
+dofile(core.get_modpath("island_actors") .. "/cart.lua")
 dofile(core.get_modpath("island_actors") .. "/gather.lua")
 dofile(core.get_modpath("island_actors") .. "/mine.lua")
 dofile(core.get_modpath("island_actors") .. "/smelt.lua")
@@ -961,6 +986,7 @@ local TRANSIENT = {
 	size_obj = true, size_shown = true,
 	sight = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
 	sight_at = true, far_at = true, recall_at = true, fetch_legs = true,
+	lead = true, -- 套著的牛車（SPEC §3.5.4）：不存；重開機後車停在原地，要再套一次
 }
 
 function island_actors.record(st)

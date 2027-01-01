@@ -131,8 +131,9 @@ local SPECIES = {
 			milk = GOAT_MILK,
 		},
 		count = 0, band = { 0, 1 }, ground = { grass = true, grass_dark = true, sand = true } },
-	buffalo = { zh = "水牛", guide = "吃草，吃得多，也吃田裡的作物",
-		tame = true,
+	-- draught＝役畜：長成了套得上牛車（SPEC §3.5.4；船上帶來的是馴好的役牛）。看這一欄，不比名字
+	buffalo = { zh = "水牛", guide = "吃草，吃得多，也吃田裡的作物；馴好的役牛，長成了的套得上牛車拉車",
+		tame = true, draught = true,
 		look = { f = "buffalo", young = "buffalo_calf", young_days = 365 }, -- 公母體型無顯著差異，共用；小牛沒有角【假設：滿一歲換】
 		medium = "ground", active = "day",
 		wander = 0.6, flee_dist = 0, flee_speed = 0, hide = true,
@@ -227,6 +228,19 @@ end
 function island_animals.move_of(sp)
 	return MOVE[sp]
 end
+
+-- 現在幾公斤（有一生的動物；牛拉得動多重看牠的體重，SPEC §3.5.4）
+function island_animals.kg_now(le)
+	local life = SPECIES[le._sp] and SPECIES[le._sp].life
+	return life and island_animals.weight_of(life, le, island_clock.now() / 86400)
+end
+
+-- 長成了沒（套車要長成的牛）
+function island_animals.is_adult(le)
+	local life = SPECIES[le._sp] and SPECIES[le._sp].life
+	return life ~= nil and le._born ~= nil and island_clock.now() / 86400 - le._born >= life.maturity_days
+end
+
 -- 這種動物跨得過多高（公尺）
 function island_animals.climb_of(sp)
 	return MOVE[sp] and MOVE[sp].climb

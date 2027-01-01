@@ -299,7 +299,7 @@ island_actors.ACTS_ON = {
 	attack = { on = "打得到的人或動物", none = "沒動手", unknown = "認不出要打的是誰、是什麼，沒動手",
 		fits = function(t) return t.kind == "animal" and not t.school end },
 	-- 牽、拴、放開：作用在養著的牲口上；要用的繩子也算（不在身上就講它在哪）。「拴」「放開」是做法，不算指名
-	lead = { on = "養著的牲口", none = "沒牽", unknown = SEEN_NONE, plain = { "拴", "放開", "解開", "繩" },
+	lead = { on = "養著的牲口", none = "沒牽", unknown = SEEN_NONE, plain = { "拴", "放開", "解開", "繩", "牛車", "卸" },
 		fits = function(t)
 			if t.kind == "animal" then
 				return t.tame or false

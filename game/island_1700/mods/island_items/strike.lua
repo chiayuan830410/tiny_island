@@ -62,6 +62,9 @@ island_items.STRIKE = {
 	[P .. "deadwood"] = { len = 0.5 },
 	[P .. "fire_drill"] = { len = 0.4 },
 	[P .. "iron_pot_cracked"] = { len = 0.35 },
+	-- 牛車的零件（一個人背不動，照資料仍要有一筆）：板輪直徑約五尺、車架含轅【長度是假設】
+	[P .. "cart_wheel"] = { len = 1.6 },
+	[P .. "cart_frame"] = { len = 3.0 },
 	-- 陶器、磚瓦、玻璃（SPEC §4.5）：燒成的、晾乾的都是硬的鈍物；長度【假設：照常見的尺寸】。
 	-- 打了會不會破沒做（陶器摔破列在以後再做）
 	[P .. "clay_pot"] = { len = 0.35 },

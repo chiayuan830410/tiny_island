@@ -88,6 +88,15 @@ for _, name in ipairs(stores) do
 	})
 end
 
+-- 裡面的東西共幾公斤
+function island_crate.kg(pos)
+	local kg = 0
+	for _, it in ipairs(load(pos)) do
+		kg = kg + island_items.kg(it.name) * it.count
+	end
+	return kg
+end
+
 -- 在 pos 放一個貨箱，裝進 items（{ {name=, count=}, ... }）
 function island_crate.place(pos, items)
 	core.set_node(pos, { name = NODE })

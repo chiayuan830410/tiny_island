@@ -115,6 +115,9 @@ item("fish_raw", "生魚（一斤）", "fish_raw", 30)
 item("fish_cooked", "烤魚", "fish_cooked", 30)
 item("mortar", "木臼", "mortar", 1, { mortar = 1 }) -- 木臼和杵：舂米去殼用
 item("rammer", "夯具（杵和模板）", "handle", 1, { rammer = 1 }) -- 版築用：木板夾成模、杵把土夯實
+-- 牛車的零件（SPEC §3.5.4）：都比一個人背得動的重，做好就落在腳邊，在原地組裝
+item("cart_wheel", "車輪（板輪）", "log", 4)   -- 整片木板拼的實心輪，沒有輻
+item("cart_frame", "車架（軸、轅和軛）", "handle", 2)
 
 -- 空手起步（SPEC §3.5.3「空手起步的鏈」、§3.5.1「取火」）：不靠船貨也取得到的柴與取火的器具
 item("deadwood", "枯枝（一把）", "branches", 30)
@@ -267,6 +270,8 @@ island_items.KG = {
 	["island_items:sweet_potato_cooked"] = 0.5, ["island_items:fish_raw"] = 0.6,
 	["island_items:fish_cooked"] = 0.45, ["island_items:mortar"] = 15,
 	["island_nodes:wooden_post"] = 20, ["island_nodes:bamboo_wall"] = 13, ["island_nodes:bamboo_roof"] = 10,
+	-- 牛車零件【假設：實物重量查無】：車輪＝原木×4（80 公斤）削去四分之一；車架＝原木×3＋繩（65 公斤）削去一些
+	["island_items:cart_wheel"] = 60, ["island_items:cart_frame"] = 55,
 }
 -- 採集得到的東西、新作物（SPEC §3.5.3；出處見附錄 B「島上的植物」）
 item("fiber", "纖維（一束）", "rope", 60)          -- 月桃葉鞘、林投葉撕下來的
@@ -1086,3 +1091,4 @@ dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/animal_parts.lua") -- 要接在配方表之後
 dofile(core.get_modpath("island_items") .. "/crate.lua")
 dofile(core.get_modpath("island_items") .. "/charcoal.lua")
+dofile(core.get_modpath("island_items") .. "/cart.lua")
