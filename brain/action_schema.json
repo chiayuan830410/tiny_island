@@ -30,7 +30,8 @@
         "rest",
         "observe",
         "gather",
-        "give"
+        "give",
+        "put_out"
       ]
     },
     "target": {

@@ -212,6 +212,12 @@ solid("dirt", "土", "dirt", { crumbly = 3 }, "firm")
 solid("sand", "沙", "sand", { crumbly = 3 }, "sand")
 solid("gravel", "碎石", "gravel", { crumbly = 2 }, "gravel")
 
+-- 會不會燒是節點資料上的屬性（SPEC §3.5.4；燃料表在 island_fire/model.lua 的 FUELS）：
+--   _fuel          這一格本身是哪一種燃料（灌叢、竹、樹葉、茅草頂、竹牆…）
+--   _surface_fuel  這一格地面上長著哪一種燃料（草）：火燒在它上面那一格
+--   _burnt         上面的草燒完，這一格變成什麼
+--   _was           焦地原本是哪一種草地（草長回來就變回去）
+-- 沒寫的（沙、土、石、水、樹幹、土牆、石牆…）不會燒，火到這裡就過不去
 core.register_node("island_nodes:grass", {
 	description = "草地",
 	tiles = { "island_grass.png", "island_dirt.png", "island_grass_side.png" },
@@ -219,6 +225,7 @@ core.register_node("island_nodes:grass", {
 	-- _cover_m＝這種地面上長的草有多高（公尺）；比它矮的東西埋在草裡，要走近才看得到（SPEC §4.2 對比與背景）
 	_cover_m = 0.3, -- 【假設：短草，沒有量過】
 	_terrain = "grass",
+	_surface_fuel = "grass", _burnt = "island_nodes:scorched",
 })
 core.register_node("island_nodes:grass_dark", {
 	description = "深草地",
@@ -226,7 +233,17 @@ core.register_node("island_nodes:grass_dark", {
 	groups = { crumbly = 3 },
 	_cover_m = 0.5, -- 【假設：山坡的草比平地高】
 	_terrain = "grass_dark",
+	_surface_fuel = "grass", _burnt = "island_nodes:scorched_dark",
 })
+-- 焦地：草被火燒光的地。土還在（一樣能挖、能整成田），草根也還在——草量長回來就變回草地
+for name, was in pairs({ scorched = "island_nodes:grass", scorched_dark = "island_nodes:grass_dark" }) do
+	core.register_node("island_nodes:" .. name, {
+		description = "燒過的焦地",
+		tiles = { "island_dirt.png^[colorize:#101010:170", "island_dirt.png", "island_dirt.png^[colorize:#101010:90" },
+		groups = { crumbly = 3, scorched = 1, not_in_creative_inventory = 1 },
+		_was = was,
+	})
+end
 
 -- 樹：砍伐規則之後在 island_actors 做（AI 的動作），這裡先定義材質。
 core.register_node("island_nodes:tree", {
@@ -240,6 +257,7 @@ core.register_node("island_nodes:leaves", {
 	drawtype = "allfaces_optional",
 	paramtype = "light",
 	groups = { snappy = 3, leaves = 1 },
+	_fuel = "leaves",
 })
 core.register_node("island_nodes:leaves_fruit", {
 	description = "掛著果子的樹葉",
@@ -247,6 +265,7 @@ core.register_node("island_nodes:leaves_fruit", {
 	drawtype = "allfaces_optional",
 	paramtype = "light",
 	groups = { snappy = 3, leaves = 1, fruit = 1 },
+	_fuel = "leaves",
 })
 core.register_node("island_nodes:bamboo", {
 	description = "竹",
@@ -255,6 +274,7 @@ core.register_node("island_nodes:bamboo", {
 	node_box = { type = "fixed", fixed = { -0.16, -0.5, -0.16, 0.16, 0.5, 0.16 } },
 	paramtype = "light",
 	groups = { choppy = 3, bamboo = 1, porous = 1 }, -- porous＝透風，不算擋風的牆
+	_fuel = "bamboo",
 })
 core.register_node("island_nodes:bush", {
 	description = "灌叢",
@@ -262,6 +282,7 @@ core.register_node("island_nodes:bush", {
 	drawtype = "allfaces_optional",
 	paramtype = "light",
 	groups = { snappy = 3, bush = 1 },
+	_fuel = "shrub",
 })
 
 core.register_node("island_nodes:water_source", {
@@ -358,7 +379,7 @@ core.register_node("island_nodes:wooden_post", {
 	node_box = { type = "fixed", fixed = { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 } },
 	paramtype = "light",
 	groups = { choppy = 2, buildpart = 1, porous = 1 },
-	_measure = "根",
+	_measure = "根", _fuel = "post",
 })
 -- 竹籬：一格半高（碰撞箱比方塊高半格），最多跨一格的動物過不去
 core.register_node("island_nodes:bamboo_fence", {
@@ -371,6 +392,7 @@ core.register_node("island_nodes:bamboo_fence", {
 	collision_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 1.0, 0.5 } },
 	paramtype = "light",
 	groups = { choppy = 3, buildpart = 1, porous = 1 },
+	_fuel = "bamboo_build",
 })
 -- 竹門（SPEC §4.5 第二批）：《番俗六考》「織蓬為門」。
 -- door 群組＝可開關（1 關著、2 開著）；_toggle＝開關之後變成哪個方塊。
@@ -383,7 +405,7 @@ core.register_node("island_nodes:door", {
 	node_box = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 1.5, 0.5 } },
 	paramtype = "light",
 	groups = { choppy = 3, buildpart = 1, door = 1, tall = 1 },
-	_measure = "扇", _state_zh = "關著", _toggle = "island_nodes:door_open",
+	_measure = "扇", _state_zh = "關著", _toggle = "island_nodes:door_open", _fuel = "bamboo_build",
 })
 core.register_node("island_nodes:door_open", {
 	description = "竹門",
@@ -394,16 +416,19 @@ core.register_node("island_nodes:door_open", {
 	walkable = false, -- 開著：人和牲口都走得過、風也吹得過
 	groups = { choppy = 3, buildpart = 1, door = 2, tall = 1, not_in_creative_inventory = 1 },
 	_measure = "扇", _state_zh = "開著", _toggle = "island_nodes:door", _same_part = "island_nodes:door",
+	_fuel = "bamboo_build",
 })
 core.register_node("island_nodes:bamboo_wall", {
 	description = "竹牆",
 	tiles = { "island_bamboo_wall.png" },
 	groups = { choppy = 3, buildpart = 1 },
+	_fuel = "bamboo_build",
 })
 core.register_node("island_nodes:thatch_roof", {
 	description = "茅草頂",
 	tiles = { "island_grass_dark.png^[colorize:#b89a4a:150" },
 	groups = { snappy = 3, buildpart = 1 },
+	_fuel = "thatch",
 })
 -- rain_soft＝露天淋大雨會被沖壞的牆（SPEC §4.5 牆的耐雨）。
 -- 《赤嵌筆談》：草寮「用土塗附；傾盆疾雨，沙土漂流」。捱得住幾場是【假設】
@@ -430,6 +455,7 @@ core.register_node("island_nodes:bamboo_roof", {
 	description = "竹頂",
 	tiles = { "island_bamboo_roof.png" },
 	groups = { choppy = 3, buildpart = 1 },
+	_fuel = "bamboo_build",
 })
 
 -- 井（SPEC §4.5 第二批）。挖井是一輪一輪的長活，挖了多少記在「挖到一半的井」這個方塊上，
@@ -470,6 +496,8 @@ core.register_node("island_nodes:charcoal_pit_lit", {
 
 -- 火。fire 群組＝燒著的火：取暖、烤東西、煮飯、被雨澆熄（island_weather）都認這個群組，不認名字。
 -- _burn_s＝一根完好的柴燒到熄要多久（模擬秒；營火 6 小時【假設】）
+-- _spark＝火星會濺到旁邊（SPEC §3.5.4「火源」）：p＝每十模擬分鐘、旁邊每一格可燃的東西被引燃的機率再乘多少；
+--         up＝往上搆得到幾格。露天的營火 1%；灶的火圍在石和泥裡，取十分之一【兩個都是假設，沒有文獻】
 -- 營火：有光、會燒完（熄滅的時刻記在世界時鐘，island_nodes.light_fire）。被雨澆熄在 island_weather。
 core.register_node("island_nodes:campfire", {
 	description = "營火",
@@ -483,7 +511,27 @@ core.register_node("island_nodes:campfire", {
 	walkable = false,
 	groups = { fire = 1 },
 	_burn_s = 6 * 3600,
+	_spark = { p = 0.01, up = 2 },
 	on_timer = fire_timer,
+})
+
+-- 延燒中的火焰（SPEC §3.5.4）：一格正在燒的草、灌叢、屋頂…。什麼時候燒起來、什麼時候燒完由 island_fire 的
+-- 登記表管，這個方塊只是它在地圖上的樣子。flame 群組＝延燒的火焰；不在 fire 群組裡：
+-- 那是「一堆顧著的火」（煮飯、烤東西、遠處看到的一堆火），野火不是拿來煮飯的
+core.register_node("island_nodes:flame", {
+	description = "火焰",
+	tiles = { {
+		name = "island_campfire.png",
+		animation = { type = "vertical_frames", aspect_w = 16, aspect_h = 16, length = 0.6 },
+	} },
+	drawtype = "firelike",
+	paramtype = "light",
+	light_source = 13,
+	walkable = false,
+	pointable = false,
+	buildable_to = true,
+	drop = "",
+	groups = { flame = 1, not_in_creative_inventory = 1 },
 })
 
 -- 灶（SPEC §4.5 第二批）：石塊圍起來、用泥糊住縫的爐（《番俗六考》「灶支三木，泥以上或用石甃」）。
@@ -510,6 +558,7 @@ core.register_node("island_nodes:stove_lit", {
 	groups = { cracky = 3, buildpart = 1, porous = 1, fire = 1, not_in_creative_inventory = 1 },
 	_measure = "口", _state_zh = "燒著火", _unlit = "island_nodes:stove",
 	_burn_s = 12 * 3600, _same_part = "island_nodes:stove",
+	_spark = { p = 0.001, up = 1 },
 	on_timer = fire_timer,
 })
 

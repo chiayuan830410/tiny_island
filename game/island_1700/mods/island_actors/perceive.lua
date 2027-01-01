@@ -71,6 +71,7 @@ island_actors.tree_bases_near = tree_bases_near
 
 -- 最近一塊露出水面、站得住的地（給泡在水裡的人找岸用）
 local LAND = { "island_nodes:sand", "island_nodes:grass", "island_nodes:grass_dark",
+	"island_nodes:scorched", "island_nodes:scorched_dark",
 	"island_nodes:dirt", "island_nodes:gravel", "island_nodes:stone" }
 function island_actors.shore_near(pos, r)
 	local best, bd
@@ -534,11 +535,21 @@ local FIRE_SIGHT = {
 	far_m = 200,           -- 這以上只講「很遠的地方」
 	seen_s = 86400,        -- 看過的火過多久就不再講它在哪（模擬秒；一堆火只燒半天）
 	forget_m = 6,          -- 走到看過火的地方這麼近、卻沒看到火，就不再記得那裡有火
+	-- 延燒中的火（SPEC §3.5.4）：遠處看的是「哪一帶有火」（16 m 一格），不是一格一格的火焰
+	wild_far_max = 12,     -- 一次最多看幾帶（近的先）；整座島在燒的時候不一帶一帶全算
+	-- 火場越大煙越遠：可見距離∝火場邊長（跟上面 smoke_m 用的同一個比例，Byram & Jemison 1948），
+	-- 所以是 smoke_m × √(那一帶幾格在燒)；煙柱也照同一個比例變高【假設】，上限如下
+	wild_smoke_up_max_m = 300,
+	wild_windproof_n = 30, -- 一帶有這麼多格在燒，風再大也吹不散那片煙【假設】
+	wild_fuels_max = 3,    -- 「燒的是…」最多講幾種
+	wild_near_max_m = 60,  -- 一格一格的火焰最遠看多遠（公尺）：再遠的只看「哪一帶有火」
 }
 island_actors.FIRE_SIGHT = FIRE_SIGHT
 local FAR_FIRE_ZH = { -- 遠處看到的是什麼：叫法、「看到」欄的句尾
 	glow = { "火光", "有火光" },
 	smoke = { "煙", "有一道煙" },
+	wild_glow = { "一片火光", "有一片火光" },
+	wild_smoke = { "一大片煙", "有一大片煙" },
 }
 
 -- 兩點之間照實際的方塊有沒有實心的東西擋著（樹幹、竹、牆、土石）。樹葉不算：
@@ -598,10 +609,58 @@ local function fires_in_view(pos, cond, near_only)
 			far[#far + 1] = { pos = f, d = d, kind = "smoke" }
 		end
 	end
+	-- 延燒中的火：近的講得出燒的是什麼；遠的是一片火光、一大片煙
+	local wild
+	if island_fire and island_fire.count() > 0 then
+		-- 看得出是火的距離：跟營火同一個火焰、同一套視覺（island_sight），中間有東西擋著的不算
+		local flame = { size = C.flame_m, glow = true, day_contrast = C.flame_day_contrast }
+		local near_m = math.min(C.wild_near_max_m, Sg.range(flame, Sg.RECOGNIZE, cond))
+		local fuels, has = {}, {}
+		for _, hit in ipairs(island_fire.near(pos, near_m)) do
+			if hit.d < NEAR_M or Sg.clear(eye, hit.cell, SIGHT_ENV, GLOW_O) then
+				wild = wild or { pos = hit.cell, d = hit.d, fuels = fuels }
+				local zh = island_fire.model.FUELS[hit.cell.f].zh
+				if not has[zh] and #fuels < C.wild_fuels_max then
+					has[zh] = true
+					fuels[#fuels + 1] = zh
+				end
+			end
+		end
+		local wild_near_m = near_m
+		if not near_only then
+			local blazes = island_fire.blazes()
+			for _, b in ipairs(blazes) do
+				b.d = vector.distance(pos, b)
+			end
+			table.sort(blazes, function(a, b)
+				return a.d < b.d
+			end)
+			local raining = island_weather and island_weather.rain_rate() > 0
+			local windy = island_weather and island_weather.wind() >= island_weather.STRONG_WIND_MS
+			local taken = 0
+			for _, b in ipairs(blazes) do
+				if taken >= C.wild_far_max then
+					break
+				end
+				if b.d > wild_near_m then
+					taken = taken + 1
+					local size = math.sqrt(b.n)
+					local reach = cond.regime ~= "night" and not raining and not (windy and b.n < C.wild_windproof_n)
+						and math.min(C.glow_night_m, C.smoke_m * size) or 0
+					if b.d <= glow_m and far_clear(eye, vector.offset(b, 0, C.flame_up_m, 0), true) then
+						far[#far + 1] = { pos = b, d = b.d, kind = "wild_glow" }
+					elseif b.d <= reach and far_clear(eye,
+						vector.offset(b, 0, math.min(C.wild_smoke_up_max_m, C.smoke_up_m * size), 0), false) then
+						far[#far + 1] = { pos = b, d = b.d, kind = "wild_smoke" }
+					end
+				end
+			end
+		end
+	end
 	table.sort(far, function(a, b)
 		return a.d < b.d
 	end)
-	return near, far
+	return near, far, wild
 end
 
 -- 看得出是一堆火的那一堆（最近的；沒有＝nil）。快照的「有一堆火在…」和煮飯、烤東西「先走到火邊」共用，
@@ -1159,14 +1218,21 @@ function island_actors.snapshot(st)
 		end
 	end
 	-- 火：看得出是火的是「一堆火」；其餘的夜裡是火光、白天是煙（同一個方位、同樣遠近的併成一句）
-	local fire_near, fires_far = fires_in_view(pos, cond)
-	local fire_now = fire_near or fires_far[1] -- 這一輪看到的火裡最近的那一堆
+	local fire_near, fires_far, wild = fires_in_view(pos, cond)
+	local fire_now = fire_near or wild or fires_far[1] -- 這一輪看到的火裡最近的那一堆
 	if fire_near then
 		local fire, d = fire_near.pos, fire_near.d
 		sight["fire"] = "火"
 		-- 看得出是一堆火就看得出火大火小（SPEC §3.5.1 添柴、§4.2）
 		saw(d, "有一堆火在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. sight_dist(d)
 			.. "，" .. island_nodes.fire_size_zh(fire), fire, { "火" }, "火")
+	end
+	-- 延燒中的火（SPEC §3.5.4）：只講在哪、燒的是什麼
+	if wild then
+		sight["wildfire"] = "延燒的火"
+		gkeys[#gkeys + 1] = "wildfire"
+		saw(wild.d, dir_word(wild.pos.x - pos.x, wild.pos.z - pos.z) .. sight_dist(wild.d)
+			.. "有一片火在燒，燒的是" .. table.concat(wild.fuels, "、"), wild.pos, { "火" }, "火")
 	end
 	local said = {}
 	for _, f in ipairs(fires_far) do
@@ -2029,7 +2095,8 @@ dispatch = function(st, intent)
 		-- 火、火光、煙：看得出是一堆火的就走到火邊；遠處看得到的朝它走；
 		-- 現在看不到就朝最後看到的地方走，到了沒有火照實回報（跟走向人同一套）
 		if target:find("火", 1, true) or target:find("煙", 1, true) then
-			local near, far = fires_in_view(pos, sight_cond())
+			local near, far, wild = fires_in_view(pos, sight_cond())
+			near = near or wild -- 延燒中的火也一樣：走到它旁邊
 			if near then
 				-- 跟煮飯走到火邊同一套：已經就在旁邊＝「已經在火邊了」，不然停在 STANDOFF_M
 				go_beside(st, pos, near.pos, island_actors.FIRE, "火", nil)
@@ -2527,6 +2594,10 @@ dispatch = function(st, intent)
 	end
 	if act == "dig" then
 		island_actors.do_dig(st, intent.target, intent.reason)
+		return
+	end
+	if act == "put_out" then
+		island_actors.do_put_out(st, target)
 		return
 	end
 	if act == "open" or act == "close" then

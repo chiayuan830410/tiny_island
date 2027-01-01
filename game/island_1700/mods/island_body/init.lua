@@ -32,6 +32,16 @@ local CFG = {
 	chill_c_per_h_per_c = 0.15,  -- 超過發抖能補的部分，每 1°C 每小時讓核心體溫掉幾度【假設】
 	rewarm_c_per_h = 1.0,        -- 不冷之後核心體溫回升（°C/小時）【假設】
 	chill_death_c = 11,          -- 核心體溫掉 11°C（37→26）致死（瑞士分級 III：24–28°C）
+	-- 燒傷（SPEC §4.1；最小的一版，等受傷與失血的身體模型併進來時改成其中一種傷）。
+	-- burn＝燒傷占全身皮膚的幾成（0..1）
+	burn_flame_per_s = 0.02,     -- 人在火焰裡，每模擬秒多燒傷幾成【假設】
+	burn_near_per_s = 0.0005,    -- 火焰就在旁邊（沒碰到），每模擬秒多燒傷幾成【假設】
+	burn_death = 0.4,            -- 燒傷到幾成就死【假設：有醫療時燒傷五成多的死亡率約四成（美國燒傷中心統計），
+	                             -- 沒有醫療的數字沒查到，取低一點】
+	burn_heal_per_day = 0.01,    -- 每天好幾成【假設】
+	burn_fluid_from = 0.15,      -- 燒傷到幾成以上，身體從傷口大量失水【假設：記得補液公式從一成五到兩成起算，沒查證】
+	burn_water_l_day = 24,       -- 那時一天多失水幾公升 × 燒傷的成數（60 kg 成人；三成＝多 7.2 公升）
+	                             -- 【假設：記得 Parkland 補液公式是 4 mL × 體重 × 燒傷百分比／24 小時，沒查證】
 }
 island_body.CFG = CFG
 
@@ -72,6 +82,8 @@ function island_body.new(weight_kg, age_years, rid)
 		wet = 0,                  -- 0..1，身上有多濕
 		chill = 0,                -- 核心體溫比 37°C 低幾度
 		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
+		burn = 0,                 -- 燒傷占全身皮膚的幾成
+		heat = nil,               -- 此刻火焰有多近："flame"＝人在火裡、"near"＝就在旁邊（感覺用）
 		alive = true,
 	}
 end
@@ -166,10 +178,23 @@ function island_body.tick(b, activity, sim_hours, env)
 	local size = b.weight / 60
 	local shiver = env and cold_step(b, activity, h, env) or 0
 
+	-- 火焰（env.heat，island_fire.heat_at）：在火裡、在火邊都會燒傷；離開之後慢慢好
+	local burnt = b.burn or 0 -- 舊存檔的身體沒有這一欄
+	b.heat = env and env.heat or nil
+	if b.heat then
+		burnt = math.min(1, burnt + (b.heat == "flame" and CFG.burn_flame_per_s or CFG.burn_near_per_s) * h * 3600)
+	else
+		burnt = math.max(0, burnt - CFG.burn_heal_per_day * h / 24)
+	end
+	b.burn = burnt
+
 	local need_l = CFG.water_l_day * size
 	need_l = need_l + eff.sweat_l_day * size
 	if island_body.sick(b) then
 		need_l = need_l + CFG.sick_water_l_day * size -- 病中失水（腹瀉）
+	end
+	if burnt >= CFG.burn_fluid_from then
+		need_l = need_l + CFG.burn_water_l_day * burnt * size -- 大片燒傷從傷口失水
 	end
 	b.water_deficit = b.water_deficit + need_l * h / 24
 
@@ -242,6 +267,10 @@ function island_body.tick(b, activity, sim_hours, env)
 		b.alive = false
 		return "失溫"
 	end
+	if burnt >= CFG.burn_death then
+		b.alive = false
+		return "燒傷"
+	end
 	-- 傷口：流血、凝血、癒合（injury.lua）；失血過多回傳「失血」
 	return island_body.injury_step(b, h)
 end
@@ -309,6 +338,14 @@ local THIRST_PTS = { { island_body.NOT_THIRSTY, 3 }, { 1.2, 5 }, { 2.0, 8 }, { C
 local HUNGER_PTS = { { 0.45, 4 }, { 0.7, 7 }, { 1, 10 } }
 local FATIGUE_PTS = { { 0.5, 4 }, { 0.75, 7 }, { 0.9, 9 }, { 1, 10 } }
 
+-- 燒傷到幾成、身體怎麼感覺【分級是假設】
+local BURN_LEVELS = {
+	{ 0.005, "身上有幾處燙傷，火辣辣地痛" },
+	{ 0.1, "身上燒傷了好幾片，痛得厲害" },
+	{ 0.25, "全身大片燒傷，痛得幾乎動不了" },
+}
+island_body.BURN_LEVELS = BURN_LEVELS
+
 -- 身體感覺（中文、分級，後面附十分制的強度）——感知快照用
 function island_body.feelings(b)
 	local out = {}
@@ -344,6 +381,19 @@ function island_body.feelings(b)
 			out[#out + 1] = f[1]
 		end
 	end
+	-- 火與燒傷（燒傷是全身幾成，不是一處一處的傷口；跟上面的傷同一欄講）
+	local burn = b.burn or 0
+	if b.heat == "flame" then
+		add("人在火裡，火燒到身上", 10)
+	elseif b.heat == "near" then
+		add("火就在旁邊，熱得皮膚發痛", 6)
+	end
+	for i = #BURN_LEVELS, 1, -1 do
+		if burn > BURN_LEVELS[i][1] then
+			add(BURN_LEVELS[i][2], score(burn, { { BURN_LEVELS[1][1], 2 }, { CFG.burn_death, 10 } }))
+			break
+		end
+	end
 	return out
 end
 
@@ -357,6 +407,7 @@ local LOOKS = {
 	{ function(b) return island_body.sick(b) end, "生病了", nil },
 	{ function(b) return b.wet > 0.5 end, "全身濕透", "全身濕透" },
 	{ function(b) return b.chill > 2 or b.cold > 8 end, "冷得發抖", nil },
+	{ function(b) return (b.burn or 0) > BURN_LEVELS[2][1] end, "身上有燒傷", "身上有大片燒傷" },
 }
 -- dead＝true：問的是這個人死後遺體上看得出來的樣子
 function island_body.looks(b, dead)

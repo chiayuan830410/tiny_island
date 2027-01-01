@@ -167,7 +167,7 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	T.check(not text:find("傷人", 1, true), "通則沒寫世界沒做的「傷人」")
 	-- 括號裡的動作名都是真的有的動作（brain/character_system.txt 的動作清單）
 	local ACTIONS = {}
-	for a in ("walk chop_tree pick_up put_down drink fill_waterskin eat start_fire add_fuel cook_rice craft place open close "
+	for a in ("walk chop_tree pick_up put_down drink fill_waterskin eat start_fire add_fuel put_out cook_rice craft place open close "
 		.. "dig till sow harvest fish attack stop_bleeding speak sleep rest observe gather give"):gmatch("%S+") do
 		ACTIONS[a] = true
 	end

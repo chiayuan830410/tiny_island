@@ -58,7 +58,8 @@
     { "id": "bandaged","label": "止住了血（stop_bleeding）" },
     { "id": "fished",  "label": "捕魚成功" },
     { "id": "gathered","label": "採集／收成成功" },
-    { "id": "built",   "label": "蓋了東西（place）" }
+    { "id": "built",   "label": "蓋了東西（place）" },
+    { "id": "put_out", "label": "弄熄了火（put_out）" }
   ],
 
   "outcomes": [
@@ -88,6 +89,8 @@
     { "pattern": "^附近沒有整好的空田", "category": "not_found" },
     { "pattern": "^附近沒有樹", "category": "not_found" },
     { "pattern": "^附近沒有燒著的火", "category": "not_found" },
+    { "pattern": "^身邊沒有燒著的火", "category": "not_found" },
+    { "pattern": "^身邊的火已經熄了$", "category": "not_found" },
     { "pattern": "^那棵樹不見了", "category": "not_found" },
     { "pattern": "^那裡沒有能砍的樹", "category": "not_found" },
     { "pattern": "^這附近沒有採得到的", "category": "not_found" },
@@ -120,6 +123,10 @@
     { "pattern": "^那一邊沒有燒著的火", "category": "other_fail" },
     { "pattern": "點不著火$", "category": "other_fail" },
     { "pattern": "已經燒著火了$", "category": "other_fail" },
+    { "pattern": "^把.+裡的水潑了出去，沒潑到火", "category": "other_fail" },
+    { "pattern": "^火燒得太猛", "category": "other_fail" },
+    { "pattern": "^燒著的是.+拍不熄$", "category": "other_fail" },
+    { "pattern": "^一堆燒著的柴拍不熄$", "category": "other_fail" },
     { "pattern": "^身上沒有", "category": "other_fail" },
     { "pattern": "^手上沒有", "category": "other_fail" },
     { "pattern": "^弄了半天，不成個樣子", "category": "other_fail" },
@@ -158,6 +165,8 @@
     { "pattern": "^頭暈，心跳得很快$", "category": "interrupted" },
     { "pattern": "^看到.+打.+$", "category": "interrupted" },
     { "pattern": "^聽到打鬥的聲音$", "category": "interrupted" },
+    { "pattern": "^火燒到身上了$", "category": "interrupted" },
+    { "pattern": "^火燒到身邊了", "category": "interrupted" },
 
     { "pattern": "^走了一段，看到了.+，停下來了$", "category": "progress" },
     { "pattern": "^往.+走了好一段路，停下來了$", "category": "progress" },
@@ -193,6 +202,12 @@
     { "pattern": "^四周亮了，醒過來", "category": "ok" },
     { "pattern": "^剛醒來$", "category": "ok" },
     { "pattern": "^水囊空了$", "category": "ok" },
+    { "pattern": "^把.+裡的水潑在火上", "category": "ok", "milestones": ["put_out"] },
+    { "pattern": "^用.+拍熄了 \\d+ 處火$", "category": "ok", "milestones": ["put_out"] },
+    { "pattern": "^旁邊還有火在燒$", "category": "ok" },
+    { "pattern": "^身邊的火都熄了$", "category": "ok" },
+    { "pattern": "^(竹筒|鍋)空了$", "category": "ok" },
+    { "pattern": "^鍋裡還有 .+ 公升$", "category": "ok" },
     { "pattern": "^從貨箱拿", "category": "ok" },
     { "pattern": "^撿起了地上的東西$", "category": "ok" },
     { "pattern": "^拿了拿得動的份量", "category": "ok" },

@@ -313,6 +313,14 @@ island_actors.ACTS_ON = {
 		fits = function(t)
 			return (item_of(t) and KINDLES[t.item] and "ctx") or (item_of(t) and is_fuel(t.item) and t.item)
 		end },
+	-- 撲滅：對象可以寫用哪一種裝水的容器、哪一樣拍火的東西（beater 群組）；火是場所
+	put_out = { on = "裝著水的容器或拍得了火的東西", none = "沒滅火", unknown = HELD_NONE,
+		plain = with(FIRE_PLAIN, { "火焰", "水" }),
+		fits = function(t)
+			local def = item_of(t) and core.registered_items[t.item]
+			return (t.kind == "fire" and "ctx")
+				or (def and (is_container(t.item) or (def.groups and (def.groups.beater or 0) > 0)) and t.item)
+		end },
 	-- 對象欄順帶講到的火（「添進灶裡的火」）是場所，不算對象
 	add_fuel = { on = "柴（枝柴、竹竿、殘柴、原木）", none = "沒添柴", unknown = HELD_NONE, plain = FIRE_PLAIN,
 		fits = function(t) return (t.kind == "fire" and "ctx") or (item_of(t) and is_fuel(t.item) and t.item) end },

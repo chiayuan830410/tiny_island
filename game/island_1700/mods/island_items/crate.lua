@@ -12,6 +12,7 @@ core.register_node(NODE, {
 	description = "貨箱",
 	tiles = { "island_crate.png" },
 	groups = { crate = 1 }, -- 沒有任何可挖的群組：徒手、工具都挖不掉
+	_fuel = "crate", -- 木箱會燒（SPEC §3.5.4）；燒掉時裡面燒不掉的東西留在原地
 	diggable = false,
 	on_blast = function() end,
 	-- 觀察者對箱子按右鍵：列出裡面的東西（只是看，拿不走）
