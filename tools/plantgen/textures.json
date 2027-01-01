@@ -36,6 +36,8 @@
 
     "island_bamboo_top": {"kind": "bamboo_top", "culm_from": "island_bamboo", "culm_cols": [5, 10], "colors": ["#3f6a2a", "#5d8f38", "#86b050"], "sprays": 7, "_依據": "刺竹：葉線狀披針形 10–25 公分，每枝 5–9 片"},
 
+    "island_bush_rubus": {"kind": "leaves", "pattern": "pinnate", "colors": ["#2e5e26", "#4c8a34", "#7cb24a"], "holes": 0.22, "_依據": "刺莓：有刺的小灌木，羽狀複葉"},
+    "island_bush_rubus_fruit": {"like": "island_bush_rubus", "fruit": {"color": "#c8202a", "shine": "#f06a5a", "n": 9, "size": 1}, "_依據": "刺莓：聚合果紅色"},
     "island_bush_alpinia": {"kind": "herb_blades", "stems": 5, "height": [9, 15], "stem": "#6a8a3a", "colors": ["#3a7a30", "#56a040", "#8cc860"], "blade": [4, 2], "_依據": "月桃：高 2–4.5 公尺的叢生草本，葉長圓披針形 50–80×10–15 公分（花序 5–7 月才有，世界還沒有開花的規則，不畫）"},
     "island_bush_rattan": {"kind": "herb_fronds", "stems": 3, "height": [10, 15], "stem": "#5a4630", "spine": "#1c1712", "colors": ["#2f6a2c", "#4a8c38", "#78b04a"], "_依據": "黃藤：葉鞘暗褐、上有成輪的黑色扁刺；羽狀複葉，小葉線形 31–38 對"},
 

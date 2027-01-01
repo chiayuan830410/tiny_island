@@ -625,6 +625,7 @@ function island_actors.step(st, dt, real_dt, first)
 		if a.left <= 0 then
 			local tree = island_items.collect_tree(a.base)
 			if tree then
+				island_actors.refresh_tree(tree.base) -- 樹上現在有沒有果先對一次（剛生成的樹還沒輪到），果才會跟著掉
 				island_items.fell_tree(tree)
 				log_event(st, "砍倒了一棵" .. (tree.is_bamboo and "竹" or "樹")
 					.. "（幹高 " .. #tree.trunk .. "）")

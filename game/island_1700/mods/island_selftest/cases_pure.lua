@@ -334,10 +334,10 @@ case("對象指名：指名熟鹿肉、身上只有生的，不會生吞生鹿�
 	T.eq(st.act.hand, "island_items:venison_raw", "拿的是生鹿肉")
 end)
 
-case("對象指名：指名吃野果、身上沒有，不會改成喝水囊", function()
+case("對象指名：指名吃刺莓、身上沒有，不會改成喝水囊", function()
 	local st = fake({ { name = "island_items:waterskin_full", count = 1 } })
-	island_actors.do_eat(st, "九芎上的野果")
-	T.eq(st.wake, "身上沒有野果", "照實回報沒有")
+	island_actors.do_eat(st, "那叢上的刺莓")
+	T.eq(st.wake, "身上沒有刺莓", "照實回報沒有")
 	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
 	-- 沒指名：照舊，沒有吃的就喝水囊
 	island_actors.do_eat(st, "")
@@ -477,7 +477,7 @@ case("樹種是資料：每一種有自己的樹幹、樹葉方塊與貼圖；�
 		T.eq(core.registered_nodes["island_nodes:leaves_" .. id .. "_fruit"].groups.fruit, 1, id .. " 掛果的樹葉在 fruit 群組")
 		for ht = 4, 6 do
 			local trunk, leaf, shape = 0, 0, {}
-			for _, c in ipairs(island_nodes.tree_cells(id, ht, false)) do
+			for _, c in ipairs(island_nodes.tree_cells(id, ht)) do
 				local def = T.check(core.registered_nodes[c[4]], "樹形用到的方塊有註冊：" .. c[4]) and core.registered_nodes[c[4]]
 				T.eq(def._species, id, c[4] .. " 是這種樹的方塊")
 				if c[5] then
@@ -507,4 +507,86 @@ case("樹種是資料：每一種有自己的樹幹、樹葉方塊與貼圖；�
 		T.check(def and def._species == id and def.groups.bush == 1, sp.zh .. " 有自己的方塊、在 bush 群組")
 		T.check(def.tiles[1] ~= core.registered_nodes["island_nodes:bush"].tiles[1], sp.zh .. " 的貼圖跟一般的灌叢不同")
 	end
+end)
+
+case("苦楝子有毒（最小的一版）：小孩七顆致死、六顆不會；大人一把會噁心發麻、過幾天好；吃下去不是馬上發作；通則不講有毒", function()
+	local CFG = island_body.CFG
+	local food
+	for _, f in ipairs(island_items.FOOD) do
+		food = f.name == "island_items:melia_fruit" and f or food
+	end
+	T.check(food and food.toxin_units == 10, "苦楝子是食物表裡的一筆，一把十顆")
+	T.check(not food.done:find("毒", 1, true), "吃下去的回報不講有毒：" .. food.done)
+	-- 吃 units 顆之後過 hours 小時（十分鐘一步，邊走邊補水補熱量，只看毒）
+	local function run(weight, units, hours, watch)
+		local b = island_body.new(weight, 30)
+		island_body.eat(b, 0, 0, units)
+		local cause
+		for i = 1, hours * 6 do
+			b.water_deficit, b.reserve = 0, b.cap * 0.8
+			cause = island_body.tick(b, "rest", 1 / 6) or cause
+			if watch then
+				watch(b, i / 6)
+			end
+			if not b.alive then
+				break
+			end
+		end
+		return b, cause
+	end
+	local _, cause = run(20, 7, 48)
+	T.eq(cause, "中毒", "20 公斤的小孩吃 7 顆")
+	local kid = run(20, 6, 48)
+	T.check(kid.alive, "吃 6 顆沒死")
+	-- 大人一把（10 顆）：剛吃下去沒感覺，幾小時內發作，先噁心、再加上發麻無力；沒死；幾天後好
+	local onset, weak
+	local man = run(60, food.toxin_units, 24 * 6, function(b, t)
+		local feel = table.concat(island_body.feelings(b), "｜")
+		if t <= 0.5 then
+			T.check(not feel:find("噁心", 1, true), "半小時內還沒感覺：" .. feel)
+		end
+		onset = onset or (feel:find("噁心想吐", 1, true) and t)
+		weak = weak or (feel:find("手腳發麻", 1, true) and t)
+		if weak and not b._seen_weak then
+			b._seen_weak = true
+			T.check(island_body.stamina_factor(b) <= CFG.toxin_weak_stamina + 1e-6, "發麻無力時做事變慢")
+			T.eq(island_body.looks(b), "生病了", "別人看得出他病了")
+		end
+	end)
+	T.check(onset and onset > 0.5 and onset <= 6, "吃下去幾小時內發作（" .. tostring(onset) .. " 小時）")
+	T.check(weak and weak > onset, "量夠多，後來手腳發麻（" .. tostring(weak) .. " 小時）")
+	T.check(man.alive, "大人一把沒死")
+	T.check(not table.concat(island_body.feelings(man), "｜"):find("噁心", 1, true), "六天後好了")
+	local _, cause3 = run(60, 30, 48)
+	T.eq(cause3, "中毒", "大人一次吃三把")
+	-- 沒吃有毒的東西：身體照舊（舊存檔沒有這兩欄也不會壞）
+	local old = island_body.new(60, 30)
+	old.tox, old.tox_gut = nil, nil
+	island_body.eat(old, 100, 0)
+	T.eq(island_body.tick(old, "rest", 1), nil, "舊存檔的身體照常結算")
+	-- 角色看得到的說明：講得出味苦，不講有毒（1700 年一般人知道它有毒的根據查無，SPEC 附錄 C）
+	local use = island_items.USE["island_items:melia_fruit"]
+	T.check(use and use:find("苦", 1, true) and not use:find("毒", 1, true), "用法只講是什麼、味道：" .. tostring(use))
+end)
+
+case("每種樹結自己的果：椰子樹、欖仁樹、林投、苦楝各有各的；樟樹、相思樹、九芎不結採得到的果；刺莓長在灌叢上", function()
+	local want = { coconut = "island_items:coconut", terminalia = "island_items:terminalia_nut",
+		pandanus = "island_items:pandanus_fruit", melia = "island_items:melia_fruit" }
+	for id, sp in pairs(island_items.TREE_SPECIES) do
+		T.eq(sp.fruit and sp.fruit.item, want[id], sp.zh .. "結的果")
+		if sp.fruit then
+			T.check(core.registered_items[sp.fruit.item], sp.zh .. "的果是真的物品")
+		end
+		local leaf = core.registered_nodes["island_nodes:leaves_" .. id]
+		T.eq(leaf._look.bare, "island_nodes:leaves_" .. id, id .. " 沒果的樣子")
+		T.check(core.registered_nodes[leaf._look.fruit].groups.fruit == 1, id .. " 有果的樣子")
+	end
+	for _, sp in pairs(island_items.TREE_SPECIES) do
+		T.check(not (sp.fruit and sp.fruit.item == "island_items:fruit"), "刺莓不長在樹上")
+	end
+	local rubus = island_items.BUSH_SPECIES.rubus
+	T.check(rubus and rubus.gives == "island_items:fruit" and rubus.fruiting, "刺莓長在刺莓叢上")
+	local def = core.registered_nodes["island_nodes:bush_rubus"]
+	T.check(def and def.groups.bush == 1 and def._species == "rubus", "刺莓叢有自己的方塊")
+	T.check(core.registered_nodes[def._look.fruit].groups.fruit == 1, "結著果的樣子是另一個方塊")
 end)

@@ -489,7 +489,7 @@ def make_sheet(path):
     y = PH * rows + 14
     draw.text((12, y), "灌叢與作物", font=f_big, fill=(255, 255, 255))
     x = 12
-    for bid in ("generic", "alpinia", "rattan"):
+    for bid in ("generic", "rubus", "alpinia", "rattan"):
         b = dump["bushes"][bid]
         swatch(x, y + 40, nodes[b["node"]]["tiles"][0][:-4], b["zh"])
         draw_cells(sheet, (x + 48, y + 216), [[0, 0, 0, "ground"], [0, 1, 0, b["node"]]], nodes)

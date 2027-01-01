@@ -205,7 +205,7 @@ local function build()
 
 	-- 樹種、叫得出名字的灌叢：從資料印
 	local function months(m)
-		return (m[1] == 1 and m[2] == 12) and "整年" or (m[1] .. " 到 " .. m[2] .. " 月")
+		return (m[1] == 1 and m[2] == 12) and "整年" or (m[1] .. (m[1] > m[2] and " 月到隔年 " or " 到 ") .. m[2] .. " 月")
 	end
 	for id, sp in pairs(island_items.TREE_SPECIES) do
 		local parts = { "用斧頭砍倒（chop_tree）得到原木和枝柴" }
@@ -219,8 +219,8 @@ local function build()
 		add("tree:" .. id, "樹木與野生植物", sp.zh, table.concat(parts, "；"), {}, {})
 	end
 	for id, sp in pairs(island_items.BUSH_SPECIES) do
-		add("bush:" .. sp.zh, "樹木與野生植物", sp.zh, ("一叢一叢長在地上；採了（gather）得到%s，一次約 %d，採過要等約 %d 天才再長"):format(
-			item_zh(sp.gives):gsub("（.*）", ""), sp.n, sp.regrow_days), {}, {})
+		add("bush:" .. sp.zh, "樹木與野生植物", sp.zh, ("一叢一叢長在地上；%s採了（gather）得到%s，一次約 %d，採過要等約 %d 天才再長"):format(
+			sp.months and (months(sp.months) .. "才有；") or "", item_zh(sp.gives):gsub("（.*）", ""), sp.n, sp.regrow_days), {}, {})
 	end
 
 	for _, w in ipairs(WORLD) do

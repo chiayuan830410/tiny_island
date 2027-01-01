@@ -115,9 +115,9 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
 	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }), "做好了：烤地瓜", "烤地瓜")
 
-	-- 指名吃野果：不會先去拿排在前面的熟飯
+	-- 指名吃刺莓：不會先去拿排在前面的熟飯
 	local before = st.body.reserve
-	T.eq(T.intent(st, { action = "eat", target = "野果" }), "吃了一顆野果", "吃指名的")
+	T.eq(T.intent(st, { action = "eat", target = "刺莓" }), "吃了一把刺莓", "吃指名的")
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "飯沒動")
 	T.check(st.body.reserve > before, "吃了有熱量")
 	T.eq(T.intent(st, { action = "eat" }), "吃了一餐飯", "沒指名先吃熟飯")

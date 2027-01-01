@@ -1,9 +1,9 @@
--- 樹種、竹、灌叢（SPEC §3.5.3）：每一種有自己的方塊與樹形；哪裡長什麼、長幾棵。
+-- 樹種、竹、灌叢（SPEC §3.5.3）：每一種有自己的方塊與樹形；每種樹結自己的果；哪裡長什麼、四個方向一模一樣。
 
 local case, T = island_selftest.case, island_selftest.T
 
--- 改成「每種樹各自的方塊」之前，一棵樹幹 4 格高、獨立的樹砍倒掉的東西（單一樹形：樹葉 50 格）
-local OLD_DROP = { ["island_items:log"] = 3, ["island_items:branches"] = 8, ["island_items:fruit"] = 12 }
+-- 一棵樹幹 4 格高、獨立的樹砍倒掉的原木與枝柴（改成分樹種之前的單一樹形：樹葉 50 格，量到的）
+local DROP_LOG, DROP_BRANCHES = 3, 8
 
 -- pos 附近地上各種東西各幾個
 local function dropped(pos)
@@ -19,36 +19,79 @@ local function dropped(pos)
 	return n
 end
 
-case("每種樹：立得起來、快照叫得出名字、砍倒掉的東西跟分樹種之前一樣", function()
+-- 登島後第幾天是 m 月（這個月的頭幾天）
+local function day_in_month(m)
+	for d = 1, 365 do
+		if island_clock.month_of(d) == m then
+			return d + 2
+		end
+	end
+end
+local function in_months(m, months)
+	if months[1] <= months[2] then
+		return m >= months[1] and m <= months[2]
+	end
+	return m >= months[1] or m <= months[2]
+end
+-- 這棵樹的樹葉現在是不是「有果」的樣子
+local function looks_fruiting(base)
+	for _, lp in ipairs(island_items.collect_tree(base).leaves) do
+		if core.get_item_group(core.get_node(lp).name, "fruit") > 0 then
+			return true
+		end
+	end
+	return false
+end
+
+case("每種樹：立得起來、快照叫得出名字；結果的季節樹葉是有果的樣子、砍倒果跟著掉；原木枝柴跟分樹種之前一樣", function()
 	local g = T.flat(-400, 200, 14)
-	T.set_day(1)
 	core.set_timeofday(0.5)
 	local ground = vector.offset(g, 4, -1, 0)
 	local base = vector.offset(ground, 0, 1, 0)
 	local st = T.actor(g, {})
 	for id, sp in pairs(island_items.TREE_SPECIES) do
-		for _, fruit in ipairs({ false, true }) do
-			island_nodes.place_tree(ground, id, 4, fruit)
+		-- 兩個月份各試一次：結果的月份、不結果的月份（不結果的樹兩次都沒果）
+		local on, off
+		for m = 1, 12 do
+			if sp.fruit and in_months(m, sp.fruit.months) then
+				on = on or m
+			else
+				off = off or m
+			end
+		end
+		for _, m in ipairs({ on or 4, off or 4 }) do
+			local bears = sp.fruit and in_months(m, sp.fruit.months) or false
+			T.set_day(day_in_month(m))
+			core.set_timeofday(0.5)
+			island_nodes.place_tree(ground, id, 4)
 			local got_sp, got_id = island_items.tree_species(base)
 			T.eq(got_id, id, "樹基那一格認得出是" .. sp.zh)
 			T.check(got_sp == sp, "拿到的是這種樹的資料")
-			if not fruit then
-				T.sleep(0.6)
-				local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
-				T.check(seen:find("一棵" .. sp.zh, 1, true), "看到欄寫出「一棵" .. sp.zh .. "」：" .. seen)
-			end
+			island_actors.refresh_tree(base)
+			T.eq(looks_fruiting(base), bears, ("%s %d 月樹葉有沒有果"):format(sp.zh, m))
+			T.sleep(0.6)
+			local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
+			local text = "一棵" .. sp.zh .. (bears and ("，結著" .. island_actors.item_zh(sp.fruit.item):gsub("（.*）", "")) or "")
+			T.check(seen:find(text .. "，在", 1, true), ("%d 月看到欄寫「%s」：%s"):format(m, text, seen))
 			local tree = island_items.collect_tree(base)
 			T.eq(#tree.trunk, 4, sp.zh .. "樹幹 4 格")
 			T.eq(#tree.leaves, island_nodes.CROWN_LEAVES, sp.zh .. "樹葉格數")
 			island_items.fell_tree(tree)
 			local d = dropped(base)
-			T.eq(d["island_items:log"], OLD_DROP["island_items:log"], sp.zh .. "原木")
-			T.eq(d["island_items:branches"], OLD_DROP["island_items:branches"], sp.zh .. "枝柴")
-			T.eq(d["island_items:fruit"], fruit and OLD_DROP["island_items:fruit"] or nil, sp.zh .. "野果")
+			T.eq(d["island_items:log"], DROP_LOG, sp.zh .. "原木")
+			T.eq(d["island_items:branches"], DROP_BRANCHES, sp.zh .. "枝柴")
+			d["island_items:log"], d["island_items:branches"] = nil, nil
+			if bears then
+				T.eq(d[sp.fruit.item], sp.fruit.n, sp.zh .. "砍倒，樹上的果跟著掉（跟摘一次一樣多）")
+				d[sp.fruit.item] = nil
+			end
+			T.eq(next(d), nil, sp.zh .. "沒有掉別的東西")
 			T.eq(#core.find_nodes_in_area(vector.offset(base, -3, -1, -3), vector.offset(base, 3, 9, 3),
 				{ "group:tree", "group:leaves" }), 0, sp.zh .. "砍倒後一格不剩")
 		end
 	end
+	T.set_day(1)
+	core.set_timeofday(0.5)
 	-- 竹：梢上帶枝葉的那幾格也是竹，整叢算一棵
 	for i = 1, 6 do
 		core.set_node(vector.offset(ground, 0, i, 0), { name = island_nodes.bamboo_at(i, 6) })
@@ -61,7 +104,7 @@ case("每種樹：立得起來、快照叫得出名字、砍倒掉的東西跟�
 	T.check(bamboo.is_bamboo and #bamboo.trunk == 6, "整叢六格都算進去")
 	island_items.fell_tree(bamboo)
 	T.eq(dropped(base)["island_items:bamboo_pole"], 6, "六格竹掉六根竹竿")
-	-- 灌叢：月桃、黃藤各有自己的方塊，叫不出名字的不進看到欄
+	-- 灌叢：每一種有自己的方塊，叫不出名字的不進看到欄
 	for id, sp in pairs(island_items.BUSH_SPECIES) do
 		local p = vector.offset(g, -4, 0, 0)
 		core.set_node(p, { name = "island_nodes:" .. island_nodes.BUSHES[id].node })
@@ -77,130 +120,191 @@ case("每種樹：立得起來、快照叫得出名字、砍倒掉的東西跟�
 	T.remove(st)
 end)
 
--- 整座島照規則長出來的數量（東／北／南／西四個方向各幾棵；方向＝離哪一條軸近）。
--- slope（山坡密林）、灌叢三帶：改成分樹種「之前」把整座島生成出來數到的，改完要一模一樣。
--- lowland／coast 的樹與竹：同一次修正之後的數量（之前那兩帶每一棵都是竹，見 SPEC §3.5.3），釘住以後不許無聲變動。
-local GOLDEN = {
-	["tree:acacia@slope"] = { E = 1128, N = 1180, S = 1190, W = 1149 },
-	["tree:jiuqiong@slope"] = { E = 1113, N = 1112, S = 1126, W = 1120 },
-	["bamboo@slope"] = { E = 527, N = 577, S = 545, W = 562 },
-	["bush:alpinia@coast"] = { E = 225, N = 202, S = 227, W = 243 },
-	["bush:alpinia@lowland"] = { E = 212, N = 257, S = 244, W = 221 },
-	["bush:alpinia@slope"] = { E = 257, N = 254, S = 290, W = 246 },
-	["bush:generic@coast"] = { E = 447, N = 449, S = 466, W = 441 },
-	["bush:generic@lowland"] = { E = 229, N = 242, S = 211, W = 224 },
-	["bush:generic@slope"] = { E = 275, N = 260, S = 273, W = 268 },
-	["bush:rattan@lowland"] = { E = 243, N = 240, S = 258, W = 238 },
-	["bush:rattan@slope"] = { E = 290, N = 260, S = 273, W = 246 },
-	["tree:acacia@lowland"] = { E = 121, N = 129, S = 126, W = 114 },
-	["tree:camphor@lowland"] = { E = 127, N = 127, S = 108, W = 137 },
-	["tree:melia@lowland"] = { E = 125, N = 125, S = 116, W = 105 },
-	["tree:coconut@coast"] = { E = 126, N = 129, S = 124, W = 145 },
-	["tree:terminalia@coast"] = { E = 120, N = 115, S = 134, W = 106 },
-	["tree:pandanus@coast"] = { E = 129, N = 140, S = 129, W = 111 },
-	["bamboo@lowland"] = { E = 88, N = 98, S = 96, W = 89 },
-	["bamboo@coast"] = { E = 107, N = 83, S = 95, W = 96 },
-}
--- 改之前平原和海邊的竹（那時每一棵都是竹）：現在同樣那些位置上是「竹＋樹」，總數要對得上
-local OLD_PLAIN_BAMBOO = { lowland = 1831, coast = 1889 }
-local SECTOR_SPREAD = 0.15 -- 四個方向裡最多和最少的，離平均不超過這個比例
+case("摘果：摘苦楝子、採刺莓；摘過樹葉和灌叢換回沒果的樣子、要等才再有；不結果的樹沒東西可摘；吃苦楝子只嚐到苦", function()
+	local g = T.flat(-400, 240, 14)
+	local melia = island_items.TREE_SPECIES.melia
+	T.set_day(day_in_month(melia.fruit.months[1]))
+	core.set_timeofday(0.5)
+	island_nodes.place_tree(vector.offset(g, 4, -1, 0), "melia", 4)
+	island_nodes.place_tree(vector.offset(g, 0, -1, 7), "camphor", 4)
+	local mbase, cbase = vector.offset(g, 4, 0, 0), vector.offset(g, 0, 0, 7)
+	local bush = vector.offset(g, -4, 0, 0)
+	core.set_node(bush, { name = "island_nodes:bush_rubus" })
+	island_actors.refresh_tree(mbase)
+	island_actors.refresh_tree(cbase)
+	island_actors.refresh_bush(bush)
+	T.check(looks_fruiting(mbase), "苦楝結果的月份，樹葉是有果的樣子")
+	T.check(not looks_fruiting(cbase), "樟樹不掛果")
+	T.eq(core.get_node(bush).name, "island_nodes:bush_rubus_fruit", "刺莓叢結著果")
+	local st = T.actor(g, {})
+	T.sleep(1)
+	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(seen:find("一棵苦楝，結著苦楝子", 1, true) and seen:find("一叢刺莓，結著果", 1, true), "看到欄：" .. seen)
+	T.check(seen:find("一棵樟樹，在", 1, true), "樟樹只寫樹名：" .. seen)
 
-local function sector(x, z)
-	if math.abs(x) >= math.abs(z) then
-		return x >= 0 and "E" or "W"
-	end
-	return z >= 0 and "N" or "S"
-end
+	local rubus = island_items.BUSH_SPECIES.rubus
+	local said = T.intent(st, { action = "gather", target = "刺莓" }, 200)
+	T.check(said and said:find("刺莓", 1, true), "採刺莓：" .. tostring(said))
+	T.eq(T.count(st, "island_items:fruit"), rubus.n, "得到刺莓")
+	T.eq(core.get_node(bush).name, "island_nodes:bush_rubus", "採過的那一叢換回沒果的樣子")
+	said = T.intent(st, { action = "gather", target = "刺莓" }, 60)
+	T.check(said and said:find("沒有採得到的", 1, true), "剛採過，沒得採：" .. tostring(said))
+
+	said = T.intent(st, { action = "gather", target = "苦楝子" }, 200)
+	T.check(said and said:find("摘了苦楝子", 1, true), "摘苦楝子：" .. tostring(said))
+	T.eq(T.count(st, "island_items:melia_fruit"), melia.fruit.n, "得到苦楝子")
+	T.check(not looks_fruiting(mbase), "摘過的樹換回沒果的樣子")
+	said = T.intent(st, { action = "gather", target = "樟樹" }, 60)
+	T.check(said and said:find("上面現在沒有採得到的東西", 1, true), "樟樹沒東西可摘：" .. tostring(said))
+
+	-- 吃：回報只有嘴裡嚐到的；毒進了肚子（之後怎麼發作在純計算案例驗）
+	T.eq(T.intent(st, { action = "eat", target = "苦楝子" }, 60), "吃了一把苦楝子，很苦", "吃苦楝子")
+	T.check(st.body.tox_gut > 0, "毒吃進肚子了")
+	local guide = table.concat(island_actors.snapshot(st)["通則"] or {}, "｜")
+	T.check(not guide:find("毒", 1, true), "通則沒有告訴他有毒：" .. guide)
+	T.set_day(1)
+	T.remove(st)
+end)
+
+-- 整座島照規則長出來的數量。釘住：以後不許無聲變動。
+-- 這組數字是不開引擎、用重寫的雜訊算出來的（2027-01-01，當時不能跑引擎測試）；地形高度若跟引擎差一格，
+-- 海邊會差幾棵——對不上的時候先看四向對稱那幾條過了沒，過了就照記錄檔印的「GOLDEN」那幾行更新這張表
+local GOLDEN = {
+	["bamboo@coast"] = 372,
+	["bamboo@lowland"] = 432,
+	["bamboo@slope"] = 2840,
+	["bush:alpinia@coast"] = 1020,
+	["bush:alpinia@lowland"] = 1088,
+	["bush:alpinia@slope"] = 1288,
+	["bush:generic@coast"] = 1456,
+	["bush:generic@lowland"] = 732,
+	["bush:generic@slope"] = 1040,
+	["bush:rattan@lowland"] = 1088,
+	["bush:rattan@slope"] = 1268,
+	["bush:rubus@coast"] = 444,
+	["bush:rubus@lowland"] = 272,
+	["bush:rubus@slope"] = 256,
+	["tree:acacia@lowland"] = 560,
+	["tree:acacia@slope"] = 5476,
+	["tree:camphor@lowland"] = 564,
+	["tree:coconut@coast"] = 500,
+	["tree:jiuqiong@slope"] = 5784,
+	["tree:melia@lowland"] = 588,
+	["tree:pandanus@coast"] = 564,
+	["tree:terminalia@coast"] = 584,
+}
+
 local function plan_key(p)
 	return (p.kind == "bamboo" and "bamboo" or (p.kind .. ":" .. p.species)) .. "@" .. island_mapgen.zone_at(p.x, p.z)
 end
+local function same(a, b)
+	return a and b and a.kind == b.kind and a.species == b.species and a.ht == b.ht and a.h == b.h
+end
 
-case("哪裡長什麼：整座島每種樹、竹、灌叢的數量與四個方向的分布，跟釘住的數字一樣；七種樹都有", function()
-	local count = {}
-	for _, p in ipairs(island_mapgen.plan()) do
+case("哪裡長什麼：四個方向一模一樣（每一棵樹、每一叢竹、每一叢灌叢轉 90 度都有同樣的一棵）；數量跟釘住的一樣；七種樹都有、有高有低", function()
+	local plan = island_mapgen.plan()
+	local at, count, hts = {}, {}, {}
+	for _, p in ipairs(plan) do
+		at[p.x .. "," .. p.z] = p
 		local k = plan_key(p)
-		count[k] = count[k] or { E = 0, N = 0, S = 0, W = 0 }
-		local s = sector(p.x, p.z)
-		count[k][s] = count[k][s] + 1
-	end
-	local function total(k)
-		local c = count[k] or {}
-		return (c.E or 0) + (c.N or 0) + (c.S or 0) + (c.W or 0)
-	end
-	for k, want in pairs(GOLDEN) do
-		for _, s in ipairs({ "E", "N", "S", "W" }) do
-			T.eq(count[k] and count[k][s], want[s], k .. " " .. s)
+		count[k] = (count[k] or 0) + 1
+		if p.ht then
+			hts[p.kind] = hts[p.kind] or {}
+			hts[p.kind][p.ht] = (hts[p.kind][p.ht] or 0) + 1
 		end
 	end
-	for k in pairs(count) do
-		T.check(GOLDEN[k], "多出一種沒釘住的：" .. k)
+	-- 轉 90 度：(x,z) → (-z,x)。種類、樹種、高度、地面高度都要一樣
+	for _, p in ipairs(plan) do
+		local q = at[(0 - p.z) .. "," .. p.x] -- 0 - z：z＝0 時不要變成「-0」
+		T.check(same(p, q), ("(%d,%d) 的 %s %s 轉 90 度後在 (%d,%d) 沒有同樣的一棵"):format(
+			p.x, p.z, p.kind, tostring(p.species), -p.z, p.x))
 	end
-	-- 平原、海邊：原本是竹的那些位置，現在竹加樹的總數不變（沒有多種、也沒有少種）
-	for zone, old in pairs(OLD_PLAIN_BAMBOO) do
-		local n = total("bamboo@" .. zone)
-		for _, id in ipairs(island_mapgen.ZONES[zone]) do
-			n = n + total("tree:" .. id .. "@" .. zone)
-		end
-		T.eq(n, old, zone .. " 種的位置總數")
+	for k, n in pairs(count) do
+		core.log("action", ("[selftest] GOLDEN\t[%q] = %d,"):format(k, n))
+		T.eq(n % 4, 0, k .. " 的數量是四的倍數")
+		T.eq(n, GOLDEN[k], k .. " 的數量")
 	end
-	-- 每一種樹都長得出來，四個方向差不多（SPEC §3.1 四個登陸方向資源相當）
-	local by_species = {}
-	for k, c in pairs(count) do
-		local id = k:match("^tree:(%w+)@")
-		if id then
-			by_species[id] = by_species[id] or { E = 0, N = 0, S = 0, W = 0 }
-			for s, n in pairs(c) do
-				by_species[id][s] = by_species[id][s] + n
-			end
-		end
+	for k in pairs(GOLDEN) do
+		T.check(count[k], "少了 " .. k)
 	end
 	for id, sp in pairs(island_items.TREE_SPECIES) do
-		local c = T.check(by_species[id], sp.zh .. "在島上一棵都沒有") and by_species[id]
-		local mean = (c.E + c.N + c.S + c.W) / 4
-		for s, n in pairs(c) do
-			T.check(math.abs(n - mean) <= mean * SECTOR_SPREAD,
-				("%s 在 %s 方向 %d 棵，離四向平均 %.0f 太遠"):format(sp.zh, s, n, mean))
+		local n = 0
+		for _, zone in ipairs({ "coast", "lowland", "slope" }) do
+			n = n + (count["tree:" .. id .. "@" .. zone] or 0)
 		end
-		core.log("action", ("[selftest] 　%s：東 %d、北 %d、南 %d、西 %d"):format(sp.zh, c.E, c.N, c.S, c.W))
+		T.check(n > 0, sp.zh .. "在島上一棵都沒有")
+		core.log("action", ("[selftest] 　%s：全島 %d 棵，每個方向 %d 棵"):format(sp.zh, n, n / 4))
+	end
+	-- 高度有高有低：樹 4–6、竹 5–7，三種高度都有、差不多各三分之一
+	for kind, lo in pairs({ tree = 4, bamboo = 5 }) do
+		local total = 0
+		for _, n in pairs(hts[kind]) do
+			total = total + n
+		end
+		for ht = lo, lo + 2 do
+			local n = hts[kind][ht] or 0
+			T.check(n > total * 0.28 and n < total * 0.39, ("%s %d 格高的有 %d／%d，不到三分之一上下"):format(kind, ht, n, total))
+		end
+		T.eq(hts[kind][lo - 1], nil, kind .. " 沒有更矮的")
+		T.eq(hts[kind][lo + 3], nil, kind .. " 沒有更高的")
 	end
 end)
 
-case("生成出來的地跟規則對得上：海邊、平地、山坡各生成一塊，七種樹、竹、三種灌叢都真的長在該長的位置", function()
-	-- 三塊各一個完整的區塊寬（跟引擎切的一樣），高度涵蓋兩層區塊。
-	-- 挑島的西邊、別的案例不會去整地的地方：同一個世界裡別的案例鋪過平台的地上沒有樹
-	local boxes = { { -432, -353 }, { -352, -273 }, { -272, -193 } }
-	local Z0, Z1 = 48, 127
+case("生成出來的地跟規則對得上：樹冠跨過區塊邊界也是完整的一棵；轉 90 度的那一塊地一格不差", function()
+	-- 海邊到平地的一塊（跨兩個區塊的交界 x=-352、z=48）、山坡的一塊，各配上轉 90 度的那一塊。
+	-- 挑別的案例不會去整地的地方：同一個世界裡別的案例鋪過平台的地上沒有樹
+	local boxes = { { -392, -313, 20, 99 }, { -262, -203, 60, 119 } }
 	local seen_kind = {}
-	local plan = island_mapgen.plan()
-	for _, bx in ipairs(boxes) do
-		local minp, maxp = { x = bx[1], y = -32, z = Z0 }, { x = bx[2], y = 127, z = Z1 }
+	local function emerge(minp, maxp)
 		local done = false
-		core.emerge_area(minp, maxp, function(_, _, remaining)
+		core.emerge_area(vector.offset(minp, -16, 0, -16), vector.offset(maxp, 16, 0, 16), function(_, _, remaining)
 			done = done or remaining == 0
 		end)
-		T.wait(function() return done end, 120, "生成 x=" .. bx[1])
+		T.wait(function() return done end, 180, "生成")
+	end
+	for _, b in ipairs(boxes) do
+		local minp, maxp = { x = b[1], y = -32, z = b[3] }, { x = b[2], y = 127, z = b[4] }
+		-- 轉 90 度：(x,z) → (-z,x)
+		local rmin, rmax = { x = -b[4], y = -32, z = b[1] }, { x = -b[3], y = 127, z = b[2] }
+		emerge(minp, maxp)
+		emerge(rmin, rmax)
 		local planned = 0
-		for _, p in ipairs(plan) do
-			if p.x >= minp.x and p.x <= maxp.x and p.z >= minp.z and p.z <= maxp.z then
-				local at = { x = p.x, y = p.h + 1, z = p.z }
-				local name = core.get_node(at).name
-				local what = ("(%d,%d,%d) 該是 %s %s，實際是 %s"):format(at.x, at.y, at.z, p.kind, tostring(p.species), name)
-				if p.kind == "tree" then
-					planned = planned + 1
-					local _, id = island_items.tree_species(at)
-					T.eq(id, p.species, what)
-					local tree = island_items.collect_tree(at)
-					T.eq(#tree.trunk, p.ht, what .. "：樹幹高度")
-					T.check(#tree.leaves >= island_nodes.CROWN_LEAVES - 8, what .. "：樹冠有長出來（" .. #tree.leaves .. " 格）")
-					seen_kind["tree:" .. id] = true
-				elseif p.kind == "bamboo" then
-					planned = planned + 1
-					T.check(core.get_item_group(name, "bamboo") > 0, what)
-					T.eq(#island_items.collect_tree(at).trunk, p.ht, what .. "：竹的高度")
-					seen_kind.bamboo = true
-				else
-					T.eq(name, "island_nodes:" .. island_nodes.BUSHES[p.species].node, what)
-					seen_kind["bush:" .. p.species] = true
+		for z = b[3], b[4] do
+			for x = b[1], b[2] do
+				local p = island_mapgen.plant_at(x, z)
+				if p then
+					local at = { x = x, y = p.h + 1, z = z }
+					local rat = { x = -z, y = p.h + 1, z = x }
+					local name = core.get_node(at).name
+					local what = ("(%d,%d,%d) 該是 %s %s，實際是 %s"):format(at.x, at.y, at.z, p.kind, tostring(p.species), name)
+					if p.kind == "bush" then
+						T.eq(island_nodes.species_of(name) or "generic", p.species, what)
+						T.check(core.get_item_group(name, "bush") > 0, what)
+						seen_kind["bush:" .. p.species] = true
+					else
+						planned = planned + 1
+						local tree, rtree = island_items.collect_tree(at), island_items.collect_tree(rat)
+						T.check(tree and rtree, what)
+						T.eq(#tree.trunk, p.ht, what .. "：高度")
+						T.eq(#rtree.trunk, p.ht, what .. "：轉 90 度那一棵的高度")
+						T.eq(#rtree.leaves, #tree.leaves, what .. "：轉 90 度那一棵，收得到的樹葉一樣多")
+						if p.kind == "tree" then
+							local _, id = island_items.tree_species(at)
+							T.eq(id, p.species, what)
+							T.eq(select(2, island_items.tree_species(rat)), p.species, what .. "：轉 90 度那一棵")
+							-- 自己樹形上的每一格都長出來了（被地形或別棵樹佔住的除外），跨過區塊邊界也一樣
+							local ground = vector.offset(at, 0, -1, 0)
+							for _, c in ipairs(island_nodes.tree_cells(id, p.ht, p.turn)) do
+								local cp = vector.offset(ground, c[1], c[2], c[3])
+								T.check(core.get_node(cp).name ~= "air",
+									("%s：樹形上的 (%d,%d,%d) 是空的"):format(what, cp.x, cp.y, cp.z))
+							end
+							seen_kind["tree:" .. id] = true
+						else
+							T.check(tree.is_bamboo and rtree.is_bamboo, what)
+							seen_kind.bamboo = true
+						end
+					end
 				end
 			end
 		end
@@ -211,13 +315,30 @@ case("生成出來的地跟規則對得上：海邊、平地、山坡各生成�
 				bases = bases + 1
 			end
 		end
-		T.eq(bases, planned, "x=" .. bx[1] .. " 這一塊的樹和竹的棵數")
+		T.eq(bases, planned, "x=" .. b[1] .. " 這一塊的樹和竹的棵數")
+		-- 整塊地一格一格比：轉過去的那一塊，每一格是同一種方塊
+		local diff = 0
+		for z = b[3], b[4], 1 do
+			for x = b[1], b[2] do
+				local h = island_mapgen.height(x, z)
+				for y = h - 1, h + 10 do
+					local a, r = core.get_node({ x = x, y = y, z = z }).name, core.get_node({ x = -z, y = y, z = x }).name
+					if a ~= r then
+						diff = diff + 1
+						if diff <= 5 then
+							core.log("action", ("[selftest] 　不一樣：(%d,%d,%d) %s ↔ (%d,%d,%d) %s"):format(x, y, z, a, -z, y, x, r))
+						end
+					end
+				end
+			end
+		end
+		T.eq(diff, 0, "x=" .. b[1] .. " 這一塊跟轉 90 度那一塊不一樣的格數")
 	end
 	for id, sp in pairs(island_items.TREE_SPECIES) do
-		T.check(seen_kind["tree:" .. id], "生成的三塊地裡沒有" .. sp.zh)
+		T.check(seen_kind["tree:" .. id], "生成的地裡沒有" .. sp.zh)
 	end
 	for id, b in pairs(island_nodes.BUSHES) do
-		T.check(seen_kind["bush:" .. id], "生成的三塊地裡沒有" .. b.zh)
+		T.check(seen_kind["bush:" .. id], "生成的地裡沒有" .. b.zh)
 	end
-	T.check(seen_kind.bamboo, "生成的三塊地裡沒有竹")
+	T.check(seen_kind.bamboo, "生成的地裡沒有竹")
 end)

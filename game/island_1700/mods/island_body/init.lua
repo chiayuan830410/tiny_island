@@ -27,7 +27,24 @@ local CFG = {
 	chill_c_per_h_per_c = 0.15,  -- 超過發抖能補的部分，每 1°C 每小時讓核心體溫掉幾度【假設】
 	rewarm_c_per_h = 1.0,        -- 不冷之後核心體溫回升（°C/小時）【假設】
 	chill_death_c = 11,          -- 核心體溫掉 11°C（37→26）致死（瑞士分級 III：24–28°C）
+	-- 吃進有毒的東西（SPEC §4.1 中毒；目前只有苦楝子，數字出處見附錄 C）。最小的一版：
+	-- 吃下去先在肚子裡（tox_gut），慢慢吸收進身體（tox），再慢慢排掉；量＝「致死量的幾倍」。
+	-- 文獻只有「6–9 顆果可致中毒」「6–8 顆可致兒童死亡」這類沒有體重、沒有臨床劑量研究的說法；
+	-- 下面幾個數是湊成：20 公斤的小孩一次吃 7 顆會死、6 顆不會；60 公斤的大人吃 6–9 顆會發作、約 21 顆致死【假設】
+	toxin_lethal_units_per_kg = 0.34, -- 一次吃下「體重×這個數」顆就到致死量
+	toxin_absorb_h = 5,          -- 吸收的時間常數（小時）：文獻說典型 4–6 小時發作、最快半小時【由發作時間回推】
+	toxin_half_life_h = 24,      -- 身體裡的量每幾小時剩一半【假設：病例都在數天內恢復，確切天數查無】
+	toxin_sick = 0.2,            -- 身體裡的量到這個數開始噁心、嘔吐、肚子痛（1＝致死）【假設】
+	toxin_weak = 0.4,            -- 到這個數開始手腳發麻無力【假設】
+	toxin_weak_stamina = 0.5,    -- 發麻無力時做事、走路剩幾成力【假設】
+	toxin_water_l_day = 2.0,     -- 上吐下瀉多失的水（公升／日，60 公斤成人）【假設：跟病中失水同一個數】
 }
+-- 一次吃下「致死量」之後，身體裡的量最高到多少（邊吸收邊排掉，到不了 1）：死亡、發作的門檻都乘這個數
+do
+	local ka, ke = 1 / CFG.toxin_absorb_h, math.log(2) / CFG.toxin_half_life_h
+	local t = math.log(ka / ke) / (ka - ke)
+	CFG.toxin_peak = ka / (ka - ke) * (math.exp(-ke * t) - math.exp(-ka * t))
+end
 island_body.CFG = CFG
 
 function island_body.new(weight_kg, age_years)
@@ -42,6 +59,8 @@ function island_body.new(weight_kg, age_years)
 		fatigue = 0.3,            -- 0..1
 		wet = 0,                  -- 0..1，身上有多濕
 		chill = 0,                -- 核心體溫比 37°C 低幾度
+		tox_gut = 0,              -- 肚子裡還沒吸收的毒（致死量的幾倍）
+		tox = 0,                  -- 身體裡的毒（致死量的幾倍）
 		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
 		alive = true,
 	}
@@ -107,6 +126,19 @@ function island_body.tick(b, activity, sim_hours, env)
 	if b.pathogen > 1.0 then
 		need_l = need_l + 2.0 * size -- 病中失水
 	end
+	-- 中毒：吸收、排掉；發作時上吐下瀉多失水（舊存檔沒有這兩欄＝0）
+	local gut, tox = b.tox_gut or 0, b.tox or 0
+	if gut > 0 or tox > 0 then
+		local moved = gut * (1 - math.exp(-h / CFG.toxin_absorb_h))
+		b.tox_gut = gut - moved
+		b.tox = (tox + moved) * 0.5 ^ (h / CFG.toxin_half_life_h)
+		if b.tox < 0.001 and b.tox_gut < 0.001 then
+			b.tox, b.tox_gut = 0, 0
+		end
+		if b.tox > CFG.toxin_sick * CFG.toxin_peak then
+			need_l = need_l + CFG.toxin_water_l_day * size
+		end
+	end
 	b.water_deficit = b.water_deficit + need_l * h / 24
 
 	local burn = CFG.bmr_kcal_per_kg * b.weight * ((ACT_KCAL[activity] or 1.3) + shiver)
@@ -143,6 +175,10 @@ function island_body.tick(b, activity, sim_hours, env)
 		b.alive = false
 		return "失溫"
 	end
+	if (b.tox or 0) >= CFG.toxin_peak then
+		b.alive = false
+		return "中毒"
+	end
 	return nil
 end
 
@@ -157,9 +193,13 @@ function island_body.drink(b, litres, sea, boiled)
 	end
 end
 
-function island_body.eat(b, kcal, pathogen)
+-- toxin_units：這一口有毒的東西是幾顆（沒毒＝不給）；體重越輕，同樣幾顆越接近致死量
+function island_body.eat(b, kcal, pathogen, toxin_units)
 	b.reserve = math.min(b.cap, b.reserve + kcal)
 	b.pathogen = b.pathogen + (pathogen or 0)
+	if toxin_units then
+		b.tox_gut = (b.tox_gut or 0) + toxin_units / (CFG.toxin_lethal_units_per_kg * b.weight)
+	end
 end
 
 -- 十分制的強度：數字跟著詞的分級走（SPEC §4.2）。pts＝{ {量, 分數}, ... }，中間線性內插
@@ -194,6 +234,12 @@ function island_body.feelings(b)
 	if b.pathogen > 1.0 then
 		add("身體發熱、肚子絞痛", score(b.pathogen, { { 1.0, 5 }, { CFG.pathogen_death_load, 10 } }))
 	end
+	local tox = (b.tox or 0) / CFG.toxin_peak
+	if tox > CFG.toxin_weak then
+		add("噁心想吐、肚子痛，手腳發麻沒有力氣", score(tox, { { CFG.toxin_weak, 7 }, { 1, 10 } }))
+	elseif tox > CFG.toxin_sick then
+		add("噁心想吐、肚子痛", score(tox, { { CFG.toxin_sick, 4 }, { CFG.toxin_weak, 7 } }))
+	end
 	if b.wet > 0.5 then
 		out[#out + 1] = "全身濕透"
 	end
@@ -216,7 +262,7 @@ local LOOKS = {
 	{ function(b) return b.water_deficit / (b.weight * 0.02) > 1.2 end, "很渴", "嘴唇乾裂、眼窩凹陷" },
 	{ function(b) return 1 - b.reserve / b.cap > 0.7 end, "餓得沒力", "瘦得皮包骨" },
 	{ function(b) return b.fatigue > 0.75 end, "很疲倦", nil },
-	{ function(b) return b.pathogen > 1.0 end, "生病了", nil },
+	{ function(b) return b.pathogen > 1.0 or (b.tox or 0) > CFG.toxin_sick * CFG.toxin_peak end, "生病了", nil },
 	{ function(b) return b.wet > 0.5 end, "全身濕透", "全身濕透" },
 	{ function(b) return b.chill > 2 or b.cold > 8 end, "冷得發抖", nil },
 }
@@ -242,5 +288,6 @@ end
 
 -- 體力係數：疲勞拖慢走路與工時（0.4 以下不扣，累到頂剩一半）
 function island_body.stamina_factor(b)
-	return 1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6
+	local f = 1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6
+	return (b.tox or 0) > CFG.toxin_weak * CFG.toxin_peak and f * CFG.toxin_weak_stamina or f -- 中毒發麻無力
 end

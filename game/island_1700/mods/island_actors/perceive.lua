@@ -605,7 +605,7 @@ function island_actors.snapshot(st)
 		local b = bushes[i]
 		local d = vector.distance(pos, b.pos)
 		gkeys[#gkeys + 1] = "bush:" .. b.zh
-		seen[#seen + 1] = { d, "一叢" .. b.zh .. "（" .. dir_word(b.pos.x - pos.x, b.pos.z - pos.z) .. "，" .. dist_word(d) .. "）" }
+		seen[#seen + 1] = { d, "一叢" .. b.zh .. (b.fruiting and "，結著果" or "") .. "（" .. dir_word(b.pos.x - pos.x, b.pos.z - pos.z) .. "，" .. dist_word(d) .. "）" }
 	end
 
 	-- 動物（外觀級：角色看到的是「一隻鹿」，不是物種資料）

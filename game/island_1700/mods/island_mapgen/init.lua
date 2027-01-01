@@ -16,14 +16,17 @@ local abs, sqrt, floor, exp, max, min = math.abs, math.sqrt, math.floor, math.ex
 
 -- 四重對稱摺疊：把 (x,z) 旋轉進第一象限（0°..90°），雜訊在摺疊座標上取樣，
 -- 四個方向就天生一模一樣。
+-- 第一象限只含 +x 軸、不含 +z 軸（x > 0 且 z >= 0）：兩條軸都算進來的話，+x 軸和 +z 軸上的點
+-- 明明是同一個點轉 90°，卻各取各的雜訊——東、北兩個方向正中那一排就不一樣了。
+-- 第三個回傳值＝轉了幾個 90°（樹冠要照這個數轉回去，見 tree_cells 的 turn）。
 local function fold(x, z)
-	for _ = 1, 3 do
-		if x >= 0 and z >= 0 then
-			return x, z
+	for turn = 0, 2 do
+		if x > 0 and z >= 0 then
+			return x, z, turn
 		end
 		x, z = -z, x -- 旋轉 90°
 	end
-	return x, z
+	return x, z, 3
 end
 
 local noise_hill, noise_detail
@@ -120,11 +123,11 @@ local VEG = {
 	forest_every = 18,     -- 密林：每幾格有一棵
 	plain_every = 90,      -- 疏林：每幾格有一棵
 	bamboo_in_10 = 2,      -- 十棵裡幾棵是竹
-	fruit_in_20 = 3,       -- 二十棵樹裡幾棵樹冠掛著野果
 	tree_ht = { 4, 3 },    -- 樹幹幾格高：最矮、有幾種高度
 	bamboo_ht = { 5, 3 },  -- 竹
 	bush_every = 61,       -- 沒長樹的地方，每幾格有一叢灌叢
-	margin = 2,            -- 樹冠伸出去幾格：離區塊邊緣這麼近的不種（放不完整）
+	berry_in_4 = 1,        -- 叫不出名字的灌叢那一份裡，四叢有幾叢是刺莓【假設】
+	reach = 2,             -- 樹冠伸出樹幹幾格
 	room_up = 9,           -- 一棵樹從地面往上最多佔幾格
 }
 -- 離島心多遠算哪一帶（公尺）；每一帶輪著長的樹種
@@ -144,89 +147,66 @@ local function zone_at(x, z)
 	local r = sqrt(x * x + z * z)
 	return r >= ZONE_COAST_M and "coast" or r >= ZONE_SLOPE_M and "lowland" or "slope"
 end
-local function tree_species_at(x, z)
-	local list = ZONES[zone_at(x, z)]
-	return list[(x * 7 + z * 13) % #list + 1]
-end
--- 三叢裡一叢月桃、一叢黃藤（海邊那一帶沒有黃藤），其餘是叫不出名字的灌叢
-local function bush_species_at(x, z)
-	local k = (x * 11 + z * 5) % 3
-	return k == 0 and "alpinia" or (k == 1 and zone_at(x, z) ~= "coast" and "rattan") or "generic"
-end
 
 -- 混淆雜湊：避免線性雜湊的斜紋相關（竹子排柵欄 bug）
 local function hash(x, z)
 	local h = bit.bxor(x * 73856093, z * 19349663)
 	h = bit.bxor(h, bit.rshift(h, 13))
-	h = bit.tobit(h * 1274126177)
+	-- 乘出來超過 2^53，直接丟給 bit.tobit 是「未定義」：x86 取低 32 位元，ARM 會變成同一個數（整座島長滿竹）。
+	-- 先對 2^32 取餘數（浮點取餘是精確的）再轉，哪一種機器都得到跟 x86 一樣的值
+	h = bit.tobit((h * 1274126177) % 4294967296)
 	h = bit.bxor(h, bit.rshift(h, 16))
 	return bit.band(h, 0x7fffffff)
 end
 
--- (x,z) 這一柱長什麼：nil＝沒有；否則 { x, z, h＝地面高度, kind＝"tree"／"bamboo"／"bush", species, ht, fruit }。
--- y0..y1＝這個區塊寫得到的高度：整棵放不進去的不種。
-local function plant_at(x, z, y0, y1)
+-- (x,z) 這一柱長什麼：nil＝沒有；否則
+--   { x, z, h＝地面高度, kind＝"tree"／"bamboo"／"bush", species, ht, rank＝兩棵樹的葉搶同一格時誰先（小的先） }。
+-- 只看座標，跟區塊怎麼切無關；雜湊、樹種都用摺疊後的座標算，所以四個方向轉 90° 完全一樣（SPEC §3.1）。
+local function plant_at(x, z)
 	local h, channel, t = height(x, z)
-	if channel or t >= VEG.t_max or t <= RIM_T or h <= SEA + 1 or h >= 190
-		or h + VEG.room_up > y1 or h + 1 < y0 then
+	if channel or t >= VEG.t_max or t <= RIM_T or h <= SEA + 1 or h + VEG.room_up > PEAK + 12 then
 		return nil
 	end
-	local hv = hash(x, z)
-	local forest = t < VEG.forest_t
-	local every = forest and VEG.forest_every or VEG.plain_every
+	local fx, fz, turn = fold(x, z)
+	local hv = hash(fx, fz)
+	local every = t < VEG.forest_t and VEG.forest_every or VEG.plain_every
 	if hv % every == 0 then
-		-- 是竹還是樹、多高、掛不掛果，各抽一次。
-		-- 密林照原本的抽法（三樣都直接拿 hv 來除）：hv 已經是 18 的倍數，所以其實抽不開——
-		-- 樹一律 4 格高、竹一律 5 格高；這是既有世界的樣子，先不動（SPEC §3.5.3「已知的偏差」）。
-		-- 疏林不能照抄：hv 是 90 的倍數，尾數一定是 0，每一棵都會抽到竹，平原和海邊就一棵樹都沒有
-		-- （改成分樹種時量到的：椰子樹、欖仁樹、林投、樟樹、苦楝在世界上一棵都不存在）。
-		-- 疏林改用 hv ÷ 90 之後的商來抽，三樣各用不同的位數，彼此才不相干。
-		local q = forest and hv or floor(hv / every)
-		local a, b, c = q, forest and q or floor(q / 10), forest and q or floor(q / 30)
-		if a % 10 < VEG.bamboo_in_10 then
-			return { x = x, z = z, h = h, kind = "bamboo", ht = VEG.bamboo_ht[1] + b % VEG.bamboo_ht[2] }
+		-- 「要不要長」用掉了 hv 除以 every 的餘數；是竹還是樹、多高，改用商的不同位數來抽，彼此才不相干。
+		-- （原本三樣都直接拿 hv 來除：hv 既然是 18 或 90 的倍數，尾數、除以 3 的餘數就被綁死——
+		--   平原每一棵都抽到竹、全島的樹一律 4 格高。SPEC §3.5.3）
+		local q = floor(hv / every)
+		if q % 10 < VEG.bamboo_in_10 then
+			return { x = x, z = z, h = h, kind = "bamboo", rank = hv,
+				ht = VEG.bamboo_ht[1] + floor(q / 10) % VEG.bamboo_ht[2] }
 		end
-		return { x = x, z = z, h = h, kind = "tree", species = tree_species_at(x, z),
-			ht = VEG.tree_ht[1] + b % VEG.tree_ht[2], fruit = c % 20 < VEG.fruit_in_20 }
+		local list = ZONES[zone_at(x, z)]
+		return { x = x, z = z, h = h, kind = "tree", rank = hv, turn = turn, species = list[(fx * 7 + fz * 13) % #list + 1],
+			ht = VEG.tree_ht[1] + floor(q / 10) % VEG.tree_ht[2] }
 	elseif hv % VEG.bush_every == 0 then
-		return { x = x, z = z, h = h, kind = "bush", species = bush_species_at(x, z) }
+		-- 三叢裡一叢月桃、一叢黃藤（海邊那一帶沒有黃藤）；其餘的裡面四叢一叢是刺莓，剩下叫不出名字
+		local k = (fx * 11 + fz * 5) % 3
+		local species = k == 0 and "alpinia" or (k == 1 and zone_at(x, z) ~= "coast" and "rattan")
+			or (floor(hv / VEG.bush_every) % 4 < VEG.berry_in_4 and "rubus") or "generic"
+		return { x = x, z = z, h = h, kind = "bush", rank = hv, species = species }
 	end
 end
 
--- 一個區塊（minp..maxp）裡長的東西，照種下去的順序
-local function plants_in(minp, maxp)
+-- 一塊地（x0..x1, z0..z1）裡長的東西
+local function plants_in(x0, x1, z0, z1)
 	local out = {}
-	if minp.y > PEAK + 20 or maxp.y < -60 then
-		return out
-	end
-	local y0, y1 = max(minp.y, -48), min(maxp.y, PEAK + 12)
-	for z = minp.z + VEG.margin, maxp.z - VEG.margin do
-		for x = minp.x + VEG.margin, maxp.x - VEG.margin do
-			out[#out + 1] = plant_at(x, z, y0, y1)
+	for z = z0, z1 do
+		for x = x0, x1 do
+			out[#out + 1] = plant_at(x, z)
 		end
 	end
 	return out
 end
 
--- 整座島照規則會長出的東西（不必真的生成地形；測試拿來數每一種有幾棵、跟生成出來的對不對得上）。
--- 區塊怎麼切跟引擎一樣：一個區塊 chunksize×16 格，第 0 個區塊以原點為中心。
+-- 整座島照規則會長出的東西（不必真的生成地形；測試拿來數每一種有幾棵、跟生成出來的對不對得上）
 function island_mapgen.plan()
-	local side = (tonumber(core.get_mapgen_setting("chunksize")) or 5) * 16
-	local off = -floor(side / 16 / 2) * 16
-	local k0, k1 = floor((-R - off) / side), floor((R - off) / side)
-	local out = {}
-	for ky = floor((-60 - off) / side), floor((PEAK + 20 - off) / side) do
-		for kz = k0, k1 do
-			for kx = k0, k1 do
-				local minp = { x = off + side * kx, y = off + side * ky, z = off + side * kz }
-				for _, p in ipairs(plants_in(minp, vector.offset(minp, side - 1, side - 1, side - 1))) do
-					out[#out + 1] = p
-				end
-			end
-		end
-	end
-	return out
+	return plants_in(-R, R, -R, R)
 end
+island_mapgen.plant_at = plant_at
 island_mapgen.zone_at = zone_at
 island_mapgen.ZONES = ZONES
 
@@ -293,25 +273,55 @@ core.register_on_generated(function(minp, maxp, blockseed)
 		end
 	end
 
-	-- 第二輪：植被。樹幹、竹、灌叢直接種下去；樹葉只長在空的地方
+	-- 第二輪：植被。每個區塊只寫自己範圍裡的格子；樹冠跨到隔壁區塊的那一半，由隔壁區塊自己寫
+	-- （兩邊算的是同一份規則，拼起來就是完整的一棵）。所以種在哪裡跟區塊怎麼切無關。
 	local cid = setmetatable({}, { __index = function(t, name)
 		t[name] = core.get_content_id(name)
 		return t[name]
 	end })
-	for _, p in ipairs(plants_in(minp, maxp)) do
+	local function put(x, y, z, name, only_air)
+		if x < minp.x or x > maxp.x or z < minp.z or z > maxp.z or y < y0 or y > y1 then
+			return
+		end
+		local vi = area:index(x, y, z)
+		if not only_air or data[vi] == core.CONTENT_AIR then
+			data[vi] = cid[name]
+		end
+	end
+	local plants = plants_in(minp.x - VEG.reach, maxp.x + VEG.reach, minp.z - VEG.reach, maxp.z + VEG.reach)
+	-- 先種樹幹、竹、灌叢（一柱一個位置，不會互搶）
+	for _, p in ipairs(plants) do
 		if p.kind == "bamboo" then
 			for dy = 1, p.ht do
-				data[area:index(p.x, p.h + dy, p.z)] = cid[island_nodes.bamboo_at(dy, p.ht)]
+				put(p.x, p.h + dy, p.z, island_nodes.bamboo_at(dy, p.ht))
 			end
 		elseif p.kind == "tree" then
-			for _, c in ipairs(island_nodes.tree_cells(p.species, p.ht, p.fruit)) do
-				local vi = area:index(p.x + c[1], p.h + c[2], p.z + c[3])
-				if not c[5] or data[vi] == core.CONTENT_AIR then
-					data[vi] = cid[c[4]]
+			for _, c in ipairs(island_nodes.tree_cells(p.species, p.ht, p.turn)) do
+				if not c[5] then
+					put(p.x + c[1], p.h + c[2], p.z + c[3], c[4])
 				end
 			end
 		else
-			data[area:index(p.x, p.h + 1, p.z)] = cid["island_nodes:" .. island_nodes.BUSHES[p.species].node]
+			put(p.x, p.h + 1, p.z, "island_nodes:" .. island_nodes.BUSHES[p.species].node)
+		end
+	end
+	-- 再長樹葉：只長在空的地方；兩棵樹搶同一格，rank 小的先。
+	-- rank 是摺疊座標的雜湊，四個方向一樣，所以搶的結果四個方向也一樣（不能照掃描順序，那個轉 90° 就變了）
+	table.sort(plants, function(a, b)
+		if a.rank ~= b.rank then
+			return a.rank < b.rank
+		elseif a.x ~= b.x then
+			return a.x < b.x
+		end
+		return a.z < b.z
+	end)
+	for _, p in ipairs(plants) do
+		if p.kind == "tree" then
+			for _, c in ipairs(island_nodes.tree_cells(p.species, p.ht, p.turn)) do
+				if c[5] then
+					put(p.x + c[1], p.h + c[2], p.z + c[3], c[4], true)
+				end
+			end
 		end
 	end
 

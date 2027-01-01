@@ -55,6 +55,8 @@ for id, sp in pairs(P.TREES) do
 			paramtype = "light",
 			groups = { snappy = 3, leaves = 1, fruit = fruit and 1 or nil },
 			_species = id,
+			-- 同一片葉「樹上有果／沒果」的兩個樣子（island_actors 照季節與採摘換，SPEC §3.5.3）
+			_look = { bare = "island_nodes:leaves_" .. id, fruit = "island_nodes:leaves_" .. id .. "_fruit" },
 		})
 	end
 end
@@ -75,19 +77,24 @@ end
 -- 一棵樹佔哪些格：{ { x, y, z, name, leaf }, ... }，座標相對樹基（最底一格樹幹＝0,1,0 之前的地面＝y 0）。
 -- 樹幹在前、樹葉在後；樹葉只長在空的地方（leaf＝true 的由呼叫的人檢查）。
 -- mapgen 和測試都從這裡拿，樹形只有一份。
-function island_nodes.tree_cells(id, ht, fruit)
+-- turn＝整棵繞樹幹轉幾個 90°（0–3，沒給＝0）：島的四個方向要一模一樣，轉過去的那一棵連樹冠也要跟著轉。
+-- 樹葉一律是「沒果」的樣子；有沒有果照季節和採摘換（island_actors/gather.lua）
+function island_nodes.tree_cells(id, ht, turn)
 	local sp = assert(P.TREES[id], "沒有這種樹：" .. tostring(id))
 	local cells = {}
 	for i = 1, ht do
 		cells[#cells + 1] = { 0, i, 0, trunk_at(id, i, ht) }
 	end
-	local leaf = "island_nodes:leaves_" .. id .. (fruit and "_fruit" or "")
+	local leaf = "island_nodes:leaves_" .. id
 	for _, layer in ipairs(sp.crown) do
 		for r, row in ipairs(layer.rows) do
 			for c = 1, #row do
 				local dx, dz = c - 3, r - 3
 				-- 幹頂以下的正中間是樹幹
 				if row:sub(c, c) == "L" and not (dx == 0 and dz == 0 and layer.e <= 0) then
+					for _ = 1, turn or 0 do
+						dx, dz = dz, -dx
+					end
 					cells[#cells + 1] = { dx, ht + layer.e, dz, leaf, true }
 				end
 			end
@@ -97,8 +104,8 @@ function island_nodes.tree_cells(id, ht, fruit)
 end
 
 -- 在 ground（地面那一格）上種一棵（測試與工具用；mapgen 直接寫進區塊資料）
-function island_nodes.place_tree(ground, id, ht, fruit)
-	for _, c in ipairs(island_nodes.tree_cells(id, ht, fruit)) do
+function island_nodes.place_tree(ground, id, ht, turn)
+	for _, c in ipairs(island_nodes.tree_cells(id, ht, turn)) do
 		local p = vector.offset(ground, c[1], c[2], c[3])
 		if not c[5] or core.get_node(p).name == "air" then
 			core.set_node(p, { name = c[4] })
@@ -143,15 +150,20 @@ end
 
 -- 灌叢：叫不出名字的是一團枝葉；月桃、黃藤是一叢草本（交叉的兩片），佔的還是一整格
 for id, b in pairs(P.BUSHES) do
-	core.register_node("island_nodes:" .. b.node, {
-		description = b.zh,
-		tiles = { "island_" .. b.node .. ".png" },
-		drawtype = b.plant and "plantlike" or "allfaces_optional",
-		visual_scale = b.plant,
-		collision_box = FULL_BOX,
-		selection_box = FULL_BOX,
-		paramtype = "light",
-		groups = { snappy = 3, bush = 1 },
-		_species = id ~= "generic" and id or nil,
-	})
+	local look = b.fruit_node and { bare = "island_nodes:" .. b.node, fruit = "island_nodes:" .. b.fruit_node } or nil
+	for _, node in ipairs({ b.node, b.fruit_node }) do
+		core.register_node("island_nodes:" .. node, {
+			description = b.zh,
+			tiles = { "island_" .. node .. ".png" },
+			drawtype = b.plant and "plantlike" or "allfaces_optional",
+			visual_scale = b.plant,
+			collision_box = FULL_BOX,
+			selection_box = FULL_BOX,
+			paramtype = "light",
+			groups = { snappy = 3, bush = 1, fruit = node == b.fruit_node and 1 or nil,
+				not_in_creative_inventory = node == b.fruit_node and 1 or nil },
+			_species = id ~= "generic" and id or nil,
+			_look = look,
+		})
+	end
 end

@@ -43,7 +43,7 @@ for id, sp in pairs(island_nodes.TREES) do
 		trunk = "island_nodes:trunk_" .. id }
 end
 for id, b in pairs(island_nodes.BUSHES) do
-	out.bushes[id] = { zh = b.zh, node = "island_nodes:" .. b.node }
+	out.bushes[id] = { zh = b.zh, node = "island_nodes:" .. (b.fruit_node or b.node) } -- 有果的樣子比較認得出來
 end
 local BAMBOO_HT = 6
 for i = 1, BAMBOO_HT do

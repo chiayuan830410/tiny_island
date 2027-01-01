@@ -98,9 +98,11 @@ P.TREES = {
 }
 
 -- 灌叢。欄位：zh 名字；node 方塊名（island_nodes: 之後那一段）；
--- plant＝畫成交叉的兩片（一叢草本），數字是看起來幾格高；沒寫＝一團枝葉的方塊
+-- plant＝畫成交叉的兩片（一叢草本），數字是看起來幾格高；沒寫＝一團枝葉的方塊；
+-- fruit_node＝結著果的時候換成哪一個方塊（同一叢的另一個樣子）
 P.BUSHES = {
 	generic = { zh = "灌叢", node = "bush" },
+	rubus = { zh = "刺莓", node = "bush_rubus", fruit_node = "bush_rubus_fruit" },
 	alpinia = { zh = "月桃", node = "bush_alpinia", plant = 1.5 },
 	rattan = { zh = "黃藤", node = "bush_rattan", plant = 1.6 },
 }

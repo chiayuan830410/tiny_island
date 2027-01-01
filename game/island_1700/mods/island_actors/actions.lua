@@ -645,7 +645,7 @@ function island_actors.do_eat(st, target)
 	if f then
 		st.act = { kind = "busy", left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
-				island_body.eat(st2.body, f.kcal, f.pathogen)
+				island_body.eat(st2.body, f.kcal, f.pathogen, f.toxin_units)
 				if f.water_l then
 					island_body.drink(st2.body, f.water_l, false)
 				end

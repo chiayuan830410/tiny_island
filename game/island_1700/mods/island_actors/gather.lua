@@ -7,7 +7,7 @@ local GATHER_SEE_M = 20     -- 這麼近的才會自己走過去（公尺）
 local THATCH_KG = 3         -- 一捆茅草幾公斤（從那一格草地的草量扣）
 local THATCH_MAX = 4        -- 一次最多割幾捆
 local STONE_N = 2           -- 一次撿幾塊石頭
-local WILD_FRUIT = { item = "island_items:fruit", n = 6, months = { 1, 12 }, regrow_days = 120 } -- 掛著果子的樹【假設】
+local LOOK_EVERY_S, LOOK_CHANCE = 20, 6 -- 樹上、叢上有沒有果的樣子多久對一次（真實秒；每次輪到幾分之一）
 local FIBER_FROM_TREE = { n = 3, regrow_days = 120 } -- 林投葉【假設】
 
 local function key(kind, p)
@@ -22,26 +22,73 @@ end
 
 local function in_season(months)
 	local m = island_clock.month_of(island_clock.day())
-	return m >= months[1] and m <= months[2]
+	if months[1] <= months[2] then
+		return m >= months[1] and m <= months[2]
+	end
+	return m >= months[1] or m <= months[2] -- 跨年（十月到隔年二月）
 end
 
--- 這棵樹現在摘得到什麼果（沒有就 nil）
+-- 這棵樹現在摘得到什麼果（沒有就 nil）：每種樹結自己的果，照季節、照上次摘過多久
 local function fruit_of(base)
 	local sp = island_items.tree_species(base)
 	local f = sp and sp.fruit
-	if not f then
-		-- 樹冠掛著果子的雜樹：野果
-		local tree = island_items.collect_tree(base)
-		for _, lp in ipairs(tree and tree.leaves or {}) do
-			if core.get_item_group(core.get_node(lp).name, "fruit") > 0 then
-				f = WILD_FRUIT
-				break
-			end
-		end
-	end
 	return f and in_season(f.months) and regrown("fruit", base, f.regrow_days) and f or nil
 end
 island_actors.fruit_of = fruit_of
+
+-- 這一叢現在採得到東西嗎（季節對、上次採過夠久）
+local function bush_ready(p, sp)
+	return (not sp.months or in_season(sp.months)) and regrown("bush", p, sp.regrow_days)
+end
+
+-- 看得到的樣子跟著規則走（SPEC §3.5.3）：樹上現在摘得到果，樹葉就是「有果」的樣子；摘掉了、過季了就換回來。
+-- 只換這棵樹自己樹形上、自己這一種的葉（鄰樹伸過來的不碰）。
+local function refresh_tree(base)
+	local _, id = island_items.tree_species(base)
+	if not id then
+		return
+	end
+	local tree = island_items.collect_tree(base)
+	local want = fruit_of(base) and "fruit" or "bare"
+	local ground = vector.offset(tree.base, 0, -1, 0)
+	-- 島上的樹照方向轉過（四向對稱），這裡不知道這一棵轉了幾個 90°：四種轉法的格子都看
+	for turn = 0, 3 do
+		for _, c in ipairs(island_nodes.tree_cells(id, #tree.trunk, turn)) do
+			if c[5] then
+				local p = vector.offset(ground, c[1], c[2], c[3])
+				local def = core.registered_nodes[core.get_node(p).name]
+				if def and def._species == id and def._look and def._look[want] ~= core.get_node(p).name then
+					core.swap_node(p, { name = def._look[want] })
+				end
+			end
+		end
+	end
+end
+local function refresh_bush(p)
+	local name = core.get_node(p).name
+	local def = core.registered_nodes[name]
+	local sp = island_items.bush_species(p)
+	if sp and def._look then
+		local want = def._look[bush_ready(p, sp) and "fruit" or "bare"]
+		if want ~= name then
+			core.swap_node(p, { name = want })
+		end
+	end
+end
+island_actors.refresh_tree, island_actors.refresh_bush = refresh_tree, refresh_bush
+core.register_abm({
+	label = "樹上、叢上有沒有果的樣子",
+	nodenames = { "group:tree", "group:bush" },
+	interval = LOOK_EVERY_S,
+	chance = LOOK_CHANCE,
+	action = function(pos, node)
+		if core.get_item_group(node.name, "bush") > 0 then
+			refresh_bush(pos)
+		elseif not island_items.is_trunk(core.get_node(vector.offset(pos, 0, -1, 0)).name) then
+			refresh_tree(pos) -- 只從樹基那一格對一次
+		end
+	end,
+})
 
 -- 快照用：這棵樹叫什麼、現在結著什麼
 function island_actors.tree_text(base)
@@ -57,7 +104,7 @@ function island_actors.named_bushes(pos, r)
 		{ "group:bush" })) do
 		local sp = island_items.bush_species(p)
 		if sp then
-			out[#out + 1] = { pos = p, zh = sp.zh, sp = sp }
+			out[#out + 1] = { pos = p, zh = sp.zh, sp = sp, fruiting = sp.fruiting and bush_ready(p, sp) }
 		end
 	end
 	table.sort(out, function(a, b) return vector.distance(pos, a.pos) < vector.distance(pos, b.pos) end)
@@ -106,6 +153,7 @@ function island_actors.do_gather(st, target)
 			if f then
 				cands[#cands + 1] = { names = { zh(f.item), sp and sp.zh }, loose = { "樹", "果", "摘" }, at = base, run = function(st2)
 					storage:set_string(key("fruit", base), tostring(island_clock.day()))
+					refresh_tree(base)
 					take(st2, f.item, f.n, "摘了" .. zh(f.item) .. " " .. f.n .. " 個")
 				end }
 			end
@@ -118,9 +166,10 @@ function island_actors.do_gather(st, target)
 		end
 	end
 	for _, b in ipairs(island_actors.named_bushes(pos, GATHER_SEE_M)) do
-		if regrown("bush", b.pos, b.sp.regrow_days) then
+		if bush_ready(b.pos, b.sp) then
 			cands[#cands + 1] = { names = { b.zh, zh(b.sp.gives) }, loose = b.sp.loose, at = b.pos, run = function(st2)
 				storage:set_string(key("bush", b.pos), tostring(island_clock.day()))
+				refresh_bush(b.pos)
 				take(st2, b.sp.gives, b.sp.n, "採了" .. b.zh .. "，得到" .. zh(b.sp.gives) .. " " .. b.sp.n)
 			end }
 		end
