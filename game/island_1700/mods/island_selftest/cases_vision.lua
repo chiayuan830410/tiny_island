@@ -85,13 +85,16 @@ case("夜裡：沒有月亮時十五公尺外的人認不出是誰，他站在�
 	local snap = island_actors.snapshot(a)
 	T.eq(snap["時刻"], "深夜，沒有月光，很黑", "時刻欄")
 	T.check(txt(snap["看到"]):find("一個人（東，不遠處）", 1, true), "看得出是個人、認不出是誰：" .. txt(snap["看到"]))
-	core.set_node(vector.offset(g, 9, 0, 0), { name = "island_nodes:campfire" })
+	-- 一堆剛點著、有柴的火（直接放方塊的火沒有柴，是「只剩餘燼」）
+	local fire = vector.offset(g, 9, 0, 0)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	island_nodes.light_fire(fire, core.registered_nodes["island_nodes:campfire"]._burn_s, 1)
 	T.sleep(2)
 	a.tracked = nil
 	local s = seen(a)
 	T.check(s:find("乙某（東，不遠處）", 1, true), "火光照著就認得出來：" .. s)
-	T.check(s:find("有一堆火在東", 1, true), "火本身夜裡看得清楚：" .. s)
-	core.remove_node(vector.offset(g, 9, 0, 0))
+	T.check(s:find("有一堆火在東不遠處，燒得正旺", 1, true), "火本身夜裡看得清楚：" .. s)
+	core.remove_node(fire)
 	-- 滿月（第 37 天半夜；時鐘只往前撥，所以取下一次滿月）：時刻欄講月光
 	T.set_day(37)
 	core.set_timeofday(0)
@@ -108,11 +111,13 @@ case("地上的東西：草叢裡的小東西要走近才認得出來，遠一�
 	clear_animals(g)
 	local st = T.actor(g, {})
 	core.add_item(vector.offset(g, 15, 0.5, 0), "island_items:axe 1")
-	core.add_item(vector.offset(g, 0, 0.5, 25), "island_items:rice 500")
+	-- 一大堆米放在跟斧頭差不多遠的地方（另一個方向）：同樣在草裡、同樣的距離，差別只在那一堆有多大。
+	-- 不放更遠：地上的東西只存在於「啟用中」的區塊，看的人四周只保證 16 公尺（SPEC §4.2 已知限制）
+	core.add_item(vector.offset(g, 0, 0.5, 14), "island_items:rice 500")
 	T.sleep(2)
 	local s = seen(st)
 	T.check(not s:find("斧頭", 1, true) and s:find("有東西（東，不遠處）", 1, true), "草叢裡十五公尺外：只知道有東西：" .. s)
-	T.check(s:find("地上有米", 1, true), "二十五公尺外的一大堆米認得出來：" .. s)
+	T.check(s:find("地上有米", 1, true), "十四公尺外的一大堆米認得出來：" .. s)
 	-- 同一把斧頭，底下換成沙地
 	for dx = 13, 17 do
 		for dz = -2, 2 do
@@ -223,6 +228,7 @@ case("快照上限：四十個人加一地的東西，「看到」不超過二�
 	local others = {}
 	for i = 1, 12 do -- 身邊一圈認得出來的人
 		others[#others + 1] = T.actor(vector.offset(g, math.cos(i) * 8, 0, math.sin(i) * 8), {}, { name = "近" .. i })
+		me.known[others[i].id] = others[i].name -- 認識的人才叫得出名字（不認識的是「一個陌生人」）
 	end
 	for i = 1, 28 do -- 五十幾公尺外一排只看得出是人的
 		others[#others + 1] = T.actor(vector.offset(g, 56, 0, -28 + i * 2), {}, { name = "遠" .. i })
