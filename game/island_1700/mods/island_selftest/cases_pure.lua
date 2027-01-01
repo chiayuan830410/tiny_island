@@ -197,10 +197,11 @@ case("拆除得回的取整：用量 × 比例無條件捨去；每一種構件�
 	-- 比例剛好整除時不因浮點誤差少一個（3 × 1 ＝ 3）
 	got = island_items.salvage_of({ ingredients = { ["island_items:dirt_pile"] = 3 }, salvage = { ["island_items:dirt_pile"] = 1 } })
 	T.eq(got[1][2], 3, "三擔土全回")
-	-- 做成構件（方塊）的配方都寫了 salvage
+	-- 做成構件（方塊）的配方都寫了 salvage，也寫了拆一件多久：一律 30 模擬分鐘（SPEC §4.5「拆除得回」，Ken 定）
 	for _, r in ipairs(island_items.RECIPES) do
 		if r.product:find("^island_nodes:") then
 			T.check(r.salvage, r.zh .. " 的配方沒寫拆下來得回幾成")
+			T.eq(r.dismantle_mins, 30, r.zh .. " 拆一件的工時（模擬分鐘）")
 		end
 	end
 end)

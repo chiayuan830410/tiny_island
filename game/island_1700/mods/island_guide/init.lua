@@ -63,6 +63,14 @@ end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
 local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具" }
+-- 要多久（模擬分鐘）講成世界裡的時間：「約要 30 分鐘」「約要 4 個小時」（配方、拆構件共用）
+local function mins_zh(mins)
+	if mins >= 90 then
+		return "約要 " .. string.format("%.1f", mins / 60):gsub("%.0$", "") .. " 個小時"
+	end
+	return "約要 " .. math.floor(mins / 10 + 0.5) * 10 .. " 分鐘"
+end
+
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do
@@ -79,14 +87,8 @@ local function recipe_line(r)
 		s = s .. "；" .. r.near_zh
 	end
 	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
-	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份
-	local mins = r.mins
-	if mins >= 90 then
-		s = s .. "；約要 " .. string.format("%.1f", mins / 60):gsub("%.0$", "") .. " 個小時"
-	else
-		s = s .. "；約要 " .. math.floor(mins / 10 + 0.5) * 10 .. " 分鐘"
-	end
-	return s
+	-- 要做多久：從配方的分鐘數換成世界裡的時間，不另外寫一份
+	return s .. "；" .. mins_zh(r.mins)
 end
 
 local function build()
@@ -151,10 +153,10 @@ local function build()
 		if wear then
 			brief = brief .. "；用久了會壞"
 		end
-		-- 構件：拆下來得回什麼（SPEC §4.5「拆除得回」），跟拆的回報同一句
+		-- 構件：拆一件多久、拆下來得回什麼（SPEC §4.5「拆除得回」），跟拆的工時、回報同一份資料
 		local ndef = core.registered_nodes[name]
 		if ndef and ndef._salvage then
-			brief = brief .. "；拆掉（pick_up）得回" .. island_items.salvage_zh(name)
+			brief = brief .. "；拆掉（pick_up）" .. mins_zh(ndef._dismantle_s / 60) .. "，得回" .. island_items.salvage_zh(name)
 		end
 		add(name, "物品", zh, brief, more, aliases).craftable = made_here
 	end

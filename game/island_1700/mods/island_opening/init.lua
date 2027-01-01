@@ -80,7 +80,8 @@ island_actors.ship_label = function(id)
 end
 local DEFAULT_MODEL = "claude-haiku-5-5"
 local LANDING_TIMEOFDAY = 0.24 -- 天剛亮
-local WAKE = "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡"
+-- 貨箱離每個人 3–7 m（快照講「幾步外」），這句不說「身邊」，免得跟快照的遠近對不上（SPEC §8.3）
+local WAKE = "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在沙灘上的貨箱裡"
 local CRATE_INWARD_M = 5 -- 貨箱放在人往島內幾公尺的地方（浪打不到）
 local ISLAND_RADIUS = 560      -- 預先生成的範圍（公尺），含近岸淺水
 local ISLAND_Y = { -32, 176 }

@@ -4,6 +4,7 @@
 local storage = core.get_mod_storage()
 local GATHER_S = 1800       -- 採一次花多久（模擬秒；半小時，SPEC §4.3）【假設】
 local GATHER_SEE_M = 20     -- 這麼近的才會自己走過去（公尺）
+local GRASS = { ["island_nodes:grass"] = true, ["island_nodes:grass_dark"] = true } -- 割得到茅草的地面
 local THATCH_KG = 3         -- 一捆茅草幾公斤（從那一格草地的草量扣）
 local THATCH_MAX = 4        -- 一次最多割幾捆
 local STONE_N = 2           -- 一次撿幾塊石頭
@@ -125,8 +126,8 @@ function island_actors.do_gather(st, target)
 			end }
 		end
 	end
-	-- 茅草：腳下或身邊的草地，割多少從那一格的草量扣（鹿吃的是同一份草）
-	local grass = core.find_node_near(pos, 3, { "island_nodes:grass", "island_nodes:grass_dark" }, true)
+	-- 茅草：腳下或身邊（就在旁邊，SPEC §4.2）的草地，割多少從那一格的草量扣（鹿吃的是同一份草）
+	local grass = island_actors.at_hand(pos, GRASS)
 	if grass and island_grass then
 		cands[#cands + 1] = { names = { zh("island_items:thatch") }, loose = { "草", "割" }, at = vector.offset(grass, 0, 1, 0), run = function(st2)
 			local p2 = st2.obj:get_pos()

@@ -84,7 +84,8 @@ function island_actors.shore_near(pos, r)
 	return best
 end
 
-local STANDOFF_M = 1.3      -- 走去水邊、火邊時，停在離那一格這麼遠的地方（公尺；伸手搆得到、腳不踩進去）
+-- 走過去停在哪（公尺）。這不是「就在旁邊」（NEAR_M）：要停得比它近，走到了才一定搆得到
+local STANDOFF_M = 1.3      -- 走去水邊、火邊、構件邊時，停在離那一格這麼遠的地方（伸手搆得到、腳不踩進水裡火裡）
 local EDGE_MARGIN = 2       -- 朝一個方向走，離深水還有這麼遠就停（公尺）
 local WALK_STEP = 25        -- 走路每一段多長（公尺）；走完一段看一眼要不要停
 local WALK_FAR_M = 200      -- 只說方向時最多一路走多遠（公尺）
@@ -111,11 +112,12 @@ local SIGHT_WAIT_STEP_S = 0.1 -- 多久再看一次放出來了沒（真實秒�
 local PILE_RANGE = 60       -- 成堆的大東西白天看多遠（公尺）【假設】
 local PILE_KG = 50          -- 一堆超過這麼重算「大堆」（公斤）
 local CRATE_LOOK_M = 6      -- 走到貨箱這麼近才看得到裡面（公尺）
-local CRATE_HERE_M = 10     -- 人在自己的貨箱這麼近，方位欄就講「就在旁邊」不給方向（公尺）
+-- 「看到」欄列構件的範圍（公尺；水平半徑、往下、往上）。指名要拆的構件在這個範圍裡、不在旁邊，就先走過去
+local PART_SEE = { r = 10, down = 3, up = 5 }
 local CRATE_REACH_M = 16    -- 拿、放東西時，這麼近的貨箱會自己走過去（公尺；跟地上的東西一樣）
 local CRATE_FETCH_M = 60     -- 貨箱在這麼近以內，指名要拿的東西附近沒有，就先走回貨箱邊再拿（公尺）
-local GIVE_REACH_M = 2.5    -- 遞東西要走到對方這麼近（公尺）
-local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺）
+local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺；箱子占一整格，再近就撞進箱子）
+local PERSON_STANDOFF_M = 1.4 -- 走到人旁邊時停在離他多遠（公尺；一臂之外，不踩到對方）
 local KNOWN_WALK_MIN_GAIN = 5 -- 往認得的地方走，一段（25 m）至少要靠近這麼多才接著走（公尺）
 local FISH_SEE_M = 25       -- 這麼近的魚群，下 fish 會自己走到水邊（公尺）
 local GROUND_KINDS_MAX = 4  -- 「地勢」欄最多列幾種別的地面
@@ -382,7 +384,6 @@ local FIRE_SIGHT = {
 	far_m = 200,           -- 這以上只講「很遠的地方」
 	seen_s = 86400,        -- 看過的火過多久就不再講它在哪（模擬秒；一堆火只燒半天）
 	forget_m = 6,          -- 走到看過火的地方這麼近、卻沒看到火，就不再記得那裡有火
-	standoff_m = 1.5,      -- 走向火時停在離火多遠
 }
 island_actors.FIRE_SIGHT = FIRE_SIGHT
 local FAR_FIRE_ZH = { -- 遠處看到的是什麼：叫法、「看到」欄的句尾
@@ -683,8 +684,8 @@ function island_actors.snapshot(st)
 	-- 人造構件（看得見誰蓋了什麼）：由近到遠；太多就只講最近的幾個＋總數
 	--（原本照搜尋順序取前 6 個，東西兩面牆永遠排不進去）
 	local parts = core.find_nodes_in_area(
-		vector.offset(pos, -10, -3, -10), vector.offset(pos, 10, 5, 10),
-		{ "group:buildpart" })
+		vector.offset(pos, -PART_SEE.r, -PART_SEE.down, -PART_SEE.r),
+		vector.offset(pos, PART_SEE.r, PART_SEE.up, PART_SEE.r), { "group:buildpart" })
 	table.sort(parts, function(a, b)
 		return vector.distance(pos, a) < vector.distance(pos, b)
 	end)
@@ -766,9 +767,10 @@ function island_actors.snapshot(st)
 	-- 方位欄：認得的地方各在哪一邊
 	local places = {}
 	if st.crate then
-		places[1] = vector.distance(pos, st.crate) < CRATE_HERE_M and "我們的貨箱就在旁邊"
-			or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z)
-				.. "，" .. far_word(vector.distance(pos, st.crate)))
+		-- 跟「看到」欄同一把尺（dist_word）：那一欄說幾步外，這裡就不說就在旁邊
+		local d = vector.distance(pos, st.crate)
+		places[1] = d < NEAR_M and "我們的貨箱就在旁邊"
+			or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z) .. "，" .. far_word(d))
 	elseif st.origin then
 		places[1] = "上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
 			.. far_word(vector.distance(pos, st.origin))
@@ -980,7 +982,11 @@ local function side_of(pos, at, standoff)
 	end
 	return { x = at.x + dx / d * standoff, y = pos.y, z = at.z + dz / d * standoff }
 end
+-- 貨箱已經「就在旁邊」（NEAR_M，跟快照同一把尺）＝不用走，回 nil
 local function crate_side(pos, cpos)
+	if vector.distance(pos, cpos) < NEAR_M then
+		return nil
+	end
 	return side_of(pos, cpos, CRATE_STANDOFF)
 end
 
@@ -1067,18 +1073,18 @@ end
 
 -- 走向一個認得的人（小腦）：看得到就走向他，看不到就走向最後看到他的地方。
 -- 一次走一段，走完把同一個意圖再落地一次（他可能動了、可能出現在視線裡）。
--- 回傳 "here"＝已經在 reach 內；"going"＝安排好了（或已經回報走不了）；
--- "lost"＝到了最後看到他的地方卻沒看到；"unknown"＝不知道他在哪
+-- 回傳 "here"＝他已經就在旁邊（NEAR_M）；"going"＝安排好了（或已經回報走不了）；
+-- "lost"＝到了最後看到他的地方卻沒看到；"unknown"＝不知道他在哪。走過去停在他前面 PERSON_STANDOFF_M
 local APPROACH_LEGS = 16 -- 最多接幾段（一段 25 m；16 段＝400 m）
-local function approach(st, pos, other, intent, reach)
+local function approach(st, pos, other, intent)
 	local label = st.known[other.id]
 	local op = island_actors.pos_of(other)
 	local goal, near
 	if op and sees_person(pos, op, vision_factor()) then
-		if vector.distance(pos, op) <= reach then
+		if vector.distance(pos, op) < NEAR_M then
 			return "here"
 		end
-		goal, near = op, reach * 0.8
+		goal, near = op, PERSON_STANDOFF_M
 	else
 		local rec = st.seen and st.seen[other.id]
 		if not rec then
@@ -1249,7 +1255,7 @@ dispatch = function(st, intent)
 			end
 		end
 		if person and not body_at then
-			local how = approach(st, pos, person, intent, 1.6)
+			local how = approach(st, pos, person, intent)
 			local label = st.known[person.id]
 			if how == "here" then
 				st.wake = "就在" .. label .. "身邊"
@@ -1273,9 +1279,9 @@ dispatch = function(st, intent)
 				end
 			end
 			if near then
-				-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）
-				if nd > 1.6 then
-					island_actors.walk_to(st, vector.add(near, vector.multiply(vector.direction(near, pos), 1.4)), nil)
+				-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）；已經就在旁邊就不走
+				if nd >= NEAR_M then
+					island_actors.walk_to(st, vector.add(near, vector.multiply(vector.direction(near, pos), PERSON_STANDOFF_M)), nil)
 				else
 					st.wake = "就在那個陌生人身邊"
 					st.act = { kind = "idle" }
@@ -1286,10 +1292,10 @@ dispatch = function(st, intent)
 		-- 看得到的地上的東西：走到它旁邊
 		local item_at = target ~= "" and nearest_item_drop(pos, target, true)
 		if item_at then
-			if vector.distance(pos, item_at) > 1.5 then
+			if vector.distance(pos, item_at) >= NEAR_M then
 				island_actors.walk_to(st, item_at, nil)
 			else
-				st.wake = "那樣東西就在腳邊"
+				st.wake = "那樣東西就在旁邊"
 				st.act = { kind = "idle" }
 			end
 			return
@@ -1431,18 +1437,13 @@ dispatch = function(st, intent)
 		if target:find("火", 1, true) or target:find("煙", 1, true) then
 			local near, far = fires_in_view(pos, vision_factor())
 			if near then
-				local side = side_of(pos, near.pos, FIRE_SIGHT.standoff_m)
-				if side then
-					island_actors.walk_to(st, side, nil)
-				else
-					st.wake = "已經在火邊了"
-					st.act = { kind = "idle" }
-				end
+				-- 跟煮飯走到火邊同一套：已經就在旁邊＝「已經在火邊了」，不然停在 STANDOFF_M
+				go_beside(st, pos, near.pos, island_actors.FIRE, "火", nil)
 				return
 			end
 			-- 朝遠處的一個地方走，停在它旁邊（不踩進火裡）；最後一段走完再看一次那裡有什麼
 			local function toward(place, zh)
-				local spot = side_of(pos, place, FIRE_SIGHT.standoff_m) or pos
+				local spot = side_of(pos, place, STANDOFF_M) or pos
 				if vector.distance(pos, place) > WALK_STEP then
 					walk_known(spot, zh)
 					return
@@ -1633,10 +1634,11 @@ dispatch = function(st, intent)
 			return
 		end
 		target = want
-		-- 地上沒有：指名的是裝好的構件就拆下來，得回材料（SPEC §4.5 構件可加拆換、拆除得回）
+		-- 地上沒有：指名的是裝好的構件就拆下來，得回材料（SPEC §4.5 構件可加拆換、拆除得回）。
+		-- 找的是「看到」欄列得出來的那些構件；要拆的得就在旁邊（NEAR_M），不在旁邊先走過去
 		local parts = core.find_nodes_in_area(
-			vector.offset(pos, -4, -2, -4), vector.offset(pos, 4, 4, 4),
-			{ "group:buildpart" })
+			vector.offset(pos, -PART_SEE.r, -PART_SEE.down, -PART_SEE.r),
+			vector.offset(pos, PART_SEE.r, PART_SEE.up, PART_SEE.r), { "group:buildpart" })
 		table.sort(parts, function(a, b)
 			return vector.distance(pos, a) < vector.distance(pos, b)
 		end)
@@ -1645,11 +1647,32 @@ dispatch = function(st, intent)
 		for i, p in ipairs(parts) do
 			part_names[i] = core.get_node(p).name
 		end
-		local hi = target == "" and (parts[1] and 1) or island_actors.pick_named(target, part_entries(), part_names)
+		-- 沒指名＝只拆就在旁邊最近的那一件：沒講要拆什麼，不會走過去拆別處的牆
+		local hi = target == "" and (parts[1] and vector.distance(pos, parts[1]) < NEAR_M and 1)
+			or target ~= "" and island_actors.pick_named(target, part_entries(), part_names)
 		local hit = hi and parts[hi]
+		if hit and vector.distance(pos, hit) >= NEAR_M then
+			local label = core.registered_nodes[core.get_node(hit).name].description
+			local spot = not intent.at_part and side_of(pos, hit, STANDOFF_M)
+			if not spot then
+				-- 走過去了（或水平上已經夠近）還搆不到：高度差太大，照實講（跟走到水邊同一種講法）
+				local hx, hz = hit.x - pos.x, hit.z - pos.z
+				st.wake = math.sqrt(hx * hx + hz * hz) <= STANDOFF_M + 0.3
+					and (label .. "在" .. (hit.y > pos.y and "上面，太高了" or "下面，太低了") .. "，搆不到")
+					or (label .. "在" .. dir_word(hx, hz) .. dist_word(vector.distance(pos, hit)) .. "，還搆不到")
+				st.act = { kind = "idle" }
+				return
+			end
+			-- 到了再拆一次（at_part：只走這一趟）
+			island_actors.walk_to(st, spot, { kind = "busy", left = AT_ONCE, done = function(st2)
+				island_actors.apply_intent(st2, { action = "pick_up", target = target, at_part = true, after_speaking = true })
+			end })
+			return
+		end
 		if hit then
 			local p = hit
-			st.act = { kind = "busy", left = island_actors.DISMANTLE_S, done = function(st2)
+			-- 拆一件多久寫在構件的資料裡（SPEC §4.5「拆除得回」；island_items 照配方填 _dismantle_s）
+			st.act = { kind = "busy", left = core.registered_nodes[core.get_node(p).name]._dismantle_s, done = function(st2)
 				local n2 = core.get_node(p).name
 				local def2 = core.registered_nodes[n2]
 				if def2 and def2.groups and (def2.groups.buildpart or 0) > 0 then
@@ -1744,7 +1767,7 @@ dispatch = function(st, intent)
 			st.act = { kind = "idle" }
 			return
 		end
-		local how = approach(st, pos, person, intent, GIVE_REACH_M)
+		local how = approach(st, pos, person, intent)
 		if how == "lost" then
 			st.wake = "走到最後看到" .. label .. "的地方，沒看到他，東西沒給出去"
 		elseif how == "unknown" then

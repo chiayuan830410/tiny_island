@@ -101,6 +101,27 @@ case("說話：指名的人在幾十步外會先走近才開口；不知道他�
 	T.remove(b)
 end)
 
+case("就在旁邊的人（3 m 內）：說去找他＝已經在他身邊、給東西不用走；不在旁邊才走過去", function()
+	local _, a, b = pair(60, -400, 2.6)
+	a.held = { { name = "island_items:rice", count = 2 } }
+	local p0 = a.obj:get_pos()
+	T.check(vector.distance(p0, b.obj:get_pos()) < island_actors.NEAR_M, "兩人就在旁邊")
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("乙某（東，就在旁邊）", 1, true), "快照說乙就在旁邊")
+	T.eq(T.intent(a, { action = "walk", target = "乙某" }, 30), "就在乙某身邊", "就在旁邊：不用走")
+	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "沒有動")
+	T.eq(T.intent(a, { action = "give", target = "米 1", to = "乙某" }, 30), "把米（一斤裝） 1 個給了乙某", "就在旁邊直接給")
+	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "給的時候也沒有走")
+	-- 不在旁邊（幾步外）：走過去，停在他前面一臂之外
+	b.obj:set_pos(vector.offset(b.obj:get_pos(), 3, 0, 0))
+	T.sleep(1)
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("乙某（東，幾步外）", 1, true), "快照說乙在幾步外")
+	T.intent(a, { action = "walk", target = "乙某" }, 60)
+	local d = vector.distance(a.obj:get_pos(), b.obj:get_pos())
+	T.check(d < island_actors.NEAR_M, "走到他旁邊了（" .. d .. " m）")
+	T.remove(a)
+	T.remove(b)
+end)
+
 case("給東西：對方在幾十步外會先走過去再給，收到的人記得誰給的；找不到人東西還在身上", function()
 	local g, a, b = pair(140, -390, 40)
 	a.held = { { name = "island_items:waterskin_full", count = 3 } }
@@ -109,7 +130,7 @@ case("給東西：對方在幾十步外會先走過去再給，收到的人記�
 	T.eq(wake, "把水囊（滿） 2 個給了乙某", "給出去了")
 	T.eq(T.count(a, "island_items:waterskin_full"), 1, "甲剩一個")
 	T.eq(T.count(b, "island_items:waterskin_full"), 2, "乙有兩個")
-	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) < 4, "走到身邊才給")
+	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) < island_actors.NEAR_M, "走到身邊（就在旁邊）才給")
 	T.check(txt(b.memory):find("甲某給了我水囊（滿） 2 個", 1, true), "乙記得：" .. txt(b.memory))
 	-- 沒寫幾個＝一個
 	wake = T.intent(a, { action = "give", target = "水囊", to = "乙某" }, 60)

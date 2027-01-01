@@ -472,9 +472,63 @@ case("拆除得回：每一種構件拆下來得回的是材料、有損耗；�
 		T.eq(n_items, n_want, zh .. "得回的材料種數")
 		T.eq(T.count(st, node), 0, zh .. "拿回來的不是完好的構件")
 	end
-	-- 通則講得出拆下來得回什麼（跟回報同一句）
+	-- 通則講得出拆一件多久、拆下來得回什麼（跟回報同一句）
 	local guide = island_guide.lookup("竹牆")
-	T.check(guide:find("拆掉（pick_up）得回竹竿×4；繩子收不回來", 1, true), "通則講得出竹牆拆了得回什麼：" .. guide)
+	T.check(guide:find("拆掉（pick_up）約要 30 分鐘，得回竹竿×4；繩子收不回來", 1, true), "通則講得出竹牆拆多久、得回什麼：" .. guide)
+	T.remove(st)
+end)
+
+case("拆一件 30 模擬分鐘：工時是構件資料裡的數，每一種構件都一樣", function()
+	local g = T.flat(-50, -330, 8)
+	local st = T.actor(g, {}, { weight = 200 })
+	T.sleep(1)
+	local north = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+	for _, c in ipairs(SALVAGE) do
+		local node, zh = c[1], c[2]
+		T.eq(core.registered_nodes[node]._dismantle_s, 30 * 60, zh .. "（" .. node .. "）的資料：拆一件 30 模擬分鐘")
+		core.set_node(north, { name = node })
+		island_actors.apply_intent(st, { action = "pick_up", target = zh })
+		T.eq(st.act.kind == "busy" and st.act.left, 30 * 60, zh .. "：動手拆就是 30 模擬分鐘")
+		st.act = { kind = "idle" } -- 不等拆完，下一件
+		core.set_node(north, { name = "air" })
+	end
+	T.remove(st)
+end)
+
+case("就在旁邊同一把尺（構件）：快照說幾步外的門開不到、構件不指名不拆；指名的先走過去再拆", function()
+	local DOOR = "island_nodes:door"
+	local g = T.flat(-200, -330, 12)
+	local st = T.actor(g, {}, { weight = 200 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	-- 東北斜角、直線 3 m 多（以前是方方的一塊範圍，角落 4 m 多也開得到、拆得到）
+	local door = vector.offset(base, 3, 0, -2)
+	core.set_node(door, { name = DOOR })
+	local d0 = vector.distance(st.obj:get_pos(), door)
+	T.check(d0 >= island_actors.NEAR_M, "門不在伸手搆得到的距離（" .. d0 .. " m）")
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	local dw = island_actors.dir_word(door.x - st.obj:get_pos().x, door.z - st.obj:get_pos().z)
+	T.check(txt:find("一扇竹門（" .. dw .. "幾步外，關著）", 1, true), "快照說門在幾步外：" .. txt)
+	T.eq(T.intent(st, { action = "open" }, 20), "身邊沒有門", "幾步外的門開不到")
+	T.eq(core.get_node(door).name, DOOR, "門還關著")
+	-- 沒指名：只拆就在旁邊的，不會走過去拆
+	T.intent(st, { action = "pick_up" }, 20)
+	T.eq(core.get_node(door).name, DOOR, "沒指名不會走過去拆門（剛剛：" .. tostring(st.wake) .. "）")
+	-- 指名：看得到、不在旁邊＝先走過去再拆
+	island_actors.apply_intent(st, { action = "pick_up", target = "竹門" })
+	T.eq(st.act.kind, "walk", "先走過去")
+	T.wait(function() return st.act.kind == "idle" end, 60, "走過去拆完")
+	T.eq(st.wake, "把竹門拆了下來，得回竹竿×2；繩子、茅草收不回來", "走到門邊拆下來")
+	T.eq(core.get_node(door).name, "air", "門拆掉了")
+	-- 走到旁邊的門：快照說就在旁邊，開得到
+	local pos = st.obj:get_pos()
+	local near = vector.round(vector.offset(pos, 1, 0, 0))
+	core.set_node(near, { name = DOOR })
+	T.check(vector.distance(pos, near) < island_actors.NEAR_M, "這扇門伸手搆得到")
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一扇竹門（" .. island_actors.dir_word(near.x - pos.x, near.z - pos.z) .. "就在旁邊，關著）", 1, true),
+		"快照說門就在旁邊：" .. txt)
+	T.eq(T.intent(st, { action = "open" }, 20), "把門打開了", "就在旁邊的門開得到")
 	T.remove(st)
 end)
 

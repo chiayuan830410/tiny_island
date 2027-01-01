@@ -117,14 +117,23 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	T.check(self2:find("林阿水（男，" .. age .. " 歲；陳石的哥哥）", 1, true), "別人也知道他跟誰是什麼關係：" .. self2)
 	T.check(not core.write_json(snap):find("不相識", 1, true), "同船的人不會互不相識")
 	T.check(mates_txt:find("鄭火", 1, true) and not mates_txt:find("林阿水", 1, true), "名單不含自己：" .. mates_txt)
-	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡", "第一句剛剛")
+	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在沙灘上的貨箱裡", "第一句剛剛")
 	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
 	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
 		and self_txt:find(island_actors.item_zh(plan.cargo[1].good.item) .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
 	local cargo_txt = self_txt:match("出發時船上帶的東西（都裝在貨箱裡）：([^｜]*)") or ""
 	T.check(not cargo_txt:find("雞", 1, true), "牲口不列在「裝在貨箱裡」那一句：" .. cargo_txt)
 	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
-	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "人在貨箱旁邊，不給方向")
+	-- 貨箱在幾步外：方位欄跟「看到」欄講的遠近一樣（SPEC §4.2「就在旁邊」＝3 m）
+	local cw = island_actors.dist_word(vector.distance(me.obj:get_pos(), cpos))
+	local crate_seen
+	for _, s in ipairs(snap["看到"]) do
+		if s:find("一個貨箱（", 1, true) == 1 then
+			crate_seen = s
+		end
+	end
+	T.check(crate_seen and crate_seen:find(cw, 1, true), "看到欄講貨箱" .. cw .. "：" .. tostring(crate_seen))
+	T.check(snap["方位"][1]:find(cw, 1, true), "方位欄也講" .. cw .. "：" .. snap["方位"][1])
 	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
 	local seen = table.concat(snap["看到"], "｜")
 	T.check(seen:find("陳石（", 1, true), "認得同船的人：" .. seen)
