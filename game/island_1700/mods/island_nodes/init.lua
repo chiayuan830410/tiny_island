@@ -16,6 +16,10 @@ island_nodes.FIRE = {
 	-- 快照講火的樣子：還沒燒掉的柴超過這麼多（根）＝燒得正旺；不到 stub_frac＝餘燼【假設】
 	lively_fuel = 0.5,
 	size_zh = { lively = "燒得正旺", low = "火小了", embers = "快熄了，只剩餘燼" },
+	-- 每一種樣子的火焰（會發光的那一團）有多大（公尺）：遠處看不看得出是一堆火，拿這個大小去問 island_sight
+	--（SPEC §4.2 火光與煙）。【假設，沒有文獻：燒得正旺＝一根柴的營火，火焰約半公尺；火小了取一半；
+	-- 餘燼沒有火焰，只剩一小堆發紅的炭】
+	flame_m = { lively = 0.5, low = 0.25, embers = 0.1 },
 }
 local FIRE_CHECK_EVERY = 1 -- 每隔多久看一次火燒完了沒（真實秒；只是查看的間隔，燒多久看的是世界時鐘）
 local EPS = 1e-6
@@ -81,19 +85,29 @@ function island_nodes.fire_left(pos)
 	return math.max(0, math.min(1, (meta:get_float("out_at") - island_clock.now()) / total))
 end
 
--- 快照講的火的樣子（SPEC §3.5.1 添柴、§4.2）：燒得正旺／火小了／快熄了，只剩餘燼
-function island_nodes.fire_size_zh(pos)
+-- 火現在是哪一種樣子（SPEC §3.5.1 添柴）：FIRE.size_zh、FIRE.flame_m 的鍵（lively／low／embers）
+function island_nodes.fire_size(pos)
 	local F = island_nodes.FIRE
 	if not burn_per_whole(pos) then
-		return F.size_zh.lively -- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆）：燒著就是旺的
+		return "lively" -- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆）：燒著就是旺的
 	end
 	local left = island_nodes.fuel_left(pos)
 	if left > F.lively_fuel + EPS then
-		return F.size_zh.lively
+		return "lively"
 	elseif left > F.stub_frac + EPS then
-		return F.size_zh.low
+		return "low"
 	end
-	return F.size_zh.embers
+	return "embers"
+end
+
+-- 快照講的火的樣子（SPEC §3.5.1 添柴、§4.2）：燒得正旺／火小了／快熄了，只剩餘燼
+function island_nodes.fire_size_zh(pos)
+	return island_nodes.FIRE.size_zh[island_nodes.fire_size(pos)]
+end
+
+-- 這堆火的火焰現在多大（公尺；SPEC §4.2 火光與煙）
+function island_nodes.flame_m(pos)
+	return island_nodes.FIRE.flame_m[island_nodes.fire_size(pos)]
 end
 
 -- 這根柴（island_items.FUEL 的一筆）添不添得進這堆火：nil＝添得進；

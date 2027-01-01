@@ -535,7 +535,7 @@ end
 
 -- 看火（SPEC §4.2 火光與煙）。距離、高度的單位都是公尺
 local FIRE_SIGHT = {
-	flame_m = 0.5,            -- 火焰的大小【假設：一根柴的營火，火焰約半公尺】
+	-- 火焰的大小不在這裡：照火的樣子（燒得正旺／火小了／只剩餘燼）寫在 island_nodes.FIRE.flame_m
 	flame_day_contrast = 0.1, -- 白天火焰跟背景的對比（夜裡＝1）【假設：大太陽下火焰很淡】
 	-- 夜裡火光看多遠：一根蠟燭的肉眼極限約 2.6 km（Krisciunas & Carona 2015, arXiv:1507.06270），
 	-- 營火比蠟燭亮得多，拿它當下限——比島的直徑（1 km）長，所以夜裡擋得住火光的只有山、樹、牆
@@ -599,6 +599,19 @@ local function far_clear(eye, target, far_end)
 	return true
 end
 
+-- 站在 pos、隔 d 公尺看 f 那堆火的火焰（island_sight.level 的 t）：自己會發光的東西，越暗越看得清楚（白天對比低）。
+-- 大小照火現在的樣子（island_nodes.flame_m）：只剩餘燼的要走近得多才看得出是一堆火。
+-- 連燒得正旺都認不出來的距離就不必查那堆火；遠處的火那一格可能沒載入，要查才讀進來
+local FLAME_M = island_nodes.FIRE.flame_m
+local function flame_of(f, d, cond)
+	local t = { size = FLAME_M.lively, glow = true, day_contrast = FIRE_SIGHT.flame_day_contrast }
+	if f and Sg.level(t, d, cond) >= Sg.RECOGNIZE then
+		core.load_area(f, f)
+		t.size = island_nodes.flame_m(f)
+	end
+	return t
+end
+
 -- 站在 pos 看得到哪些火：near＝看得出是一堆火的（最近那一堆）{ pos, d }；
 -- far＝其餘的，每堆 { pos, d, kind }，kind＝glow（火光）或 smoke（煙）。near_only＝只問看得出是火的那一堆
 local function fires_in_view(pos, cond, near_only)
@@ -611,9 +624,7 @@ local function fires_in_view(pos, cond, near_only)
 	local near, far = nil, {}
 	for _, f in ipairs(island_core.fires.list()) do
 		local d = vector.distance(pos, f)
-		-- 火焰本身：自己會發光的東西，越暗越看得清楚（白天對比低）
-		local flame = { size = C.flame_m, glow = true, day_contrast = C.flame_day_contrast }
-		if Sg.level(flame, d, cond) >= Sg.RECOGNIZE and (d < NEAR_M or Sg.clear(eye, f, SIGHT_ENV, GLOW_O)) then
+		if Sg.level(flame_of(f, d, cond), d, cond) >= Sg.RECOGNIZE and (d < NEAR_M or Sg.clear(eye, f, SIGHT_ENV, GLOW_O)) then
 			if not near or d < near.d then
 				near = { pos = f, d = d }
 			end
@@ -628,9 +639,8 @@ local function fires_in_view(pos, cond, near_only)
 	-- 延燒中的火：近的講得出燒的是什麼；遠的是一片火光、一大片煙
 	local wild
 	if island_fire and island_fire.count() > 0 then
-		-- 看得出是火的距離：跟營火同一個火焰、同一套視覺（island_sight），中間有東西擋著的不算
-		local flame = { size = C.flame_m, glow = true, day_contrast = C.flame_day_contrast }
-		local near_m = math.min(C.wild_near_max_m, Sg.range(flame, Sg.RECOGNIZE, cond))
+		-- 看得出是火的距離：一格延燒的火焰當成燒得正旺的營火那麼大、同一套視覺（island_sight），中間有東西擋著的不算
+		local near_m = math.min(C.wild_near_max_m, Sg.range(flame_of(nil, 0, cond), Sg.RECOGNIZE, cond))
 		local fuels, has = {}, {}
 		for _, hit in ipairs(island_fire.near(pos, near_m)) do
 			if hit.d < NEAR_M or Sg.clear(eye, hit.cell, SIGHT_ENV, GLOW_O) then

@@ -8,19 +8,10 @@
 --   - 坡度＝前後各半個 slope_span_m 的平均，跟遊戲裡「近一段路的平均」同一個尺度，不是同一個算法。
 
 local MODS = "/game/mods/"
-local function conf_seed(path)
-	for line in io.lines(path) do
-		local v = line:match("^%s*fixed_map_seed%s*=%s*(%d+)")
-		if v then
-			return tonumber(v)
-		end
-	end
-	error("設定檔裡沒有 fixed_map_seed：" .. path)
-end
 dofile("/tools/puretest/fakecore.lua").load(MODS,
 	{ "island_core", "island_nodes", "island_items", "island_body", "island_weather", "island_actors",
 		"island_brain", "island_opening", "island_mapgen" },
-	{ get_perlin = dofile("/tools/walktime/noise.lua")(conf_seed("/conf/minetest.conf")) })
+	{ get_perlin = dofile("/tools/puretest/noise.lua").from_conf("/conf/minetest.conf") })
 
 -- 雜訊重做得對不對：引擎實際生成的兩處（伺服器日誌 2027-01-01 的 [streamprobe]、[shoreprobe]）
 assert(island_mapgen.height(106, 106) == 39, "雜訊跟引擎對不上（106,106）")
