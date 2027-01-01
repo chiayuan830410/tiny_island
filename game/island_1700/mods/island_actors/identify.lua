@@ -72,11 +72,12 @@ function island_actors.identify(st, text)
 				label = island_actors.item_zh(iname), where = w == "旁邊" and "就在旁邊的地上" or ("在" .. w .. "的地上") }, op)
 		end
 	end
-	local cpos, cd = island_actors.crate_seen(pos, cond)
-	if cpos and cd <= ITEM_M then
+	-- 貨箱和自己做的箱籃架櫃都算（「在貨箱裡」「在竹架上」照實講）；看得到的才算在場
+	for _, cpos in ipairs(island_crate.all_near(pos, ITEM_M, function(p) return island_actors.store_seen(pos, p, cond) end)) do
+		local where = "在" .. island_crate.zh(cpos) .. island_crate.inside_zh(cpos)
 		for _, it in ipairs(island_crate.contents(cpos)) do
 			add({ bare(it.name), island_actors.item_zh(it.name) },
-				{ kind = "crate", item = it.name, label = island_actors.item_zh(it.name), where = "在貨箱裡" }, cpos)
+				{ kind = "crate", item = it.name, label = island_actors.item_zh(it.name), where = where }, cpos)
 		end
 	end
 	for _, base in ipairs(island_actors.tree_bases_near(pos, seen_r("tree", cond))) do

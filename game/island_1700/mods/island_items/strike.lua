@@ -82,13 +82,16 @@ island_items.STRIKE = {
 	[P .. "bone"] = { len = 0.3 },
 	[P .. "antler"] = { len = 0.4 },
 	[P .. "bone_awl"] = { len = 0.12, point = true, sharp = 0.4 },
+	-- 木板、木提桶（SPEC §4.5 第三批）：硬的鈍物；長度【假設：劈開的一片板約一公尺、桶高約三十公分】
+	[P .. "plank"] = { len = 1.0 },
+	[P .. "wooden_bucket"] = { len = 0.3 },
 }
 island_items.SOFT = {}
 for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "fruit", "salt", "cloth", "rope",
 	"feather", "sinew", "fat", "rawhide", "leather", "leather_thong", "bone_needle", "bone_hook", "glue",
 	"clay", "sand", "pot_clay_raw", "jar_raw", "bowl_raw", "brick_raw", "roof_tile_raw",
 	"ramie_root", "ramie_stem", "ramie_fiber", "thread", "cloth_strip", "clothes", "net_panel",
-	"dirt_pile", "shell", "lime", "salt_crude", "bellows", "iron_ore_crushed", "copper_ore_crushed", "gold_coin", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
+	"dirt_pile", "peanut_oil", "shell", "lime", "salt_crude", "bellows", "iron_ore_crushed", "copper_ore_crushed", "gold_coin", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true
 end
 -- 獸皮是軟的（整張生皮）

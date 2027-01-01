@@ -359,7 +359,8 @@ local function build()
 		end
 		-- 構件：拆一件多久、拆下來得回什麼（SPEC §4.5「拆除得回」），跟拆的工時、回報同一份資料
 		local ndef = core.registered_nodes[name]
-		if ndef and ndef._salvage then
+		-- 整個拿得起來的（草蓆、木箱、火把…，_portable）不拆，用法那一句已經講了
+		if ndef and ndef._salvage and not ndef._portable then
 			brief = brief .. "；拆掉（pick_up）約要 " .. island_guide.duration_zh(ndef._dismantle_s / 60) .. "，得回" .. island_items.salvage_zh(name)
 		end
 		if ndef and ndef._rain_days then

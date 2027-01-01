@@ -340,6 +340,9 @@ end
 --   raw[n] / boiled[n]  裝著 n 格生水／燒開過的水的那一樣物品（n＝格數，最大一格就是滿的）
 -- 水囊沿用 L3 的數字【假設】；竹筒取刺竹中段一節（附錄 C：徑 10、壁 1.5、節間 30 cm → 約 1.1 L，取 1.0）；
 -- 鐵鍋 5 kg 對應現代口徑約 36 cm 的生鐵鍋、標示 4–5.8 L，燒水不裝到滿口取 4 L【假設，附錄 E】
+-- 木提桶（自己做，配方在 furnishing.lua）：口小、有提把，提著走不灑；放不上火。
+-- 8 公升、空桶 2 公斤【假設：一手提得動的小桶；文獻只有「規大小木桶」，沒有尺寸】
+item("wooden_bucket", "木提桶（空）", "mortar", 1)
 local WATER_KG_PER_L = 1
 island_items.WATER_CONTAINERS = {
 	{ zh = "水囊", empty = "island_items:waterskin_empty", full = "island_items:waterskin_full",
@@ -361,6 +364,8 @@ island_items.WATER_CONTAINERS = {
 	{ zh = "玻璃瓶", empty = "island_items:glass_bottle", full = "island_items:glass_bottle_full",
 		boiled_one = "island_items:glass_bottle_boiled", tex = "skin_full", stack = 10,
 		water_l = 0.8, empty_kg = 0.7 },
+	{ zh = "木提桶", empty = "island_items:wooden_bucket", tex = "mortar",
+		water_l = 8, step_l = 1, empty_kg = 2.0 },
 }
 -- 放得上火的鍋（on_fire）：空的那一樣帶 on_fire 群組，配方的工具欄寫這一類就認得（熬膠）。
 -- 群組從上面這張表來，不另外手寫一份名單
@@ -1072,6 +1077,7 @@ if ent then -- 純計算測試的環境沒有引擎內建的實體
 	ent.on_punch = function() end
 end
 
+dofile(core.get_modpath("island_items") .. "/furnishing.lua")
 dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/strike.lua")
 dofile(core.get_modpath("island_items") .. "/firing.lua")

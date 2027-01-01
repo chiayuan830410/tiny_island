@@ -382,6 +382,10 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		end
 	end
 end
+-- 第三批構件、家具、存放、照明（furnishing.lua）：要在算「拆除得回」之前接進來
+for _, r in ipairs(island_items.FURNISHING_RECIPES) do
+	island_items.RECIPES[#island_items.RECIPES + 1] = r
+end
 -- 食物、農產加工、放著等的加工（food.lua 的資料表）
 for _, r in ipairs(island_items.FOOD_RECIPES) do
 	island_items.RECIPES[#island_items.RECIPES + 1] = r

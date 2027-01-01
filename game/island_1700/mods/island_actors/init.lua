@@ -56,7 +56,8 @@ local FOOT_REACH_M = 0.6     -- 人在水裡，腳下這麼近有地就算踩得
 local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（公尺），左右輪流
 -- 人怎麼走（island_move 的參數）：爬得上多高、身體多高、浮在水裡時腳在水面下多深（頭露在外面）
 -- width、face＝別人看他時的大小（SPEC §4.2 看不看得到）：身體多寬、臉多大（公尺；認出是誰要看清楚臉）
-local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2 }
+-- ladder＝會爬梯子（站在梯子那一格，每接一架多爬得上一格；SPEC §4.5 竹梯）
+local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2, ladder = true }
 island_actors.BODY = BODY
 local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺；講的是什麼擋住路，不是搆不搆得到）
 
@@ -808,13 +809,16 @@ function island_actors.step(st, dt, real_dt, first)
 			if #got > 0 then
 				log_event(st, "撿起：" .. table.concat(got, "、"))
 				local gname, gn = (got[1] or ""):match("^(%S+) (%d+)$")
-				st.wake = a.crate and (left_behind and "從貨箱拿了拿得動的份量"
-						or ("從貨箱拿了%s %s 個"):format(island_actors.item_zh(gname or a.want), gn or "?"))
+				-- 從哪裡拿的照實講（貨箱、木箱、竹籃…；架子是「從竹架上」）
+				local from = a.crate and ("從" .. island_crate.zh(a.crate) .. (island_crate.inside_zh(a.crate) == "上" and "上" or ""))
+				st.wake = a.crate and (left_behind and (from .. "拿了拿得動的份量")
+						or ("%s拿了%s %s 個"):format(from, island_actors.item_zh(gname or a.want), gn or "?"))
 					or left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
 			elseif a.crate then
-				st.wake = "貨箱裡沒有那樣東西了"
+				st.wake = island_crate.is_crate(a.crate)
+					and (island_crate.zh(a.crate) .. island_crate.inside_zh(a.crate) .. "沒有那樣東西了") or "貨箱裡沒有那樣東西了"
 			else
 				st.wake = "地上沒撿到什麼"
 			end

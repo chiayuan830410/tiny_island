@@ -178,7 +178,8 @@ function island_body.lct_still(wet, clo_extra)
 end
 
 -- 寒冷：濕＋風＋低溫把「下臨界溫度」墊高；比它冷就得發抖（燒熱量），
--- 發抖補不上的部分讓核心體溫往下掉。env＝{temp, rain, wind, fire, in_water}
+-- 發抖補不上的部分讓核心體溫往下掉。env＝{temp, rain, wind, fire, in_water, bed_c}
+-- bed_c＝睡的地方墊著東西讓人暖幾度（草蓆、床的資料 _bed.warm_c，SPEC §4.1）；只有躺著睡的時候算
 local function cold_step(b, activity, h, env)
 	local soaking = (env.rain or 0) > 0 or env.in_water
 	if soaking then
@@ -189,6 +190,7 @@ local function cold_step(b, activity, h, env)
 	local lct = island_body.lct_still(b.wet, env.clo_extra)
 		+ math.min(CFG.wind_c_max, (env.wind or 0) * CFG.wind_c_per_ms)
 		- EFFORT[activity].heat_c
+		- (EFFORT[activity].asleep and (env.bed_c or 0) or 0)
 	b.cold = env.fire and 0 or math.max(0, lct - env.temp)
 	local shiver = math.min(CFG.shiver_max_bmr, b.cold * CFG.shiver_bmr_per_c)
 	local beyond = b.cold - CFG.shiver_max_bmr / CFG.shiver_bmr_per_c
