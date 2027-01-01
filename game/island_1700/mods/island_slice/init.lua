@@ -71,12 +71,10 @@ core.after(25, function()
 	if not core.settings:get_bool("island_slice_auto", false) then
 		return
 	end
-	core.emerge_area(
+	island_core.emerge(
 		vector.offset(LANDING, -32, -40, -32), vector.offset(LANDING, 32, 60, 32),
-		function(bpos, action, remaining)
-			if remaining == 0 then
-				core.log("action", "[island_slice] " .. island_slice_start())
-			end
+		function()
+			core.log("action", "[island_slice] " .. island_slice_start())
 		end)
 end)
 
@@ -144,11 +142,9 @@ core.after(30, function()
 			break
 		end
 	end
-	core.emerge_area(vector.offset(origin, -24, -70, -24), vector.offset(origin, 24, 60, 24),
-		function(bpos, action, remaining)
-			if remaining == 0 then
-				core.log("action", "[crafttest] " .. island_slice_crafttest(origin))
-			end
+	island_core.emerge(vector.offset(origin, -24, -70, -24), vector.offset(origin, 24, 60, 24),
+		function()
+			core.log("action", "[crafttest] " .. island_slice_crafttest(origin))
 		end)
 end)
 
@@ -204,11 +200,9 @@ core.after(32, function()
 		return
 	end
 	local origin = { x = 300, y = 60, z = -60 }
-	core.emerge_area(vector.offset(origin, -24, -70, -24), vector.offset(origin, 24, 60, 24),
-		function(bpos, action, remaining)
-			if remaining == 0 then
-				core.log("action", "[buildtest] " .. island_slice_buildtest(origin))
-			end
+	island_core.emerge(vector.offset(origin, -24, -70, -24), vector.offset(origin, 24, 60, 24),
+		function()
+			core.log("action", "[buildtest] " .. island_slice_buildtest(origin))
 		end)
 end)
 

@@ -878,20 +878,18 @@ core.after(20, function()
 	-- 東岸沙灘內側一點（r≈900, 平原區）
 	local origin = { x = 430, y = 40, z = 0 }
 	-- 先 emerge 再跑
-	core.emerge_area(vector.offset(origin, -32, -40, -32), vector.offset(origin, 32, 40, 32),
-		function(bpos, action, remaining)
-			if remaining == 0 then
-				-- 把 y 放到地表
-				for y = 120, 1, -1 do
-					local n = core.get_node({ x = origin.x, y = y, z = origin.z }).name
-					if n ~= "air" and n ~= "ignore" then
-						origin.y = y + 1
-						break
-					end
+	island_core.emerge(vector.offset(origin, -32, -40, -32), vector.offset(origin, 32, 40, 32),
+		function()
+			-- 把 y 放到地表
+			for y = 120, 1, -1 do
+				local n = core.get_node({ x = origin.x, y = y, z = origin.z }).name
+				if n ~= "air" and n ~= "ignore" then
+					origin.y = y + 1
+					break
 				end
-				local msg = run_selftest(origin)
-				core.log("action", "[actortest] " .. msg)
 			end
+			local msg = run_selftest(origin)
+			core.log("action", "[actortest] " .. msg)
 		end)
 end)
 
@@ -978,11 +976,8 @@ core.after(6, function()
 		return
 	end
 	for _, rec in ipairs(list) do
-		core.emerge_area(vector.offset(rec.pos, -24, -24, -24), vector.offset(rec.pos, 24, 24, 24),
-			function(_, _, remaining)
-				if remaining ~= 0 then
-					return
-				end
+		island_core.emerge(vector.offset(rec.pos, -24, -24, -24), vector.offset(rec.pos, 24, 24, 24),
+			function()
 				if not island_actors.restore(rec) then
 					core.log("error", "[island_actors] 讀檔放不回 " .. tostring(rec.name))
 				end

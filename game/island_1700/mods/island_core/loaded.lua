@@ -8,6 +8,7 @@
 -- 而 forceload 要等引擎下一輪整理（每 2 秒）才進 active 名單。中間這段空窗，鎖了的區塊
 -- 照樣可能閒置期滿被卸掉，站在上面的實體下一輪整理就被刪。所以鎖完之後要盯到全部 active 為止。
 -- holder 是任何一張表（角色狀態、動物的 luaentity），鎖了哪些記在它身上。
+-- 檔尾另有 island_core.emerge：等一塊地生成完、讀進記憶體再做事。
 
 local BLOCK_M = 16          -- 一個 mapblock 的邊長（公尺）
 local REFILL_EVERY_US = 1e6 -- 身邊（不是腳下）被卸掉的區塊多久補讀一次（微秒）
@@ -99,4 +100,60 @@ function island_core.release_loaded(holder)
 	holder.fl_set = {}
 	holder.fl_block = nil
 	holder.fl_settling = nil
+end
+
+-- ------------------------------------------------------------------
+-- 等一塊地生成完、讀進記憶體，再做事（SPEC §7「等地形生成完再讀」）
+-- ------------------------------------------------------------------
+-- core.emerge_area 回報「剩 0 塊」不代表那塊地現在讀得到（Luanti 5.18.1 emerge.cpp、map.cpp）：
+-- 1. 它是一塊一塊回報的。先回報「已在記憶體」的區塊不會因此重新起算閒置時間，
+--    其餘的還在排隊或生成時，它照樣閒置期滿被卸掉——全部回報完的那一刻，先回報的已經不在了。
+-- 2. 別的要求正在生成同一個生成單位（5×5×5 個區塊）時，這邊的區塊被回報成「取消」，
+--    一樣算進「剩 0 塊」，可是那一塊還是空的（讀出來是 ignore）。
+-- 所以：被取消的區塊再要一次，到全部真的到手為止；然後在叫 fn 的同一步把整塊地同步讀回記憶體。
+-- fn 裡讀到的就是真的地形；要讀就在 fn 裡讀，不要留到之後（之後區塊照樣會閒置被卸）。
+local EMERGE_RETRY_S = 0.1   -- 再要一次還是被取消（別人還在生成）時，隔多久再要（秒）
+local EMERGE_RETRY_MAX = 100 -- 最多再要幾次；還是不行就記錯誤、照樣叫 fn
+
+function island_core.emerge(minp, maxp, fn)
+	local tries = 0
+	local request
+	-- 一批要求全部回報完：failed 是這一批裡被取消或生成失敗的區塊
+	local function finished(failed)
+		if #failed > 0 and tries < EMERGE_RETRY_MAX then
+			tries = tries + 1
+			-- 第一次馬上再要（多半是同一個要求裡別的線程剛生成完）；之後才隔一下。
+			-- 一律排到伺服器自己的步裡去要，不在生成線程的回報裡直接要
+			core.after(tries == 1 and 0 or EMERGE_RETRY_S, request, failed)
+			return
+		end
+		if #failed > 0 then
+			core.log("error", ("[island_core] 地形要不到：%s～%s 有 %d 個區塊一直被取消或生成失敗")
+				:format(core.pos_to_string(minp), core.pos_to_string(maxp), #failed))
+		end
+		core.load_area(minp, maxp)
+		fn()
+	end
+	-- blocks＝只要這幾個區塊（區塊座標）；不給＝整塊地
+	request = function(blocks)
+		local failed, pending = {}, blocks and #blocks or 1
+		local function report(bp, action, remaining)
+			if action == core.EMERGE_CANCELLED or action == core.EMERGE_ERRORED then
+				failed[#failed + 1] = bp
+			end
+			if remaining == 0 then
+				pending = pending - 1
+				if pending == 0 then
+					finished(failed)
+				end
+			end
+		end
+		if not blocks then
+			return core.emerge_area(minp, maxp, report)
+		end
+		for _, bp in ipairs(blocks) do
+			core.emerge_area(corner(bp), corner(bp), report)
+		end
+	end
+	request()
 end
