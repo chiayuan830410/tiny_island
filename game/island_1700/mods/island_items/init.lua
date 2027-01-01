@@ -21,7 +21,7 @@ item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝�
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
 item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
-item("flint_steel", "火石", "flint")
+item("flint_steel", "火石", "flint", 1, { igniter = 1 }) -- igniter＝打得出火（煉爐、鍛爐生火認這個群組）
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
 item("fishing_net", "漁網", "net", 1, { net = 1 })

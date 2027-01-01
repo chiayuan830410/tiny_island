@@ -11,7 +11,7 @@
 cd "$(dirname "$0")/.."
 
 # 案例分組＝island_selftest/cases_<組名>.lua；新增一組要同時加進那個 mod 的 init.lua
-GROUPS=(pure building weather production ecology opening water people body clock wear)
+GROUPS=(pure building weather production ecology opening water people body clock wear metal)
 
 groups="" filter=""
 if [[ "$1" == "-g" ]]; then

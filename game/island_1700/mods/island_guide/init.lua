@@ -62,7 +62,8 @@ local function add(key, cat, zh, brief, more, aliases)
 end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
-local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具" }
+local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具",
+	hammer = "鎚（石鎚、鐵鎚都行）", tongs = "夾（木夾、鐵鉗都行）", bellows = "皮囊風箱" }
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do
@@ -70,15 +71,24 @@ local function recipe_line(r)
 	end
 	table.sort(parts)
 	local s = table.concat(parts, "、")
-	if r.tool then
-		s = s .. "；工具：" .. item_zh(r.tool)
-	elseif r.tool_group then
-		s = s .. "；工具：" .. (TOOL_GROUP_ZH[r.tool_group] or r.tool_group)
+	-- 要的工具可以不只一件（打鐵：鎚、夾、風箱），每一件都要在手上
+	local tools = {}
+	for _, t in ipairs(island_items.recipe_tools(r)) do
+		tools[#tools + 1] = t.item and item_zh(t.item) or TOOL_GROUP_ZH[t.group] or t.group
+	end
+	if #tools > 0 then
+		s = s .. "；工具：" .. table.concat(tools, "＋")
 	end
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
 	end
-	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	if r.near_also_zh then
+		s = s .. "；" .. r.near_also_zh
+	end
+	if r.note then
+		s = s .. "；" .. r.note
+	end
+	s = s .. ((r.count or 1) > 1 and ("；一次做出 " .. r.count .. " 個") or "")
 	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份
 	local mins = r.mins
 	if mins >= 90 then
@@ -108,7 +118,7 @@ local function build()
 		local aliases = { (zh:gsub("（.*）", "")) }
 		local made_here = false
 		for _, r in ipairs(island_items.RECIPES) do
-			if r.product == name then
+			if (r.product or r.under) == name then
 				made_here = true
 				-- 配方的叫法（「烤鹿肉」「舂米」）也查得到這一條
 				aliases[#aliases + 1] = r.zh

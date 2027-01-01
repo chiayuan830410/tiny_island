@@ -907,6 +907,10 @@ local function use_material(st, itemname, count, with_ground)
 	end
 end
 
+-- 裝爐（smelt.lua）用的是同一套「手上的先、腳邊地上的也算」
+island_actors.has_material = has_material
+island_actors.use_material = use_material
+
 local place_cell -- 定義在下面「建造」一節；就地砌的配方也用同一套落點規則
 
 -- 認成品（SPEC §4.3.1「成品和材料分開認」）
@@ -934,6 +938,9 @@ end
 
 -- 配方的叫法＝配方名稱、平常的叫法、成品的名字
 local recipe_entry_list, recipe_related
+table.insert(island_items.on_recipes_changed, function()
+	recipe_entry_list = nil
+end)
 local function recipe_entries()
 	if recipe_entry_list then
 		return recipe_entry_list, recipe_related
@@ -941,20 +948,24 @@ local function recipe_entries()
 	recipe_entry_list, recipe_related = {}, {}
 	local tool_groups = {}
 	for i, r in ipairs(island_items.RECIPES) do
-		local names = { r.zh, island_actors.item_zh(r.product), short_zh(r.product) }
+		-- 沒有固定成品的做法（開爐、重打）只有配方自己的叫法
+		local names = r.product and { r.zh, island_actors.item_zh(r.product), short_zh(r.product) } or { r.zh }
 		for _, a in ipairs(r.also or {}) do
 			names[#names + 1] = a
 		end
 		recipe_entry_list[i] = { key = i, names = names }
-		recipe_related[r.product] = true
+		if r.product then
+			recipe_related[r.product] = true
+		end
 		for iname in pairs(r.ingredients) do
 			recipe_related[iname] = true
 		end
-		if r.tool then
-			recipe_related[r.tool] = true
-		end
-		if r.tool_group then
-			tool_groups[r.tool_group] = true
+		for _, t in ipairs(island_items.recipe_tools(r)) do
+			if t.item then
+				recipe_related[t.item] = true
+			else
+				tool_groups[t.group] = true
+			end
 		end
 	end
 	for name, def in pairs(core.registered_items) do
@@ -1010,7 +1021,7 @@ local function craft_recipe(text)
 	-- 成品沒寫，但把某一條配方的材料全部點到了（「把竹竿削尖」）
 	local named = island_actors.mentions(text, items)
 	for _, r in ipairs(island_items.RECIPES) do
-		local all = true
+		local all = next(r.ingredients) ~= nil -- 不用材料的做法（開爐）不能這樣認：什麼都沒點到也算「全部點到」
 		for iname in pairs(r.ingredients) do
 			if not (named[iname] and named[iname].tier >= FIT_IN) then
 				all = false
@@ -1029,6 +1040,21 @@ end
 
 island_actors.craft_recipe = craft_recipe
 
+-- 這條配方要的每一件工具在 who 身上的那一筆（照配方寫的順序）；少任何一件＝nil
+function island_actors.recipe_tool_entries(who, recipe)
+	local out = {}
+	for _, t in ipairs(island_items.recipe_tools(recipe)) do
+		local e = t.item and island_actors.entry_by_name(who, t.item) or (t.group and island_actors.entry_by_group(who, t.group))
+		if not e then
+			return nil
+		end
+		out[#out + 1] = e
+	end
+	return out
+end
+
+island_actors.CRAFT_SPECIAL = {} -- 配方的 special 欄 → fn(st, recipe, target, reason)（smelt.lua 填）
+
 function island_actors.do_craft(st, target, reason)
 	-- 對象欄一樣東西都認不出來才看理由欄
 	local recipe = craft_recipe(target or "")
@@ -1039,6 +1065,10 @@ function island_actors.do_craft(st, target, reason)
 		-- 試做：世界不解釋，只給外觀級結果（探索的成本是時間）
 		st.act = { kind = "busy", left = CRAFT_FAIL_S, done_wake = "弄了半天，不成個樣子" }
 		return
+	end
+	-- 結果不是「材料換成固定的成品」的做法（開爐、重打）：各有自己的規則（smelt.lua）
+	if recipe.special then
+		return island_actors.CRAFT_SPECIAL[recipe.special](st, recipe, target, reason)
 	end
 	-- 同名的配方（燒開水：鍋裡有幾公升各一條）：挑身上材料湊得齊的那一條
 	local function has_all(r)
@@ -1071,16 +1101,16 @@ function island_actors.do_craft(st, target, reason)
 			return
 		end
 	end
-	-- 配方要的工具現在在不在手上（做完那一刻再找一次：做的這段時間裡可能被用壞、被放下）
-	local function tool_entry(who)
-		if recipe.tool then
-			return island_actors.entry_by_name(who, recipe.tool)
-		end
-		return island_actors.entry_by_group(who, recipe.tool_group)
-	end
-	local needs_tool = recipe.tool or recipe.tool_group
-	if needs_tool and not tool_entry(st) then
+	-- 配方要的工具（可以不只一件：打鐵要鎚、夾、風箱）現在是不是都在手上
+	-- （做完那一刻再找一次：做的這段時間裡可能被用壞、被放下）。少一件＝nil 和缺的那一件的講法
+	if not island_actors.recipe_tool_entries(st, recipe) then
 		st.wake = "沒有趁手的工具，做不了"
+		st.act = { kind = "idle" }
+		return
+	end
+	-- 第二個場所（打鐵：鍛爐之外還要石砧）
+	if recipe.near_also and not at_hand(st.obj:get_pos(), { [recipe.near_also] = true }) then
+		st.wake = "這裡做不了——" .. (recipe.near_also_zh or "少了合適的場所")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1122,8 +1152,8 @@ function island_actors.do_craft(st, target, reason)
 				end
 			end
 		end
-		local tool = needs_tool and tool_entry(st2)
-		if needs_tool and not tool then
+		local tools = island_actors.recipe_tool_entries(st2, recipe)
+		if not tools then
 			st2.wake = "工具不在手上了，沒做成"
 			return
 		end
@@ -1139,7 +1169,9 @@ function island_actors.do_craft(st, target, reason)
 			end
 		end
 		-- 工具照這件東西的工時磨損；做到最後才壞的，東西還是做出來了
-		island_actors.wear_tool(st2, tool, recipe.mins)
+		for _, tool in ipairs(tools) do
+			island_actors.wear_tool(st2, tool, recipe.mins)
+		end
 		if same then
 			swap_held(st2, same, recipe.product)
 			st2.wake = "做好了：" .. recipe.zh

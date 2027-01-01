@@ -199,7 +199,7 @@ case("拆除得回的取整：用量 × 比例無條件捨去；每一種構件�
 	T.eq(got[1][2], 3, "三擔土全回")
 	-- 做成構件（方塊）的配方都寫了 salvage
 	for _, r in ipairs(island_items.RECIPES) do
-		if r.product:find("^island_nodes:") then
+		if r.product and r.product:find("^island_nodes:") then -- 開爐、重打沒有固定的成品
 			T.check(r.salvage, r.zh .. " 的配方沒寫拆下來得回幾成")
 		end
 	end
@@ -451,4 +451,103 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+-- 煉鐵與打鐵（SPEC §4.6.1）--------------------------------------------------
+
+-- 礦石、木炭、獸皮由別的檔登記；這裡臨時登記一份假的來核對換算，核對完拿掉
+local function with_metal_deps(deps, fn)
+	local saved_kg = {}
+	for name, kg in pairs(deps) do
+		core.registered_items[name] = { description = name:gsub("^.*:", "") }
+		saved_kg[name] = island_items.KG[name]
+		island_items.KG[name] = kg
+	end
+	island_items.metal_hookup()
+	local ok, err = pcall(fn)
+	for name in pairs(deps) do
+		core.registered_items[name] = nil
+		island_items.KG[name] = saved_kg[name]
+	end
+	island_items.metal_hookup()
+	if not ok then
+		error(err, 0)
+	end
+end
+
+local function recipe_by_id(id)
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.id == id then
+			return r
+		end
+	end
+end
+
+case("煉鐵的資料：新東西都有名字、重量、用法；煉爐、鍛爐、石砧有配方和拆除得回；會用壞的工具都在磨損表", function()
+	for _, id in ipairs({ "iron_bloom", "iron_bar", "scrap_iron", "slag", "iron_ore_roasted", "iron_ore_crushed",
+		"copper_ore_crushed", "copper_ingot", "gold_ingot", "gold_coin", "bellows", "stone_hammer", "tongs",
+		"iron_hammer", "iron_tongs", "iron_pick", "axe_head", "hoe_head", "knife_blade" }) do
+		local name = "island_items:" .. id
+		T.check(core.registered_items[name] and core.registered_items[name].description, id .. " 有中文名")
+		T.check(island_items.KG[name] and island_items.KG[name] > 0, id .. " 有重量")
+		T.check(island_items.USE[name], id .. " 有用法")
+	end
+	for _, id in ipairs({ "bellows", "stone_hammer", "tongs", "iron_hammer", "iron_tongs", "iron_pick" }) do
+		T.check(island_items.WEAR["island_items:" .. id], id .. " 會用壞")
+	end
+	for _, id in ipairs({ "bloomery", "forge", "stone_anvil" }) do
+		local r = recipe_by_id(id)
+		T.check(r and r.in_place and r.salvage, id .. " 是就地砌的構件、寫了拆除得回")
+		T.check(island_items.USE[r.product] and island_items.KG[r.product] > 0, id .. " 有通則條目的資料")
+	end
+	T.eq(core.registered_items["island_items:flint_steel"].groups.igniter, 1, "火石打得出火（igniter 群組）")
+	-- 鐵的取代石頭、木頭的：同一個群組
+	T.eq(core.registered_items["island_items:stone_hammer"].groups.hammer, 1, "石鎚是鎚")
+	T.eq(core.registered_items["island_items:iron_hammer"].groups.hammer, 2, "鐵鎚是鎚")
+	T.check(island_items.METAL.blow_tick_min * 2 < island_items.METAL.stall_min, "鼓風結算的間隔比停風容忍短得多")
+end)
+
+case("煉鐵的換算：礦石、木炭沒登記時不接配方；登記了照它的重量換算一爐的料、焙燒與敲碎、鍛打用料", function()
+	T.check(not island_items.smelt("iron").charge, "木炭、礦石沒登記：煉鐵沒有料表")
+	T.check(not recipe_by_id("iron_bar") and not recipe_by_id("roast_iron_ore") and not recipe_by_id("bellows"),
+		"相依的東西沒登記：鍛實、焙燒、風箱的配方不在")
+	T.check(recipe_by_id("open_furnace") and recipe_by_id("axe_haft"), "不靠別人的配方都在")
+	local I = "island_items:"
+	with_metal_deps({ [I .. "charcoal"] = 5, [I .. "iron_ore"] = 5, [I .. "copper_ore"] = 1, [I .. "hide"] = 2 }, function()
+		local iron = island_items.smelt("iron")
+		T.eq(iron.charge[I .. "charcoal"], 17, "85 公斤木炭＝17 份")
+		T.eq(iron.charge[I .. "iron_ore_crushed"], 6, "25 公斤礦料＝6 份（一份 5 公斤的礦焙燒後剩 4.4 公斤）")
+		T.check(math.abs(island_items.kg(I .. "iron_ore_crushed") - 4.4) < 1e-9, "礦料一份 4.4 公斤")
+		local roast = recipe_by_id("roast_iron_ore")
+		T.eq(roast.ingredients[I .. "iron_ore"], 6, "焙燒一次一爐的量")
+		T.eq(roast.ingredients[I .. "log"], 2, "柴與礦約一比一：30 公斤礦用原木 2 根")
+		T.eq(recipe_by_id("crush_iron_ore").count, 6, "敲碎不增不減")
+		local copper = island_items.smelt("copper")
+		T.eq(copper.charge[I .. "copper_ore_crushed"], 1, "銅礦料 1 公斤")
+		T.eq(copper.charge[I .. "charcoal"], 1, "4.5 公斤木炭進位成 1 份")
+		-- 鍛打用料：成品含鐵 ÷ 0.7（鐵料）或 ÷ 0.9（廢鐵），進位到 0.1 公斤的小塊
+		local want = { knife_blade = { 8, 6 }, axe_head = { 15, 12 }, hoe_head = { 22, 17 },
+			iron_pick = { 22, 17 }, iron_hammer = { 15, 12 }, iron_tongs = { 15, 12 } }
+		for id, n in pairs(want) do
+			T.eq(recipe_by_id(id).ingredients[I .. "iron_bar"], n[1], id .. " 用鐵料")
+			T.eq(recipe_by_id(id .. "_scrap").ingredients[I .. "scrap_iron"], n[2], id .. " 用廢鐵")
+		end
+		T.eq(recipe_by_id("iron_pick").ingredients[I .. "handle"], 1, "鐵鎬要木柄")
+		-- 打鐵要的工具不只一件
+		local tools = island_items.recipe_tools(recipe_by_id("axe_head"))
+		T.eq(#tools, 3, "打鐵要鎚、夾、風箱")
+		T.eq(tools[1].group .. tools[2].group .. tools[3].group, "hammertongsbellows", "三件都認群組")
+		T.eq(recipe_by_id("axe_head").near_also, "group:anvil", "還要石砧")
+		T.eq(recipe_by_id("bellows").ingredients[I .. "hide"], 2, "風箱用兩張獸皮")
+		-- 重打：磨掉多少補多少
+		local life = island_items.WEAR[I .. "axe"].life
+		T.eq(island_items.reforge_need(I .. "axe", life * 0.5)[I .. "iron_bar"], 2, "用掉一半的斧頭補 2 小塊")
+		T.eq(island_items.reforge_need(I .. "axe", life * 0.99)[I .. "iron_bar"], 4, "快壞的斧頭補 4 小塊")
+		T.eq(island_items.reforge_need(I .. "axe", life * 0.5)[I .. "charcoal"], 1, "重打用木炭 1 份")
+		-- 重跑不會重複加
+		local n = #island_items.RECIPES
+		island_items.metal_hookup()
+		T.eq(#island_items.RECIPES, n, "重跑 hookup 配方不變多")
+	end)
+	T.check(not recipe_by_id("iron_bar") and not island_items.smelt("iron").charge, "拿掉之後配方和料表也拿掉")
 end)
