@@ -507,17 +507,19 @@ function island_actors.snapshot(st)
 	island_actors.load_sight(pos)
 	local seen = {}
 	local in_view = {}
+	local gkeys_people = false -- 眼前、懷裡有沒有還不會說話的孩子（通則附「孩子」那一條）
 	-- 眼前值得停下來看的東西（鍵 → 叫法）：一路走下去時拿來比「有沒有新東西」（SPEC §4.3 移動）
 	local sight = {}
 	local vf = vision_factor()
 
 	-- 人（其他角色；玩家＝觀察者，一律不可見）
 	for _, other in pairs(island_actors.all()) do
-		local op = other.id ~= st.id and island_actors.pos_of(other)
+		-- 被抱著的孩子不另外列：跟抱他的人寫在同一行（SPEC §4.2）
+		local op = other.id ~= st.id and not other.carried_by and island_actors.pos_of(other)
 		if op then
 			local d = vector.distance(pos, op)
 			if sees_person(pos, op, vf) then
-				local who = st.known[other.id] or "一個陌生人"
+				local who = st.known[other.id] or island_family.stranger_word(other)
 				-- 走路的人看得出往哪邊走
 				local going = other.act.kind == "walk" and other.act.target
 					and vector.distance(op, other.act.target) > 2
@@ -544,7 +546,18 @@ function island_actors.snapshot(st)
 					doing = "坐著休息"
 				elseif other.act.pose == "observe" then
 					doing = "在張望"
+				elseif other.act.pose == "lie" then
+					doing = "躺著"
 				end
+				if other.crying then
+					doing = "在哭"
+				end
+				-- 抱著誰、肚子看不看得出來（SPEC §4.2、§4.7）
+				local carrying, belly = island_family.carrying_text(st, other), island_family.belly(other)
+				if carrying or island_family.is_small(other) then
+					gkeys_people = true
+				end
+				doing = doing .. (carrying and ("，" .. carrying) or "") .. (belly and ("，" .. belly) or "")
 				local looks = other.body and island_body.looks(other.body)
 				seen[#seen + 1] = { d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
 					.. "，" .. dist_word(d) .. "）" .. doing .. (looks and ("，看起來" .. looks) or "") }
@@ -580,6 +593,9 @@ function island_actors.snapshot(st)
 
 	-- 看在眼裡、拿在身上的東西，通則各附一句（SPEC §0 常識、附錄 G）
 	local gkeys = {}
+	if gkeys_people or st.carrying and #island_family.carried(st) > 0 then
+		gkeys[#gkeys + 1] = "infant"
+	end
 	for _, it in ipairs(st.held) do
 		gkeys[#gkeys + 1] = it.name
 	end
@@ -868,6 +884,10 @@ function island_actors.snapshot(st)
 
 	-- 工具看得出用了多少（「斧頭（用舊了）」；SPEC §4.6）
 	local held = island_items.list_zh(st.held)
+	local carrying = island_family.carrying_text(st, st)
+	if carrying then
+		held[#held + 1] = carrying
+	end
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）
 	local function or_none(list)
@@ -887,10 +907,14 @@ function island_actors.snapshot(st)
 	if island_actors.is_heavy(st) then
 		body_feel[#body_feel + 1] = "身上背的東西很重"
 	end
+	-- 懷孕、有奶：只有身體的感覺，沒有診斷（SPEC §4.7）
+	for _, f in ipairs(island_family.feelings(st)) do
+		body_feel[#body_feel + 1] = f
+	end
 	-- 「自己」欄（SPEC §4.2）：初始事實。沒有這些資料的（測試假人）就沒有這一欄
 	local me
 	if st.sex then
-		me = { ("%s，%s，%d 歲"):format(st.name, st.sex, st.age + island_clock.years_since_landing()) }
+		me = { ("%s，%s，%s"):format(st.named == false and "還沒有名字" or st.name, st.sex, island_actors.age_text(st)) }
 		if st.relation and st.relation ~= "" then
 			me[#me + 1] = st.relation
 		end
@@ -910,7 +934,11 @@ function island_actors.snapshot(st)
 					list[i] = m -- 舊存檔只記了名字
 				end
 			end
-			me[#me + 1] = "同船來的人（一起出發、一路同船，彼此都認識）：" .. table.concat(list, "、")
+			me[#me + 1] = (st.mates_title or "同船來的人（一起出發、一路同船，彼此都認識）") .. "：" .. table.concat(list, "、")
+		end
+		local kids = island_family.children_text(st)
+		if kids then
+			me[#me + 1] = "你生的孩子：" .. kids
 		end
 	end
 	local wake = danger or st.wake or "（無）"
@@ -1071,7 +1099,7 @@ end
 -- "lost"＝到了最後看到他的地方卻沒看到；"unknown"＝不知道他在哪
 local APPROACH_LEGS = 16 -- 最多接幾段（一段 25 m；16 段＝400 m）
 local function approach(st, pos, other, intent, reach)
-	local label = st.known[other.id]
+	local label = st.known[other.id] or island_family.stranger_word(other)
 	local op = island_actors.pos_of(other)
 	local goal, near
 	if op and sees_person(pos, op, vision_factor()) then
@@ -1202,6 +1230,9 @@ dispatch = function(st, intent)
 		-- 指名的人不在聽得到的地方：先走過去再開口（SPEC §4.3 說話）
 		-- 只有「專程說話」才走過去；手上另有別的事的人，話是順口說的
 		local listener = find_person(st, intent.to)
+		if listener and island_family.is_small(listener) then
+			listener = nil -- 對還不會說話的孩子說話：不必等他聽懂
+		end
 		if listener and act == "speak" then
 			local how = approach(st, pos, listener, intent, island_actors.HEAR_M - 3)
 			if how == "going" then
@@ -1218,6 +1249,17 @@ dispatch = function(st, intent)
 			st.act.done_wake = "話說完了；" .. st.known[listener.id] .. "不在聽得到的地方"
 		elseif n == 0 then
 			st.act.done_wake = "話說完了；附近沒有人聽到"
+		end
+		-- 替孩子取名（SPEC §4.7）：孩子要在聽得到的地方；聽到這句話的人從此這樣叫他
+		if (intent.name_child or "") ~= "" then
+			local child = island_family.find_child(st, intent.to) or island_family.find_child(st, target)
+			local cp = child and island_actors.pos_of(child)
+			if cp and vector.distance(pos, cp) <= island_actors.HEAR_M
+				and island_family.name_child(st, child, intent.name_child, heard_by) then
+				island_actors.add_note(st, "從此叫那個孩子「" .. st.known[child.id] .. "」")
+			else
+				island_actors.add_note(st, "身邊沒有可以取名的孩子，名字沒有取成")
+			end
 		end
 		-- 別的動作同時帶了話：邊做邊說，不站著把話說完才動（SPEC §4.3 說話）
 		if act == "speak" or act == "" then
@@ -1588,6 +1630,49 @@ dispatch = function(st, intent)
 		return
 	end
 
+	if act == "lie_with" then
+		-- 同房（SPEC §4.3、§4.7）：向對方表示；對方也表示了才成立
+		local person = find_person(st, intent.to) or find_person(st, target)
+		if not person or island_family.is_small(person) then
+			st.wake = "沒說清楚要跟誰，沒有表示"
+			st.act = { kind = "idle" }
+			return
+		end
+		local label = st.known[person.id]
+		local how = approach(st, pos, person, intent, island_family.CFG.reach_m)
+		if how == "here" then
+			island_family.lie_with(st, person)
+		elseif how == "lost" then
+			st.wake = "走到最後看到" .. label .. "的地方，沒看到他，沒有表示"
+		elseif how == "unknown" then
+			st.wake = "不知道" .. label .. "現在在哪裡，沒有表示"
+		end
+		if how ~= "going" and how ~= "here" then
+			st.act = { kind = "idle" }
+		end
+		return
+	end
+
+	-- 抱起孩子、放下孩子（SPEC §4.3：pick_up／put_down 的對象是還不會說話的孩子）
+	if act == "pick_up" or act == "put_down" then
+		local child = island_family.find_child(st, target, act == "put_down")
+		if child and act == "put_down" then
+			island_family.put_down(st, child)
+			return
+		elseif child then
+			local how = approach(st, pos, child, intent, GIVE_REACH_M)
+			if how == "here" then
+				st.act = { kind = "busy", left = island_actors.PICKUP_S, done = function(st2)
+					island_family.carry(st2, child)
+				end }
+			elseif how ~= "going" then
+				st.wake = "沒看到那個孩子，沒有抱到"
+				st.act = { kind = "idle" }
+			end
+			return
+		end
+	end
+
 	if act == "pick_up" then
 		local want, n = parse_item_ref((split_crate(target)))
 		local where, iname = nearest_item_drop(pos, want)
@@ -1724,13 +1809,28 @@ dispatch = function(st, intent)
 
 	if act == "give" then
 		-- 給誰寫在「說話的對象」欄；沒寫就看對象欄裡有沒有提到認得的人
-		local person = find_person(st, intent.to) or find_person(st, target)
+		local person = find_person(st, intent.to) or island_family.find_child(st, intent.to) or find_person(st, target)
 		if not person then
 			st.wake = "沒說清楚要給誰，東西沒給出去"
 			st.act = { kind = "idle" }
 			return
 		end
-		local label = st.known[person.id]
+		local label = st.known[person.id] or island_family.stranger_word(person)
+		-- 把抱著的孩子交給別人抱（對象寫孩子、to 寫交給誰）
+		local kid = island_family.find_child(st, target, true)
+		if kid and kid ~= person then
+			local how = approach(st, pos, person, intent, GIVE_REACH_M)
+			if how == "here" then
+				st.act = { kind = "busy", left = island_actors.HANDOVER_S, done = function(st2)
+					island_family.hand_over(st2, kid, person)
+				end }
+			elseif how ~= "going" then
+				st.wake = (how == "lost" and ("走到最後看到" .. label .. "的地方，沒看到他") or ("不知道" .. label .. "現在在哪裡"))
+					.. "，孩子還在自己身上"
+				st.act = { kind = "idle" }
+			end
+			return
+		end
 		-- 對象裡的稱呼拿掉（照字面拿，不當成比對樣式：稱呼裡可能有括號、點）
 		local at = target:find(label, 1, true)
 		local rest = at and (target:sub(1, at - 1) .. target:sub(at + #label)) or target
@@ -1752,7 +1852,13 @@ dispatch = function(st, intent)
 		end
 		if how == "here" then
 			st.act = { kind = "busy", left = island_actors.HANDOVER_S, hand = best, done = function(st2)
-				island_actors.do_give(st2, person, best, n or 1)
+				if island_family.is_small(person) then
+					-- 還不會自己拿東西的孩子：給＝餵（SPEC §4.7）
+					st2.wake = island_actors.held_count(st2, best) > 0 and island_family.feed(st2, person, best)
+						or "身上沒有那樣東西"
+				else
+					island_actors.do_give(st2, person, best, n or 1)
+				end
 			end }
 		elseif how ~= "going" then
 			st.act = { kind = "idle" }

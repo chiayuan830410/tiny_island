@@ -5,6 +5,7 @@ island_core = {}
 local MP = core.get_modpath("island_core")
 dofile(MP .. "/clock.lua")
 dofile(MP .. "/events.lua")
+dofile(MP .. "/repro.lua")
 dofile(MP .. "/loaded.lua")
 dofile(MP .. "/move.lua")
 dofile(MP .. "/fires.lua")

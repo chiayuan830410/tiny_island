@@ -43,6 +43,11 @@ function island_body.new(weight_kg, age_years)
 		wet = 0,                  -- 0..1，身上有多濕
 		chill = 0,                -- 核心體溫比 37°C 低幾度
 		cold = 0,                 -- 此刻比下臨界溫度冷幾度（感覺用）
+		-- 額外的消耗（懷孕、餵奶；SPEC §4.7）：每天多燒幾大卡、多要幾公升水
+		extra_kcal_day = 0,
+		extra_water_l_day = 0,
+		-- 還沒長大的孩子另有四個係數（kcal_factor、water_factor、fatigue_factor、ability），
+		-- 由 island_body.grow 照年紀設；大人沒有這四欄＝1
 		alive = true,
 	}
 end
@@ -100,19 +105,21 @@ function island_body.tick(b, activity, sim_hours, env)
 	local size = b.weight / 60
 	local shiver = env and cold_step(b, activity, h, env) or 0
 
-	local need_l = CFG.water_l_day * size
+	local need_l = CFG.water_l_day * size * (b.water_factor or 1)
 	if activity == "work" or activity == "heavy" then
 		need_l = need_l + 1.0 * size
 	end
 	if b.pathogen > 1.0 then
 		need_l = need_l + 2.0 * size -- 病中失水
 	end
+	need_l = need_l + (b.extra_water_l_day or 0)
 	b.water_deficit = b.water_deficit + need_l * h / 24
 
-	local burn = CFG.bmr_kcal_per_kg * b.weight * ((ACT_KCAL[activity] or 1.3) + shiver)
+	local burn = CFG.bmr_kcal_per_kg * b.weight * (b.kcal_factor or 1) * ((ACT_KCAL[activity] or 1.3) + shiver)
 	if b.pathogen > 1.0 then
 		burn = burn * 1.15 -- 發熱
 	end
+	burn = burn + (b.extra_kcal_day or 0)
 	b.reserve = b.reserve - burn * h / 24
 
 	if b.pathogen > 0 then
@@ -124,6 +131,8 @@ function island_body.tick(b, activity, sim_hours, env)
 	local df = ACT_FATIGUE[activity] or 0
 	if activity == "sleep" and env and env.light then
 		df = df * (1 - SLEEP_LIGHT_SLOW * env.light) -- 越亮睡得越淺（SPEC §4.1）
+	elseif df > 0 then
+		df = df * (b.fatigue_factor or 1) -- 孩子醒著累得快（SPEC §4.7）
 	end
 	b.fatigue = math.min(1, math.max(0, b.fatigue + df * h))
 
@@ -241,6 +250,9 @@ function island_body.hunger_level(b)
 end
 
 -- 體力係數：疲勞拖慢走路與工時（0.4 以下不扣，累到頂剩一半）
+-- 還沒長大的孩子再乘上那個歲數的快慢（SPEC §4.7 成長）
 function island_body.stamina_factor(b)
-	return 1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6
+	return (1 - 0.5 * math.max(0, b.fatigue - 0.4) / 0.6) * (b.ability or 1)
 end
+
+dofile(core.get_modpath("island_body") .. "/growth.lua")

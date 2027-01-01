@@ -267,6 +267,29 @@ class BrainServerTest(unittest.TestCase):
         self.assertEqual((code, resp['kind']), (422, 'bad_output'))
         self.assertEqual(self.call('/status')[1]['calls_today'], 1, '花掉的用量要算')
 
+    def test_born_on_island_gets_its_own_opening(self):
+        # 島上出生的人（SPEC §4.7、§11）：第一段不能說他是坐船來的；其餘提示詞相同
+        self.assertEqual(self.decide()[0], 200)
+        argv = self.last()['argv']
+        ship = argv[argv.index('--system-prompt') + 1]
+        self.assertIn('坐船渡海', ship)
+        self.assertEqual(self.decide(born=True, name='一個還沒有名字的孩子')[0], 200)
+        argv = self.last()['argv']
+        born = argv[argv.index('--system-prompt') + 1]
+        self.assertTrue(born.startswith('你是一個還沒有名字的孩子，在一座海島上出生'), born[:60])
+        for word in ('坐船', '唐山', '出發之前', '{ORIGIN}', '{NAME}'):
+            self.assertNotIn(word, born.split('\n')[0])
+        self.assertEqual(born.split('\n', 1)[1], ship.split('\n', 1)[1])
+
+    def test_family_actions_are_listed_without_telling_anyone_to_use_them(self):
+        # 同房、取名只是清單上的一個動作與一個欄位；提示詞不能叫人去生孩子（第一原則）
+        schema = json.load(open(os.path.join(HERE, 'action_schema.json'), encoding='utf-8'))
+        self.assertIn('lie_with', schema['properties']['action']['enum'])
+        self.assertIn('name_child', schema['properties'])
+        text = open(os.path.join(HERE, 'character_system.txt'), encoding='utf-8').read()
+        for word in ('生孩子', '生小孩', '繁衍', '後代', '傳宗', '懷孕', '應該', '最好'):
+            self.assertNotIn(word, text)
+
     def test_no_consult_action_anywhere(self):
         # 查通則的動作拿掉了（SPEC 附錄 G）：動作清單、角色提示詞、出發前提示詞都不能再提到它
         enum = json.load(open(os.path.join(HERE, 'action_schema.json'), encoding='utf-8'))['properties']['action']['enum']

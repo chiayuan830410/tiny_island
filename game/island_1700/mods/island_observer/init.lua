@@ -15,9 +15,11 @@ core.register_chatcommand("who", {
 		for _, st in pairs(island_actors.all()) do
 			if not st.dead and st.obj:get_pos() then
 				local p = st.obj:get_pos()
-				lines[#lines + 1] = ("#%d　%s　%s(%d, %d, %d)　%s"):format(
+				local fam = island_family.status(st) -- 懷孕、抱著誰、誰生的、血統（角色看不到）
+				lines[#lines + 1] = ("#%d　%s　%s%s(%d, %d, %d)　%s%s"):format(
 					st.id, st.name, st.ship and ((island_actors.ship_label(st.ship) or st.ship) .. "　") or "",
-					p.x, p.y, p.z, ACT_ZH[st.act.kind] or st.act.kind)
+					st.sex and (st.sex .. " " .. island_actors.age_text(st) .. "　") or "",
+					p.x, p.y, p.z, ACT_ZH[st.act.kind] or st.act.kind, fam and ("　" .. fam) or "")
 			end
 		end
 		if #lines == 0 then
@@ -53,12 +55,13 @@ function island_observer_show(player, st)
 	local lines = {
 		"【" .. st.name .. "】　現在：" .. (ACT_ZH[st.act and st.act.kind] or "？")
 			.. (st.act and st.act.thinking and "（想事情）" or ""),
-		st.sex and ("　" .. st.sex .. "，" .. (st.age + island_clock.years_since_landing()) .. " 歲，"
+		st.sex and ("　" .. st.sex .. "，" .. island_actors.age_text(st) .. "，"
 			.. "#" .. st.id .. "｜"
 			.. (island_actors.ship_label(st.ship or "") or "沒有船") .. "｜模型 "
 			.. (st.brain or "（沒接）")
 			.. ((st.relation or "") ~= "" and ("｜" .. st.relation) or "")) or "",
 		"■ 身體：" .. join(feel),
+		"■ 生育（角色看不到）：" .. (island_family.status(st) or "（無）"),
 		"■ 身上：" .. join(held) .. ("（約 %.0f 公斤）"):format(island_actors.carried_kg(st)),
 		"",
 		"■ 最後的打算：" .. (li.action or "（還沒想過）")
@@ -132,6 +135,26 @@ core.register_chatcommand("speed", {
 	end,
 })
 
+-- 生育的全島現況（SPEC §4.7、§10）：誰懷孕、島上出生的孩子、每個模型還有幾個人在用／血統裡還有它
+core.register_chatcommand("family", {
+	description = "生育現況：懷孕的人、島上出生的孩子、各模型的使用人數與血統",
+	func = function()
+		local lines = {}
+		for _, st in pairs(island_actors.all()) do
+			if not st.dead and (st.preg or st.born_day) then
+				lines[#lines + 1] = ("#%d　%s　%s %s　%s"):format(st.id, st.name, st.sex or "？",
+					island_actors.age_text(st) or "？", island_family.status(st) or "")
+			end
+		end
+		table.sort(lines)
+		lines[#lines + 1] = "【模型】使用中＝由它扮演的活人；帶著＝血統成分裡有它的活人（含還沒接模型的孩子）"
+		for _, r in ipairs(island_family.census()) do
+			lines[#lines + 1] = ("　%s　使用中 %d 人｜帶著 %d 人｜佔全島血統 %.1f%%"):format(r.model, r.users, r.carriers, r.share * 100)
+		end
+		return true, table.concat(lines, "\n")
+	end,
+})
+
 core.register_chatcommand("deer", {
 	description = "列出所有鹿的即時位置",
 	func = function()
@@ -199,9 +222,10 @@ local function groups()
 		list[#list + 1] = by[ship.id]
 	end
 	local other = { zh = "沒有船的", alive = {}, dead = {} }
+	local born = { zh = "島上出生", alive = {}, dead = {} }
 	for _, st in pairs(island_actors.all()) do
 		if not st.dead and st.obj:get_pos() then
-			local g = by[st.ship or ""] or other
+			local g = st.born_day and born or by[st.ship or ""] or other
 			g.alive[#g.alive + 1] = st
 		end
 	end
@@ -210,6 +234,9 @@ local function groups()
 		if g then
 			g.dead[#g.dead + 1] = d
 		end
+	end
+	if #born.alive > 0 then
+		list[#list + 1] = born
 	end
 	if #other.alive > 0 then
 		list[#list + 1] = other
@@ -304,8 +331,7 @@ local function overview_formspec()
 		for _, st in ipairs(g.alive) do
 			fs[#fs + 1] = ("button[%g,%g;2.3,0.5;goto_%d;%s]"):format(x, y, st.id, esc(island_actors.label(st)))
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 2.45, y + 0.12, esc(
-				(st.sex and (st.sex .. (st.age + island_clock.years_since_landing()) .. " "
-					.. "") or "")
+				(st.sex and (st.sex .. island_actors.age_text(st):gsub(" ", "") .. " ") or "")
 				.. (ACT_ZH[st.act.kind] or "？")))
 			-- 身體狀況另起一行、從欄的最左邊開始：接在名字右邊會壓到隔壁那一欄
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.78, esc(feel_line(st)))

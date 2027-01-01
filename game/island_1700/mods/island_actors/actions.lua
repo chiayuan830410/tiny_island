@@ -70,7 +70,8 @@ local function die(st, cause)
 	island_actors.log_event(st, "死了（" .. cause .. "）")
 	island_actors.act_end(st, "死了（" .. cause .. "）")
 	island_actors.act_log(st, "death", { cause = cause })
-	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, age = st.age })
+	island_core.event("death", { who = st.name, cause = cause, ship = st.ship, id = st.id,
+		age = island_actors.age_years(st) })
 	core.chat_send_all("※ " .. island_actors.tag(st) .. " 死了（" .. cause .. "）")
 	for _, fn in ipairs(island_actors.death_hooks) do
 		fn(st, cause)
@@ -278,7 +279,8 @@ function island_actors.carried_kg(st)
 	for _, it in ipairs(st.held) do
 		kg = kg + island_items.kg(it.name) * (it.count or 1)
 	end
-	return kg
+	-- 抱著的孩子也是重量（SPEC §4.7）
+	return kg + island_family.carried_kg(st)
 end
 
 -- 還拿得動幾公斤（沒有身體的測試假人不限）
@@ -483,6 +485,14 @@ local function drink_container(st, c, name)
 	local short = (c.short or c.zh) -- 「鐵鍋」講成「鍋」
 	return ("喝了%s裡 %s 公升%s，%s；%s"):format(short, island_items.fmt_l(l), kind, feel,
 		left > 0 and (short .. "裡還有 " .. island_items.fmt_l(left * c.step_l) .. " 公升") or (short .. "空了"))
+end
+
+-- 用掉身上某個容器裡的一格水（拿去餵孩子；SPEC §4.7）。回傳 容器, 幾公升, 燒開過沒有
+function island_actors.use_water(st, name)
+	local w = island_items.WATER_ITEM[name]
+	local c = w.c
+	swap(st, name, island_items.water_item(c, w.n - 1, w.boiled))
+	return c, c.step_l or c.water_l, w.boiled
 end
 
 -- 喝水。回饋必須講明來源（溪水／水囊、竹筒、鍋／海水），不然角色會把帳記錯

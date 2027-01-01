@@ -40,6 +40,8 @@ def read(name):
 
 SCHEMA = {'decide': read('action_schema.json'), 'prepare': read('prepare_schema.json')}
 SYSTEM = {'decide': read('character_system.txt'), 'prepare': read('prepare_system.txt')}
+# 角色提示詞的第一段：坐船來的人、島上出生的人各一份（SPEC §11）
+ORIGIN = {False: read('character_origin_ship.txt').strip(), True: read('character_origin_born.txt').strip()}
 DASHBOARD = read('dashboard.html')
 
 # 預設上限（SPEC §11）：先保守，Ken 看過第一次試跑再調
@@ -213,7 +215,7 @@ def turn_cost(key, sid, total):
     return total - before if total >= before else total
 
 
-def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None, session=None):
+def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None, session=None, born=False):
     if any(bad in model.lower() for bad in FORBIDDEN_MODELS):
         raise Refused(400, 'forbidden_model', '模擬角色不能用這個模型（D21）：' + model)
     with lock:
@@ -224,7 +226,7 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None
     env = dict(os.environ)
     env.pop('ANTHROPIC_API_KEY', None)
     env.update(ISOLATION_ENV)
-    system = SYSTEM[kind].replace('{NAME}', name)
+    system = SYSTEM[kind].replace('{ORIGIN}', ORIGIN[bool(born)]).replace('{NAME}', name)
     if guide and kind == 'decide':
         # 通則全文（SPEC 附錄 G）：由遊戲從資料產生、每次帶過來，這裡不存第二份——
         # 服務重開不必等誰補送，遊戲資料改了也不會留著舊的。出發前的決定不帶通則
@@ -361,7 +363,7 @@ class H(BaseHTTPRequestHandler):
             name = req.get('name') or '？'
             result, dur, cost = call_model(kind, name, req['input'], req.get('model') or DEFAULT_MODEL,
                                            req.get('ship'), req.get('system_extra'),
-                                           req.get('guide'), req.get('session'))
+                                           req.get('guide'), req.get('session'), req.get('born'))
             key = 'intent' if kind == 'decide' else 'plan'
             self.send(200, {key: result, 'duration_ms': dur, 'cost_usd': cost})
         except Refused as e:

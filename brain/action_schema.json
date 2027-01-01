@@ -27,7 +27,9 @@
         "sleep",
         "rest",
         "observe",
-        "gather", "give"
+        "gather",
+        "give",
+        "lie_with"
       ]
     },
     "target": {
@@ -46,6 +48,9 @@
       "type": "string"
     },
     "introduce_as": {
+      "type": "string"
+    },
+    "name_child": {
       "type": "string"
     }
   },
