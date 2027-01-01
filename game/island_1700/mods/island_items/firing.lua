@@ -61,7 +61,7 @@ for _, w in ipairs(island_items.WARES) do
 	end
 	item(short(w.raw), w.zh .. "坯（濕）", "dirt_pile", w.stack or 10)
 	item(short(w.dry), w.zh .. "坯（乾）", "dirt_pile", w.stack or 10)
-	item(short(w.fired), w.zh, "pot", w.stack or 10)
+	item(short(w.fired), w.zh, "iron_pot", w.stack or 10)
 	island_items.KG[w.raw] = wet_kg
 	island_items.KG[w.dry] = wet_kg * (1 - WET_WATER_FRAC)
 	-- 裝水的容器（陶鍋、陶罐）的重量已經在容器表上，兩邊要一樣（自動測試核對）

@@ -24,7 +24,7 @@ USE["island_items:plank"] = "原木劈開削平的厚板"
 -- 花生油：一份約 0.1 公升（一盞油燈添一次的量）。
 -- 《諸羅縣志》「油取於麻、於菜子、於落花生」、蔣志「塗豆（一名落花生，可作油）」；一斤帶殼花生約七成是仁（0.42 kg）【假設】，
 -- 用臼搗、加熱、擠出來的土法得油少【假設：約兩成，得 90 克上下；得油率沒有查到可用的數字】
-item("peanut_oil", "花生油（一份）", "skin_full", 20)
+item("peanut_oil", "花生油（一份）", "waterskin_full", 20)
 KG["island_items:peanut_oil"] = 0.1
 island_nodes.LAMP_OIL[#island_nodes.LAMP_OIL + 1] = "island_items:peanut_oil"
 -- 別的工作加的獸脂、蠟：那樣物品存在才算燈油（id 是照共用命名的格式猜的，合併時對一次）

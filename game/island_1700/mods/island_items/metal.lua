@@ -7,10 +7,13 @@
 -- 那樣東西登記了才接上；個數照它登記的重量換算，所以一份幾公斤由登記的那一邊決定。
 
 local I = "island_items:"
+-- 縮圖：檔名照物品代號（island_item_<代號>.png），有就用；還沒畫的先借 BORROW 寫的那一樣的圖（SPEC §10 物品縮圖）
+local BORROW = { slag = "stone", iron_ore_roasted = "iron_ore", iron_ore_crushed = "iron_ore", copper_ore_crushed = "copper_ore",
+	iron_hammer = "stone_hammer", iron_tongs = "tongs", iron_pick = "stone_pick" }
 local function item(name, desc, stackmax, groups)
 	core.register_craftitem(I .. name, {
 		description = desc,
-		inventory_image = "island_item_" .. name .. ".png",
+		inventory_image = "island_item_" .. (island_items.own_icon(I .. name) and name or BORROW[name] or name) .. ".png",
 		stack_max = stackmax or 99,
 		groups = groups,
 	})

@@ -3,10 +3,27 @@
 
 island_items = {}
 
-local function item(name, desc, tex, stackmax, groups)
+-- 縮圖（SPEC §10 物品縮圖）：一樣東西一張自己的圖、照實物畫，不跟別的東西共用（生熟、滿空也分開）。
+-- 檔名一律 island_item_<物品代號>.png，放在註冊它的那個 mod 的 textures/，由 tools/icons.sh 從 tools/icons/pixels.py 產生。
+-- 有這個檔就用它——物品定義不必寫檔名；還沒畫的先借別樣的圖（borrow），並列在 icon_pending.lua。
+local function own_icon(name)
+	local mod, id = name:match("^([%w_]+):([%w_]+)$")
+	local path = mod and core.get_modpath(mod)
+	local file = "island_item_" .. tostring(id) .. ".png"
+	local f = path and io.open(path .. "/textures/" .. file, "rb")
+	if f then
+		f:close()
+		return file
+	end
+end
+island_items.own_icon = own_icon
+-- borrow：還沒有自己的圖時借誰的（短鍵「axe」＝island_item_axe.png；也可以寫完整檔名）
+local function item(name, desc, borrow, stackmax, groups)
+	local image = own_icon("island_items:" .. name)
+		or (borrow and (borrow:find("%.png") and borrow or ("island_item_" .. borrow .. ".png")))
 	core.register_craftitem("island_items:" .. name, {
 		description = desc,
-		inventory_image = "island_item_" .. tex .. ".png",
+		inventory_image = image,
 		stack_max = stackmax or 1,
 		groups = groups,
 	})
@@ -23,18 +40,18 @@ item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1, cut = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { cut = 1 }) -- 打起來怎樣由屬性算（strike.lua）
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
-item("iron_pot", "鐵鍋", "pot")
+item("iron_pot", "鐵鍋", "iron_pot")
 -- 島上自己燒的陶器、玻璃瓶（SPEC §4.5「黏土、陶與燒製」；怎麼來的在 firing.lua）。裝水、能不能放火上煮的屬性在下面的容器表
-item("clay_pot", "陶鍋", "pot")
-item("clay_jar", "陶罐", "pot")
-item("glass_bottle", "玻璃瓶", "skin_empty", 10)
+item("clay_pot", "陶鍋", "iron_pot")
+item("clay_jar", "陶罐", "iron_pot")
+item("glass_bottle", "玻璃瓶", "waterskin_empty", 10)
 -- scraper＝刮得了皮、削得了骨的刃；awl＝扎得穿皮的尖（SPEC §4.3.1 工具群組）
 item("knife", "刀", "knife", 1, { blade = 1, carve = 1, steel = 1, cut = 1, scraper = 1, awl = 1 })
-item("flint_steel", "火石", "flint")
-item("waterskin_empty", "水囊（空）", "skin_empty")
-item("waterskin_full", "水囊（滿）", "skin_full")
-item("fishing_net", "漁網", "net", 1, { net = 1 })
-item("god_statue", "神像", "statue")
+item("flint_steel", "火石", "flint_steel")
+item("waterskin_empty", "水囊（空）", "waterskin_empty")
+item("waterskin_full", "水囊（滿）", "waterskin_full")
+item("fishing_net", "漁網", "fishing_net", 1, { net = 1 })
+item("god_statue", "神像", "god_statue")
 -- 工具壞了留下的東西（SPEC §4.6「壞了留下什麼」；哪一種工具留下什麼寫在 wear.lua 的 left、handle.head）。
 -- 鐵頭沒有刃的用途（groups 空的）：裝上木柄才又是斧頭、鋤頭、刀。
 -- 鐵頭三樣的縮圖（island_item_<id>.png）在縮圖的分支；其餘三樣暫借相近的縮圖
@@ -43,8 +60,8 @@ item("hoe_head", "鋤頭的鐵頭（沒有柄）", "hoe_head")
 item("knife_blade", "刀身（沒有柄）", "knife_blade")
 item("broken_handle", "斷掉的木柄", "handle", 10)
 item("scrap_iron", "廢鐵（一兩）", "sharp_stone", 99) -- 一兩＝37.5 克（清代衡制，附錄 E）
-item("fire_steel", "火鐮（沒有火石）", "flint", 1, { steel = 1 }) -- 敲火用的鋼片：配石英一樣敲得出火
-item("iron_pot_cracked", "裂了的鐵鍋", "pot")
+item("fire_steel", "火鐮（沒有火石）", "flint_steel", 1, { steel = 1 }) -- 敲火用的鋼片：配石英一樣敲得出火
+item("iron_pot_cracked", "裂了的鐵鍋", "iron_pot")
 
 -- 材料與糧（可疊；1 個＝1 份，份量定義見 SPEC）
 item("rice", "米（一斤裝）", "rice", 99)
@@ -91,7 +108,7 @@ function island_items.fuel_def(name)
 		end
 	end
 end
-item("bamboo_pole", "竹竿", "bamboo", 20)
+item("bamboo_pole", "竹竿", "bamboo_pole", 20)
 item("fruit", "刺莓（一把）", "fruit", 30) -- 物品代號沿用 fruit（原本是泛稱的「野果」，SPEC §3.5.3）
 item("salt", "鹽（一斤裝）", "salt", 99)
 item("cloth", "布", "cloth", 20, { beater = 1 })
@@ -99,8 +116,8 @@ item("rope", "繩子", "rope", 20)
 
 -- 加工產物（配方見 crafts.lua；品質欄位之後接 §4.6）
 item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- 能當魚叉
-item("bamboo_tube_empty", "竹筒（空）", "bamboo", 10)
-item("bamboo_tube_full", "竹筒（滿）", "bamboo", 10)
+item("bamboo_tube_empty", "竹筒（空）", "bamboo_pole", 10)
+item("bamboo_tube_full", "竹筒（滿）", "bamboo_pole", 10)
 item("handle", "木柄", "handle", 10)
 item("sharp_stone", "尖石", "sharp_stone", 10, { carve = 1, cut = 1, scraper = 1 }) -- 打出來的石刃：削得動木頭、割得開皮肉、刮得了皮
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
@@ -308,12 +325,12 @@ end
 -- 一捆鮮莖 5 kg 含纖維約 4% → 刮出 4 把（0.05 kg）；一把績成一團線，脫膠少約 25% → 0.0375 kg；
 -- 兩團線織一幅布條（耗損約一成）→ 0.068 kg，22 幅＝一匹 1.5 kg（跟船上的布一樣重）
 item("ramie_root", "苧麻宿根（一把）", "sweet_potato", 99)   -- 船上帶來種的地下莖
-item("ramie_stem", "苧麻莖（一捆）", "bamboo", 20)           -- 割下來的鮮莖
+item("ramie_stem", "苧麻莖（一捆）", "bamboo_pole", 20)           -- 割下來的鮮莖
 item("ramie_fiber", "苧麻纖維（一把）", "rope", 99)
 item("thread", "苧麻線（一團）", "rope", 99)
 item("cloth_strip", "布條（一幅）", "cloth", 99)              -- 背帶織機織的窄幅布
 item("clothes", "布衣（長袖上衣）", "cloth", 1)
-item("net_panel", "網片", "net", 20)
+item("net_panel", "網片", "fishing_net", 20)
 for name, kg in pairs({ ramie_root = 0.4, ramie_stem = 5, ramie_fiber = 0.05, thread = 0.0375,
 	cloth_strip = 0.068, clothes = 0.38, net_panel = 0.19 }) do
 	island_items.KG["island_items:" .. name] = kg
@@ -343,6 +360,8 @@ end
 --   on_fire   放在火上燒得開
 --   short     回報裡的簡稱（沒寫＝zh）
 --   raw[n] / boiled[n]  裝著 n 格生水／燒開過的水的那一樣物品（n＝格數，最大一格就是滿的）
+--   raw_image[n] / boiled_image[n]  那一樣物品的縮圖檔名（一格一張：看得出裝了多少、燒開過沒有）；
+--   tex  還沒畫的容器借誰的圖（短鍵；畫好了檔名對得上就自動換成自己的，見 item()）
 -- 水囊沿用 L3 的數字【假設】；竹筒取刺竹中段一節（附錄 C：徑 10、壁 1.5、節間 30 cm → 約 1.1 L，取 1.0）；
 -- 鐵鍋 5 kg 對應現代口徑約 36 cm 的生鐵鍋、標示 4–5.8 L，燒水不裝到滿口取 4 L【假設，附錄 E】
 -- 木提桶（自己做，配方在 furnishing.lua）：口小、有提把，提著走不灑；放不上火。
@@ -351,23 +370,29 @@ item("wooden_bucket", "木提桶（空）", "mortar", 1)
 local WATER_KG_PER_L = 1
 island_items.WATER_CONTAINERS = {
 	{ zh = "水囊", empty = "island_items:waterskin_empty", full = "island_items:waterskin_full",
-		boiled_one = "island_items:waterskin_boiled", tex = "skin_full",
+		boiled_one = "island_items:waterskin_boiled",
+		raw_image = { "island_item_waterskin_full.png" }, boiled_image = { "island_item_waterskin_boiled.png" },
 		water_l = 1.8, empty_kg = 0.3 },
 	{ zh = "竹筒", empty = "island_items:bamboo_tube_empty", full = "island_items:bamboo_tube_full",
-		boiled_one = "island_items:bamboo_tube_boiled", tex = "bamboo", stack = 10,
+		boiled_one = "island_items:bamboo_tube_boiled", stack = 10,
+		raw_image = { "island_item_bamboo_tube_full.png" }, boiled_image = { "island_item_bamboo_tube_boiled.png" },
 		water_l = 1.0, empty_kg = 0.9 }, -- 30 cm 一截，竹竿 1 m 3 kg 的三成【假設】
-	{ zh = "鐵鍋", short = "鍋", empty = "island_items:iron_pot", tex = "pot", -- short：回報裡的講法（「鍋裡還有 3 公升」）
+	{ zh = "鐵鍋", short = "鍋", empty = "island_items:iron_pot", -- short：回報裡的講法（「鍋裡還有 3 公升」）
+		raw_image = { "island_item_iron_pot_water_1.png", "island_item_iron_pot_water_2.png",
+			"island_item_iron_pot_water_3.png", "island_item_iron_pot_water_4.png" },
+		boiled_image = { "island_item_iron_pot_boiled_1.png", "island_item_iron_pot_boiled_2.png",
+			"island_item_iron_pot_boiled_3.png", "island_item_iron_pot_boiled_4.png" },
 		water_l = 4, step_l = 1, empty_kg = 5.0, open_top = true, on_fire = true },
 	-- 陶鍋：《番俗六考》「木扣，陶土為之，圓底縮口」。容量比照鐵鍋取 4 L【假設】；
 	-- 重量＝3 公斤濕土燒成後的重量（firing.lua 的 WARES，算法見 SPEC 附錄 E）
-	{ zh = "陶鍋", short = "鍋", empty = "island_items:clay_pot", tex = "pot",
+	{ zh = "陶鍋", short = "鍋", empty = "island_items:clay_pot", tex = "iron_pot",
 		water_l = 4, step_l = 1, empty_kg = 2.1, open_top = true, on_fire = true },
 	-- 陶罐：縮口，背著走不會灑；10 L【假設】、6 公斤濕土。一次喝 2 L（格數少一點，物品才不會多到幾十樣）
-	{ zh = "陶罐", empty = "island_items:clay_jar", tex = "pot",
+	{ zh = "陶罐", empty = "island_items:clay_jar", tex = "iron_pot",
 		water_l = 10, step_l = 2, empty_kg = 4.2 },
 	-- 玻璃瓶：0.8 L、0.7 公斤【假設：十七、十八世紀的酒瓶約這個大小，憑印象、未查證】
 	{ zh = "玻璃瓶", empty = "island_items:glass_bottle", full = "island_items:glass_bottle_full",
-		boiled_one = "island_items:glass_bottle_boiled", tex = "skin_full", stack = 10,
+		boiled_one = "island_items:glass_bottle_boiled", tex = "waterskin_full", stack = 10,
 		water_l = 0.8, empty_kg = 0.7 },
 	{ zh = "木提桶", empty = "island_items:wooden_bucket", tex = "mortar",
 		water_l = 8, step_l = 1, empty_kg = 2.0 },
@@ -400,13 +425,14 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 			c.boiled[n] = c.empty .. "_boiled_" .. n
 		end
 		local names = {
-			[c.raw[n]] = steps == 1 and (c.zh .. "（滿）") or ("%s（裝著 %s 公升水）"):format(c.zh, fmt_l(l)),
-			[c.boiled[n]] = steps == 1 and (c.zh .. "（滿，燒開過的水）")
-				or ("%s（裝著 %s 公升燒開過的水）"):format(c.zh, fmt_l(l)),
+			[c.raw[n]] = { steps == 1 and (c.zh .. "（滿）") or ("%s（裝著 %s 公升水）"):format(c.zh, fmt_l(l)),
+				c.raw_image and c.raw_image[n] or c.tex },
+			[c.boiled[n]] = { steps == 1 and (c.zh .. "（滿，燒開過的水）")
+				or ("%s（裝著 %s 公升燒開過的水）"):format(c.zh, fmt_l(l)), c.boiled_image and c.boiled_image[n] or c.tex },
 		}
-		for name, desc in pairs(names) do
+		for name, v in pairs(names) do
 			if not core.registered_items[name] then
-				item((name:gsub("^island_items:", "")), desc, c.tex, c.stack)
+				item((name:gsub("^island_items:", "")), v[1], v[2], c.stack)
 			end
 			island_items.KG[name] = c.empty_kg + l * WATER_KG_PER_L
 		end
@@ -622,6 +648,7 @@ end
 
 -- 各種肉（SPEC 附錄 C「肉與蛋」）：一塊＝生 0.45 公斤、烤過 0.35 公斤。
 -- kcal100：生肉每 100 克的熱量；生的、熟的、火邊烤的做法都由這張表產生（鹿肉沿用上面的舊定義）
+-- 生的、熟的各一張縮圖（每種肉形狀不同：五花、牛排、羊排、雞腿…，熟的是褐色）：檔名照物品代號，item() 自己找
 local MEAT_RAW_KG, MEAT_COOKED_KG = 0.45, 0.35
 local MEAT_COOK_GAIN = 600 / 550 -- 烤過好消化一些：跟鹿肉同一個比例
 island_items.MEATS = {
@@ -636,7 +663,7 @@ island_items.MEATS = {
 }
 for _, m in ipairs(island_items.MEATS) do
 	local raw, cooked = "island_items:" .. m.id .. "_raw", "island_items:" .. m.id .. "_cooked"
-	item(m.id .. "_raw", "生" .. m.zh .. "（一塊）", "venison_raw", 60)
+	item(m.id .. "_raw", "生" .. m.zh .. "（一塊）", "venison_raw", 60) -- 還沒畫的肉先借鹿肉的圖
 	item(m.id .. "_cooked", "熟" .. m.zh .. "（一塊）", "venison_cooked", 60)
 	island_items.KG[raw], island_items.KG[cooked] = MEAT_RAW_KG, MEAT_COOKED_KG
 	local kcal = math.floor(m.kcal100 * MEAT_RAW_KG * 10 + 0.5)
@@ -698,7 +725,7 @@ function island_items.hide_for(body_kg)
 end
 
 -- 雞蛋：母雞下的。一顆 40 克、約 46 大卡（土雞蛋 129 kcal/100 g，扣殼）
-item("egg", "雞蛋", "fruit", 60)
+item("egg", "雞蛋", "island_item_egg.png", 60)
 island_items.KG["island_items:egg"] = 0.04
 table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, ill_p = 0.02, done = "吃了一顆雞蛋" })
 
@@ -906,6 +933,44 @@ end
 for _, h in ipairs(island_items.HIDES) do
 	island_items.USE[h.item] = "解體動物的屍體時整張剝下來的皮（butcher）；還沒有處理過，刮掉肉和油、晾乾了是生皮（craft 刮皮）"
 end
+
+-- 拿得起來的東西（會在背包、手上、地上出現的）：所有 craftitem，加上做好先拿在手上的構件
+-- （配方的產物是方塊、又不是就地砌的）。每一樣都要有自己的縮圖（SPEC §10），selftest 照這份清單查
+function island_items.carriable()
+	local set = {}
+	for name in pairs(core.registered_items) do
+		if name:find("^island_") and not core.registered_nodes[name] then
+			set[name] = true
+		end
+	end
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.product and core.registered_nodes[r.product] and not r.in_place then -- 開爐、重打沒有固定的成品
+			set[r.product] = true
+		end
+	end
+	local out = {}
+	for name in pairs(set) do
+		out[#out + 1] = name
+	end
+	table.sort(out)
+	return out
+end
+
+-- 別處註冊的東西（木炭、陶器、鐵器、食物表、做好先拿在手上的構件…）不經過上面的 item()：
+-- 全部載完後走一遍，有自己的縮圖檔的一律換成那一張（構件連手上、地上看到的一起換）。
+-- 沒寫 wield_image 的構件，引擎會拿方塊貼圖拼一顆小方塊，茅草頂、竹門都成了一塊色塊
+function island_items.wire_icons()
+	for _, name in ipairs(island_items.carriable()) do
+		local def = core.registered_items[name] or core.registered_nodes[name]
+		local own = own_icon(name)
+		local is_node = core.registered_nodes[name] ~= nil
+		if own and (def.inventory_image ~= own or (is_node and def.wield_image ~= own)) then
+			core.override_item(name, { inventory_image = own, wield_image = is_node and own or nil })
+		end
+	end
+end
+core.register_on_mods_loaded(island_items.wire_icons)
+dofile(core.get_modpath("island_items") .. "/icon_pending.lua")
 
 function island_items.kg(name)
 	return island_items.KG[name] or 1

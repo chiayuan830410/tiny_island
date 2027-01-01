@@ -3704,3 +3704,39 @@ case("方塊換了樣子，碰撞與高度照舊：竹籬一格半、門兩格�
 		T.eq(d.groups.porous, nil, n .. " 沒有變成透風")
 	end
 end)
+
+case("物品縮圖：每一樣拿得起來的東西都有自己的圖，檔案在、不跟別的東西共用", function()
+	-- SPEC §10 物品縮圖。起因：雞蛋、椰子、林投果共用野果的圖，地上的雞蛋看起來是一顆紅蘋果
+	-- 還沒畫的（island_items.ICON_PENDING）先借圖：借的那張檔案要在；已經有自己的圖的不能還留在表上
+	local owner = {}
+	island_items.wire_icons() -- 遊戲裡是全部載完後自動跑；不開遊戲的測試自己叫一次（重複叫沒有影響）
+	local names = island_items.carriable()
+	T.check(#names > 60, "拿得起來的東西清單 " .. #names .. " 樣")
+	for name in pairs(island_items.ICON_PENDING) do
+		local def = core.registered_items[name] or core.registered_nodes[name]
+		T.check(def, "ICON_PENDING 列了沒有的東西：" .. name)
+		T.check(not island_items.own_icon(name), name .. " 已經有自己的縮圖了，從 ICON_PENDING 刪掉")
+		local borrowed = (def.inventory_image or ""):match("^[^%^]*")
+		if borrowed ~= "" then
+			local f = io.open(core.get_modpath("island_items") .. "/textures/" .. borrowed, "rb")
+			T.check(f, name .. " 借的圖檔 " .. borrowed .. " 存在")
+			f:close()
+		end
+	end
+	for _, name in ipairs(names) do
+		if not island_items.ICON_PENDING[name] then
+			local def = core.registered_items[name] or core.registered_nodes[name]
+			local mod, id = name:match("^([%w_]+):([%w_]+)$")
+			local img = def.inventory_image
+			T.eq(img, "island_item_" .. id .. ".png", name .. " 的圖檔名對得上物品名")
+			if core.registered_nodes[name] then
+				T.eq(def.wield_image, img, name .. "（構件）手上和地上看到的也是這張")
+		end
+		local f = io.open(core.get_modpath(mod) .. "/textures/" .. img, "rb")
+		T.check(f, name .. " 的圖檔 " .. mod .. "/textures/" .. img .. " 存在")
+		f:close()
+		T.check(not owner[img], img .. " 被 " .. tostring(owner[img]) .. " 和 " .. name .. " 共用")
+		owner[img] = name
+		end
+	end
+end)

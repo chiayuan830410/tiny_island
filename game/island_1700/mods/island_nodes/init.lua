@@ -349,6 +349,9 @@ core.register_node("island_nodes:sea_water_flowing", {
 -- 結構規則也是資料（SPEC §4.5「構件總表」的三欄，規則只認這些、不比名字）：
 --   擋風＝實心（walkable）而且沒有 porous 群組；遮雨＝實心而且沒有 rain_open 群組（柱子、籬笆這類有縫的不算頂）；
 --   通行＝實心的過不去，碰撞箱比一格高的連最多跨一格的牲口也過不去，walkable=false 的走得過
+-- 做好之後會先拿在手上的構件（配方不是 in_place）另有自己的縮圖（背包裡、手上和掉在地上看到的）：
+-- 檔名 island_item_<代號>.png 放在這個 mod 的 textures/，全部載完後由 island_items.wire_icons 接上，這裡不必寫。
+-- 就地砌的（灶、土牆…）從來不在手上，不需要（SPEC §10 物品縮圖）
 core.register_node("island_nodes:wooden_post", {
 	description = "木柱",
 	tiles = { "island_post_top.png", "island_post_top.png", "island_post_side.png" }, -- 削掉樹皮的木頭，不是活樹幹
