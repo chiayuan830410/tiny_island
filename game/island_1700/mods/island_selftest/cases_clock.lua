@@ -334,6 +334,8 @@ case("時鐘：動物的速度與計時是模擬秒，換檔位走的距離一�
 		T.speed(key)
 		local le = island_animals.spawn_at("deer", vector.offset(g, -15, 0, 0), 1)
 		T.check(le, "放得出鹿")
+		-- 量的是從放出來的地方走了多遠：放出來到叫牠走之間的那一步裡不讓牠自己先閒晃一段（T.still 的說明）
+		T.still(le)
 		coroutine.yield()
 		-- 叫牠朝東走一段 10 模擬秒的路（閒晃的一段）；下次決定排到很久以後
 		le._dir, le._bout, le._timer = { x = 1, y = 0, z = 0 }, 10, 1e9
