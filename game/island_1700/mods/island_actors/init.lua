@@ -524,6 +524,25 @@ local function walk_some(st, budget)
 	return leftover
 end
 
+-- 「忙著做事」往前推 used 秒（step 與純計算的測試共用這一份）。
+-- 邊做邊生效的事（喝水一口一口進身體）：每一小步先結算這一步做掉的份；
+-- 中途被換掉的動作不會再被呼叫，做掉的留著（SPEC §4.3 喝水）
+function island_actors.busy_step(st, used)
+	local a = st.act
+	if a.tick then
+		a.tick(st, math.min(used, a.left))
+	end
+	a.left = a.left - used
+	if a.left <= 0 then
+		st.act = { kind = "idle" }
+		if a.done then
+			a.done(st)
+		elseif a.done_wake then
+			st.wake = a.done_wake
+		end
+	end
+end
+
 function island_actors.step(st, dt, real_dt, first)
 	local a = st.act
 	local obj = st.obj
@@ -649,17 +668,8 @@ function island_actors.step(st, dt, real_dt, first)
 	end
 
 	if a.kind == "busy" then
-		-- 等模型（thinking）、擋模型亂試的等待（real）照真實秒：防的是真實的呼叫次數、等的是真實網路；
-		-- 其餘都是模擬秒。暫停時世界不推進，兩種都不倒數（SPEC §5）
-		a.left = a.left - ((a.thinking or a.real) and real_dt or dt)
-		if a.left <= 0 then
-			st.act = { kind = "idle" }
-			if a.done then
-				a.done(st)
-			elseif a.done_wake then
-				st.wake = a.done_wake
-			end
-		end
+		-- 等模型（thinking）、等大腦服務重試（real）等的是真實網路，照真實秒；其餘都是模擬秒
+		island_actors.busy_step(st, (a.thinking or a.real) and real_dt or dt)
 		return
 	end
 

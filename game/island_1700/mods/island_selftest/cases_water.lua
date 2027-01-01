@@ -590,12 +590,12 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
 	T.check(txt:find("竹筒（滿）：裡面有 1 公升淡水，可以喝（drink）", 1, true), "滿的竹筒有一句：" .. txt)
 
-	-- 走開再喝：喝光一筒補 1 公升；很渴的人喝一筒還是渴
+	-- 走開再喝：喝光一筒補 1 公升；很渴的人喝一筒還是渴（喝要 100 模擬秒，這段時間身體照樣失水，所以比對留一點餘裕）
 	st.obj:set_pos(g)
 	T.sleep(1)
 	st.body.water_deficit = 3
 	T.eq(T.intent(st, { action = "drink" }, 20), "喝光了竹筒裡的水，還是渴；竹筒空了", "喝竹筒")
-	T.check(math.abs(st.body.water_deficit - 2) < 1e-6, "補了 1 公升（剩 " .. st.body.water_deficit .. "）")
+	T.check(math.abs(st.body.water_deficit - 2) < 0.05, "補了 1 公升（剩 " .. st.body.water_deficit .. "）")
 	T.eq(T.count(st, "island_items:bamboo_tube_full"), 0, "竹筒喝空了")
 	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 3, "變回空的")
 	-- 身上沒有滿的了：走去附近的水邊喝
@@ -613,7 +613,7 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	st.held[#st.held + 1] = { name = "island_items:waterskin_full", count = 2 }
 	st.body.water_deficit = 3
 	T.eq(T.intent(st, { action = "drink" }, 20), "喝光了水囊裡的水，還是渴；水囊空了", "沒寫就先喝水囊")
-	T.check(math.abs(st.body.water_deficit - 1.2) < 1e-6, "水囊補 1.8 公升（剩 " .. st.body.water_deficit .. "）")
+	T.check(math.abs(st.body.water_deficit - 1.2) < 0.05, "水囊補 1.8 公升（剩 " .. st.body.water_deficit .. "）")
 	st.body.water_deficit = 0.9
 	T.eq(T.intent(st, { action = "drink", target = "竹筒" }, 20), "喝光了竹筒裡的水，口不渴了；竹筒空了", "寫了竹筒就喝竹筒")
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊沒動")
@@ -646,7 +646,51 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	T.remove(b)
 end)
 
-case("鐵鍋：溪邊裝水→端著走幾步水還在→火邊燒開→喝開水不帶病原→倒進水囊、竹筒還是開水；鍋裡不夠、沒有空容器、沒火都照實講", function()
+case("喝水要花時間：捧溪水喝 2 分鐘，喝到一半被打斷，喝下去的算數；裝水還是立刻好", function()
+	local g = T.flat(-250, 220, 10)
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 2, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
+	T.sleep(1)
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "伸手搆得到溪水")
+	-- 裝水：照 Ken 的決定簡化，瞬間完成
+	island_actors.apply_intent(st, { action = "fill_waterskin" })
+	T.eq(st.act.kind, "idle", "裝水當場就好")
+	T.eq(st.wake, "水囊裝滿了", "裝滿了")
+	st.held = {}
+
+	-- 慢檔看得清楚一小步一小步：1/5 倍一步才 1 模擬秒多
+	T.speed("1/5")
+	st.body.water_deficit = 3
+	local t0 = island_clock.now()
+	island_actors.apply_intent(st, { action = "drink" })
+	T.eq(st.act.kind, "busy", "開始喝，不是立刻好")
+	T.eq(st.wake, nil, "還沒喝完，沒有回報")
+	T.pass(60, 30)
+	local e = island_clock.now() - t0
+	T.eq(st.act.kind, "busy", "過了 " .. e .. " 模擬秒還在喝（1.2 L 要 120 秒）")
+	T.eq(island_actors.body_state(st), "work", "動作紀錄的 state 是 work（跟吃一樣）")
+	-- 水一口一口進身體：喝下去的量跟過了幾秒成比例（身體這段時間照樣失水，留一點餘裕）
+	T.check(math.abs(st.body.water_deficit - (3 - island_actors.DRINK_L_PER_S * e)) < 0.05,
+		("%.1f 秒喝下 %.2f L（缺水剩 %.3f）"):format(e, island_actors.DRINK_L_PER_S * e, st.body.water_deficit))
+	-- 被打斷：跟「頭浸在水裡」那條一樣，手上的動作被換掉
+	st.act = { kind = "idle" }
+	local after = st.body.water_deficit
+	T.pass(120, 30)
+	T.check(st.body.water_deficit >= after - 1e-9, "打斷後沒有再多喝（缺水 " .. after .. " → " .. st.body.water_deficit .. "）")
+	T.check(after < 3 - 0.3, "打斷前喝下去的算數（缺水剩 " .. after .. "）")
+
+	-- 完整喝完：2 模擬分鐘，回報在喝完才給
+	T.speed()
+	st.body.water_deficit = 1
+	T.eq(T.intent(st, { action = "drink" }, 20), "捧起溪水喝了，口不渴了", "喝完了")
+	T.check(st.last_act and math.abs(st.last_act.sim_s - 120) <= 1.5,
+		"捧溪水 1.2 L 花了 " .. tostring(st.last_act and st.last_act.sim_s) .. " 模擬秒（應為 120）")
+	T.remove(st)
+end)
+
+case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝開水不帶病原→倒進水囊、竹筒還是開水；鍋裡不夠、沒有空容器、沒火、鍋裡有水煮飯都照實講", function()
 	local g = T.flat(-250, 170, 14)
 	T.set_day(1)
 	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天

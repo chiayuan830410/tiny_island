@@ -392,9 +392,70 @@ case("對象指名：指名吃野果、身上沒有，不會改成喝水囊", fu
 	island_actors.do_eat(st, "九芎上的野果")
 	T.eq(st.wake, "身上沒有野果", "照實回報沒有")
 	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
-	-- 沒指名：照舊，沒有吃的就喝水囊
+	-- 沒指名：照舊，沒有吃的就喝水囊（喝要花時間，喝完才有回報）
 	island_actors.do_eat(st, "")
+	island_actors.busy_step(st, st.act.left)
 	T.eq(st.wake, "喝光了水囊裡的水，口不渴了；水囊空了", "沒指名的預設行為保留")
+end)
+
+-- 喝水照喝的量算時間（SPEC §4.3 喝水、附錄 B「喝水的速度」）：不開引擎，用 step 同一份 busy_step 推
+local function drink_fake(deficit)
+	local st = fake({ { name = "island_items:waterskin_full", count = 1 } })
+	st.body.water_deficit = deficit
+	island_actors.do_eat(st, "") -- 身上沒吃的：喝水囊，跟 drink 走同一條喝的路
+	return st
+end
+-- 照 dt 一小步一小步推到做完（或推滿 max 秒）
+local function run_busy(st, dt, max)
+	local t = 0
+	while st.act.kind == "busy" and t < (max or math.huge) - 1e-9 do
+		local used = math.min(dt, (max or math.huge) - t)
+		island_actors.busy_step(st, used)
+		t = t + used
+	end
+	return t
+end
+
+case("喝水要花時間：秒數跟喝的量成比例，喝完才有回報", function()
+	local rate = island_actors.DRINK_L_PER_S
+	T.eq(rate, 0.01, "每模擬秒 10 mL")
+	local st = drink_fake(3)
+	T.eq(st.act.kind, "busy", "開始喝，不是立刻好")
+	T.check(math.abs(st.act.left - 1.8 / rate) < 1e-6, "水囊 1.8 L 要 180 模擬秒（" .. st.act.left .. "）")
+	T.eq(st.act.hand, "island_items:waterskin_full", "手上拿著水囊")
+	T.eq(st.held[1].name, "island_items:waterskin_empty", "那一格一開始就從水囊倒出來")
+	T.eq(st.wake, nil, "還沒喝完，沒有回報")
+	run_busy(st, 1)
+	T.eq(st.act.kind, "idle", "喝完了")
+	T.check(math.abs(st.body.water_deficit - 1.2) < 1e-9, "整囊 1.8 L 都進了身體（缺水剩 " .. st.body.water_deficit .. "）")
+	T.eq(st.wake, "喝光了水囊裡的水，還是渴；水囊空了", "渴不渴照喝完時的身體講")
+end)
+
+case("喝水被打斷：已經喝下去的算數，沒喝到的沒有", function()
+	local st = drink_fake(3)
+	run_busy(st, 1, 60) -- 喝了 60 模擬秒
+	T.eq(st.act.kind, "busy", "還在喝")
+	T.check(math.abs(st.body.water_deficit - 2.4) < 1e-9, "60 秒喝下 0.6 L（缺水剩 " .. st.body.water_deficit .. "）")
+	st.act = { kind = "idle" } -- 被打斷（頭浸到水裡、換了別的事）：動作被換掉，之後不再推它
+	run_busy(st, 1)
+	T.check(math.abs(st.body.water_deficit - 2.4) < 1e-9, "打斷後不再多喝")
+	T.eq(st.wake, nil, "沒有喝完的回報")
+	T.eq(st.held[1].name, "island_items:waterskin_empty", "水囊已經倒空（沒喝完的算灑了）")
+end)
+
+case("喝水在各倍速：一步多長都喝一樣多、花一樣久", function()
+	-- 慢檔一小步不到 1 模擬秒；快檔切成每步最多 1 秒（QUANTUM_S）；伺服器卡頓時每步會拉長（MAX_SUBSTEPS）
+	for _, dt in ipairs({ 0.18, 1, 3.6, 7, 50 }) do
+		local st = drink_fake(3)
+		local t = run_busy(st, dt)
+		T.check(t >= 180 - 1e-9 and t < 180 + dt, ("一步 %s 秒：180 秒喝完（推了 %s 秒）"):format(dt, t))
+		T.check(math.abs(st.body.water_deficit - 1.2) < 1e-9, ("一步 %s 秒：喝下 1.8 L（缺水剩 %s）"):format(dt, st.body.water_deficit))
+		T.eq(st.wake, "喝光了水囊裡的水，還是渴；水囊空了", "一步 " .. dt .. " 秒的回報")
+		-- 推到一半：喝下去的量只看過了幾秒，不看一步多長
+		local half = drink_fake(3)
+		run_busy(half, dt, 90)
+		T.check(math.abs(half.body.water_deficit - 2.1) < 1e-9, ("一步 %s 秒：90 秒喝下 0.9 L（缺水剩 %s）"):format(dt, half.body.water_deficit))
+	end
 end)
 
 case("對象指名：要做的東西沒有做法，不會把提到的材料當成品", function()
