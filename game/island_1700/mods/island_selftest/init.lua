@@ -102,7 +102,18 @@ function T.ground(x, z, r)
 			return { x = x, y = y + 1, z = z }
 		end
 	end
-	error("找不到地面 " .. x .. "," .. z)
+	-- 偶爾才發生（2027-01-01 整合時十幾次完整測試裡一次），原因還沒查到：把這一柱實際是什麼寫進錯誤訊息
+	local seen = {}
+	for y = 168, -10, -1 do
+		local n = core.get_node({ x = x, y = y, z = z }).name
+		seen[n] = (seen[n] or 0) + 1
+	end
+	local parts = {}
+	for n, c in pairs(seen) do
+		parts[#parts + 1] = n .. "×" .. c
+	end
+	table.sort(parts)
+	error("找不到地面 " .. x .. "," .. z .. "（這一柱：" .. table.concat(parts, "、") .. "）")
 end
 
 -- 測試用的平台：以 (cx,cz) 為中心鋪一塊半徑 r 的草地，上面清空、下面填土，回傳中心的站立座標。

@@ -50,7 +50,7 @@ end
 -- 拿地圖核對一筆：
 -- 區塊載著、那一格已經不是火＝拿掉（不經 on_destruct 的改動，例如整塊地被重寫）；
 -- 區塊載著＝照那堆火自己記的時刻（節點 meta 的 out_at，世界時鐘，island_nodes.light_fire 寫的）記下什麼時候燒完；
--- 燒完的時刻已過＝算熄了（沒人在附近的區塊不會跑，方塊要等有人走近、引擎補跑計時器才會真的消失）。
+-- 區塊沒在跑、燒完的時刻已過＝算熄了（方塊要等有人走近、引擎補跑計時器才會真的消失）。
 local function check(h, rec, now)
 	local node = core.get_node_or_nil(rec)
 	if node and not M.is_fire(node.name) then
@@ -66,7 +66,8 @@ local function check(h, rec, now)
 			dirty = true
 		end
 	end
-	if rec.out and now >= rec.out then
+	-- 區塊在跑的火由它自己的計時器熄（熄的時候經 on_destruct 除名）；這裡只管沒在跑的
+	if rec.out and now >= rec.out and not (node and core.compare_block_status(rec, "active")) then
 		fires[h] = nil
 		dirty = true
 		return false
