@@ -20,24 +20,27 @@ def _rot(rx, ry, rz):
     return my @ mx @ mz
 
 
-def box(name, size, pos, color, paint=(), rot=(0, 0, 0), pivot=None, ornament=False):
+def box(name, size, pos, color, paint=(), rot=(0, 0, 0), pivot=None, ornament=False, bone=None):
     """一個方塊。size＝(左右, 上下, 前後)；pos＝中心；rot＝繞 (x, y, z) 轉幾度，繞 pivot（沒給＝中心）。
-    ornament：不算進身高（角、鬃毛、雞冠——點選框與身高只看身體）"""
+    ornament：不算進身高（角、鬃毛、雞冠——點選框與身高只看身體）。
+    bone：跟著哪一節骨頭動（沒給＝身體，不動）；骨頭在模型的 bones 表"""
     p = {"name": name, "size": tuple(size), "pos": tuple(pos), "color": color, "paint": list(paint),
          "rot": tuple(rot)}
     if pivot is not None:
         p["pivot"] = tuple(pivot)
     if ornament:
         p["ornament"] = True
+    if bone:
+        p["bone"] = bone
     return p
 
 
-def limb(name, base, length, thick, color, rx=0, rz=0, ry=0, paint=(), ornament=False):
+def limb(name, base, length, thick, color, rx=0, rz=0, ry=0, paint=(), ornament=False, bone=None):
     """從 base 長出去的一根（腿、脖子、尾巴、角）：沒轉之前朝正上方。
     rx 正＝往前倒、rz 正＝往 −x 倒，最後 ry 繞直立軸轉（正＝−x 那邊往前擺）。回傳 (部件, 末端的位置)"""
     b = np.array(base, dtype=float)
     part = box(name, (thick[0], length, thick[1]), (b[0], b[1] + length / 2, b[2]), color, paint,
-               rot=(rx, ry, rz), pivot=tuple(b), ornament=ornament)
+               rot=(rx, ry, rz), pivot=tuple(b), ornament=ornament, bone=bone)
     return part, tuple(b + _rot(rx, ry, rz) @ np.array([0, length, 0]))
 
 
@@ -49,6 +52,8 @@ def mirrored(part):
     if "pivot" in part:
         q["pivot"] = (-part["pivot"][0], part["pivot"][1], part["pivot"][2])
     q["rot"] = (part["rot"][0], -part["rot"][1], -part["rot"][2])
+    if "bone" in part:
+        q["bone"] = part["bone"] + "_r"   # 另一邊的部件跟著另一邊的骨頭（bones 表裡 pair=True 的那節）
     for rule in q["paint"]:
         if "x" in rule:
             rule["x"] = (1 - rule["x"][1], 1 - rule["x"][0])
@@ -65,6 +70,40 @@ EYE = "eye"
 
 def eye_rule(z, y, color=EYE):
     return {"c": color, "faces": SIDES, "z": z, "y": y}
+
+
+# ------------------------------------------------------------------ 動畫（只是外觀）
+# 每個模型可以有三樣動畫資料（build.py 寫進 .glb 與 model_sizes.lua；遊戲照牠走多快選一段、定播放速度）：
+#   bones：會動的幾節骨頭 {名字: bone(支點, 接在哪一節上, pair)}；部件用 box(bone=…) 指定跟哪一節動。
+#          pair=True＝左右一對：另一邊自動產生「名字_r」，支點左右對稱。
+#   tracks：動畫段 {段名: [swing(…), …]}；每一段長 1 秒＝一個完整的週期（一步、一下拍翅、一次擺尾），
+#           遊戲用「每秒幾個週期」當播放速度，所以走得快就擺得快。
+#   motion：遊戲怎麼從移動速度算每秒幾個週期（kind 與那種算法要的尺寸，公尺）：
+#     legs   用腳走：Froude 數＝v²／(g·hip)，低於門檻用 walk、以上用 run；一步的長度照動態相似（island_animals/init.lua 的 GAIT）
+#     flap   拍翅：每秒 hz 下，跟速度無關
+#     wave   蛇：身體上的波一秒往後傳 v 公尺，一個週期＝一個波長 wave
+#     swim   魚：擺尾頻率照體長 body 與速度
+# 新的物種只要在自己的產生函式裡給 bones／tracks／motion（或用 quadruped() 就自動有），不用改遊戲的程式。
+WALK_SWING = 22   # 四足走路時腿前後擺幾度（單邊）【假設：照片目測】
+RUN_SWING = 35    # 小跑（對角腿一起）時【假設】
+
+
+def bone(pivot, parent="root", pair=False):
+    return {"pivot": tuple(pivot), "parent": parent, "pair": pair}
+
+
+def swing(bone_name, axis, amp, phase=0.0, mirror=None):
+    """這節骨頭繞 axis（模型的 x／y／z 軸，角度照 box 的 rot 慣例）來回擺 ±amp 度；
+    phase＝在週期裡慢多少（0–1）。mirror＝另一邊那節（名字_r）再慢多少；None＝沒有另一邊"""
+    return {"bone": bone_name, "axis": axis, "amp": amp, "phase": phase, "mirror": mirror}
+
+
+# 四足：走路＝同側先後腿接著（後左、前左、後右、前右各差四分之一週期）；小跑＝對角的兩條腿一起
+# 【文獻：Hildebrand 的步態分類，憑記憶、這次沒重新查證】
+QUAD_TRACKS = {
+    "walk": [swing("leg_hind", "x", WALK_SWING, 0.0, 0.5), swing("leg_front", "x", WALK_SWING, 0.25, 0.5)],
+    "run": [swing("leg_hind", "x", RUN_SWING, 0.0, 0.5), swing("leg_front", "x", RUN_SWING, 0.5, 0.5)],
+}
 
 
 # ------------------------------------------------------------------ 體型資料
@@ -183,7 +222,7 @@ def quadruped(name, zh, ppm, palette, g, paint=None):
     leg_x, leg_z = width / 2 - lw / 2, length / 2 - lt / 2 - length * 0.03
     for tag, z in (("front", leg_z), ("hind", -leg_z)):
         parts += pair(box(f"leg_{tag}", (lw, leg_len, lt), (-leg_x, leg_len / 2, z), "leg",
-                          paint.get("leg", [{"c": "hoof", "y": (0, 0.09)}])))
+                          paint.get("leg", [{"c": "hoof", "y": (0, 0.09)}]), bone=f"leg_{tag}"))
     nl, nw, nt, lean = g["neck"]
     neck_base = (0, back - nt * 0.75, length / 2 - nt * 0.45)
     neck, neck_end = limb("neck", neck_base, nl, (nw, nt), "coat", rx=lean, paint=paint.get("neck", ()))
@@ -204,7 +243,10 @@ def quadruped(name, zh, ppm, palette, g, paint=None):
     tail, tail_end = limb("tail", (0, back - 0.03, -length / 2 + tt / 2), tl, (tw, tt), "coat", rx=-tail_rx,
                           paint=paint.get("tail", ()))
     parts.append(tail)
-    model = {"name": name, "zh": zh, "ppm": ppm, "palette": palette, "parts": parts}
+    model = {"name": name, "zh": zh, "ppm": ppm, "palette": palette, "parts": parts,
+             # 腿從上端（接軀幹那裡）擺；髖高取軀幹中線的高度【假設：髖關節在軀幹裡、看不到】
+             "bones": {f"leg_{tag}": bone((-leg_x, leg_len, z), pair=True) for tag, z in (("front", leg_z), ("hind", -leg_z))},
+             "tracks": QUAD_TRACKS, "motion": {"kind": "legs", "hip": back - depth / 2}}
     anchors = {"head": head_c, "head_size": (hw, hh, hl), "snout": snout_c, "snout_size": (sw, sh, sl),
                "neck_base": neck_base, "neck_end": neck_end, "tail_end": tail_end,
                "back": back, "trunk": (length, width, depth), "leg": (lw, lt, leg_len, leg_x, leg_z)}
@@ -511,9 +553,8 @@ def chicken(name, zh):
     parts.append(box("body", (bw, bh, bl), (0, leg + bh / 2, 0), "body", body_paint, rot=(-12, 0, 0)))
     parts += pair(box("wing", (0.015, bh * 0.6, bl * 0.62), (-bw / 2 - 0.006, leg + bh * 0.58, -bl * 0.05), "wing",
                       rot=(-12, 0, 0)))
-    for p in pair(box("leg", (0.016, leg + 0.02, 0.016), (-bw * 0.22, (leg + 0.02) / 2, 0.0), "leg")):
-        parts.append(p)
-    parts += pair(box("foot", (0.03, 0.01, 0.055), (-bw * 0.22, 0.005, 0.02), "leg"))
+    parts += pair(box("leg", (0.016, leg + 0.02, 0.016), (-bw * 0.22, (leg + 0.02) / 2, 0.0), "leg", bone="leg"))
+    parts += pair(box("foot", (0.03, 0.01, 0.055), (-bw * 0.22, 0.005, 0.02), "leg", bone="leg"))
     neck_base = (0, leg + bh * 0.62, bl * 0.36)
     neck, neck_end = limb("neck", neck_base, c["neck"] + bh * 0.3, (bw * 0.5, bw * 0.5), "neck", rx=18)
     parts.append(neck)
@@ -537,7 +578,11 @@ def chicken(name, zh):
             sickle, _ = limb("sickle", tail_end, c["tail"] * 0.55, (bw * 0.3, bl * 0.22), "tail", rx=-140,
                              paint=[{"c": "tail_hi", "faces": ("+x", "-x"), "bands": ("y", 0.06, 0.5)}], ornament=True)
             parts.append(sickle)
-    return {"name": name, "zh": zh, "ppm": 120, "palette": pal, "parts": parts}
+    # 兩腳輪流；髖在身體中間的高度【假設】
+    return {"name": name, "zh": zh, "ppm": 120, "palette": pal, "parts": parts,
+            "bones": {"leg": bone((-bw * 0.22, leg + 0.02, 0.0), pair=True)},
+            "tracks": {"walk": [swing("leg", "x", 25, 0.0, 0.5)], "run": [swing("leg", "x", 40, 0.0, 0.5)]},
+            "motion": {"kind": "legs", "hip": leg + bh / 2}}
 
 
 # ------------------------------------------------------------------ 鳥、狐蝠（在空中：翅膀張開）
@@ -553,6 +598,9 @@ BIRD_BODY_PAINT = [{"c": "belly", "faces": ("-y",), "z": (0, 0.55)}, {"c": "brea
 BIRD_HEAD_PAINT = [eye_rule((0.55, 0.8), (0.5, 0.8)), {"c": "ear", "faces": SIDES, "z": (0.1, 0.5), "y": (0.2, 0.7)}]
 
 
+BIRD_FLAP_HZ = 12  # 棕耳鵯每秒拍翅幾下【假設：查無；同體重（約 60–80 g）鳴禽的量級，憑記憶】
+
+
 def bird():
     """飛著：身體有厚度，翅膀從肩往上揚再往外平伸"""
     parts = [
@@ -562,12 +610,18 @@ def bird():
         box("beak", (0.014, 0.014, 0.03), (0, 0.072, 0.142), "beak"),
         box("tail", (0.05, 0.014, 0.12), (0, 0.062, -0.13), "tail", [{"c": "belly", "faces": ("-z",)}]),
     ]
-    inner, elbow = limb("wing_in", (-0.034, 0.08, 0.005), 0.09, (0.016, 0.105), "wing", rz=58,
-                        paint=[{"c": "body", "y": (0, 0.35)}])
-    outer, _ = limb("wing_out", elbow, 0.10, (0.012, 0.085), "wing", rz=80, paint=[{"c": "wing_tip", "y": (0.55, 1)}])
+    shoulder = (-0.034, 0.08, 0.005)
+    inner, elbow = limb("wing_in", shoulder, 0.09, (0.016, 0.105), "wing", rz=58,
+                        paint=[{"c": "body", "y": (0, 0.35)}], bone="wing_in")
+    outer, _ = limb("wing_out", elbow, 0.10, (0.012, 0.085), "wing", rz=80, paint=[{"c": "wing_tip", "y": (0.55, 1)}],
+                    bone="wing_out")
     parts += pair(inner) + pair(outer)
     parts += pair(box("foot", (0.01, 0.012, 0.03), (-0.018, 0.008, -0.05), "leg"))   # 腳收在肚子下面
-    return {"name": "bird", "zh": "鳥（棕耳鵯，飛）", "ppm": 200, "palette": BIRD_PAL, "parts": parts}
+    return {"name": "bird", "zh": "鳥（棕耳鵯，飛）", "ppm": 200, "palette": BIRD_PAL, "parts": parts,
+            "bones": {"wing_in": bone(shoulder, pair=True), "wing_out": bone(elbow, "wing_in", pair=True)},
+            # 拍翅：上臂從高舉擺到略低於水平，翼尖晚一點跟上（兩邊同時）【假設：幅度照片目測】
+            "tracks": {"fly": [swing("wing_in", "z", 40, 0.0, 0.0), swing("wing_out", "z", 18, -0.1, 0.0)]},
+            "motion": {"kind": "flap", "hz": BIRD_FLAP_HZ}}
 
 
 def bird_perch():
@@ -594,6 +648,9 @@ BAT_PAL = {"body": "#3a2a20", "mantle": "#d9b46a", "head": "#4a3426", "snout": "
            "wing": "#2a2422", "finger": "#4a403a", "eye": "#0a0a0a", "foot": "#1f1613", "belly": "#4a382c"}
 
 
+BAT_FLAP_HZ = 2.5  # 臺灣狐蝠每秒拍翅幾下【假設：查無；大型狐蝠屬的量級，憑記憶】
+
+
 def bat():
     """飛著：身體有厚度，上臂往上揚、翼尖略往下，翼膜上看得到指骨"""
     parts = [
@@ -603,13 +660,18 @@ def bat():
         box("snout", (0.032, 0.03, 0.045), (0, 0.048, 0.138), "snout"),
     ]
     parts += pair(box("ear", (0.018, 0.03, 0.01), (-0.02, 0.1, 0.07), "ear"))
-    inner, elbow = limb("wing_in", (-0.04, 0.07, 0.0), 0.22, (0.014, 0.17), "wing", rz=68,
-                        paint=[{"c": "finger", "z": (0.9, 1)}])
+    shoulder = (-0.04, 0.07, 0.0)
+    inner, elbow = limb("wing_in", shoulder, 0.22, (0.014, 0.17), "wing", rz=68,
+                        paint=[{"c": "finger", "z": (0.9, 1)}], bone="wing_in")
     outer, _ = limb("wing_out", elbow, 0.25, (0.01, 0.15), "wing", rz=100,
-                    paint=[{"c": "finger", "z": (0.88, 1)}, {"c": "finger", "bands": ("y", 0.085, 0.14)}])
+                    paint=[{"c": "finger", "z": (0.88, 1)}, {"c": "finger", "bands": ("y", 0.085, 0.14)}],
+                    bone="wing_out")
     parts += pair(inner) + pair(outer)
     parts += pair(box("foot", (0.012, 0.012, 0.045), (-0.025, 0.03, -0.13), "foot"))
-    return {"name": "bat", "zh": "狐蝠（飛）", "ppm": 160, "palette": BAT_PAL, "parts": parts}
+    return {"name": "bat", "zh": "狐蝠（飛）", "ppm": 160, "palette": BAT_PAL, "parts": parts,
+            "bones": {"wing_in": bone(shoulder, pair=True), "wing_out": bone(elbow, "wing_in", pair=True)},
+            "tracks": {"fly": [swing("wing_in", "z", 35, 0.0, 0.0), swing("wing_out", "z", 22, -0.12, 0.0)]},
+            "motion": {"kind": "flap", "hz": BAT_FLAP_HZ}}
 
 
 def bat_roost():
@@ -642,12 +704,14 @@ def rat():
         box("snout", (0.022, 0.02, 0.025), (0, 0.025, 0.11), "body", [{"c": "nose", "faces": ("+z",)}]),
     ]
     parts += pair(box("ear", (0.006, 0.022, 0.02), (-0.02, 0.058, 0.058), "ear"))
-    parts += pair(box("leg_front", (0.012, 0.014, 0.018), (-0.02, 0.007, 0.04), "foot"))
-    parts += pair(box("leg_hind", (0.014, 0.014, 0.03), (-0.022, 0.007, -0.035), "foot"))
+    parts += pair(box("leg_front", (0.012, 0.014, 0.018), (-0.02, 0.007, 0.04), "foot", bone="leg_front"))
+    parts += pair(box("leg_hind", (0.014, 0.014, 0.03), (-0.022, 0.007, -0.035), "foot", bone="leg_hind"))
     t1, e1 = limb("tail_a", (0, 0.02, -0.055), 0.09, (0.01, 0.01), "tail", rx=-95)
     t2, _ = limb("tail_b", e1, 0.08, (0.007, 0.007), "tail", rx=-82)
     parts += [t1, t2]
-    return {"name": "rat", "zh": "老鼠", "ppm": 260, "palette": pal, "parts": parts}
+    return {"name": "rat", "zh": "老鼠", "ppm": 260, "palette": pal, "parts": parts,
+            "bones": {"leg_front": bone((-0.02, 0.014, 0.04), pair=True), "leg_hind": bone((-0.022, 0.014, -0.035), pair=True)},
+            "tracks": QUAD_TRACKS, "motion": {"kind": "legs", "hip": 0.035}}
 
 
 def lizard():
@@ -662,14 +726,26 @@ def lizard():
         box("head", (0.022, 0.017, 0.035), (0, 0.018, 0.053), "head",
             [eye_rule((0.4, 0.7), (0.5, 0.9)), {"c": "belly", "faces": ("-y",)}]),
     ]
-    t1, e1 = limb("tail_a", (0, 0.014, -0.035), 0.09, (0.02, 0.016), "tail", rx=-90, paint=side_band)
-    t2, e2 = limb("tail_b", (e1[0], e1[1], e1[2]), 0.08, (0.013, 0.011), "tail", rx=-93)
-    t3, _ = limb("tail_c", (e2[0], e2[1], e2[2]), 0.06, (0.007, 0.006), "tail", rx=-90)
+    t0 = (0, 0.014, -0.035)
+    t1, e1 = limb("tail_a", t0, 0.09, (0.02, 0.016), "tail", rx=-90, paint=side_band, bone="tail_a")
+    t2, e2 = limb("tail_b", (e1[0], e1[1], e1[2]), 0.08, (0.013, 0.011), "tail", rx=-93, bone="tail_b")
+    t3, _ = limb("tail_c", (e2[0], e2[1], e2[2]), 0.06, (0.007, 0.006), "tail", rx=-90, bone="tail_c")
     parts += [t1, t2, t3]
+    bones = {"tail_a": bone(t0), "tail_b": bone(e1, "tail_a"), "tail_c": bone(e2, "tail_b")}
     for tag, z, rz in (("front", 0.025, 75), ("hind", -0.03, 75)):
-        leg, _ = limb(f"leg_{tag}", (-0.012, 0.012, z), 0.028, (0.008, 0.01), "leg", rz=rz, rx=20 if tag == "front" else -20)
+        leg, _ = limb(f"leg_{tag}", (-0.012, 0.012, z), 0.028, (0.008, 0.01), "leg", rz=rz, rx=20 if tag == "front" else -20,
+                      bone=f"leg_{tag}")
         parts += pair(leg)
-    return {"name": "lizard", "zh": "蜥蜴（長尾南蜥）", "ppm": 420, "palette": pal, "parts": parts}
+        bones[f"leg_{tag}"] = bone((-0.012, 0.012, z), pair=True)
+    # 四肢往兩側張開，腿在水平面上前後划；對角的前後腳一起，尾巴跟著左右擺成往後傳的波
+    # 【假設：蜥蜴爬行的步態憑記憶，幅度照片目測】
+    crawl = [swing("leg_front", "y", 30, 0.0, 0.5), swing("leg_hind", "y", 30, 0.5, 0.5),
+             swing("tail_a", "y", 12, 0.0), swing("tail_b", "y", 14, -0.15), swing("tail_c", "y", 16, -0.3)]
+    return {"name": "lizard", "zh": "蜥蜴（長尾南蜥）", "ppm": 420, "palette": pal, "parts": parts,
+            "bones": bones, "tracks": {"walk": crawl}, "motion": {"kind": "legs", "hip": 0.016}}
+
+
+SNAKE_WAVE_M = 0.45  # 蛇身上一個波長多長（公尺）＝模型 S 形兩個彎的長度【假設】
 
 
 def snake():
@@ -684,18 +760,25 @@ def snake():
             (0.08, 0.012, -10)]
     x, z = 0.0, 0.16
     heading = 180.0  # 從頭後面往尾巴排
+    bones, slither = {}, []
     for k, (ln, th, turn) in enumerate(segs):
         heading += turn
         dx, dz = math.sin(math.radians(heading)), math.cos(math.radians(heading))
         cx, cz = x + dx * ln / 2, z + dz * ln / 2
         last = k == len(segs) - 1
         parts.append(box(f"seg{k}", (th, th * 0.85, ln + th * 0.6), (cx, th * 0.425, cz), "tail" if last else "body",
-                         [] if last else paint, rot=(0, heading, 0)))
+                         [] if last else paint, rot=(0, heading, 0), bone=f"seg{k}"))
+        # 每一節從前端的關節擺、接在前一節上；擺的時間一節比一節晚，彎曲就從頭往尾巴傳
+        bones[f"seg{k}"] = bone((x, 0.012, z), f"seg{k - 1}" if k else "root")
+        slither.append(swing(f"seg{k}", "y", 12, -k / len(segs)))
         x, z = x + dx * ln, z + dz * ln
     parts.append(box("head", (0.048, 0.022, 0.055), (0, 0.014, 0.18), "head",
                      [eye_rule((0.45, 0.75), (0.4, 0.9)), {"c": "belly", "faces": ("-y",)}]))
     parts.append(box("muzzle", (0.024, 0.016, 0.02), (0, 0.012, 0.212), "head", [{"c": "belly", "faces": ("-y",)}]))
-    return {"name": "snake", "zh": "蛇（赤尾青竹絲）", "ppm": 300, "palette": pal, "parts": parts}
+    # 蜿蜒前進時身體幾乎順著自己的波走、不大打滑：一個週期往前一個波長
+    # 【假設：憑記憶（Gray 對遊蛇的觀察）；波長取這個模型 S 形的長度】
+    return {"name": "snake", "zh": "蛇（赤尾青竹絲）", "ppm": 300, "palette": pal, "parts": parts,
+            "bones": bones, "tracks": {"walk": slither}, "motion": {"kind": "wave", "wave": SNAKE_WAVE_M}}
 
 
 # ------------------------------------------------------------------ 椰子蟹
@@ -717,13 +800,18 @@ def crab():
         box("tail_fold", (0.13, 0.05, 0.07), (0, 0.04, -0.06), "belly", [{"c": "edge", "bands": ("z", 0.03, 0.3)}]),
     ]
     parts += pair(box("eye_stalk", (0.014, 0.035, 0.014), (-0.035, 0.185, 0.11), "stalk", [{"c": "eye", "y": (0.55, 1)}]))
+    bones, walk = {}, []
     # 步足：從頭胸甲兩側往外上方拱起，再折下來踩地；前兩對長，第三對短，各往前後張開
     for k, (z, ry, reach) in enumerate(((0.085, 38, 0.17), (0.035, 0, 0.18), (-0.01, -40, 0.12))):
         up, knee = limb(f"leg{k}_a", (-0.095, 0.12, z), reach, (0.034, 0.034), "leg", rz=52, ry=ry,
-                        paint=[{"c": "joint", "y": (0.82, 1)}])
+                        paint=[{"c": "joint", "y": (0.82, 1)}], bone=f"leg{k}")
         down, _ = limb(f"leg{k}_b", knee, knee[1] / math.cos(math.radians(22)), (0.024, 0.024), "leg", rz=158, ry=ry,
-                       paint=[{"c": "claw_tip", "y": (0.78, 1)}])
+                       paint=[{"c": "claw_tip", "y": (0.78, 1)}], bone=f"leg{k}")
         parts += pair(up) + pair(down)
+        bones[f"leg{k}"] = bone((-0.095, 0.12, z), pair=True)
+        # 相鄰的腳、對面的腳輪流：前後划，划回去的時候抬起來
+        ph = 0.5 * (k % 2)
+        walk += [swing(f"leg{k}", "y", 14, ph, 0.5), swing(f"leg{k}", "z", 8, ph + 0.25, 0.5)]
     # 一對大螯舉在身體前面，左大右小：臂、厚厚的掌、上下兩指
     for side, k in ((-1, 1.3), (1, 1.0)):
         ry = 28 * side
@@ -737,32 +825,44 @@ def crab():
         for tag, dy, th in (("up", 0.026, 0.032), ("down", -0.03, 0.022)):
             parts.append(box(f"claw_{tag}{side}", (0.05 * k, th * k, 0.07 * k), (palm[0], wy + dy * k, palm[2] + 0.075 * k),
                              "claw", [{"c": "claw_tip", "z": (0.45, 1)}], rot=(0, ry, 0), pivot=(wrist[0], wy, wrist[2])))
-    return {"name": "crab", "zh": "椰子蟹", "ppm": 140, "palette": pal, "parts": parts}
+    # 朝頭的方向走（不是橫著走）【假設：椰子蟹屬異尾類，憑記憶是往前走；沒查到文獻】；腳的節奏照動態相似算（不是哺乳類，【假設】）
+    return {"name": "crab", "zh": "椰子蟹", "ppm": 140, "palette": pal, "parts": parts,
+            "bones": bones, "tracks": {"walk": walk}, "motion": {"kind": "legs", "hip": 0.12}}
 
 
 # ------------------------------------------------------------------ 魚（一個實體＝一群：幾條排在一起）
 
 def one_fish(tag, at, length, height, thick, yaw, body_paint, tail_paint, dorsal=True):
+    """一條魚：身體整條跟著 {tag}_body 這節左右擺，尾鰭是接在身體後端的 {tag}_tail。回傳 (部件, 骨頭)"""
     x, y, z = at
-    parts = [box(f"{tag}_body", (thick, height, length * 0.72), (x, y, z), "body", body_paint, rot=(0, yaw, 0))]
+    body_b, tail_b = f"{tag}_body", f"{tag}_tail"
+    parts = [box(f"{tag}_body", (thick, height, length * 0.72), (x, y, z), "body", body_paint, rot=(0, yaw, 0), bone=body_b)]
     c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     back = length * 0.46
     parts.append(box(f"{tag}_tail", (thick * 0.4, height * 0.85, length * 0.24), (x - s * back, y, z - c * back),
-                     "fin", tail_paint, rot=(0, yaw, 0)))
+                     "fin", tail_paint, rot=(0, yaw, 0), bone=tail_b))
     front = length * 0.40
     parts.append(box(f"{tag}_head", (thick * 0.8, height * 0.72, length * 0.12), (x + s * front, y - height * 0.02, z + c * front),
-                     "body", [eye_rule((0.2, 0.8), (0.45, 0.85))], rot=(0, yaw, 0)))
+                     "body", [eye_rule((0.2, 0.8), (0.45, 0.85))], rot=(0, yaw, 0), bone=body_b))
     if dorsal:
         parts.append(box(f"{tag}_dorsal", (thick * 0.3, height * 0.18, length * 0.35), (x, y + height * 0.58, z - c * length * 0.03),
-                         "fin", rot=(0, yaw, 0)))
-    return parts
+                         "fin", rot=(0, yaw, 0), bone=body_b))
+    joint = length * 0.36  # 尾柄：身體後端
+    bones = {body_b: bone((x, y, z)), tail_b: bone((x - s * joint, y, z - c * joint), body_b)}
+    return parts, bones
 
 
 def school(name, zh, ppm, pal, length, height, thick, spots, body_paint, tail_paint):
-    parts = []
+    parts, bones, swim = [], {}, []
     for k, (x, y, z, yaw) in enumerate(spots):
-        parts += one_fish(f"f{k}", (x, y + height / 2, z), length, height, thick, yaw, body_paint, tail_paint)
-    return {"name": name, "zh": zh, "ppm": ppm, "palette": pal, "parts": parts}
+        p, b = one_fish(f"f{k}", (x, y + height / 2, z), length, height, thick, yaw, body_paint, tail_paint)
+        parts += p
+        bones.update(b)
+        # 身體小幅擺、尾鰭大幅擺且晚四分之一拍；每條魚錯開，不要整群同一拍【假設：幅度照片目測】
+        ph = k * 0.37
+        swim += [swing(f"f{k}_body", "y", 6, ph), swing(f"f{k}_tail", "y", 28, ph - 0.25)]
+    return {"name": name, "zh": zh, "ppm": ppm, "palette": pal, "parts": parts,
+            "bones": bones, "tracks": {"swim": swim}, "motion": {"kind": "swim", "body": length}}
 
 
 def fish():

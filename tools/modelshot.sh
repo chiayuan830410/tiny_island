@@ -2,7 +2,8 @@
 # 遊戲內實拍：在容器裡開真的 Luanti 客戶端（軟體繪圖），把每個動物模型排在半空中拍照。
 # 改了動物外觀（tools/animal_models.sh）之後用這支確認引擎裡真的畫得出來、貼圖對得上。
 # 不碰主伺服器、不接大腦；世界是暫時的（server/testdata/modelshot-*，每次重建）。
-# 用法：tools/modelshot.sh <輸出資料夾>   → 輸出 ingame_01.png、ingame_02.png…（大的動物在前幾張）與 client.log
+# 用法：tools/modelshot.sh <輸出資料夾>   → 輸出 ingame_01.png、ingame_02.png…（大的動物在前幾張，不動的）、
+#   ingame_01_p1.png…p4（動畫停在週期的四個時刻）與 client.log
 cd "$(dirname "$0")/.."
 [[ -n "$1" ]] || { print "用法：tools/modelshot.sh <輸出資料夾>"; exit 1 }
 out="${1:A}"

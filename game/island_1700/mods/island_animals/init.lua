@@ -14,6 +14,7 @@ dofile(MP .. "/life.lua")
 --   all＝這種動物不分公母大小都同一個；f／m＝成年母／成年公（沒寫 m＝公母共用 f 的）；
 --   young＝幼體專用的模型，用到 young_days 天大（沒寫＝到成年）。沒成年的公的用 f 的模型。
 --   rest＝停著不動時換的姿勢（鳥收翅站著、狐蝠倒掛）；在動的時候用 all。
+--   在動的時候播哪一段動畫、播多快：模型產生器寫在 model_sizes.lua 的 motion（見下面「動畫」）。
 --   走動時身體佔多高（過不過得去、游水吃水多深）＝成體模型的實際高度，不另外寫一個數（SPEC §3.6）。
 --   不同物種不共用模型（自動測試會檢查）。
 local SPECIES = {
@@ -238,7 +239,7 @@ local function look_props(model, scale)
 	local size = SIZES[model]
 	local half = (size.width + size.length) / 4 * scale
 	return {
-		mesh = "island_" .. model .. ".obj",
+		mesh = "island_" .. model .. ".glb",
 		textures = { "island_" .. model .. ".png" },
 		visual_size = { x = scale, y = scale, z = scale },
 		collisionbox = { -half, 0, -half, half, math.max(MIN_BOX_H, size.height * scale), half },
@@ -256,18 +257,78 @@ function island_animals.apply_look(self, def, now_day)
 	end
 end
 
--- 有停棲姿勢的（鳥、狐蝠）：在動用飛的樣子，停著換成收翅的樣子
-local function show_pose(self)
-	local look = SPECIES[self._sp].look
-	if not look.rest then
-		return
+-- ------------------------------------------------------------------
+-- 動畫（只是外觀：不讀也不改任何規則用的狀態以外的東西，位置、碰撞、走多快都不受影響）。
+-- 在動的時候照移動速度播一段、停下來就關掉（回到站著的姿勢）。
+-- 播放速度＝每秒幾個週期（模型裡每一段長 1 秒＝一個週期）。速度用的是「模擬的公尺／模擬秒」、
+-- 播放用真實秒：腿照這種動物那個速度真正的節奏動，跟 /speed 檔位無關（1 倍速時一個模擬秒
+-- 只佔 1/72 真實秒，照畫面上的位移去配步頻會快到看不見）。
+-- ------------------------------------------------------------------
+local GRAVITY = 9.81 -- m/s²
+-- 用腳走的：動態相似（Alexander）——一步的長度／髖高＝STRIDE_K ×（Froude 數）^STRIDE_EXP，
+-- Froude 數＝v²／(g·髖高)；超過 RUN_FROUDE 換成跑的那一段（走轉跑約在 0.5，Alexander 1989）
+local GAIT = { stride_k = 2.3, stride_exp = 0.3, run_froude = 0.5 }
+-- 魚：Bainbridge（1958）的擺尾頻率與速度 v＝L(3f−4)／4 反過來算 f＝(4v／L＋4)／3（L 體長，公尺）
+local ANIM_MAX_HZ = 6      -- 一秒最多幾個週期：再快客戶端畫不出來，只會看到亂閃【假設】
+local ANIM_RESEND = 0.15   -- 播放速度變了超過這個比例才重送給客戶端（省網路）
+
+-- 這個模型、用 speed 公尺／模擬秒在動（scale＝個體放大幾倍，幼獸腿短、步子小）：
+-- 播哪一段、每秒幾個週期。模型沒有動畫＝nil
+function island_animals.gait(model, speed, scale)
+	local m = SIZES[model] and SIZES[model].motion
+	if not m or not speed or speed <= 0 then
+		return nil
 	end
-	local model = self._going and look.all or look.rest
+	local has = {}
+	for _, t in ipairs(m.tracks) do
+		has[t] = true
+	end
+	local track, hz = m.tracks[1], nil
+	if m.kind == "legs" then
+		local hip = m.hip * (scale or 1)
+		local fr = speed * speed / (GRAVITY * hip)
+		track = (fr >= GAIT.run_froude and has.run) and "run" or "walk"
+		hz = speed / (hip * GAIT.stride_k * fr ^ GAIT.stride_exp)
+	elseif m.kind == "flap" then
+		hz = m.hz
+	elseif m.kind == "wave" then
+		hz = speed / (m.wave * (scale or 1))
+	elseif m.kind == "swim" then
+		hz = (4 * speed / (m.body * (scale or 1)) + 4) / 3
+	end
+	return track, math.min(ANIM_MAX_HZ, hz)
+end
+
+-- 一個伺服器步看一次：換姿勢（鳥、狐蝠停著收翅）、開關與調整動畫。
+-- 換成沒有這段動畫的模型之前要先停掉（引擎的規定），所以先停、再換、再播
+local function show_motion(self)
+	local def = SPECIES[self._sp]
+	local look, obj = def.look, self.object
+	local model = self._model or look.all
+	if look.rest then
+		model = self._going and look.all or look.rest
+	end
+	local track, hz
+	if self._going then
+		track, hz = island_animals.gait(model, self._pace, self._shown)
+	end
+	if self._anim and self._anim ~= track then
+		obj:stop_animation(self._anim)
+		self._anim = nil
+	end
 	if model ~= self._model then
 		self._model = model
-		self.object:set_properties(look_props(model, 1))
+		obj:set_properties(look_props(model, self._shown or 1))
+	end
+	if track and track ~= self._anim then
+		obj:play_animation(track, { speed = hz })
+		self._anim, self._anim_hz = track, hz
+	elseif track and math.abs(hz - self._anim_hz) > ANIM_RESEND * self._anim_hz then
+		obj:update_animation(track, { speed = hz })
+		self._anim_hz = hz
 	end
 end
+island_animals.show_motion = show_motion -- 自動測試用
 
 function island_animals.zh_of(entname)
 	local sp = SPECIES[entname:match("^island_animals:(%w+)$") or ""]
@@ -541,9 +602,10 @@ local function nearest_threat(pos, range)
 	return best
 end
 
--- 往 dir 的方向挪 dist 公尺（依介質）。回傳 false＝被擋住、一步都沒動
-local function move(self, def, pos, dir, dist)
+-- 用 speed 公尺／模擬秒往 dir 的方向挪 dt 模擬秒（依介質）。回傳 false＝被擋住、一步都沒動
+local function move(self, def, pos, dir, speed, dt)
 	local obj = self.object
+	local dist = speed * dt
 	local np, moved = pos, 0
 	if def.medium == "ground" then
 		local far = dist + 1
@@ -573,6 +635,7 @@ local function move(self, def, pos, dir, dist)
 	obj:set_yaw(core.dir_to_yaw(dir))
 	obj:move_to(np, true) -- 平順位移
 	self._going = dir
+	self._pace = speed -- 只給動畫用（走多快就擺多快）
 	return true
 end
 
@@ -611,7 +674,7 @@ local function animal_step(self, dt, first)
 		or (def.active == "day" and is_day()) or (def.active == "night" and not is_day())
 	if not active then
 		if def.medium == "air" and vector.distance(pos, self._home) > 2 then
-			move(self, def, pos, vector.direction(pos, self._home), def.wander * dt)
+			move(self, def, pos, vector.direction(pos, self._home), def.wander, dt)
 		end
 		return
 	end
@@ -626,7 +689,7 @@ local function animal_step(self, dt, first)
 			-- 衝刺體力：用完只能小跑（被追垮的那一刻）
 			self._wind = math.max(0, (self._wind or def.sprint or 6) - dt)
 			local spd = self._wind > 0 and def.flee_speed or def.flee_speed * SPENT_FACTOR
-			move(self, def, pos, away, spd * dt)
+			move(self, def, pos, away, spd, dt)
 			self._flee = FLEE_HOLD_S
 			return
 		end
@@ -667,7 +730,7 @@ local function animal_step(self, dt, first)
 		if vector.length(back) > LEASH_M[def.medium] and vector.dot(back, self._dir) < 0 then
 			self._dir = vector.normalize(back)
 		end
-		if not move(self, def, pos, self._dir, def.wander * walk_t) then
+		if not move(self, def, pos, self._dir, def.wander, walk_t) then
 			self._dir = vector.multiply(self._dir, -1) -- 被擋住（岸、籬笆、陡坡）就掉頭
 		end
 	end
@@ -690,7 +753,7 @@ island_clock.on_tick(function(dt, _, first)
 		if le.object:get_pos() then
 			animal_step(le, dt, first)
 			if first and le.object:get_pos() then
-				show_pose(le) -- 一個伺服器步只看一次，省得同一步裡來回換
+				show_motion(le) -- 一個伺服器步只看一次，省得同一步裡來回換
 			end
 		else
 			alive[le] = nil

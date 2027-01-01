@@ -1,13 +1,20 @@
 # 動物模型產生器（tools/animal_models.sh 在容器裡跑這支）。
 # 每種動物的部件尺寸與顏色在 shapes.py；這支只負責把那份資料變成三樣東西：
-#   1. island_animals/models/island_<名字>.obj 與 textures/island_<名字>.png（遊戲用）
-#   2. island_animals/model_sizes.lua（每個模型的實際大小；遊戲的點選框與身高從這裡來，不另外抄一份）
+#   1. island_animals/models/island_<名字>.glb 與 textures/island_<名字>.png（遊戲用）
+#   2. island_animals/model_sizes.lua（每個模型的實際大小與動法；遊戲的點選框、身高、動畫播多快從這裡來，不另外抄一份）
 #   3. 給人看的總覽圖（每個模型一張側面＋一張斜角，另加一排同比例的排排站）
 # 座標：x 左右、y 上下（腳底＝0）、z 前後（頭朝 +z），單位公尺；
-# 寫進 .obj 時乘 10（Luanti 的慣例：模型 10 單位＝1 格＝1 公尺）。
+# 寫進模型檔時乘 10（Luanti 的慣例：模型 10 單位＝1 格＝1 公尺）。
+#
+# 為什麼是 glTF（.glb）：要有會動的腿，模型檔得帶骨頭與動畫；Luanti 5.18 讀得到的有 .b3d、.x、.gltf／.glb，
+# .obj 是死的。glTF 是公開規格、JSON 加一段二進位，不用另外裝工具就寫得出來；而且引擎支援「剛體」
+# 的骨頭（整塊部件跟著一節骨頭動，不用算權重），正好配我們一塊塊的方塊。
+# 做法：每一節骨頭＝一個 glTF node，上面掛那一節的部件；動畫只轉骨頭（旋轉），不搬位置。
 import argparse
+import json
 import math
 import os
+import struct
 import sys
 
 import numpy as np
@@ -16,7 +23,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shapes  # noqa: E402
 
-OBJ_UNITS_PER_M = 10      # Luanti：模型 10 單位＝1 公尺
+UNITS_PER_M = 10      # Luanti：模型 10 單位＝1 公尺
 UV_INSET_TEXEL = 0.05     # 貼圖座標往內縮多少格（避免取到隔壁那一格的顏色）
 TEXEL_JITTER = 0.07       # 每一格顏色的明暗隨機幅度（毛皮的顆粒感；0＝純色）
 ATLAS_SIZES = (32, 64, 128, 256)
@@ -147,23 +154,189 @@ def build(model):
     return np.array(verts), np.array(uvs), quads, img, owner
 
 
-def write_obj(path, model, verts, uvs, quads):
-    lines = [f"# {model['zh']}（tools/animal_models 產生，不要手改；改 shapes.py 再重跑 tools/animal_models.sh）",
-             f"o {model['name']}"]
-    for v in verts * OBJ_UNITS_PER_M:
-        lines.append("v %.4f %.4f %.4f" % tuple(v))
-    for t in uvs:
-        lines.append("vt %.6f %.6f" % tuple(t))
-    normals = []
-    for q in quads:
-        n = np.cross(verts[q[1]] - verts[q[0]], verts[q[2]] - verts[q[0]])
-        normals.append(n / (np.linalg.norm(n) or 1))
-    for n in normals:
-        lines.append("vn %.4f %.4f %.4f" % tuple(n))
-    for k, q in enumerate(quads):
-        lines.append("f " + " ".join(f"{i + 1}/{i + 1}/{k + 1}" for i in q))
-    with open(path, "w") as f:
-        f.write("\n".join(lines) + "\n")
+# ---------------------------------------------------------------- glTF 輸出
+
+# 我們的座標 → glTF 檔裡的座標：繞直立軸轉半圈（x、z 都變號）。
+# 為什麼：引擎讀 glTF 時把 z 變號（轉成它自己的左手座標），讀 .obj 時是把 x 變號；
+# 先轉半圈再讓引擎變 z，畫出來就跟原本的 .obj 一模一樣（頭的方向、左右都不變）。
+TO_FILE = np.diag([-1.0, 1.0, -1.0])
+TRACK_SAMPLES = 16   # 一個週期取幾個關鍵格（中間引擎線性內插）
+AXES = {"x": 0, "y": 1, "z": 2}
+
+
+def axis_rot(axis, deg):
+    """跟 box 的 rot 同一套慣例：繞某一軸轉幾度"""
+    r = [0, 0, 0]
+    r[AXES[axis]] = deg
+    return rot_matrix(*r)
+
+
+def quat_of(m):
+    """旋轉矩陣 → 四元數 (x, y, z, w)"""
+    t = m[0, 0] + m[1, 1] + m[2, 2]
+    if t > 0:
+        s = math.sqrt(t + 1) * 2
+        q = ((m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, s / 4)
+    else:
+        i = int(np.argmax([m[0, 0], m[1, 1], m[2, 2]]))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = math.sqrt(1 + m[i, i] - m[j, j] - m[k, k]) * 2
+        q = [0, 0, 0, 0]
+        q[i] = s / 4
+        q[j] = (m[j, i] + m[i, j]) / s
+        q[k] = (m[k, i] + m[i, k]) / s
+        q[3] = (m[k, j] - m[j, k]) / s
+    q = np.array(q)
+    return q / np.linalg.norm(q)
+
+
+def twin_name(name):
+    return name if name == "root" else name + "_r"
+
+
+def bone_table(model):
+    """所有骨頭（含左右對稱自動產生的另一邊）：名字 → (支點, 接在哪一節)。root＝身體，支點在原點"""
+    out = {"root": ((0.0, 0.0, 0.0), None)}
+    for name, b in model.get("bones", {}).items():
+        out[name] = (b["pivot"], b["parent"])
+        if b["pair"]:
+            px, py, pz = b["pivot"]
+            out[name + "_r"] = ((-px, py, pz), twin_name(b["parent"]))
+    return out
+
+
+def expand_track(model, swings):
+    """動畫段展開成每節骨頭的一串擺動（含另一邊）：骨頭 → [(軸, 幅度, 相位), …]。
+    另一邊：繞 x 的照舊，繞 y、z 的變號（左右對稱的動作）"""
+    bones = bone_table(model)
+    out = {}
+    for sw in swings:
+        items = [(sw["bone"], sw["amp"], sw["phase"])]
+        if sw["mirror"] is not None:
+            items.append((sw["bone"] + "_r", sw["amp"] * (1 if sw["axis"] == "x" else -1), sw["phase"] + sw["mirror"]))
+        for name, amp, phase in items:
+            if name not in bones:
+                raise SystemExit(f"{model['name']}：動畫用到沒有的骨頭 {name}")
+            out.setdefault(name, []).append((sw["axis"], amp, phase))
+    return out
+
+
+def pose(moves, t):
+    """t（0–1，週期裡的位置）這一刻的轉動；同一節有好幾個擺動就照順序疊起來"""
+    m = np.eye(3)
+    for axis, amp, phase in moves:
+        m = axis_rot(axis, amp * math.sin(2 * math.pi * (t + phase))) @ m
+    return m
+
+
+def write_glb(path, model, verts, uvs, quads, owner):
+    bones = bone_table(model)
+    names = list(bones)
+    index = {n: i for i, n in enumerate(names)}
+    parts = model["parts"]
+    for p in parts:
+        if p.get("bone", "root") not in bones:
+            raise SystemExit(f"{model['name']}：部件 {p['name']} 接在沒有的骨頭 {p.get('bone')}")
+    blob = bytearray()
+    views, accessors = [], []
+
+    def add(data, comp, kind, target=None, minmax=False):
+        """一段資料 → bufferView＋accessor，回傳 accessor 的編號"""
+        while len(blob) % 4:
+            blob.append(0)
+        raw = data.astype(np.uint16 if comp == 5123 else np.float32).tobytes()
+        view = {"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw)}
+        if target:
+            view["target"] = target
+        blob.extend(raw)
+        views.append(view)
+        n = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[kind]
+        acc = {"bufferView": len(views) - 1, "componentType": comp, "count": int(data.size // n), "type": kind}
+        if minmax:
+            d = data.reshape(-1, n)
+            acc["min"] = [float(x) for x in d.min(axis=0)]
+            acc["max"] = [float(x) for x in d.max(axis=0)]
+        accessors.append(acc)
+        return len(accessors) - 1
+
+    meshes, mesh_of = [], {}
+    for name in names:
+        qs = [q for q in quads if parts[owner[q[0]]].get("bone", "root") == name]
+        if not qs:
+            continue
+        pivot = np.array(bones[name][0])
+        pos, nor, uv, idx = [], [], [], []
+        for q in qs:
+            n = np.cross(verts[q[1]] - verts[q[0]], verts[q[2]] - verts[q[0]])
+            n = TO_FILE @ (n / (np.linalg.norm(n) or 1))
+            base = len(pos)
+            for i in q:
+                pos.append(TO_FILE @ (verts[i] - pivot) * UNITS_PER_M)
+                nor.append(n)
+                uv.append((uvs[i][0], 1 - uvs[i][1]))   # glTF 的貼圖座標原點在左上
+            idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+        attrs = {"POSITION": add(np.array(pos), 5126, "VEC3", 34962, True),
+                 "NORMAL": add(np.array(nor), 5126, "VEC3", 34962),
+                 "TEXCOORD_0": add(np.array(uv), 5126, "VEC2", 34962)}
+        meshes.append({"name": name, "primitives": [{"attributes": attrs, "indices": add(np.array(idx), 5123, "SCALAR", 34963),
+                                                      "material": 0}]})
+        mesh_of[name] = len(meshes) - 1
+
+    nodes = []
+    for name in names:
+        pivot, parent = bones[name]
+        rel = np.array(pivot) - np.array(bones[parent][0] if parent else (0, 0, 0))
+        node = {"name": name, "translation": [float(x) for x in TO_FILE @ rel * UNITS_PER_M]}
+        if name in mesh_of:
+            node["mesh"] = mesh_of[name]
+        kids = [index[n] for n in names if bones[n][1] == name]
+        if kids:
+            node["children"] = kids
+        nodes.append(node)
+
+    animations = []
+    times = np.linspace(0, 1, TRACK_SAMPLES + 1)   # 頭尾同一個姿勢，循環時接得起來
+    for track, swings in sorted(model.get("tracks", {}).items()):
+        t_acc = add(times, 5126, "SCALAR", minmax=True)
+        samplers, channels = [], []
+        for name, moves in expand_track(model, swings).items():
+            qs = [quat_of(TO_FILE @ pose(moves, t) @ TO_FILE.T) for t in times]
+            for k in range(1, len(qs)):   # 同一個轉動有兩種寫法（q 與 −q），挑跟前一格同號的，內插才不會繞遠路
+                if np.dot(qs[k], qs[k - 1]) < 0:
+                    qs[k] = -qs[k]
+            samplers.append({"input": t_acc, "output": add(np.array(qs), 5126, "VEC4"), "interpolation": "LINEAR"})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": index[name], "path": "rotation"}})
+        animations.append({"name": track, "samplers": samplers, "channels": channels})
+
+    doc = {
+        "asset": {"version": "2.0", "generator": "tiny_island tools/animal_models（不要手改；改 shapes.py 再重跑）"},
+        "scene": 0, "scenes": [{"nodes": [index["root"]]}],
+        "nodes": nodes, "meshes": meshes,
+        # 貼圖不放進檔案裡：引擎照 textures 屬性給（island_<名字>.png），這裡只標「用第 1 張」
+        "materials": [{"name": model["name"], "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        "textures": [{"sampler": 0}],
+        "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
+        "buffers": [{"byteLength": 0}], "bufferViews": views, "accessors": accessors,
+    }
+    if animations:
+        doc["animations"] = animations
+    while len(blob) % 4:
+        blob.append(0)
+    doc["buffers"][0]["byteLength"] = len(blob)
+    js = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode()
+    js += b" " * ((4 - len(js) % 4) % 4)
+    body = struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + bytes(blob)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body)
+
+
+def motion_of(model):
+    """給遊戲的動法資料：怎麼從速度算播放速度（shapes.py 的 motion）＋有哪幾段動畫"""
+    if not model.get("tracks"):
+        return None
+    m = dict(model["motion"])
+    m["tracks"] = sorted(model["tracks"])
+    return m
 
 
 def measure(model, verts, owner):
@@ -293,15 +466,27 @@ def make_sheet(built, path, per_row=3):
     sheet.save(path)
 
 
-def write_sizes_lua(path, sizes):
-    lines = ["-- 每個動物模型的實際大小（公尺）。tools/animal_models 產生，不要手改：",
+def lua_value(v):
+    if isinstance(v, str):
+        return '"%s"' % v
+    if isinstance(v, (list, tuple)):
+        return "{ " + ", ".join(lua_value(x) for x in v) + " }"
+    return ("%.3f" % v).rstrip("0").rstrip(".")
+
+
+def write_sizes_lua(path, sizes, motions):
+    lines = ["-- 每個動物模型的實際大小（公尺）與動法。tools/animal_models 產生，不要手改：",
              "-- 改 tools/animal_models/shapes.py 再重跑 tools/animal_models.sh。",
              "-- height：站著時頭頂多高（角不算）；length：鼻尖到尾端；width：身體最寬處。",
+             "-- motion：模型裡有哪幾段動畫（tracks）、遊戲怎麼從移動速度算播放速度（kind 與尺寸，公尺；",
+             "--   legs＝hip 髖高、flap＝hz 每秒拍幾下、wave＝蛇身一個波長、swim＝body 魚的體長）；沒有＝不會動的姿勢。",
              "return {"]
     for name in sorted(sizes):
         s = sizes[name]
-        lines.append('\t%s = { height = %.2f, length = %.2f, width = %.2f },' % (
-            name, s["height"], s["length"], s["width"]))
+        row = 'height = %.2f, length = %.2f, width = %.2f' % (s["height"], s["length"], s["width"])
+        if motions.get(name):
+            row += ", motion = { " + ", ".join("%s = %s" % (k, lua_value(v)) for k, v in sorted(motions[name].items())) + " }"
+        lines.append('\t%s = { %s },' % (name, row))
     lines.append("}")
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -313,20 +498,21 @@ def main():
     ap.add_argument("--sheet", help="總覽圖要存到哪裡（不給就不畫）")
     args = ap.parse_args()
     models = shapes.all_models()
-    built, sizes = {}, {}
+    built, sizes, motions = {}, {}, {}
     for d in ("models", "textures"):
         os.makedirs(os.path.join(args.mod, d), exist_ok=True)
     for model in models:
         verts, uvs, quads, tex, owner = build(model)
         name = model["name"]
-        write_obj(os.path.join(args.mod, "models", f"island_{name}.obj"), model, verts, uvs, quads)
+        write_glb(os.path.join(args.mod, "models", f"island_{name}.glb"), model, verts, uvs, quads, owner)
+        motions[name] = motion_of(model)
         tex.save(os.path.join(args.mod, "textures", f"island_{name}.png"), optimize=True)
         sizes[name] = measure(model, verts, owner)
         built[name] = (model, verts, uvs, quads, tex, sizes[name])
         print("%-16s %-8s 站高 %.2f 全長 %.2f 寬 %.2f　%d 個部件　貼圖 %d" % (
             name, model["zh"], sizes[name]["height"], sizes[name]["length"], sizes[name]["width"],
             len(model["parts"]), tex.size[0]))
-    write_sizes_lua(os.path.join(args.mod, "model_sizes.lua"), sizes)
+    write_sizes_lua(os.path.join(args.mod, "model_sizes.lua"), sizes, motions)
     if args.sheet:
         make_sheet(built, args.sheet)
         print("總覽圖：" + args.sheet)

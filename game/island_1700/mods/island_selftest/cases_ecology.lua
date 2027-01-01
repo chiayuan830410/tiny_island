@@ -265,7 +265,7 @@ case("動物的長相：每種都有自己的模型與貼圖、公母幼體照�
 		end
 		return f ~= nil
 	end
-	-- 每一種：用到的每個模型都有 .obj、有貼圖、有實際大小，而且沒有別的物種在用
+	-- 每一種：用到的每個模型都有 .glb、有貼圖、有實際大小，而且沒有別的物種在用
 	local owner, kinds = {}, 0
 	for sp, def in pairs(SP) do
 		kinds = kinds + 1
@@ -274,14 +274,14 @@ case("動物的長相：每種都有自己的模型與貼圖、公母幼體照�
 		for _, model in ipairs(models) do
 			T.check(not owner[model], ("%s 的模型 %s 沒有跟 %s 共用"):format(def.zh, model, tostring(owner[model])))
 			owner[model] = def.zh
-			T.check(exists(mp .. "/models/island_" .. model .. ".obj"), def.zh .. " 的模型檔在：" .. model)
+			T.check(exists(mp .. "/models/island_" .. model .. ".glb"), def.zh .. " 的模型檔在：" .. model)
 			T.check(exists(mp .. "/textures/island_" .. model .. ".png"), def.zh .. " 的貼圖檔在：" .. model)
 			local size = SIZES[model]
 			T.check(size and size.height > 0 and size.length > 0 and size.width > 0, def.zh .. " 的模型有實際大小：" .. model)
 		end
 		local props = core.registered_entities["island_animals:" .. sp].initial_properties
 		local first = def.look.all or def.look.f
-		T.eq(props.mesh, "island_" .. first .. ".obj", def.zh .. " 登記的模型")
+		T.eq(props.mesh, "island_" .. first .. ".glb", def.zh .. " 登記的模型")
 		T.eq(props.textures[1], "island_" .. first .. ".png", def.zh .. " 登記的貼圖")
 		T.eq(props.physical, false, def.zh .. " 的位置不交給引擎的碰撞")
 	end
@@ -312,10 +312,10 @@ case("動物的長相：每種都有自己的模型與貼圖、公母幼體照�
 		sex = "f", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
 	T.check(fawn and stag and doe, "鹿放得上去")
 	local fp, sp_, dp = fawn.object:get_properties(), stag.object:get_properties(), doe.object:get_properties()
-	T.eq(fp.mesh, "island_deer_doe.obj", "小公鹿用沒有角的模型")
-	T.eq(sp_.mesh, "island_deer_stag.obj", "成年公鹿用有角的模型")
+	T.eq(fp.mesh, "island_deer_doe.glb", "小公鹿用沒有角的模型")
+	T.eq(sp_.mesh, "island_deer_stag.glb", "成年公鹿用有角的模型")
 	T.eq(sp_.textures[1], "island_deer_stag.png", "貼圖跟著模型換")
-	T.eq(dp.mesh, "island_deer_doe.obj", "母鹿用沒有角的模型")
+	T.eq(dp.mesh, "island_deer_doe.glb", "母鹿用沒有角的模型")
 	T.check(math.abs(sp_.visual_size.y - 1) < 0.01, "成年公鹿照模型原尺寸（" .. sp_.visual_size.y .. "）")
 	T.check(math.abs(dp.visual_size.y - 1) < 0.01, "成年母鹿照模型原尺寸（" .. dp.visual_size.y .. "）")
 	T.check(fp.visual_size.y < 0.6, "初生的小鹿比成體小得多（" .. fp.visual_size.y .. "）")
@@ -329,7 +329,81 @@ case("動物的長相：每種都有自己的模型與貼圖、公母幼體照�
 	T.eq(SP.bird.look.rest, "bird_perch", "鳥有停棲的姿勢")
 	T.eq(SP.bat.look.rest, "bat_roost", "狐蝠有倒掛的姿勢")
 	local bird = core.add_entity(vector.offset(g, 0, 6, 0), "island_animals:bird"):get_luaentity()
-	T.wait(function() return bird.object:get_properties().mesh == "island_bird_perch.obj" end, 20, "鳥停著的時候是收翅的樣子")
+	T.wait(function() return bird.object:get_properties().mesh == "island_bird_perch.glb" end, 20, "鳥停著的時候是收翅的樣子")
+	island_animals.remove(bird)
+end)
+
+case("動物的動畫：在動的時候播、走得快擺得快、停下來就關掉；只是外觀，不動位置", function()
+	local SP, SIZES = island_animals.SPECIES, island_animals.MODEL_SIZES
+	local gait = island_animals.gait
+	-- 每一種在動的那個模型都有動畫；同一種的模型動畫段一樣（長大、換公母時不用重播）
+	for sp, def in pairs(SP) do
+		local moving = {}
+		for _, key in ipairs({ "all", "f", "m", "young" }) do
+			if def.look[key] then
+				moving[#moving + 1] = def.look[key]
+			end
+		end
+		local first = SIZES[moving[1]].motion
+		T.check(first and #first.tracks >= 1, def.zh .. " 在動的樣子有動畫")
+		for _, model in ipairs(moving) do
+			T.eq(table.concat(SIZES[model].motion.tracks, ","), table.concat(first.tracks, ","), def.zh .. " 的 " .. model .. " 動畫段跟同種的一樣")
+		end
+		if def.look.rest then
+			T.eq(SIZES[def.look.rest].motion, nil, def.zh .. " 停著的姿勢不動")
+		end
+	end
+	-- 用腳走的：閒晃是走、逃跑是跑，跑的時候一秒的步數比較多；幼獸（縮小）步子小、步數多
+	local walk_t, walk_hz = gait("deer_doe", SP.deer.wander)
+	local run_t, run_hz = gait("deer_doe", SP.deer.flee_speed)
+	T.eq(walk_t, "walk", "梅花鹿閒晃用走的")
+	T.eq(run_t, "run", "梅花鹿逃跑用跑的")
+	T.check(run_hz > walk_hz, ("跑得快擺得快（%.2f > %.2f 步／秒）"):format(run_hz, walk_hz))
+	local _, fawn_hz = gait("deer_doe", SP.deer.wander, 0.5)
+	T.check(fawn_hz > walk_hz, "小鹿同樣的速度步子比較碎")
+	T.eq(gait("deer_doe", 0), nil, "沒在動就沒有動畫")
+	T.eq(gait("bird", SP.bird.wander), "fly", "鳥飛的時候拍翅")
+	T.eq(gait("fish", SP.fish.wander), "swim", "魚游的時候擺尾")
+	local _, slow = gait("snake", 0.2)
+	local _, fast = gait("snake", 0.4)
+	T.check(fast > slow, "蛇爬得快扭得快")
+	for sp in pairs(SP) do
+		local _, hz = gait(SP[sp].look.all or SP[sp].look.f, math.max(SP[sp].wander, SP[sp].flee_speed))
+		T.check(hz and hz > 0 and hz <= 6, SP[sp].zh .. " 最快的時候一秒不超過 6 個週期（" .. tostring(hz) .. "）")
+	end
+
+	-- 放進世界：在動的時候動畫開著、停下來關掉，位置一點都沒被動到
+	local g = T.flat(-300, 290, 8)
+	T.set_day(5)
+	local today = island_clock.now() / DAY
+	local deer = island_animals.restore({ sp = "deer", id = 90201, pos = vector.offset(g, 0, 0.5, 0), home = g,
+		sex = "f", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
+	T.check(deer, "鹿放得上去")
+	local before = deer.object:get_pos()
+	deer._going, deer._pace = { x = 1, y = 0, z = 0 }, SP.deer.wander
+	island_animals.show_motion(deer)
+	local anims = deer.object:get_animations()
+	T.check(anims.walk and anims.walk.speed > 0, "走動的時候播走路的那一段")
+	deer._pace = SP.deer.flee_speed
+	island_animals.show_motion(deer)
+	anims = deer.object:get_animations()
+	T.check(anims.run and not anims.walk, "逃跑的時候換成跑的那一段")
+	deer._going = nil
+	island_animals.show_motion(deer)
+	T.eq(next(deer.object:get_animations()), nil, "停下來就關掉")
+	T.check(vector.equals(deer.object:get_pos(), before), "開關動畫不動牠的位置")
+	island_animals.remove(deer)
+
+	-- 鳥：飛的時候換張翅的模型並拍翅，停下來先關掉動畫再換收翅的模型
+	local bird = core.add_entity(vector.offset(g, 0, 6, 0), "island_animals:bird"):get_luaentity()
+	bird._going, bird._pace = { x = 1, y = 0, z = 0 }, SP.bird.wander
+	island_animals.show_motion(bird)
+	T.eq(bird.object:get_properties().mesh, "island_bird.glb", "鳥飛的時候張翅")
+	T.check(bird.object:get_animations().fly, "鳥飛的時候拍翅")
+	bird._going = nil
+	island_animals.show_motion(bird)
+	T.eq(bird.object:get_properties().mesh, "island_bird_perch.glb", "停下來收翅")
+	T.eq(next(bird.object:get_animations()), nil, "停著不拍翅")
 	island_animals.remove(bird)
 end)
 
