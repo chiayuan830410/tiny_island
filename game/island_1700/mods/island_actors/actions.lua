@@ -1947,13 +1947,7 @@ function island_actors.do_craft(st, target, reason)
 		st.act = { kind = "idle" }
 		return
 	end
-	-- 第二個場所（打鐵：鍛爐之外還要石砧；煎鹽：火邊之外身邊還要有海水）。
-	-- 不自己走過去：兩個場所都要在身邊，世界不替人挑地方
-	if recipe.near_also and not at_hand(st.obj:get_pos(), { [recipe.near_also] = true }) then
-		st.wake = "這裡做不了——" .. (recipe.near_also_zh or "少了合適的場所")
-		st.act = { kind = "idle" }
-		return
-	end
+	-- 第一個場所先看（SPEC §4.3.1「兩個場所條件」：沒有火講的是火，走到火邊才輪到第二個）
 	if recipe.near_node and not at_hand(st.obj:get_pos(), { [recipe.near_node] = true }) then
 		-- 場所是火邊、看得到火：材料工具都齊了，先走到火邊再做（SPEC §4.3.1）
 		local walking = FIRE[recipe.near_node]
@@ -1964,6 +1958,13 @@ function island_actors.do_craft(st, target, reason)
 			st.wake = "這裡做不了——" .. (recipe.near_zh or "少了合適的場所")
 			st.act = { kind = "idle" }
 		end
+		return
+	end
+	-- 第二個場所（打鐵：鍛爐之外還要石砧；煎鹽：火邊之外身邊還要有海水）。
+	-- 不自己走過去：兩個場所都要在身邊，世界不替人挑地方
+	if recipe.near_also and not at_hand(st.obj:get_pos(), { [recipe.near_also] = true }) then
+		st.wake = "這裡做不了——" .. (recipe.near_also_zh or "少了合適的場所")
+		st.act = { kind = "idle" }
 		return
 	end
 	-- 就地砌的（土牆、夯土牆、石砌牆、灶）：做完直接立在那一格，不經過手上
