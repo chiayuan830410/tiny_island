@@ -536,7 +536,7 @@ end
 
 -- 看火（SPEC §4.2 火光與煙）。距離、高度的單位都是公尺
 local FIRE_SIGHT = {
-	flame_m = 0.5,            -- 火焰的大小【假設：一根柴的營火，火焰約半公尺】
+	-- 火焰的大小不在這裡：照火的樣子（燒得正旺／火小了／只剩餘燼）寫在 island_nodes.FIRE.flame_m
 	flame_day_contrast = 0.1, -- 白天火焰跟背景的對比（夜裡＝1）【假設：大太陽下火焰很淡】
 	-- 夜裡火光看多遠：一根蠟燭的肉眼極限約 2.6 km（Krisciunas & Carona 2015, arXiv:1507.06270），
 	-- 營火比蠟燭亮得多，拿它當下限——比島的直徑（1 km）長，所以夜裡擋得住火光的只有山、樹、牆
@@ -600,6 +600,19 @@ local function far_clear(eye, target, far_end)
 	return true
 end
 
+-- 站在 pos、隔 d 公尺看 f 那堆火的火焰（island_sight.level 的 t）：自己會發光的東西，越暗越看得清楚（白天對比低）。
+-- 大小照火現在的樣子（island_nodes.flame_m）：只剩餘燼的要走近得多才看得出是一堆火。
+-- 連燒得正旺都認不出來的距離就不必查那堆火；遠處的火那一格可能沒載入，要查才讀進來
+local FLAME_M = island_nodes.FIRE.flame_m
+local function flame_of(f, d, cond)
+	local t = { size = FLAME_M.lively, glow = true, day_contrast = FIRE_SIGHT.flame_day_contrast }
+	if f and Sg.level(t, d, cond) >= Sg.RECOGNIZE then
+		core.load_area(f, f)
+		t.size = island_nodes.flame_m(f)
+	end
+	return t
+end
+
 -- 站在 pos 看得到哪些火：near＝看得出是一堆火的（最近那一堆）{ pos, d }；
 -- far＝其餘的，每堆 { pos, d, kind }，kind＝glow（火光）或 smoke（煙）。near_only＝只問看得出是火的那一堆
 local function fires_in_view(pos, cond, near_only)
@@ -612,9 +625,7 @@ local function fires_in_view(pos, cond, near_only)
 	local near, far = nil, {}
 	for _, f in ipairs(island_core.fires.list()) do
 		local d = vector.distance(pos, f)
-		-- 火焰本身：自己會發光的東西，越暗越看得清楚（白天對比低）
-		local flame = { size = C.flame_m, glow = true, day_contrast = C.flame_day_contrast }
-		if Sg.level(flame, d, cond) >= Sg.RECOGNIZE and (d < NEAR_M or Sg.clear(eye, f, SIGHT_ENV, GLOW_O)) then
+		if Sg.level(flame_of(f, d, cond), d, cond) >= Sg.RECOGNIZE and (d < NEAR_M or Sg.clear(eye, f, SIGHT_ENV, GLOW_O)) then
 			if not near or d < near.d then
 				near = { pos = f, d = d }
 			end
@@ -629,9 +640,8 @@ local function fires_in_view(pos, cond, near_only)
 	-- 延燒中的火：近的講得出燒的是什麼；遠的是一片火光、一大片煙
 	local wild
 	if island_fire and island_fire.count() > 0 then
-		-- 看得出是火的距離：跟營火同一個火焰、同一套視覺（island_sight），中間有東西擋著的不算
-		local flame = { size = C.flame_m, glow = true, day_contrast = C.flame_day_contrast }
-		local near_m = math.min(C.wild_near_max_m, Sg.range(flame, Sg.RECOGNIZE, cond))
+		-- 看得出是火的距離：一格延燒的火焰當成燒得正旺的營火那麼大、同一套視覺（island_sight），中間有東西擋著的不算
+		local near_m = math.min(C.wild_near_max_m, Sg.range(flame_of(nil, 0, cond), Sg.RECOGNIZE, cond))
 		local fuels, has = {}, {}
 		for _, hit in ipairs(island_fire.near(pos, near_m)) do
 			if hit.d < NEAR_M or Sg.clear(eye, hit.cell, SIGHT_ENV, GLOW_O) then
@@ -952,7 +962,7 @@ function island_actors.snapshot(st)
 					gkeys_people = true
 				end
 				-- 身上穿戴著的護甲看得出來（SPEC §3.5.1 護甲；從護甲的資料印，不比名字）
-				local worn = island_items.worn_zh(other.held)
+				local worn = island_items.worn_zh(other.held, island_actors.awake(other))
 				doing = doing .. (carrying and ("，" .. carrying) or "") .. (belly and ("，" .. belly) or "")
 					.. (worn and ("，" .. worn) or "")
 				local looks = other.body and island_body.looks(other.body)
@@ -1009,12 +1019,20 @@ function island_actors.snapshot(st)
 	end
 
 	-- 看在眼裡、拿在身上的東西，通則各附一句（SPEC §0 常識、附錄 G）
-	local gkeys = {}
+	-- 物品另外記「在身上」與「離多遠」：物品的條目一次附不完時，身上的先、近的先（island_guide.turn）
+	local gkeys, gheld, gdist = {}, {}, {}
+	local function gitem(name, d)
+		gkeys[#gkeys + 1] = name
+		if not gdist[name] or d < gdist[name] then
+			gdist[name] = d
+		end
+	end
 	if gkeys_people or st.carrying and #island_family.carried(st) > 0 then
 		gkeys[#gkeys + 1] = "infant"
 	end
 	for _, it in ipairs(st.held) do
-		gkeys[#gkeys + 1] = it.name
+		gitem(it.name, 0)
+		gheld[it.name] = true
 	end
 	if st.body and st.body.wounds and #st.body.wounds > 0 then
 		gkeys[#gkeys + 1] = "wound" -- 身上有傷：附「傷」那一條
@@ -1120,7 +1138,7 @@ function island_actors.snapshot(st)
 			if iname then
 				local lvl, d = item_look(pos, op, iname, cnt, cond)
 				if lvl >= Sg.IDENTIFY then
-					gkeys[#gkeys + 1] = iname
+					gitem(iname, d)
 					sight[iname] = "地上的" .. island_actors.item_zh(iname)
 					saw(d, "地上有" .. island_items.label(iname, used, hw)
 						.. (cnt > 1 and ("×" .. cnt) or "")
@@ -1143,7 +1161,7 @@ function island_actors.snapshot(st)
 		if cd <= CRATE_LOOK_M then
 			local inside = island_crate.contents(cpos)
 			for _, it in ipairs(inside) do
-				gkeys[#gkeys + 1] = it.name
+				gitem(it.name, cd)
 			end
 			crate_inside = island_items.list_zh(inside, true)
 			if #crate_inside == 0 then
@@ -1156,14 +1174,14 @@ function island_actors.snapshot(st)
 	for _, kpos in ipairs(island_crate.all_near(pos, SIGHT.crate_m, island_cart.is_cart)) do
 		if island_actors.store_seen(pos, kpos, cond) then
 			local kd = vector.distance(pos, kpos)
-			gkeys[#gkeys + 1] = island_cart.NODE
+			gitem(island_cart.NODE, kd)
 			sight[island_cart.NODE] = "牛車"
 			local puller = island_actors.cart_pulled(kpos)
 			local extra = ""
 			if kd <= CRATE_LOOK_M then
 				local inside = island_crate.contents(kpos)
 				for _, it in ipairs(inside) do
-					gkeys[#gkeys + 1] = it.name
+					gitem(it.name, kd)
 				end
 				local list = island_items.list_zh(inside, true)
 				extra = "，車上" .. (#list > 0 and ("有：" .. table.concat(list, "、")) or "是空的")
@@ -1189,7 +1207,7 @@ function island_actors.snapshot(st)
 	-- 看多遠跟身邊一個一個列的構件同一把尺
 	for _, s in ipairs(island_firing.look(pos, sight_r("part", cond))) do
 		for _, k in ipairs(s.keys) do
-			gkeys[#gkeys + 1] = k
+			gitem(k, s.d)
 		end
 		saw(s.d, s.zh .. "（" .. dir_word(s.pos.x - pos.x, s.pos.z - pos.z) .. "，" .. sight_dist(s.d)
 			.. (s.state and ("；" .. s.state) or "") .. "）", s.pos, s.names)
@@ -1215,7 +1233,7 @@ function island_actors.snapshot(st)
 		if (ndef.groups.crate or 0) > 0 and d <= CRATE_LOOK_M then
 			local inside = island_crate.contents(p)
 			for _, it in ipairs(inside) do
-				gkeys[#gkeys + 1] = it.name
+				gitem(it.name, d)
 			end
 			local list = island_items.list_zh(inside, true)
 			extra = "，" .. island_crate.inside_zh(p) .. "面" .. (#list > 0 and ("有：" .. table.concat(list, "、")) or "是空的")
@@ -1263,7 +1281,9 @@ function island_actors.snapshot(st)
 	-- 流水、出水的井：看得到的記下來，離開視線後還認得路（SPEC §4.2「記得的水」、§4.3 移動）；
 	-- 記得、走到那裡卻沒看到＝不再記得。跟喝水、裝水自己走過去用的是同一個判斷（known_spot）
 	local fw = known_spot(st, pos, "fresh")
-	fw = fw and fw.seen and fw.pos
+	-- 只記得、現在看不到的要變成 nil（不是 false）：下面拿「fw ~= nil」當「流水還看得到」，
+	-- false 會被當成看得到，方位欄那句「看過流水的地方在…」就永遠不出來
+	fw = fw and fw.seen and fw.pos or nil
 	if fw then
 		local d = vector.distance(pos, fw)
 		gkeys[#gkeys + 1] = "stream"
@@ -1489,7 +1509,7 @@ function island_actors.snapshot(st)
 	st.recall_at = recall
 
 	-- 工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
-	local held = island_items.list_zh(st.held)
+	local held = island_items.list_zh(st.held, nil, true) -- 穿戴類的註明穿著沒有（SPEC §3.5.1「穿戴」）
 	held[#held + 1] = island_actors.carried_carcass_zh(st) -- 扛著的屍體（SPEC §3.6）
 	local carrying = island_family.carrying_text(st, st)
 	if carrying then
@@ -1567,6 +1587,15 @@ function island_actors.snapshot(st)
 	end
 	st.ground_seen = ground_where
 	st.sight = sight
+	-- 「通則」欄（SPEC §4.2、附錄 G）：物品附整條（附過的隔一陣子才再附），其餘各一句。
+	-- 這裡只算不記：哪幾條真的送到了大腦，由送的那一邊回頭記（guide_delivered）——
+	-- 快照不只大腦在拿（走路途中、自動測試），拿一次就記一次的話，還沒送出去的條目會被當成附過了。
+	-- 這一份附了哪幾條先放在 st.guide_pending（跟 st.sight 一樣是「最近一份快照」的東西，不存檔）
+	local guide_lines
+	if island_guide then
+		guide_lines, st.guide_pending = island_guide.turn(gkeys, { held = gheld, dist = gdist,
+			sent = st.guide_sent, turn = (st.guide_turn or 0) + 1 })
+	end
 	local snap = {
 		["自己"] = me,
 		["時刻"] = time_phrase() .. moon_phrase(cond),
@@ -1577,13 +1606,32 @@ function island_actors.snapshot(st)
 		["地勢"] = ground_txt,
 		["遠處"] = #land_txt > 0 and land_txt or nil,
 		["貨箱裡"] = crate_inside,
-		["通則"] = island_guide and island_guide.briefs(gkeys),
+		["通則"] = guide_lines,
+		["查到的通則"] = st.guide_recent and #st.guide_recent > 0 and st.guide_recent or nil,
 		["方位"] = places,
 		["聽到"] = or_none(st.heard),
 		["記得"] = or_none(st.memory),
 		["剛剛"] = wake,
 	}
 	return snap
+end
+
+-- 這一份快照送到大腦了：記下這一次附了哪幾條物品的條目（SPEC §4.2「通則」欄：附過的隔一陣子才再附）。
+-- keys＝送出去的那一份快照算出來的 st.guide_pending（送的人在拿快照的當下抄下來）
+function island_actors.guide_delivered(st, keys)
+	local keep = island_guide.CFG.resend_turns
+	st.guide_turn = (st.guide_turn or 0) + 1
+	local sent = st.guide_sent or {}
+	for _, k in ipairs(keys or {}) do
+		sent[k] = st.guide_turn
+	end
+	-- 過了期限的不留：這張表跟著人存檔
+	for k, t in pairs(sent) do
+		if st.guide_turn - t >= keep then
+			sent[k] = nil
+		end
+	end
+	st.guide_sent = sent
 end
 
 -- ------------------------------------------------------------------
@@ -1909,8 +1957,18 @@ end
 -- 回傳 { pos, zh, seen＝在「看到」欄 }；對不上＝nil
 local function named_place(st, pos, target)
 	island_actors.snapshot(st)
+	local lists = { st.sight_at or {}, st.far_at or {}, st.recall_at or {} }
+	-- 對象整行照抄快照的那一行：就是那一行講的那一個。同一種東西看得到兩個時（南邊、西邊各一叢月桃）
+	-- 只比叫法會一律落到最近的那一個，抄了「西，不遠處」那一行卻往南走
+	for pass, list in ipairs(lists) do
+		for _, e in ipairs(list) do
+			if e.place and e.line and e.line ~= "" and target:find(e.line, 1, true) then
+				return { pos = e.place.pos, zh = e.place.zh, seen = pass == 1 }
+			end
+		end
+	end
 	-- 「看到」欄、「遠處」欄、「方位」欄；只有第一種是走得到旁邊的（其餘朝那裡走一段再看）
-	for pass, list in ipairs({ st.sight_at or {}, st.far_at or {}, st.recall_at or {} }) do
+	for pass, list in ipairs(lists) do
 		local best, bl, bd
 		for _, e in ipairs(list) do
 			local pl = e.place
@@ -2179,7 +2237,9 @@ dispatch = function(st, intent)
 		end
 		-- 走到看得到的一樣東西旁邊（停在離它 standoff 的地方；遠的一段一段走過去）
 		local function walk_beside(at, zh, standoff, seen_it)
-			local side = side_of(pos, at, standoff)
+			-- 看得到、而且已經「就在旁邊」（NEAR_M，跟快照同一把尺，SPEC §4.2）＝不用走：
+			-- 不然站在 2.6 m 的人會被當成還要再走 1.2 m，又因為那一小段太短被講成「已經在貨箱了」
+			local side = not (seen_it and vector.distance(pos, at) < NEAR_M) and side_of(pos, at, standoff)
 			if side then
 				walk_known(side, zh)
 			else
@@ -2807,7 +2867,7 @@ dispatch = function(st, intent)
 		end
 		-- 看得到、記得淡水（溪水、井水）、不在身邊：先走過去再裝（SPEC §4.3 喝水／裝水、「自動走過去」；以前只回「身邊沒有水」）。
 		-- 對象寫了兩樣容器＝容器之間倒水，不必去水邊；身上有裝著水的鍋時也不走：那是「從鍋裡倒」（SPEC §3.5.1）
-		if (#island_actors.containers_in(target) < 2 or not target:find("倒", 1, true))
+		if (#island_actors.containers_in(target, st) < 2 or not target:find("倒", 1, true))
 			and island_actors.held_fillable(st, target)
 			and not island_actors.held_water(st, target, function(c) return c.open_top end)
 			and not island_actors.at_hand(pos, island_actors.FRESH)
@@ -2916,6 +2976,10 @@ dispatch = function(st, intent)
 		island_actors.do_put_out(st, target)
 		return
 	end
+	if act == "put_on" or act == "take_off" then
+		island_actors.do_dress(st, target, act == "put_on") -- dress.lua
+		return
+	end
 	if act == "butcher" then
 		island_actors.do_butcher(st, target)
 		return
@@ -2959,7 +3023,27 @@ dispatch = function(st, intent)
 			done_wake = "歇了一會", pose = act, state = "stand" }
 		return
 	end
-	-- 沒有的動作（例如已經拿掉的 consult）：照實講沒有這個動作，不替他換成別的事做
+	if act == "consult" then
+		-- 查通則的一條（SPEC 附錄 G）：全文下一輪出現在「查到的通則」欄，留最近查的幾條。
+		-- 沒有這個名字、一個名字對到好幾條：照實回報，不替他挑一條
+		local answer, report = island_guide.consult(target)
+		if answer then
+			st.guide_recent = st.guide_recent or {}
+			for i = #st.guide_recent, 1, -1 do
+				if st.guide_recent[i] == answer then
+					table.remove(st.guide_recent, i) -- 重查同一條不佔新位子
+				end
+			end
+			st.guide_recent[#st.guide_recent + 1] = answer
+			while #st.guide_recent > island_guide.CFG.consult_keep do
+				table.remove(st.guide_recent, 1)
+			end
+		end
+		st.wake = report
+		st.act = { kind = "busy", effort = island_actors.EFFORT.consult, left = island_guide.CFG.consult_s, done_wake = report, state = "stand" }
+		return
+	end
+	-- 沒有的動作：照實講沒有這個動作，不替他換成別的事做
 	st.wake = "沒有「" .. act .. "」這個動作，什麼也沒做"
 	st.act = { kind = "idle" }
 end

@@ -97,22 +97,28 @@ case("竹梯：立在牆前面那一格、往上接；人站在梯子那一格�
 			core.set_node(vector.offset(base, dx, dy, -2), { name = WALL })
 		end
 	end
-	T.intent(st, { action = "walk", target = "北邊幾步" }, 120)
-	T.check(st.obj:get_pos().y < base.y + 1, "沒有梯子上不了牆（y=" .. st.obj:get_pos().y .. "）")
-	T.intent(st, { action = "walk", target = ("樹#%d,%d"):format(base.x, base.z) }, 60)
+	-- 走路的規則本身（island_move）：朝北直走，沒有梯子在牆前就被擋住
+	local feet = st.obj:get_pos()
+	local beyond = vector.offset(base, 0, 0, -6)
+	local _, _, status = island_move.advance(feet, beyond.x, beyond.z, 50, island_actors.BODY)
+	T.check(status ~= "arrived", "沒有梯子上不了牆（直走的結果：" .. tostring(status) .. "）")
 	T.eq(T.intent(st, { action = "place", target = "竹梯 北邊" }, 40), "把竹梯安好了", "第一架")
 	T.eq(T.intent(st, { action = "place", target = "竹梯 北邊" }, 40), "把竹梯安好了", "第二架接在上面")
 	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, LADDER, "牆前面那一格是梯子")
 	T.eq(core.get_node(vector.offset(base, 0, 1, -1)).name, LADDER, "上面接了一架")
 	T.check(seen(st):find("一架竹梯", 1, true), "看得到梯子：" .. seen(st))
-	-- 走過牆頭會從另一邊下去，所以記一路上到過多高
-	local top = -math.huge
+	-- 有了梯子：直走過得去，一路上最大的一步往上是四格牆的高度
+	local _, _, status2, _, up = island_move.advance(feet, beyond.x, beyond.z, 50, island_actors.BODY)
+	T.eq(status2, "arrived", "踩著兩架梯子直走過得了四格高的牆")
+	T.check(up > 3.5, ("爬上牆頭的那一步往上 %.1f 公尺"):format(up))
+	-- 角色說「北邊幾步」真的從梯子爬過牆頭，不是繞到牆的盡頭（牆往兩邊各伸 18 m）。
+	-- 不拿「一路上到過多高」來量：1 倍速一個伺服器步就走完這 6 m，取樣只看得到走完的那一點
 	island_actors.apply_intent(st, { action = "walk", target = "北邊幾步" })
-	T.wait(function()
-		top = math.max(top, st.obj:get_pos().y)
-		return st.act.kind == "idle"
-	end, 120, "走完")
-	T.check(top > base.y + 3, "踩著兩架梯子上了四格高的牆（最高 y=" .. top .. "）")
+	T.eq(#st.path, 1, "直線走過去，沒有繞路")
+	T.wait(function() return st.act.kind == "idle" end, 120, "走完")
+	local endp = st.obj:get_pos()
+	T.check(endp.z < base.z - 2.5 and math.abs(endp.x - base.x) < 1,
+		("翻過牆到了牆的另一邊（停在 %s）"):format(core.pos_to_string(vector.round(endp))))
 	T.remove(st)
 end)
 
@@ -265,7 +271,8 @@ case("木板與木作、木提桶：原木劈木板要斧頭；木板牆先做�
 		T.check(txt and txt:find(zh, 1, true), "通則查得到：" .. zh)
 	end
 	T.check(island_guide.lookup("竹籃"):find("整個拿得起來", 1, true), "通則講得出竹籃整個拿得起來")
-	T.check(not island_guide.lookup("竹籃"):find("拆掉（pick_up）得回", 1, true), "整個拿得起來的不講拆")
-	T.check(island_guide.lookup("木板牆"):find("拆掉（pick_up）得回木板×3；繩子收不回來", 1, true), "木板牆拆了得回什麼")
+	-- 通則的拆除句子講拆多久、得回什麼（SPEC §4.5「拆除得回」：D62 之後一律帶工時，跟 cases_building 的竹牆同一句型）
+	T.check(not island_guide.lookup("竹籃"):find("拆掉（pick_up）", 1, true), "整個拿得起來的不講拆")
+	T.check(island_guide.lookup("木板牆"):find("拆掉（pick_up）約要 30 分鐘，得回木板×3；繩子收不回來", 1, true), "木板牆拆了得回什麼")
 	T.remove(st)
 end)

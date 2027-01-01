@@ -56,6 +56,29 @@ local function get_noises()
 	return noise_hill, noise_detail
 end
 
+-- 起伏：大起伏、細起伏兩層雜訊，在摺疊座標 (u,v) 上取樣（乘上各處的強度在 height 裡）。
+-- 摺疊的接縫：象限的兩條邊（v＝0 的 u 軸、u＝0 的 v 軸）在世界裡是同一條軸線（轉 90° 疊在一起），
+-- 軸線兩側相鄰的兩柱一邊取 (a,0)、一邊取 (0,a) 的雜訊，原本各取各的，軸線上就是一道斷層
+-- （自動測試量到山腰差十幾公尺；四個登陸點都在軸線上）。接法：兩條邊上都換成兩邊雜訊的平均，
+-- 離邊越遠越回到原本的雜訊；離軸線 SEAM_W 以外一個位元都不動。四個方向仍然一模一樣：只看摺疊後的座標
+local SEAM_W = 40 -- 接縫兩側多寬的一帶慢慢接起來（公尺）
+local function seam_blend(d)
+	local w = 1 - d / SEAM_W -- 在邊上＝1，離邊 SEAM_W＝0
+	return w * w * (3 - 2 * w) -- smoothstep
+end
+local function seamless(noise, u, v)
+	local n = noise:get_2d({ x = u, y = v })
+	if v < SEAM_W then
+		local a, b = noise:get_2d({ x = u, y = 0 }), noise:get_2d({ x = 0, y = u })
+		n = n + seam_blend(v) * ((a + b) / 2 - a)
+	end
+	if u < SEAM_W then
+		local a, b = noise:get_2d({ x = v, y = 0 }), noise:get_2d({ x = 0, y = v })
+		n = n + seam_blend(u) * ((a + b) / 2 - b)
+	end
+	return n
+end
+
 -- 基準剖面：火口緣＝峰頂，往外經山坡、丘陵緩降到海岸。
 local function base_profile(t)
 	if t >= 1.0 then
@@ -89,7 +112,6 @@ local function height(x, z)
 	local channel = false
 
 	if t < 1.0 then
-		local nh, nd = get_noises()
 		local fx, fz = fold(x, z)
 		-- 雜訊強度：平原小、山坡大、火口內零
 		local amp
@@ -99,8 +121,10 @@ local function height(x, z)
 			local w = min(1, max(0, (0.62 - t) / 0.35))
 			amp = 2 + 9 * w
 		end
-		h = h + nh:get_2d({ x = fx, y = fz }) * amp
-			+ nd:get_2d({ x = fx, y = fz }) * (amp * 0.25)
+		if amp > 0 then
+			local nh, nd = get_noises()
+			h = h + seamless(nh, fx, fz) * amp + seamless(nd, fx, fz) * (amp * 0.25)
+		end
 
 		-- 對角線溪谷（摺疊座標中只剩一條 a=b 的對角線）
 		if t > RIM_T * 0.8 then

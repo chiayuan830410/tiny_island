@@ -265,14 +265,14 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	local mp = mj.object:get_pos()
 	island_animals.die(mj, mdef, "被獵")
 	T.sleep(1)
-	local mmeat = 0
-	for _, o in ipairs(core.get_objects_inside_radius(mp, 4)) do
-		local le = o:get_luaentity()
-		if le and le.name == "__builtin:item" and le.itemstring:find("muntjac_meat_raw", 1, true) then
-			mmeat = mmeat + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
-		end
+	-- 肉在屍體上，不掉在地上（SPEC §3.6 屍體；跟上面的山豬同一個看法）
+	local mbody
+	for _, c in ipairs(island_carcass.near(mp, 4)) do
+		mbody = mbody or (c.rec.sp == "muntjac" and c)
 	end
-	T.eq(mmeat, 9, "一頭成年母山羌的肉（塊）")
+	T.check(mbody, "原地留下山羌的屍體")
+	T.eq(mbody.rec.meat_item, "island_items:muntjac_meat_raw", "是山羌肉")
+	T.eq(mbody.rec.meat_total, 9, "一頭成年母山羌的肉（塊）")
 
 	-- 通則：每一種有一生的動物、每一種肉都查得到
 	for id, sp in pairs(island_animals.SPECIES) do
@@ -692,10 +692,27 @@ case("黑熊：平常避開人；人突然出現在身邊、母熊帶小熊、�
 	T.sleep(3)
 	T.eq(bear._fight, nil, "十幾公尺外的人不會被撲")
 	T.eq(island_body.blood_frac(st.body), 0, "人沒事")
+	T.eq(bear._calm_until, nil, "這段時間裡一次也沒撲過")
 	T.remove(st)
+	-- 一陣只有幾模擬秒（bout_s），測試平常的倍速下伺服器一步就過完了，等不到「正在撲」的那一刻：
+	-- 要看過程的這幾段放慢到 1/20 倍速。人先放在熊不理會的遠處、再搬到牠身邊（「突然出現」），
+	-- 不然等人站穩的那一兩秒裡牠已經撲完了
+	local FAR_M = 24
+	local function appear(animal, d, young)
+		local who = T.actor(vector.offset(g, FAR_M, 0, 0))
+		T.speed("1/20")
+		-- 等人站穩的這段時間牠們已經閒晃開了：搬回原位、這一段不讓牠自己閒晃，量的才是寫好的那個距離
+		for i, le in ipairs({ animal, young }) do
+			le.object:set_pos(vector.offset(g, (i - 1) * 2, 0.5, (i - 1) * 2))
+			le._home, le._timer, le._dir, le._bout = vector.new(g), 1e9, nil, 0
+		end
+		local p = vector.offset(g, d, 0, 0)
+		who.obj:set_pos(p)
+		who.last_pos = p
+		return who
+	end
 	-- 突然出現在 5 m 內：撲上來、一陣最多兩下
-	local bp = bear.object:get_pos()
-	st = T.actor(vector.offset(bp, at.surprise_m - 1.5, 0, 0))
+	st = appear(bear, at.surprise_m - 1.5)
 	T.wait(function() return bear._fight end, 20, "人突然出現在身邊，熊撲過來")
 	T.check(island_animals.describe(bear):find("正撲向人", 1, true), "快照只述事實：" .. island_animals.describe(bear))
 	T.wait(function() return #(st.body.wounds or {}) > 0 end, 30, "被抓咬，身上有傷了")
@@ -707,23 +724,28 @@ case("黑熊：平常避開人；人突然出現在身邊、母熊帶小熊、�
 	local hits = #st.body.wounds
 	T.sleep(3)
 	T.check(#st.body.wounds <= hits, "打完一陣之後一段時間不再撲（人還在旁邊）")
+	T.speed()
 	T.remove(st)
 	island_animals.remove(bear)
 	-- 母熊帶小熊：10 m 內就撲；沒帶小熊的同樣距離不撲
 	local sow = put("bear", g, "f", 6 * 365)
 	local cub = put("bear", vector.offset(g, 2, 0, 2), "f", 100)
-	st = T.actor(vector.offset(sow.object:get_pos(), at.cub_guard_m - 2, 0, 0))
+	st = appear(sow, at.cub_guard_m - 2, cub)
 	T.wait(function() return sow._fight end, 20, "帶小熊的母熊被人走近會撲人")
+	T.speed()
 	T.remove(st)
 	island_animals.remove(sow)
 	island_animals.remove(cub)
 	local lone = put("bear", g, "m", 6 * 365)
-	st = T.actor(vector.offset(lone.object:get_pos(), at.cub_guard_m - 2, 0, 0))
+	st = appear(lone, at.cub_guard_m - 2)
 	T.sleep(3)
 	T.eq(lone._fight, nil, "沒帶小熊的熊，同樣距離不撲")
+	T.eq(lone._calm_until, nil, "這段時間裡一次也沒撲過")
+	T.eq(#(st.body.wounds or {}), 0, "人沒事")
 	-- 被打傷：還手
 	island_animals.hurt(lone.object, nil, 0.5, 0.5, 0.5)
 	T.wait(function() return lone._fight end, 20, "被打傷的熊找最近的人還手")
+	T.speed()
 	T.remove(st)
 	island_animals.remove(lone)
 	-- 一直被抓咬：傷加起來撐不住就死（跟被人打同一套）
@@ -791,7 +813,7 @@ case("穿山甲蜷成一團、狗跟自家人與吠生人、貓抓老鼠、石�
 	island_animals.remove(cat)
 
 	-- 石虎夜裡抓雞
-	island_clock.advance(16 * 3600) -- 到夜裡
+	core.set_timeofday(0) -- 到夜裡（石虎夜裡才活動；看的是引擎的時辰，撥模擬時鐘不會天黑）
 	local lc = put("leopardcat", g, "f", 3 * 365)
 	local hen = put("chicken", vector.offset(g, 6, 0, 0), "f", 300)
 	T.wait(function() return not hen.object:get_pos() end, 60, "石虎夜裡抓走雞")
@@ -828,6 +850,15 @@ local function ground_count(pos, r, itemname)
 	return n
 end
 
+-- 讓一隻牲口站著不閒晃／恢復閒晃。養著的牲口白天會自己走動：繫繩、擠奶要花一兩分鐘，牠剛好走開就是
+-- 「走開了，沒碰到牠」（SPEC §4.3 牽；實際一局裡是會發生的事），測別的規則時不讓這件事攪進來
+local function still(le)
+	le._timer, le._bout, le._dir = 1e9, 0, nil
+end
+local function roam(le)
+	le._timer = 0
+end
+
 case("餵牲口：草料表每一列都對得上物種的食性；沒草的時候地上有稻草的牛不會瘦、雞不吃稻草", function()
 	for name, f in pairs(island_animals.FODDER) do
 		T.check(f.dm_kg > 0 and f.kind, name .. " 有乾物量和類別")
@@ -842,14 +873,22 @@ case("餵牲口：草料表每一列都對得上物種的食性；沒草的時�
 	local hen = island_animals.spawn_at("chicken", vector.offset(g, 8, 0.5, 8), 1)
 	cow._cond, hen._cond = 0.8, 0.8
 	island_animals.tether(cow, cow.object:get_pos()) -- 拴著：走不開，測起來才知道牠吃的是哪一堆
+	still(cow) -- 繩長 3 m、草料要在 2 m 內才吃得到：站在原地，每天都搆得到那一堆
 	island_grass.barren = true
-	-- 一頭 350 公斤的牛一天吃體重 2%＝7 公斤乾物；一捆稻草 2.79 公斤 → 一天約 2.5 捆
-	core.add_item(vector.offset(g, 1, 0.5, 0), "island_items:rice_straw 30")
-	core.add_item(vector.offset(g, 8, 0.5, 7), "island_items:rice_straw 5")
+	-- 一天吃多少捆照資料算，不寫死（水牛的成體重後來照文獻改過）：體重 × 一天吃體重的幾成 ÷ 一捆稻草的乾物量。
+	-- 五天吃掉五天份；肚子裡另外最多存一天份（一放下去就先吃進去的），所以是五到六天份
+	local STRAW, DAYS, PUT = "island_items:rice_straw", 5, 40
+	local per_day = buffalo.intake_frac * island_animals.weight_of(buffalo, cow, island_clock.now() / 86400)
+		/ island_animals.FODDER[STRAW].dm_kg
+	T.check(per_day * (DAYS + 1) + 1 < PUT, "放的稻草夠吃（一天 " .. per_day .. " 捆）")
+	core.add_item(vector.offset(g, 1, 0.5, 0), STRAW .. " " .. PUT)
+	core.add_item(vector.offset(g, 8, 0.5, 7), STRAW .. " 5")
 	T.sleep(1)
-	T.pass_days(5)
-	local left = ground_count(g, 3, "island_items:rice_straw")
-	T.check(left < 30 and left >= 10, "五天吃掉十幾捆稻草（剩 " .. left .. " 捆）")
+	T.pass_days(DAYS)
+	local left = ground_count(g, 3, STRAW)
+	local ate = PUT - left
+	T.check(ate >= math.floor(per_day * DAYS) and ate <= math.ceil(per_day * (DAYS + 1)) + 1,
+		("五天吃掉五到六天份的稻草（吃了 %d 捆，一天 %.2f 捆）"):format(ate, per_day))
 	T.check(cow._cond >= 0.75, "有稻草吃的牛沒有瘦（" .. cow._cond .. "）")
 	T.eq(ground_count(vector.offset(g, 8, 0, 7), 2, "island_items:rice_straw"), 5, "雞身邊的稻草沒有少")
 	T.check(hen._cond < 0.8, "沒草、沒穀的雞瘦了")
@@ -860,8 +899,15 @@ case("餵牲口：草料表每一列都對得上物種的食性；沒草的時�
 			o:remove()
 		end
 	end
-	T.pass_days(10)
-	T.check(cow._cond < 0.6, "沒得吃的牛瘦了（" .. cow._cond .. "）")
+	-- 瘦多快照資料算（完全沒得吃 starve_days 天餓死、吃飽 recover_days 天養回來）：十天裡肚子裡還存著的那一段
+	-- （最多一天份多一捆）照樣在養回來，其餘每一天都在瘦
+	local STARVE_DAYS, before = 10, cow._cond
+	T.pass_days(STARVE_DAYS)
+	local drop = before - cow._cond
+	local stored_days = 1 + 1 / per_day
+	local least = (STARVE_DAYS - stored_days) / buffalo.starve_days - stored_days / buffalo.recover_days
+	T.check(drop >= least - 0.005 and drop <= STARVE_DAYS / buffalo.starve_days + 1e-6,
+		("沒得吃的牛照餓死的速度瘦下去（%.3f → %.3f，%d 天餓死）"):format(before, cow._cond, buffalo.starve_days))
 	island_grass.barren = false
 	cow.object:remove()
 	hen.object:remove()
@@ -871,6 +917,7 @@ case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快�
 	local g = T.flat(-340, 280, 16)
 	T.set_day(41)
 	local goat = island_animals.spawn_at("goat", vector.offset(g, 3, 0.5, 0), 1)
+	still(goat)
 	local st = T.actor(vector.offset(g, 0, 1, 0), {})
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "身上沒有繩子", "沒有繩子牽不了")
@@ -896,8 +943,10 @@ case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快�
 	T.eq(island_animals.rope_state(goat), "tether", "拴著")
 	T.eq(island_animals.led_by(st.id), nil, "手上沒有牽著了")
 	local tied = goat.object:get_pos()
+	roam(goat) -- 這一段要看的就是牠自己走動時走不出繩長
 	T.pass(6 * 3600, 120)
 	T.check(vector.distance(goat.object:get_pos(), tied) <= island_animals.TETHER_M + 1.5, "六小時後還在繩長以內")
+	still(goat)
 	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(snap:find("用繩子拴著", 1, true), "快照看得到拴著：" .. snap)
 	-- 放開：繩子回到手上
@@ -924,6 +973,7 @@ case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、�
 	local g = T.flat(-360, 320, 12)
 	T.set_day(50)
 	local cow = island_animals.spawn_at("buffalo", vector.offset(g, 2, 0.5, 0), 1)
+	still(cow)
 	local st = T.actor(vector.offset(g, 0, 1, 0), {})
 	T.sleep(1)
 	cow._cond = 1

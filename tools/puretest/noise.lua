@@ -1,6 +1,8 @@
 -- 照引擎的寫法重做的 2D 雜訊（Luanti src/noise.cpp 的 noise2d／NoiseFractal2D，eased），
 -- 讓 island_mapgen 的 height() 不開引擎也算得出一模一樣的地形。
--- 對照過引擎實際生成的點（island_mapgen 開機探針印在伺服器日誌的 [streamprobe]、[shoreprobe]）：run.lua 開頭會核對。
+-- 對照過引擎實際生成的點（island_mapgen 開機探針印在伺服器日誌的 [streamprobe]、[shoreprobe]）：
+-- tools/walktime/run.lua 與 tools/puretest/run.lua 開頭會核對。
+-- 共用：純計算的規則測試（地形要跟引擎測試的同一座島，不然同一個案例兩邊結果不同）、步行時間的量測。
 
 local ffi = require("ffi")
 local bit = require("bit")
@@ -27,8 +29,10 @@ local function value2d(x, y, seed)
 	return u + (v - u) * yl
 end
 
--- 回傳 core.get_perlin 的替身（只做 get_2d）
-return function(world_seed)
+local M = {}
+
+-- 回傳 core.get_perlin 的替身（只做 get_2d）。world_seed＝世界的種子（設定檔的 fixed_map_seed）
+function M.perlin(world_seed)
 	return function(np)
 		local seed = np.seed + world_seed
 		return {
@@ -45,3 +49,16 @@ return function(world_seed)
 		}
 	end
 end
+
+-- 種子從伺服器設定檔讀（跟引擎用同一個檔，不另外抄一份數字）
+function M.from_conf(path)
+	for line in io.lines(path) do
+		local v = line:match("^%s*fixed_map_seed%s*=%s*(%d+)")
+		if v then
+			return M.perlin(tonumber(v))
+		end
+	end
+	error("設定檔裡沒有 fixed_map_seed：" .. path)
+end
+
+return M

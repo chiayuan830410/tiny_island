@@ -84,6 +84,7 @@ island_body.WATER = {
 -- 兩個數不可以先乘起來再塞進同一個參數——island_clock.rand 內部會再乘一個大質數，
 -- 參數一大就超出 double 能精確表示的範圍，擲出來的數不再均勻（實測平均變成 0.34）
 local RAND_DRAW = 2      -- 一次曝露用掉兩個連號：擲中沒有、潛伏多久
+local RAW_EPS = 1e-9     -- 公升；一口一口加起來的一公升差在浮點零頭，不能因此少擲一次
 
 function island_body.new(weight_kg, age_years, rid)
 	local cap = weight_kg * CFG.reserve_max_per_kg
@@ -98,6 +99,8 @@ function island_body.new(weight_kg, age_years, rid)
 		sick_h = 0,               -- 這場病還要拖幾個小時（免疫撐得住才倒數）
 		rid = rid or 0,           -- 這個人的亂數編號（同一個人每次擲骰都不一樣，SPEC §7）
 		draws = 0,                -- 擲過幾次骰
+		raw_l = 0,                -- 上次擲骰之後又喝了多少生水（公升，不滿 1；滿一公升擲一次）
+		raw_p = 0,                -- 那些生水加起來的發病機率（每一口的公升數 × 水源的每公升機率）
 		fatigue = 0.3,            -- 0..1
 		sleep_pressure = 0.3,     -- 疲勞裡只有睡覺消得掉的那一部分（≤ fatigue）
 		wet = 0,                  -- 0..1，身上有多濕
@@ -121,6 +124,7 @@ end
 local function fill(b)
 	b.incubate_h, b.sick_h = b.incubate_h or 0, b.sick_h or 0
 	b.rid, b.draws = b.rid or 0, b.draws or 0
+	b.raw_l, b.raw_p = b.raw_l or 0, b.raw_p or 0
 end
 
 local function immunity(b)
@@ -367,12 +371,21 @@ function island_body.drink(b, litres, source)
 		return
 	end
 	b.water_deficit = math.max(0, b.water_deficit - litres)
-	-- 一公升一次骰（每公升各自獨立），所以沒有「喝第幾次一定病」這種門檻
-	local whole = math.floor(litres)
-	for _ = 1, whole do
-		island_body.expose(b, w.ill_per_l)
+	if w.ill_per_l <= 0 then
+		return
 	end
-	island_body.expose(b, w.ill_per_l * (litres - whole))
+	-- 每喝滿一公升生水擲一次骰（SPEC §4.1），跟這一公升分幾口喝下去無關：
+	-- 喝水是花時間、一口一口進身體的（§4.3），照口數擲會變成一公升擲上百次。
+	-- 還沒湊滿一公升的零頭記在身上，下次喝生水接著算；溪水、井水混著喝，那一公升的機率照各占多少加權
+	fill(b)
+	b.raw_l = b.raw_l + litres
+	b.raw_p = b.raw_p + litres * w.ill_per_l
+	while b.raw_l >= 1 - RAW_EPS do
+		local p = b.raw_p / b.raw_l -- 這一公升的發病機率
+		b.raw_l = math.max(0, b.raw_l - 1)
+		b.raw_p = b.raw_l > 0 and math.max(0, b.raw_p - p) or 0
+		island_body.expose(b, p)
+	end
 end
 
 -- 吃：kcal 熱量；ill_p＝這一份讓人發病的機率（生食高，見 island_items.FOOD）

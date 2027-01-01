@@ -1,23 +1,38 @@
 -- island_guide：通則（SPEC §0 常識、附錄 G）。
 -- 這個世界裡人人都知道的事：每樣物品怎麼用、怎麼做，動物植物的習性，地上水裡各是什麼。
 -- 內容一律從遊戲資料產生（物品表、配方表、食物表、作物表、物種表），資料改了通則就跟著改，
--- 不另外手寫一份。四個出口：
---   brief(key)   一句話，快照看到／拿到那樣東西時附上
---   lookup(text) 一條的全文（自動測試核對條目用；角色看的是提示詞最後的全文）
---   text()       全部條目的全文，接在角色提示詞最後（附錄 G）
---   export_md()  整份 GUIDE.md（給人看：text() 前面加一段給開發者的說明）
--- 另外給自動測試用的：build()（重組一次）、node_key(方塊名)（那種方塊在哪一條）、duration_zh(分鐘)。
+-- 不另外手寫一份。角色看得到的分三處（SPEC 附錄 G「角色怎麼看到」，Ken 2027-01-01 裁示）：
+--   text()         固定的那一份，接在角色提示詞最後：物品以外各類的全文＋全部物品的名字。
+--                  每一輪一字不變（吃得到快取），所以跟著情況變的東西一律不放這裡
+--   turn(keys, o)  一份快照的「通則」欄：身上的、眼前的物品和用它們做得出來的成品各附整條，
+--                  附過的隔一陣子才再附；物品以外的各附一句
+--   consult(text)  角色查一條（consult 動作）：全文，或照實回報沒有這一條／對到哪幾條
+-- 給人看的：full_text()（每一條的全文）、export_md()（整份 GUIDE.md）。
+-- 給自動測試與開發用的：build()（重組一次）、lookup(text)（照名字找一條，找不準時會自己挑，角色不走這條）、
+-- node_key(方塊名)（那種方塊在哪一條）、duration_zh(分鐘)、brief(key)、entry(key)、entries()。
 -- 每一條怎麼組（第一句從哪來、拿來頂的不重複、工時照實印……）見 SPEC 附錄 G。
 
 island_guide = {}
 
 local MEAL_KCAL = 700    -- 一餐飯的熱量（用來把熱量講成「頂幾餐」）
 local JIN_KG = 0.6       -- 一斤幾公斤
-local BRIEF_MAX = 14     -- 一份快照最多附幾句（多的要自己查）
+local ITEM_CAT = "物品"  -- 只在提示詞裡列名字的那一類
+local NAME_SEP = "｜"     -- 名字清單用什麼隔開（有的物品名裡有頓號：「車架（軸、轅和軛）」）
+
+-- 角色怎麼看到通則的可調數字（SPEC 附錄 G「角色怎麼看到」；提示詞裡講到的數字也從這裡印）
+island_guide.CFG = {
+	brief_max = 14,    -- 句：一份快照裡，物品以外的東西最多各附一句的句數
+	entry_max = 20,    -- 條：一份快照最多附幾條物品的整條條目【假設】
+	resend_turns = 20, -- 次：一條附過之後，接下來幾份快照不再附（0＝每一份都附）【假設：約一次換摘要之間的輪數】
+	consult_keep = 3,  -- 條：「查到的通則」欄留最近查的幾條
+	consult_s = 2,     -- 模擬秒：查一條花多久
+	suggest_max = 8,   -- 個：查不到時，回報裡最多列幾個名字裡有那幾個字的條目
+}
 
 local ACTIVE_ZH = { day = "白天活動", night = "夜裡活動", always = "日夜都活動" }
 
 local entries, by_key = {}, {}
+local uses = {} -- 物品名 → 用它當材料的做法（build 最後建）
 
 local function item_zh(name)
 	local def = core.registered_items[name]
@@ -166,7 +181,6 @@ local function world_elements()
 		{ "grass", "草地", "可以整成田（till）；可以割茅草（gather），割多了草就少；鹿和牲口在這裡吃草；久沒下雨草會枯黃，枯黃的草會燒；挖得起來（dig），得到一擔土堆",
 			{ "草", "深草地" } },
 		{ "dirt", "土", "挖得起來（dig），一格得一擔土堆；可以整成田（till）；可以在上面挖井", { "土地", "泥土" } },
-		{ "stone", "石頭地", "挖不動，挖不了井，也整不成田", { "石", "石頭", "岩坡" } },
 		{ "gravel", "碎石地", "溪床、山頂的火口裡有；可以撿石塊（gather）；挖得起來（dig），得到一擔土堆", { "碎石", "溪床" } },
 		{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快；挖起來（dig）是沙；海邊浪打得到的沙灘上撿得到貝殼、珊瑚石（gather）", { "沙灘" } },
 		{ "clay_ground", "黏土地", "溪岸的低地上一片一片，顏色灰灰的；挖起來（dig）是黏土", {} },
@@ -180,8 +194,8 @@ local function world_elements()
 			.. "火生在草地上或緊貼著會燒的東西，火星會把旁邊點著，生在沙地、土、石頭上不會"):format(
 				table.concat(fuels, "、"), camp._burn_s / 3600), { "營火", "火堆" } },
 		-- 延燒（SPEC §3.5.4）
-		{ "wildfire", "延燒的火", "火會燒到旁邊會燒的東西：枯黃的草、灌叢、竹子、樹葉、茅草頂、竹搭的牆和籬笆和門、木柱、貨箱、田裡黃熟的稻子和枯死的作物、地上的柴和竹竿和茅草；"
-			.. "沙、土、石頭、翻過的田土、水不會燒，火到那裡就過不去；越久沒下雨燒得越快，順著風的那一邊最快，上坡比下坡快；"
+		{ "wildfire", "延燒的火", "火會燒到旁邊會燒的東西：枯黃的草、灌叢、竹子、樹葉、茅草頂、竹搭的牆和籬笆和門、木柱、自己做的箱籃架櫃、田裡黃熟的稻子和枯死的作物、地上的柴和竹竿和茅草；"
+			.. "沙、土、石頭、翻過的田土、挖掉草皮的地、水不會燒，火到那裡就過不去；船上帶來的貨箱不會燒；越久沒下雨燒得越快，順著風的那一邊最快，上坡比下坡快；"
 			.. "剛下過雨燒不起來，下雨時淋得到的火會熄；草燒過的地是焦地，草之後會長回來；樹幹燒不掉；"
 			.. "人在火裡或緊貼著火會燒傷，燒傷重了會死；動物會躲開火；"
 			.. "把火弄熄（put_out）：身上有裝著水的容器就潑水，沒有水可以拿枝柴或布拍，貼地的矮火拍得熄、燒得猛的拍不熄",
@@ -191,10 +205,10 @@ local function world_elements()
 		{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件；茅草頂、竹搭的、木頭的會燒，土牆、夯土牆、石砌牆不會",
 			{ "構件", "屋頂", "遮蔽" } },
 		-- 受傷（SPEC §4.1 受傷與失血）：數字從受傷模型的資料印
-		{ "wound", "傷", ("被打中（attack）會受傷：鈍的東西打出瘀傷；有刃、有尖的東西打出會流血的傷口；被箭射中是刺傷。打中的地方有護甲護著，傷得輕一些。傷越重越痛，走路做事越慢，"
+		{ "wound", "傷", ("被打中（attack）會受傷：鈍的東西打出瘀傷；有刃、有尖的東西打出會流血的傷口；被箭射中是刺傷。打中的地方有穿著的護甲護著，傷得輕一些。傷越重越痛，走路做事越慢，"
 			.. "重到一個程度人會倒在地上不省人事，再重會死。淺的傷口血自己會止，傷到大血管的止不住；"
 			.. "血流多了會頭暈、站不穩、昏過去，流掉約 %d 成會死。按住在流血的傷口一陣子（stop_bleeding，約 %d 分鐘），一般的傷口血會止住；"
-			.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（with 寫布，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
+			.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（stop_bleeding，with 寫布，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
 			.. "流掉的血身體會慢慢補回來，補的時候人會渴。傷大約 %d 個星期養得好")
 			:format(island_body.INJURY.death_frac * 10, island_body.INJURY.press.hand.min, island_body.INJURY.heal_days / 7),
 			{ "受傷", "傷口", "流血", "失血", "瘀傷" } },
@@ -223,14 +237,17 @@ local function remains_entry()
 end
 
 -- 世界裡每一種方塊在通則的哪一條（key）；false＝不列，後面寫理由。
--- 構件、作物、田、遺體、貨箱照群組或定義對應（node_key）；新加的方塊沒對應，自動測試會抓到
+-- 方塊定義寫了 _guide 的照它；構件、作物、田、遺體、貨箱、礦點、屍體照群組或定義對應（node_key）；
+-- 物品表裡有的方塊（柴堆、石灰堆）就是它自己那一條。新加的方塊沒對應，自動測試會抓到
 local NODE_ENTRY = {
-	["island_nodes:stone"] = "stone", ["island_nodes:dirt"] = "dirt", ["island_nodes:sand"] = "sand",
+	["island_nodes:dirt"] = "dirt", ["island_nodes:sand"] = "sand",
 	["island_nodes:gravel"] = "gravel", ["island_nodes:grass"] = "grass", ["island_nodes:grass_dark"] = "grass",
+	["island_nodes:clay_ground"] = "clay_ground",
 	["island_nodes:water_source"] = "stream", ["island_nodes:water_flowing"] = "stream",
 	["island_nodes:sea_water_source"] = "sea", ["island_nodes:sea_water_flowing"] = "sea",
 	["island_nodes:well_pit"] = "well", ["island_nodes:well"] = "well",
 	["island_nodes:campfire"] = "fire",
+	["island_nodes:flame"] = "wildfire", -- 延燒的火焰
 }
 function island_guide.node_key(name)
 	local def = core.registered_nodes[name]
@@ -238,8 +255,20 @@ function island_guide.node_key(name)
 		return nil
 	end
 	local g = def.groups or {}
-	if NODE_ENTRY[name] ~= nil then
+	if def._guide ~= nil then
+		return def._guide
+	elseif NODE_ENTRY[name] ~= nil then
 		return NODE_ENTRY[name]
+	elseif def._mine then
+		return "ore:" .. def._mine.key -- 礦點、石頭地：挖法寫在方塊上，條目是礦點那一條
+	elseif (g.fumarole or 0) > 0 then
+		return "ore:" .. island_nodes.FUMAROLE.id
+	elseif (g.carcass or 0) > 0 then
+		return "carcass" -- 每一種動物、每一個階段各一個方塊，都歸「動物的屍體」
+	elseif (g.charcoal_pit or 0) > 0 then
+		return "charcoal_pit"
+	elseif (g.scorched or 0) > 0 then
+		return "wildfire" -- 燒過的焦地
 	elseif (g.bamboo or 0) > 0 then
 		return "bamboo"
 	elseif (g.tree or 0) > 0 or (g.leaves or 0) > 0 then
@@ -249,7 +278,8 @@ function island_guide.node_key(name)
 		local sp = island_items.BUSH_SPECIES[def._species or ""]
 		return sp and ("bush:" .. sp.zh) or false
 	elseif (g.buildpart or 0) > 0 then
-		return def._same_part or name -- 構件的條目是那一樣物品（開著的門＝竹門、燒著的灶＝灶）
+		-- 構件的條目是那一樣物品（開著的門＝竹門、燒著的灶＝灶；曬好的曬架＝掛上去時的那一座）
+		return def._same_part or def._made_from or name
 	elseif (g.crop or 0) > 0 then
 		return def._crop and ("crop:" .. def._crop) or "field" -- 枯死的作物歸「田」
 	elseif (g.field or 0) > 0 then
@@ -258,6 +288,8 @@ function island_guide.node_key(name)
 		return "remains"
 	elseif (g.crate or 0) > 0 then
 		return "crate"
+	elseif island_items.KG[name] then
+		return name
 	end
 	-- 引擎內建的（air、ignore、unknown）不是世界裡的東西
 	if name == "air" or name == "ignore" or name:find("^:") or not name:find(":", 1, true) then
@@ -275,10 +307,11 @@ local function charcoal_line(r)
 		parts[#parts + 1] = item_zh(name):gsub("（.*）", "") .. "×" .. n
 	end
 	table.sort(parts)
+	-- 工時放在最後（「約要 …」結尾），跟其他做法同一個講法
 	return ("做法（craft，對象寫「%s」，站在挖好的炭坑旁邊；材料放在腳邊的地上也算；還要點得著火：身邊有燒著的火，或身上有取得了火的東西）：%s；"
-		.. "約要 %s 個小時把%s堆進坑、點火、蓋上土；蓋土之後悶 %d 個小時燒透，照常燒完約得木炭 %d 斤（多少有出入）")
-		:format(r.zh, table.concat(parts, "、"), string.format("%.1f", r.mins / 60):gsub("%.0$", ""),
-			item_zh(load.item):gsub("（.*）", ""), C.burn_h, r.count)
+		.. "蓋土之後悶 %d 個小時燒透，照常燒完約得木炭 %d 斤（多少有出入）；把%s堆進坑、點火、蓋上土約要 %s")
+		:format(r.zh, table.concat(parts, "、"), C.burn_h, r.count,
+			item_zh(load.item):gsub("（.*）", ""), island_guide.duration_zh(r.mins))
 end
 
 local function build()
@@ -638,7 +671,7 @@ local function build()
 			("%s；在%s；%s，挖一格約要 %d 分鐘、得到%s（dig，對象寫「%s」）"):format(
 				src.look, src.where_zh, tool_zh(m), m.mins, got, m.names[2] or m.zh)
 				.. (m.ore and "；挖完的那一格就沒有了，不會再長" or "；挖掉的那一格留下一個坑"),
-			{}, aliases)
+			{ src.note_zh }, aliases)
 	end
 	local F = island_nodes.FUMAROLE
 	add("ore:" .. F.id, "地方與東西", F.zh, F.look .. "；" .. F.where_zh .. "；挖不動", {}, {})
@@ -672,6 +705,18 @@ local function build()
 	local function months(years)
 		return math.floor(years * 12 + 0.5)
 	end
+	-- 穿戴（SPEC §3.5.1「穿戴」）：數字從 island_items.DRESS 印
+	local dress = island_items.DRESS
+	add("dress", "人", "穿戴",
+		"衣物和護甲要穿上（put_on，對象寫哪一件）才算數，帶在身上沒穿的不擋、不保暖；脫下用 take_off（對象寫哪一件）。木盾是舉起來（put_on）、收起來（take_off）",
+		{
+			"同一層同時只穿得了一件（頭上一頂、上衣一件、鎖子甲一件、甲一件、手臂、腿、腳各一件、手上一面盾）；不同層可以疊",
+			("穿上一件約 %d 秒，脫下約 %d 秒；木盾舉起、收起各約 %d 秒"):format(dress.on_s, dress.off_s, dress.hand_on_s),
+			"穿著、帶著都一樣重",
+			"舉著木盾佔一隻手，要兩手的弓、弩放不了",
+			"穿著的那一件要先脫下，才放得下、給得出去",
+			"「身上」欄裡穿戴的東西後面註明穿著沒有",
+		}, { "穿", "脫", "穿上", "脫下", "穿衣", "舉盾" })
 	add("lie_with", "人", "同房",
 		"向一個人表示想同房（lie_with，to 寫那個人）；對方也這樣表示了才成立。一男一女同房，女的可能懷上孩子",
 		{
@@ -698,6 +743,19 @@ local function build()
 		end
 		return a.zh < b.zh
 	end)
+
+	-- 每樣東西當材料的做法各做出哪一條（turn 用；從配方表算，不比名字）
+	uses = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		local pk = r.product or r.under
+		-- 成品是裝著水的容器（燒開水）：做法寫在那種容器的那一條
+		local w = island_items.WATER_ITEM[pk]
+		pk = w and w.c.empty or pk
+		for name in pairs(r.ingredients) do
+			uses[name] = uses[name] or {}
+			table.insert(uses[name], { key = pk, ingredients = r.ingredients })
+		end
+	end
 end
 island_guide.build = build
 
@@ -707,28 +765,104 @@ function island_guide.brief(key)
 	return e and (e.zh .. "：" .. e.brief)
 end
 
--- 一組 key（有重複沒關係）→ 快照的「通則」欄
-function island_guide.briefs(keys)
-	local out, done = {}, {}
-	for _, k in ipairs(keys) do
-		if not done[k] and #out < BRIEF_MAX then
-			done[k] = true
-			out[#out + 1] = island_guide.brief(k)
-		end
-	end
-	return #out > 0 and out or nil
-end
-
-function island_guide.full(e)
-	local s = "【" .. e.zh .. "】" .. e.brief
+-- 一條的內容：第一句＋其餘各句
+local function body(e)
+	local s = e.brief
 	for _, m in ipairs(e.more) do
 		s = s .. "。" .. m
 	end
 	return s
 end
 
--- 角色查通則：名字一模一樣的先、其次是對象裡提到的條目名最長的。
--- 同一個叫法對到好幾條（「竹筒」＝竹筒（空）和竹筒（滿））：有做法的那一條先，不然查不到怎麼做
+function island_guide.full(e)
+	return "【" .. e.zh .. "】" .. body(e)
+end
+
+-- 用 have（物品名的集合）裡的東西當材料做得出來的成品，只往外一層。
+-- 「做得出來」＝那條做法的每一種材料都在 have 裡（只看種類；數量、工具、場所不看——缺什麼條目裡寫著）。
+-- order＝那些物品的先後（身上的先、近的先）。回傳成品的 key，照用到的材料的先後，一樣的照配方表的順序
+local function products_of(order, have)
+	local out, done = {}, {}
+	for _, name in ipairs(order) do
+		for _, u in ipairs(uses[name] or {}) do
+			local all = true
+			for ing in pairs(u.ingredients) do
+				all = all and have[ing] ~= nil
+			end
+			if all and not done[u.key] and not have[u.key] and by_key[u.key] then
+				done[u.key] = true
+				out[#out + 1] = u.key
+			end
+		end
+	end
+	return out
+end
+
+-- 一份快照的「通則」欄（SPEC §4.2、附錄 G「角色怎麼看到」）。
+-- keys＝這個人身上的、眼前的東西各在哪一條（有重複沒關係，照看到的先後）。
+-- o.held[key]＝在身上；o.dist[key]＝離多遠（公尺）；o.sent[key]＝上一次附這一條是第幾份快照；o.turn＝這是第幾份。
+-- 物品（條目的類別是物品，看資料不看 key 長什麼樣）附整條，加上用它們當材料做得出來的成品（一層）；
+-- 其餘各附一句——它們的全文在提示詞裡。
+-- 回傳：欄位的內容（沒有東西是 nil）、這一份附了整條的是哪幾條（給 island_actors.guide_delivered 記）
+function island_guide.turn(keys, o)
+	o = o or {}
+	local C = island_guide.CFG
+	local held, dist, sent, now = o.held or {}, o.dist or {}, o.sent or {}, o.turn or 0
+	local briefs, items, have, done = {}, {}, {}, {}
+	for i, k in ipairs(keys) do
+		local e = by_key[k]
+		if e and not done[k] then
+			done[k] = true
+			if e.cat == ITEM_CAT then
+				items[#items + 1] = { key = k, held = held[k] and 0 or 1, d = dist[k] or 0, i = i }
+				have[k] = true
+			elseif #briefs < C.brief_max then
+				briefs[#briefs + 1] = island_guide.brief(k)
+			end
+		end
+	end
+	-- 身上的先，再來近的先；一樣近照看到的先後
+	table.sort(items, function(a, b)
+		if a.held ~= b.held then
+			return a.held < b.held
+		end
+		if a.d ~= b.d then
+			return a.d < b.d
+		end
+		return a.i < b.i
+	end)
+	local order = {}
+	for i, it in ipairs(items) do
+		order[i] = it.key
+	end
+	for _, k in ipairs(products_of(order, have)) do
+		order[#order + 1] = k
+	end
+	local out, attached, left = {}, {}, 0
+	for _, k in ipairs(order) do
+		-- 附過的隔一陣子才再附：延續的對話裡先前那一份還在（SPEC D36）
+		local recent = C.resend_turns > 0 and sent[k] and now - sent[k] <= C.resend_turns
+		if not recent then
+			if #attached < C.entry_max then
+				attached[#attached + 1] = k
+				out[#out + 1] = by_key[k].zh .. "：" .. body(by_key[k])
+			else
+				left = left + 1
+			end
+		end
+	end
+	if left > 0 then
+		out[#out + 1] = ("還有 %d 條這一次沒附上"):format(left)
+	end
+	for _, b in ipairs(briefs) do
+		out[#out + 1] = b
+	end
+	return #out > 0 and out or nil, attached
+end
+
+-- 照名字找一條（自動測試與開發用；角色查通則走 consult，不走這裡——這裡找不準時會自己挑一條）：
+-- 名字一模一樣的先、其次是提到的條目名最長的。
+-- 同一個叫法對到好幾條（「竹筒」＝竹筒（空）和竹筒（滿））：有做法的那一條先
 function island_guide.lookup(text)
 	text = (text or ""):gsub("%s", "")
 	local best, blen, same
@@ -749,35 +883,122 @@ function island_guide.lookup(text)
 	return best and island_guide.full(best)
 end
 
--- 全部條目的全文，照類別分。角色提示詞最後接的就是這一份（附錄 G），
--- 所以這裡不能有給開發者看的話；同一份資料每次產生的字要一模一樣（提示詞不變才吃得到快取）
-function island_guide.text()
+-- 照名字對條目，不挑：回傳「就是這個名字」的條目（可能不只一條）、名字裡有這幾個字的條目。
+-- 條目自己的名字（標題）對上的算數；沒有，才看別的叫法（去掉份量的名字、做法的名稱…）
+local function match(text)
+	local own, alias, part = {}, {}, {}
+	for _, e in ipairs(entries) do
+		local title = e.title or e.zh
+		if title == text or e.zh == text then
+			own[#own + 1] = e
+		else
+			local hit = false
+			for _, a in ipairs(e.aliases) do
+				hit = hit or a == text
+			end
+			if hit then
+				alias[#alias + 1] = e
+			elseif title:find(text, 1, true) then
+				part[#part + 1] = e
+			end
+		end
+	end
+	return #own > 0 and own or alias, part
+end
+
+local function titles(list, max)
 	local out = {}
-	local cat
+	for i = 1, math.min(#list, max or #list) do
+		out[i] = list[i].title or list[i].zh
+	end
+	return table.concat(out, "、") .. ((max and #list > max) and (" 等 " .. #list .. " 條") or "")
+end
+
+-- 角色查通則的一條（consult 動作，SPEC 附錄 G「查一條」）。回傳：全文（沒查到是 nil）、「剛剛」欄的回報。
+-- 名字要對得上一條：沒有這個名字、一個名字對到好幾條，都照實回報，不替他挑（第一原則）
+function island_guide.consult(text)
+	text = (text or ""):gsub("%s", "")
+	if text == "" then
+		return nil, "沒寫要查通則的哪一條，什麼也沒查"
+	end
+	local exact, part = match(text)
+	if #exact == 1 then
+		return island_guide.full(exact[1]), "查了通則的「" .. (exact[1].title or exact[1].zh) .. "」"
+	end
+	if #exact > 1 then
+		return nil, ("通則裡叫「%s」的有 %d 條：%s，沒寫是哪一條，什麼也沒查"):format(text, #exact, titles(exact))
+	end
+	return nil, "通則裡沒有「" .. text .. "」這一條"
+		.. (#part > 0 and ("，名字裡有「" .. text .. "」的是：" .. titles(part, island_guide.CFG.suggest_max)) or "")
+end
+
+-- 把條目照類別印成一節一節。names_only[類別]＝那一類只印 intro 和名字
+local function sections(names_only, intro)
+	local out = {}
+	local cat, names
+	local function flush()
+		if names then
+			out[#out + 1] = table.concat(names, NAME_SEP)
+			out[#out + 1] = ""
+			names = nil
+		end
+	end
 	for _, e in ipairs(entries) do
 		if e.cat ~= cat then
+			flush()
 			cat = e.cat
 			out[#out + 1] = "## " .. cat
 			out[#out + 1] = ""
+			if names_only[cat] then
+				out[#out + 1] = intro
+				out[#out + 1] = ""
+				names = {}
+			end
 		end
-		out[#out + 1] = "### " .. (e.title or e.zh)
-		out[#out + 1] = ""
-		out[#out + 1] = "- " .. e.brief
-		for _, m in ipairs(e.more) do
-			out[#out + 1] = "- " .. m
+		if names then
+			names[#names + 1] = e.title or e.zh
+		else
+			out[#out + 1] = "### " .. (e.title or e.zh)
+			out[#out + 1] = ""
+			out[#out + 1] = "- " .. e.brief
+			for _, m in ipairs(e.more) do
+				out[#out + 1] = "- " .. m
+			end
+			out[#out + 1] = ""
 		end
-		out[#out + 1] = ""
 	end
+	flush()
 	return table.concat(out, "\n")
+end
+
+-- 物品那一節開頭的一段：只講條目在哪裡看得到（事實），不講該不該查。數字從 CFG 印
+local function items_intro()
+	local C = island_guide.CFG
+	return ("這一類在這裡只列名字，條目不在這裡。拿在身上的、眼前看得到的物品，和材料都在身上或眼前的那些做法做出來的東西，"
+		.. "條目附在輸入的「通則」欄：一次最多 %d 條，身上的先、近的先%s。其餘的條目要查（consult，對象寫下面的名字）才看得到；"
+		.. "查到的在輸入的「查到的通則」欄，留最近查的 %d 條。"):format(C.entry_max,
+			C.resend_turns > 0 and ("；附過的那一條，接下來 " .. C.resend_turns .. " 次輸入不再附") or "", C.consult_keep)
+end
+
+-- 固定的那一份：物品以外各類的全文＋全部物品的名字。角色提示詞最後接的就是這一份（附錄 G），
+-- 所以這裡不能有給開發者看的話；同一份資料每次產生的字要一模一樣（提示詞不變才吃得到快取）
+function island_guide.text()
+	return sections({ [ITEM_CAT] = true }, items_intro())
+end
+
+-- 每一條的全文（給人看的 GUIDE.md；角色要看物品的條目是靠快照的「通則」欄和 consult）
+function island_guide.full_text()
+	return sections({})
 end
 
 function island_guide.export_md()
 	return table.concat({ "# 通則", "",
 		"這個世界裡人人都知道的事。**這份檔案是從遊戲資料自動產生的，不要手改**",
-		"（改物品表、配方表、作物表、物種表或 `island_guide` 的世界元素表，再跑 `tools/selftest.sh`）。", "",
-		"角色怎麼看到：下面各節的全文每一輪都接在角色提示詞的最後；",
-		"拿在身上、看在眼裡的東西，快照的「通則」欄另外附上那一條的第一句。", "", "" }, "\n")
-		.. island_guide.text()
+		"（改物品表、配方表、作物表、物種表或 `island_guide` 的世界元素表，再跑 `tools/selftest.sh --guide`）。", "",
+		"這裡是每一條的全文，給人看的。角色怎麼看到（SPEC 附錄 G）：「物品」以外各節的全文和全部物品的名字，",
+		"每一輪都接在角色提示詞的最後；拿在身上、看在眼裡的物品，和用它們當材料做得出來的東西，",
+		"條目附在快照的「通則」欄；其餘物品的條目，角色要查（consult）才看得到。", "", "" }, "\n")
+		.. island_guide.full_text()
 end
 
 function island_guide.entries()
@@ -793,6 +1014,6 @@ end
 island_guide.build = build
 core.register_on_mods_loaded(function()
 	build()
-	-- 每次開機把最新的通則寫進世界資料夾；tools/selftest.sh 會把它抄回專案根目錄的 GUIDE.md
+	-- 每次開機把最新的通則寫進世界資料夾；tools/selftest.sh --guide 會把它抄回專案根目錄的 GUIDE.md
 	core.safe_file_write(core.get_worldpath() .. "/GUIDE.md", island_guide.export_md())
 end)

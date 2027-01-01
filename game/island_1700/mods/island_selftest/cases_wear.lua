@@ -243,13 +243,32 @@ case("打獵磨兵器：每揮中一下磨一次；舊的那把碎了接著用�
 	local def = island_animals.SPECIES.buffalo
 	local cow = island_animals.spawn_at("buffalo", vector.offset(p, 2, 0.5, 0), 1)
 	T.check(cow, "水牛放得上去")
-	-- 幾下倒由受傷模型算（打中哪裡是固定種子的亂數），從回報裡讀
-	local said = T.intent(st, { action = "attack", target = "水牛", with = "石劍", times = "打到倒下" }, 90)
-	local hits = tonumber(said:match("^用石劍打了水牛 (%d+) 下，打中.+，牠倒下了，屍體留在原地$"))
-	T.check(hits and hits > 2, "打倒：" .. tostring(said))
+	-- 幾下倒、幾下死由受傷模型算（打中哪裡是固定種子的亂數），從回報裡讀。
+	-- 「打到倒下」打到牠倒了就停：倒了可能還沒死（SPEC §4.3 攻擊：「牠倒在地上不動了」），要不要再打是他的事，
+	-- 所以這裡一輪一輪接著打到死，每一輪的下數加起來
+	local hits, how, noted = 0, nil, ""
+	for _ = 1, 20 do
+		local said = T.intent(st, { action = "attack", target = "水牛", with = "石劍", times = "打到倒下" }, 90)
+		local n
+		for _, tail in ipairs({ "牠倒在地上不動了", "牠倒下了，屍體留在原地" }) do
+			local m = said:match("^用石劍打了水牛 (%d+) 下，打中.+，" .. tail .. "$")
+			if m then
+				n, how = m, tail
+			end
+		end
+		T.check(n, "每一輪都講打了幾下、牠倒了還是死了：" .. tostring(said))
+		hits = hits + tonumber(n)
+		noted = noted .. just(st)
+		if how ~= "牠倒在地上不動了" then
+			break
+		end
+		T.check(cow.object:get_pos(), "倒著的牛還在原地，沒有變成屍體")
+	end
+	T.eq(how, "牠倒下了，屍體留在原地", "打死")
+	T.check(hits > 2, "不只兩下（" .. hits .. "）")
 	T.eq(T.count(st, sword), 1, "舊的那把碎了，剩一把")
 	T.eq(useds(st, sword)[1], hits - 2, "新的那把接著揮了剩下的幾下")
-	T.check(just(st):find(W[sword].broken, 1, true), "剛剛講了石劍碎了：" .. just(st))
+	T.check(noted:find(W[sword].broken, 1, true), "剛剛講了石劍碎了：" .. noted)
 	T.remove(st)
 end)
 
@@ -360,7 +379,10 @@ case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨�
 	island_actors.add_to_held(st, "island_items:flint_steel", 1)
 	T.eq(T.intent(st, { action = "start_fire", target = "斷掉的木柄" }), "火生起來了", "斷柄生火")
 	T.eq(T.count(st, island_items.BROKEN_HANDLE), 0, "斷柄燒掉了")
-	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))
+	-- 火生在人身邊那一格；人砍樹時走到了樹旁，不在起點了，所以從人站的地方找
+	local lit = core.find_node_near(st.obj:get_pos(), 2, { "group:fire" })
+	T.check(lit, "身邊有燒著的火")
+	core.remove_node(lit)
 	T.remove(st)
 end)
 
@@ -381,14 +403,15 @@ case("整件用到底留下的東西：鐵頭磨壞剩廢鐵和木柄、火石�
 	local flint, pot = "island_items:flint_steel", "island_items:iron_pot"
 	st = T.actor(p, {
 		{ name = flint, count = 1, used = W[flint].life - 1 }, { name = "island_items:branches", count = 1 },
-		{ name = pot, count = 1, used = W[pot].life - 1 }, { name = "island_items:rice", count = 1 },
+		-- 煮飯鍋裡要有水（一斤米 1 公升，SPEC §4.3 煮飯）：帶的是裝著 1 公升水的鍋，磨損記在同一口鍋上
+		{ name = pot .. "_water_1", count = 1, used = W[pot].life - 1 }, { name = "island_items:rice", count = 1 },
 	})
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "start_fire" }), "火生起來了", "最後一次生火")
 	T.eq(T.count(st, "island_items:fire_steel"), 1, "火鐮還在")
 	-- 身邊的火還燒著＝引火用不到火石；這裡柴用完了（光有火鐮、沒有火可引的情形在上面「火石」那一段測）
 	T.eq(T.intent(st, { action = "start_fire" }), "手邊沒有柴（" .. island_items.fuel_names("、", "或") .. "）", "柴用完了")
-	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了", "最後一鍋")
+	T.eq(T.intent(st, { action = "cook_rice" }, 240), "飯煮好了，鍋裡的水煮乾了", "最後一鍋")
 	T.eq(T.count(st, pot), 0, "鐵鍋沒了")
 	T.eq(T.count(st, "island_items:iron_pot_cracked"), 1, "剩下裂了的鐵鍋")
 	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))

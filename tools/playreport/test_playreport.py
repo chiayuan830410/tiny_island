@@ -37,13 +37,18 @@ class Rules(unittest.TestCase):
         for need in ('blocked', 'not_found', 'unheard', 'repeat', 'sleep_severe', 'other_fail'):
             self.assertIn(need, cats)
 
-    def test_no_removed_actions(self):
-        # 查通則的動作（consult）已經拿掉（D30、附錄 G）：對照表不能再列它，
-        # 動作分類只能用大腦的動作清單裡真的有的動作
-        # 讀檔案原文：載入後的表裡有編好的 regex，不能再轉回 JSON
-        text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rules.json'), encoding='utf-8').read()
-        for word in ('consult', '查通則'):
-            self.assertNotIn(word, text)
+    def test_consult_outcomes(self):
+        # 查通則（consult，SPEC 附錄 G）的每一種回報都對得上一類；查通則算站著
+        self.assertIn('consult', R['action_groups']['stand'])
+        cases = {
+            '查了通則的「竹牆片」': 'ok',
+            '通則裡沒有「飛機」這一條': 'not_found',
+            '通則裡沒有「鹿」這一條，名字裡有「鹿」的是：梅花鹿、鹿角（一支）': 'not_found',
+            '通則裡叫「燒開水」的有 2 條：鐵鍋、陶鍋，沒寫是哪一條，什麼也沒查': 'not_found',
+            '沒寫要查通則的哪一條，什麼也沒查': 'other_fail',
+        }
+        for text, want in cases.items():
+            self.assertEqual(P.classify_clause(text, R)[0], want, text)
 
     def test_clauses(self):
         self.assertEqual(P.clauses('話說完了；附近沒有人聽到'), ['話說完了', '附近沒有人聽到'])
@@ -81,6 +86,9 @@ class Rules(unittest.TestCase):
             '看不出要打幾下，沒動手': ('other_fail', []),
             '梅花鹿跑遠了，追丟了': ('other_fail', []),
             '山羌倒下了，屍體留在原地': ('ok', ['hunted']),
+            # 動物倒了還沒死、打死了是兩句（SPEC §4.3 攻擊）：只有打死才算獵到
+            '徒手打了雞 2 下，打中頭、身上，牠倒在地上不動了': ('ok', []),
+            '用石劍打了水牛 7 下，打中頭、腿，牠倒下了，屍體留在原地': ('ok', ['hunted']),
             '把山羌的屍體解體完了，得到小張獸皮×1、生山羌肉×9': ('ok', ['butchered']),
             '解體了一陣山豬的屍體，得到中張獸皮×1、生豬肉×15': ('ok', ['butchered']),
             '還沒解體完': ('ok', []),
@@ -147,6 +155,67 @@ class Rules(unittest.TestCase):
             # 跟在失敗句後面講「它在哪」的那一句
             '竹竿在西遠處': ('other_fail', []),
             '米在貨箱裡': ('other_fail', []),
+            # 穿上、脫下（put_on／take_off；木盾是舉起、收起）
+            '穿上了皮甲': ('ok', []),
+            '戴上了鐵盔': ('ok', []),
+            '舉起了木盾': ('ok', []),
+            '脫下了皮甲': ('ok', []),
+            '收起了木盾': ('ok', []),
+            '沒寫要穿戴哪一件，沒穿上': ('other_fail', []),
+            '沒寫要脫下哪一件，沒脫下': ('other_fail', []),
+            '水囊不是穿戴在身上的東西，沒穿上': ('other_fail', []),
+            '竹竿就在旁邊的地上，可是它不是穿戴在身上的東西，沒穿上': ('other_fail', []),
+            '已經穿著皮甲了': ('other_fail', []),
+            '身上已經戴著皮帽，鐵盔沒戴上': ('other_fail', []),
+            '木盾帶在身上，沒有舉著': ('other_fail', []),
+            '皮甲已經不在身上了，沒脫下': ('other_fail', []),
+            '皮甲穿著，沒有脫下，沒放下': ('other_fail', []),
+            '皮帽戴著，沒有脫下，沒放進去': ('other_fail', []),
+            '木盾舉著，沒有收起，東西沒給出去': ('other_fail', []),
+            # 射、擲（弓、弩、鏢槍）：放出去了就算做了，中不中都一樣；打死才算獵到
+            '用竹弓射了山羌 3 箭，射中身上、腿，牠倒下了，屍體留在原地': ('ok', ['hunted']),
+            '用竹弓射了山羌 2 箭，都沒射中，牠還站著': ('ok', []),
+            '用弩射了陳石 1 箭，沒射中，他還站著': ('ok', []),
+            '用鏢槍擲了陳石 1 支，擲中手臂，他還站著': ('ok', []),
+            '用鏢槍擲了山豬 2 支，都沒擲中，牠還站著': ('ok', []),
+            # 放過幾發之後才停手的三種收尾同一類（跟「打了幾下，手上沒有刀了，停手了」一樣算做了）
+            '用竹弓射了山羌 2 箭，射中腿，山羌離得太遠，射不到了，停手了': ('ok', []),
+            '用竹弓射了山羌 2 箭，都沒射中，看不到山羌了，停手了': ('ok', []),
+            '用竹弓射了山羌 2 箭，射中腿，身上沒有竹箭了，停手了': ('ok', []),
+            # 一發都還沒放就停手、或根本沒放
+            '山羌離得太遠，射不到了，停手了': ('other_fail', []),
+            '看不到山羌了，停手了': ('other_fail', []),
+            '身上沒有竹箭了，停手了': ('other_fail', []),
+            '山羌離得太遠，射不到，沒放箭': ('other_fail', []),
+            '陳石離得太遠，擲不到，沒擲': ('other_fail', []),
+            '舉著木盾，空不出兩手，沒放箭': ('other_fail', []),
+            '身上沒有箭，沒放箭': ('other_fail', []),
+            '看不到陳石，沒放箭': ('other_fail', []),
+            # 射出去的箭後來怎樣是接在後面的另一句：不能被「它在哪」那一條當成失敗
+            '射出去的竹箭折了 1 支、有 2 支落在牠那邊的地上': ('ok', []),
+            '射出去的骨鏃箭折了 2 支': ('ok', []),
+            '擲出去的鏢槍有 1 支落在他那邊的地上': ('ok', []),
+            # 被射、看到別人射
+            '被陳石用竹弓射中腿': ('interrupted', []),
+            '被看不到的人射中腳': ('interrupted', []),
+            '被一個陌生人用鏢槍擲中身上': ('interrupted', []),
+            '陳石用竹弓朝我射了一箭，沒射中': ('interrupted', []),
+            '一個陌生人用鏢槍朝我擲了一支，沒擲中': ('interrupted', []),
+            '看到陳石用竹弓射林阿水': ('interrupted', []),
+            '看到一個陌生人用鏢槍擲陳石': ('interrupted', []),
+            # 弓、劍、護甲用壞了
+            '竹弓的弓身裂了，不能用了': ('interrupted', []),
+            '皮甲被打得裂開了，不能用了': ('interrupted', []),
+            '木盾被打得裂成兩半，不能用了': ('interrupted', []),
+            '鎖子甲的鐵環斷了一大片，不能用了，剩下廢鐵×144': ('interrupted', []),
+            # 吃不再替他喝水、燒炭先看坑、牽牲口指名、就在旁邊不用走
+            '身上沒有能直接吃的東西': ('other_fail', []),
+            '身邊的炭坑已經蓋上土在悶燒了': ('other_fail', []),
+            '這裡做不了——身邊要有海水': ('other_fail', []),
+            '附近沒看到養著的牲口': ('not_found', []),
+            '手上已經牽著水牛了': ('other_fail', []),
+            '已經在貨箱了': ('already_there', []),
+            '那樣東西就在旁邊': ('already_there', []),
             '一句從沒見過的結果': (None, []),
         }
         for text, want in cases.items():

@@ -162,54 +162,64 @@ island_items.WEAR[P .. "wooden_sword"] = { per = "use", life = 200, broken = "�
 -- ------------------------------------------------------------------
 -- 護甲
 -- ------------------------------------------------------------------
--- 一件一列。帶在身上就算穿著（跟衣服同一個規矩）。
+-- 一件一列。穿著的才擋（island_items.WEARABLE；帶在身上沒穿的不算）。
 --   parts   護住哪些部位（island_body.INJURY.parts 的 id）
 --   blunt／cut／stab  打在護住的部位上，這一類的傷減幾成（0～1）；流的血、傷到大血管的機率跟著減
---   worn    穿在身上別人看到的樣子（「戴著」「穿著」「拿著」；快照的「看到」欄用）
---   in_hand 拿在手上才擋（木盾）：人醒著、當下不是在用兩手都佔著的東西射，才算數
--- 好幾件護同一個部位：只算對這一下減得最多的那一件，擋的那一件磨損一次。
+--   in_hand 舉在手上的（木盾）：人醒著才擋得了
+-- 好幾件穿著的護同一個部位：一層一層減（剩下的傷＝各層 1−減幾成 相乘【假設】），擋到的每一件各磨損一次。
 -- 皮的：5 公釐厚的皮革擋得住約 50 焦耳的刃、30 焦耳的尖（Williams 2003，二手轉述）÷ 一下的力道上限 125 焦耳
 -- → 砍減四成、刺減兩成半；鈍擊【假設】。鐵的、銅的、鎖子甲、木盾沒有查到量測，全是【假設】，
 -- 只照材料排了順序：鐵 ＞ 銅 ＞ 皮；鎖子甲擋砍不擋刺；木盾是一整塊硬木
 local LEATHER = { blunt = 0.1, cut = 0.4, stab = 0.25 }
-local function row(parts, worn, k, extra)
-	local r = { parts = parts, worn = worn, blunt = k.blunt, cut = k.cut, stab = k.stab }
+-- slot、state、on、off、hands＝穿戴表的欄位（island_items.WEARABLE；SPEC §3.5.1「穿戴」的那張表）
+local WORN, ON_HEAD = { state = "穿著", on = "穿上", off = "脫下" }, { state = "戴著", on = "戴上", off = "脫下" }
+local function row(parts, slot, how, k, extra)
+	local r = { parts = parts, blunt = k.blunt, cut = k.cut, stab = k.stab }
+	local w = { slot = slot, state = how.state, on = how.on, off = how.off, hands = how.hands }
 	for key, v in pairs(extra or {}) do
 		r[key] = v
 	end
-	return r
+	return r, w
 end
-island_items.ARMOR = {
-	[P .. "leather_cap"] = row({ "head" }, "戴著", LEATHER),
-	[P .. "leather_armor"] = row({ "torso" }, "穿著", LEATHER),
-	[P .. "leather_bracers"] = row({ "arm" }, "戴著", LEATHER),
-	[P .. "leather_trousers"] = row({ "leg" }, "穿著", LEATHER),
-	[P .. "leather_boots"] = row({ "foot" }, "穿著", LEATHER),
-	[P .. "wooden_shield"] = row({ "torso", "arm" }, "拿著", { blunt = 0.5, cut = 0.6, stab = 0.6 }, { in_hand = true }),
-	[P .. "chainmail"] = row({ "torso", "arm" }, "穿著", { blunt = 0.1, cut = 0.8, stab = 0.4 }),
-	[P .. "copper_helmet"] = row({ "head" }, "戴著", { blunt = 0.3, cut = 0.7, stab = 0.5 }),
-	[P .. "copper_armor"] = row({ "torso" }, "穿著", { blunt = 0.3, cut = 0.7, stab = 0.5 }),
-	[P .. "iron_helmet"] = row({ "head" }, "戴著", { blunt = 0.3, cut = 0.8, stab = 0.6 }),
-	[P .. "iron_armor"] = row({ "torso" }, "穿著", { blunt = 0.3, cut = 0.8, stab = 0.6 }),
-}
+island_items.ARMOR = {}
+for id, def in pairs({
+	leather_cap = { row({ "head" }, "head", ON_HEAD, LEATHER) },
+	leather_armor = { row({ "torso" }, "vest", WORN, LEATHER) },
+	leather_bracers = { row({ "arm" }, "arms", ON_HEAD, LEATHER) },
+	leather_trousers = { row({ "leg" }, "legs", WORN, LEATHER) },
+	leather_boots = { row({ "foot" }, "feet", WORN, LEATHER) },
+	-- 舉著的木盾佔一隻手
+	wooden_shield = { row({ "torso", "arm" }, "hand", { state = "舉著", on = "舉起", off = "收起", hands = 1 },
+		{ blunt = 0.5, cut = 0.6, stab = 0.6 }, { in_hand = true }) },
+	-- 鎖子甲自己一層：穿在片甲裡面【假設】
+	chainmail = { row({ "torso", "arm" }, "mail", WORN, { blunt = 0.1, cut = 0.8, stab = 0.4 }) },
+	copper_helmet = { row({ "head" }, "head", ON_HEAD, { blunt = 0.3, cut = 0.7, stab = 0.5 }) },
+	copper_armor = { row({ "torso" }, "vest", WORN, { blunt = 0.3, cut = 0.7, stab = 0.5 }) },
+	iron_helmet = { row({ "head" }, "head", ON_HEAD, { blunt = 0.3, cut = 0.8, stab = 0.6 }) },
+	iron_armor = { row({ "torso" }, "vest", WORN, { blunt = 0.3, cut = 0.8, stab = 0.6 }) },
+}) do
+	island_items.ARMOR[P .. id], island_items.WEARABLE[P .. id] = def[1], def[2]
+end
 local KINDS = { "blunt", "cut", "stab" }
 
--- 身上這些東西護住了什麼：part → kind → { frac＝減幾成, item＝擋的是哪一件 }（給 island_body.hit 的 guard）。
--- hands_free＝拿在手上才擋的那幾件（木盾）現在舉不舉得起來；什麼護甲都沒有＝nil
-function island_items.guard_of(held, hands_free)
+-- 身上穿著的護甲護住了什麼：part → kind → { frac＝合起來減幾成, items＝擋到的是哪幾件 }（給 island_body.hit 的 guard）。
+-- 只算穿著的（held 那一筆的 worn）；awake＝人醒著（舉在手上的木盾醒著才擋得了）；什麼都沒穿＝nil
+function island_items.guard_of(held, awake)
 	local g
 	for _, it in ipairs(held or {}) do
-		local a = island_items.ARMOR[it.name]
-		if a and a.in_hand and not hands_free then
+		local a = it.worn and island_items.ARMOR[it.name]
+		if a and a.in_hand and not awake then
 			a = nil
 		end
 		for _, part in ipairs(a and a.parts or {}) do
 			g = g or {}
 			g[part] = g[part] or {}
 			for _, kind in ipairs(KINDS) do
-				local best = g[part][kind]
-				if (a[kind] or 0) > (best and best.frac or 0) then
-					g[part][kind] = { frac = a[kind], item = it.name }
+				if (a[kind] or 0) > 0 then
+					local cur = g[part][kind] or { frac = 0, items = {} }
+					cur.frac = 1 - (1 - cur.frac) * (1 - a[kind])
+					cur.items[#cur.items + 1] = it.name
+					g[part][kind] = cur
 				end
 			end
 		end
@@ -217,14 +227,15 @@ function island_items.guard_of(held, hands_free)
 	return g
 end
 
--- 別人看得出他身上穿戴著什麼（SPEC §3.5.1 護甲「旁人看得出來」）：照身上的順序、同一種只講一次；沒有＝nil
-function island_items.worn_zh(held)
+-- 別人看得出他身上穿著哪些護甲、舉著盾沒有（SPEC §3.5.1 護甲「旁人看得出來」）：只列穿著的，
+-- 照身上的順序、同一種只講一次；awake＝人醒著（睡著、倒地的人不算舉著盾）；沒有＝nil
+function island_items.worn_zh(held, awake)
 	local seen, out = {}, {}
 	for _, it in ipairs(held or {}) do
-		local a = island_items.ARMOR[it.name]
-		if a and not seen[it.name] then
+		local a = it.worn and island_items.ARMOR[it.name]
+		if a and not seen[it.name] and (awake or not a.in_hand) then
 			seen[it.name] = true
-			out[#out + 1] = a.worn .. (core.registered_items[it.name].description:gsub("（.*）", ""))
+			out[#out + 1] = island_items.WEARABLE[it.name].state .. (core.registered_items[it.name].description:gsub("（.*）", ""))
 		end
 	end
 	return #out > 0 and table.concat(out, "、") or nil
@@ -240,9 +251,11 @@ function island_items.armor_line(name)
 	for _, p in ipairs(a.parts) do
 		parts[#parts + 1] = island_body.PART_ZH[p]
 	end
-	return (a.in_hand and "帶在身上就算拿在手上，人醒著才擋得了，拿弓、弩射的時候兩手都佔著、擋不了：" or "帶在身上就算穿著：")
+	local w = island_items.WEARABLE[name]
+	return (a.in_hand and "舉起來（put_on）才算數，帶在身上沒舉的不算；舉著時佔一隻手，人醒著才擋得了：舉著時"
+			or (w.on .. "（put_on）才算數，帶在身上沒穿的不算：" .. w.state .. "時"))
 		.. table.concat(parts, "、") .. "被打中、被抓咬、被射中時傷得輕一些，擋不掉全部；"
-		.. "好幾件護同一處只算一件；每擋一下磨損一次；別人看得出來"
+		.. "每擋一下磨損一次；" .. w.state .. "時別人看得出來；" .. w.off .. "用 take_off"
 end
 
 -- 重量：皮的＝用掉的皮革；鐵的、銅的＝成品含的金屬＋皮條；木盾【假設：高約一公尺、寬兩尺、一寸不到厚的硬木板】
@@ -279,7 +292,7 @@ for id, len in pairs({ iron_helmet = 0.25, iron_armor = 0.5, copper_helmet = 0.2
 	island_items.STRIKE[P .. id] = { len = len }
 end
 -- 保暖（SPEC §4.1；island_items.WARMTH）：皮甲是一件厚背心
--- 【假設：比照 ASHRAE 55 表 5.2.2.2B 的厚背心 0.22 clo；皮革實際多少查無】。其餘的不算
+-- 【假設：比照 ASHRAE 55 表 5.2.2.2B 的厚背心 0.22 clo；皮革實際多少查無】。穿著才算；其餘的不算
 island_items.WARMTH[P .. "leather_armor"] = { clo = 0.22 }
 
 -- ------------------------------------------------------------------

@@ -8,23 +8,15 @@
 --   - 坡度＝前後各半個 slope_span_m 的平均，跟遊戲裡「近一段路的平均」同一個尺度，不是同一個算法。
 
 local MODS = "/game/mods/"
-local function conf_seed(path)
-	for line in io.lines(path) do
-		local v = line:match("^%s*fixed_map_seed%s*=%s*(%d+)")
-		if v then
-			return tonumber(v)
-		end
-	end
-	error("設定檔裡沒有 fixed_map_seed：" .. path)
-end
 dofile("/tools/puretest/fakecore.lua").load(MODS,
 	{ "island_core", "island_nodes", "island_items", "island_body", "island_weather", "island_actors",
 		"island_brain", "island_opening", "island_mapgen" },
-	{ get_perlin = dofile("/tools/walktime/noise.lua")(conf_seed("/conf/minetest.conf")) })
+	{ get_perlin = dofile("/tools/puretest/noise.lua").from_conf("/conf/minetest.conf") })
 
 -- 雜訊重做得對不對：引擎實際生成的兩處（伺服器日誌 2027-01-01 的 [streamprobe]、[shoreprobe]）
 assert(island_mapgen.height(106, 106) == 39, "雜訊跟引擎對不上（106,106）")
-assert(island_mapgen.height(495, 0) == -1 and island_mapgen.height(505, 0) == 0, "雜訊跟引擎對不上（東岸）")
+-- 東岸在軸線上：2027-01-02 軸線接縫接起來之後這兩柱的高度跟著變（原本 -1、0）
+assert(island_mapgen.height(495, 0) == 0 and island_mapgen.height(505, 0) == 0, "雜訊跟引擎對不上（東岸）")
 
 local BODY, P, C = island_actors.BODY, island_pace, island_pace.CFG
 local EXT = 560 -- 量到離島心多遠（公尺）；含岸外的淺海

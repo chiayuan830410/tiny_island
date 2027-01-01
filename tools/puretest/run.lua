@@ -10,9 +10,14 @@ LOAD = { "island_core", "island_nodes", "island_items", "island_body", "island_w
 	"island_mapgen", "island_animals", "island_actors", "island_brain", "island_opening", "island_guide" }
 
 dofile("/tools/puretest/fakecore.lua").load(MODS_DIR, LOAD, {
-	-- 地形雜訊一律回 0：島的形狀只剩基準剖面（山、谷、溪都在），每次算出來都一樣
-	get_perlin = function() return { get_2d = function() return 0 end } end,
+	-- 地形雜訊照引擎的算法、用引擎測試那份設定的種子：島的形狀跟 tools/selftest.sh 裡的是同一座。
+	-- 原本一律回 0（只剩基準剖面），看地形的案例在這裡過、到真引擎裡才失敗（2027-01-01 整合：pure 組 3 條）
+	get_perlin = dofile("/tools/puretest/noise.lua").from_conf("/conf/minetest.conf"),
 })
+-- 雜訊重做得對不對：引擎實際生成的兩處（伺服器日誌 2027-01-01 的 [streamprobe]、[shoreprobe]）
+assert(island_mapgen.height(106, 106) == 39, "雜訊跟引擎對不上（106,106）")
+-- 東岸在軸線上：2027-01-02 軸線接縫接起來之後這兩柱的高度跟著變（原本 -1、0）
+assert(island_mapgen.height(495, 0) == 0 and island_mapgen.height(505, 0) == 0, "雜訊跟引擎對不上（東岸）")
 
 -- 跟遊戲裡同一套 T.check／T.eq；純計算的案例不能等世界（沒有 T.wait）
 local cases, T = {}, {}

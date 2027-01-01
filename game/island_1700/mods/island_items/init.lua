@@ -338,20 +338,65 @@ end
 island_items.KG["island_nodes:loom"] = 12 -- 挖空的一段圓木＋幾根竹木桿【假設】
 
 -- 穿在身上的衣服有多保暖（SPEC §4.1）。clo＝ASHRAE 55 表 5.2.2.2B 的單件保暖值；
--- 開局身上那身單薄衣褲不是物品，寫在 island_body 的資料裡。帶在身上就算穿著，好幾件只算最暖的一件【假設】
+-- 開局身上那身單薄衣褲不是物品，寫在 island_body 的資料裡。穿上才算（SPEC §3.5.1「穿戴」）
 island_items.WARMTH = {
 	["island_items:clothes"] = { clo = 0.25 }, -- 薄長袖襯衫、薄長袖毛衣都是 0.25
 }
--- 身上帶的衣服比開局那身多出幾 clo（held＝身上的東西清單）
-function island_items.extra_clo(held)
-	local best = 0
+
+-- 穿戴（SPEC §3.5.1「穿戴」）：衣物、護甲要穿上才算數；「穿著」記在持有物那一筆的 worn 欄上。一件一列：
+--   slot   穿在哪一層：同一層同時只穿得了一件，不同層可以疊
+--   state  穿著時的樣子（快照「身上」欄、旁人「看到」欄用）
+--   on／off  穿上、脫下的字眼（回報用）
+--   hands  穿著（舉著）時佔幾隻手：要兩手的射的東西（RANGED 的 two_hands）就放不了
+-- 護甲的列在 arms.lua 加
+island_items.WEARABLE = {
+	["island_items:clothes"] = { slot = "shirt", state = "穿著", on = "穿上", off = "脫下" },
+}
+-- 穿、脫要多久（模擬秒）【全是假設：查無量測】。hand_＝拿在手上的那一類（木盾）舉起、收起
+island_items.DRESS = { on_s = 60, off_s = 30, hand_on_s = 2, hand_off_s = 2 }
+
+-- 這一層現在穿著的是哪一筆（沒有＝nil）
+function island_items.worn_in_slot(held, slot)
 	for _, it in ipairs(held or {}) do
-		local w = island_items.WARMTH[it.name]
-		if w and w.clo > best then
-			best = w.clo
+		local w = it.worn and island_items.WEARABLE[it.name]
+		if w and w.slot == slot then
+			return it
 		end
 	end
-	return best
+end
+
+-- 身上穿著的東西佔了幾隻手（舉著的木盾）
+function island_items.hands_busy(held)
+	local n, by = 0, nil
+	for _, it in ipairs(held or {}) do
+		local w = it.worn and island_items.WEARABLE[it.name]
+		if w and w.hands then
+			n, by = n + w.hands, by or it.name
+		end
+	end
+	return n, by
+end
+
+-- 穿戴類的東西在「身上」欄後面的註記：「穿著」／「沒穿」（不是穿戴類＝nil）
+function island_items.worn_note(it)
+	local w = island_items.WEARABLE[it.name]
+	if not w then
+		return nil
+	end
+	return it.worn and w.state or ("沒" .. (w.state:gsub("著", "")))
+end
+
+-- 身上穿著的衣服比開局那身多出幾 clo（held＝身上的東西清單）：穿著的每一件加起來
+--（ASHRAE 55：整套衣服的保暖值＝各件相加；同一層只穿得了一件）
+function island_items.extra_clo(held)
+	local sum = 0
+	for _, it in ipairs(held or {}) do
+		local w = it.worn and island_items.WARMTH[it.name]
+		if w then
+			sum = sum + w.clo
+		end
+	end
+	return sum
 end
 -- 裝得了淡水的容器（SPEC §3.5.1）。一種容器一筆，順序＝沒指名時先用哪一種：
 --   water_l   裝滿時裡面的水（公升）；empty_kg 空的重量（公斤），裝著水＝空的＋水（1 公升 1 公斤）
@@ -817,7 +862,7 @@ island_items.USE = {
 	["island_items:ramie_fiber"] = "苧麻莖刮出來的；績成苧麻線，也能搓成繩子",
 	["island_items:thread"] = "苧麻纖維一根根接起來、捻成的線；在織布機旁邊能織成布條，也能結成網片、縫衣服",
 	["island_items:cloth_strip"] = "背帶織機織出來的窄幅布，22 幅疊起來就是一匹布的份量；能縫成布衣",
-	["island_items:clothes"] = "帶在身上就算穿在外面；身上是乾的時候比只穿自己原本那身單薄衣褲暖一些，濕透了就不保暖；好幾件只算一件",
+	["island_items:clothes"] = "穿上（put_on）才算數，帶在身上沒穿的不保暖；穿著、身上是乾的時候比只穿自己原本那身單薄衣褲暖一些，濕透了就不保暖；脫下用 take_off",
 	["island_items:net_panel"] = "苧麻線結成的一片網；八片加上石塊當網墜就是一張漁網",
 	["island_nodes:loom"] = "背帶織布機：挖空的圓木槽加竹木桿；可以擺在地上（place，要寫方位）；人坐在它旁邊才能把苧麻線織成布條",
 	["island_items:mortar"] = "舂米的工具",

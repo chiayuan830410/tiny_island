@@ -185,6 +185,6 @@ core.register_on_mods_loaded(function()
 		island_items.RECIPES[#island_items.RECIPES + 1] = { id = "oil_lamp_clay", zh = "油燈",
 			product = "island_nodes:oil_lamp", count = 1,
 			ingredients = { ["island_items:clay_bowl"] = 1, ["island_items:fiber"] = 1 }, mins = 10,
-			salvage = {}, known = true }
+			salvage = {}, dismantle_mins = DISMANTLE_MIN, known = true }
 	end
 end)

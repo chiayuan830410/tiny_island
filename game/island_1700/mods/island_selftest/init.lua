@@ -18,6 +18,12 @@ function island_selftest.case(name, fn)
 	island_selftest.cases[#island_selftest.cases + 1] = { name = name, fn = fn }
 end
 
+-- 每個案例都從早上開始（下面跑案例的地方撥）。引擎的時辰照真實時間一直往前走（四分鐘一天；island_clock 撥的
+-- 模擬時鐘不會動到它），不撥的話輪到一個案例時是白天還是夜裡，要看前面的案例花了多久——看得到多遠、
+-- 動物醒不醒著都跟著變，同一份程式這次過、下次不過。要夜裡的案例自己撥 core.set_timeofday；
+-- 做得久、做到天黑的案例，中途要靠眼睛找東西之前自己再撥回白天
+local MORNING = 0.3 -- 早上七點多：離傍晚（視覺的 dusk_h）還有一百秒真實時間
+
 function T.check(cond, what)
 	if cond then
 		return true
@@ -140,7 +146,9 @@ local FLAT_R = 12        -- 預設半徑（公尺）
 local FLAT_CLEAR_UP = 24 -- 往上清多高（把樹連樹冠一起清掉）
 local FLAT_FILL_DOWN = 4 -- 往下填多厚的土
 function T.flat(cx, cz, r)
-	r = r or FLAT_R
+	-- 半徑取整數：帶小數的半徑會讓下面算方塊位置的索引不是整數，整塊地一格都沒鋪，也不會報錯
+	--（vision 組「夜裡」那一案曾經因此站在天然的坡上：兩個人差九公尺高，火光照不到）
+	r = math.ceil(r or FLAT_R)
 	local g = T.ground(cx, cz, r + 16)
 	local minp = { x = cx - r, y = g.y - 1 - FLAT_FILL_DOWN, z = cz - r }
 	local maxp = { x = cx + r, y = g.y + FLAT_CLEAR_UP, z = cz + r }
@@ -311,6 +319,7 @@ core.register_globalstep(function()
 			return
 		end
 		T.speed() -- 上一個案例換過檔的話，換回來
+		core.set_timeofday(MORNING)
 		T.far_land(true)
 		co = coroutine.create(current.fn)
 		lost_before = island_actors.lost

@@ -80,6 +80,7 @@ end)
 
 case("牛車：東西放得上去、拿得下來；走近看得到車上有什麼；載滿了就放不上去；車上的東西跟著存在方塊上", function()
 	local g = T.flat(-190, -240, 8)
+	core.set_timeofday(0.5)
 	local cpos = vector.offset(g, 3, 0, 0)
 	core.set_node(cpos, { name = CART })
 	local st = T.actor(g, { { name = RICE, count = 10 }, { name = LOG, count = 1 } })
@@ -177,7 +178,13 @@ case("牛車的地形限制：兩格高的坎上不去；滿載上不了陡坡�
 	local start = vector.offset(g, -16, 0, 0)
 	local st = T.actor(start, { { name = ROPE, count = 1 } })
 	T.sleep(1)
-	local ox = buffalo(vector.offset(start, 0, 0, 2))
+	-- 母牛（k 奇數）：拉不拉得動照牛的體重算，公牛比較重、上得去的坡比較陡。下面那道坡是照母牛鋪的，
+	-- 所以先用資料確認前提（體重改了、這裡對不上就會先在這一行講明，不會變成看不懂的「人沒有動」）
+	local ox = buffalo(vector.offset(start, 0, 0, 2), 1)
+	local FULL_KG, SLOPE = 21 * island_items.kg(LOG), 1 / island_cart.CART.grade_window_m
+	local ox_kg = island_animals.kg_now(ox)
+	T.check(island_cart.max_grade(FULL_KG, ox_kg) < SLOPE and island_cart.max_grade(0, ox_kg) > 2 * SLOPE,
+		("這頭牛（%d 公斤）滿載上不了 %.1f%% 的坡、空車上得了兩倍陡的"):format(ox_kg, SLOPE * 100))
 	local cpos = vector.offset(start, 0, 0, -2)
 	core.set_node(cpos, { name = CART })
 	-- 先用繩子牽牛，再套車（兩步都是 lead）
@@ -188,7 +195,7 @@ case("牛車的地形限制：兩格高的坎上不去；滿載上不了陡坡�
 	local function cart_now()
 		return island_actors.leading(st).cart
 	end
-	-- 地形：往東 8 公尺起高一格、14 公尺起高兩格（都很寬）——從起點往前量 8 公尺（grade_window_m）升一格＝12.5%
+	-- 地形：往東 8 公尺起高一格、14 公尺起高兩格（都很寬）——從起點往前量 8 公尺（grade_window_m）升一格＝12.5%（SLOPE）
 	local function raise(x0, x1, h)
 		for x = x0, x1 do
 			for z = -6, 6 do
@@ -259,4 +266,52 @@ case("牛車的地形限制：兩格高的坎上不去；滿載上不了陡坡�
 	T.eq(core.get_node({ x = start.x + 7, y = g.y - 1, z = math.floor(st.obj:get_pos().z + 0.5) }).name,
 		"island_nodes:water_source", "車走過的那一格水還在")
 	cleanup(st, ox, cart_now())
+end)
+
+case("牛車重開機：車停在原地、車上的東西還在；套著哪一輛不存，牛身上的繩子還在，再牽、再套一次就能走", function()
+	local g = T.flat(-190, -240, 22)
+	core.set_timeofday(0.5)
+	local start = vector.offset(g, -10, 0, 0)
+	local st = T.actor(start, { { name = ROPE, count = 1 } })
+	T.sleep(1)
+	local ox = buffalo(vector.offset(start, 0, 0, 2))
+	local cpos = vector.offset(start, -3, 0, 0)
+	core.set_node(cpos, { name = CART })
+	island_crate.put(cpos, RICE, 30)
+	T.eq(T.intent(st, { action = "lead", target = "水牛" }, 60), "用繩子繫住了水牛，牽在手上", "牽牛")
+	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 90), "把水牛套上了牛車，牽在手上", "套車")
+	T.intent(st, { action = "walk", target = "東邊幾步" }, 60)
+	local cart_at = island_actors.leading(st).cart
+	T.check(not vector.equals(cart_at, cpos), "車跟著走了幾步")
+	-- 重開機：人和牛照存檔紀錄放回去（跟伺服器存檔、讀檔同一份紀錄）；方塊本來就跟著世界存
+	local st_rec = core.deserialize(core.serialize(island_actors.record(st)))
+	local ox_rec = core.parse_json(core.write_json(island_animals.record_of(ox)))
+	T.eq(st_rec.lead, nil, "套著哪一輛車不存")
+	island_animals.remove(ox)
+	island_actors.despawn(st)
+	st = island_actors.restore(st_rec)
+	ox = island_animals.restore(ox_rec)
+	T.wait(function() return island_actors.body(st) end, 20, "人放回來了")
+	coroutine.yield()
+	ox._timer = 1e9
+	T.check(island_cart.is_cart(cart_at), "車停在原地")
+	T.eq(island_crate.count(cart_at, RICE), 30, "車上的米還在")
+	T.eq(island_actors.leading(st), nil, "重開機後不算套著車")
+	T.eq(island_animals.led_by(st.id), nil, "手上沒有牽著牛")
+	T.eq(island_animals.rope_state(ox), "loose", "繩子還在牛身上，沒人拿著")
+	T.eq(T.count(st, ROPE), 0, "繩子不在人身上")
+	T.check(not body_text(st):find("牽著", 1, true), "身體欄沒有牽著什麼：" .. body_text(st))
+	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(seen:find("一輛牛車", 1, true) and seen:find("沒有套牛", 1, true), "看到的是沒套牛的車：" .. seen)
+	-- 再牽（拿起牠身上那一條繩子，不用另外一條）、再套、接著走
+	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 40), "手上沒有牽著牛，車套不了", "要先牽牛")
+	T.eq(T.intent(st, { action = "lead", target = "水牛" }, 60), "拿起水牛身上的繩子，牽在手上", "再牽")
+	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 90), "把水牛套上了牛車，牽在手上", "再套")
+	local p0 = st.obj:get_pos()
+	T.intent(st, { action = "walk", target = "東邊不遠處" }, 120)
+	T.check(vector.distance(p0, st.obj:get_pos()) > 8, "接著牽著走")
+	local now_at = island_actors.leading(st).cart
+	T.check(not vector.equals(now_at, cart_at), "車又跟著走了")
+	T.eq(island_crate.count(now_at, RICE), 30, "米跟著車")
+	cleanup(st, ox, now_at)
 end)

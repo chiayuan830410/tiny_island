@@ -18,7 +18,7 @@ core.register_node(NODE, {
 	description = "貨箱",
 	tiles = { "island_crate.png" },
 	groups = { crate = 1 }, -- 沒有任何可挖的群組：徒手、工具都挖不掉
-	_fuel = "crate", -- 木箱會燒（SPEC §3.5.4）；燒掉時裡面燒不掉的東西留在原地
+	-- 不寫 _fuel：開局的貨箱暫時不燒（Ken 2027-01-01，SPEC §3.5.4 燃料表）。要開的話寫回 _fuel = "crate"
 	diggable = false,
 	on_blast = function() end,
 })
@@ -97,9 +97,10 @@ function island_crate.kg(pos)
 	return kg
 end
 
--- 在 pos 放一個貨箱，裝進 items（{ {name=, count=}, ... }）
-function island_crate.place(pos, items)
-	core.set_node(pos, { name = NODE })
+-- 在 pos 放一個貨箱，裝進 items（{ {name=, count=}, ... }）。
+-- node＝放別的放得了東西的方塊（{ name=, param2= }；延燒澆熄時把原本的木箱、竹籃放回去）；不給＝開局的貨箱
+function island_crate.place(pos, items, node)
+	core.set_node(pos, node or { name = NODE })
 	save(pos, items)
 end
 

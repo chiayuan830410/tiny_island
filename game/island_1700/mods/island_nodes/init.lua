@@ -16,6 +16,10 @@ island_nodes.FIRE = {
 	-- 快照講火的樣子：還沒燒掉的柴超過這麼多（根）＝燒得正旺；不到 stub_frac＝餘燼【假設】
 	lively_fuel = 0.5,
 	size_zh = { lively = "燒得正旺", low = "火小了", embers = "快熄了，只剩餘燼" },
+	-- 每一種樣子的火焰（會發光的那一團）有多大（公尺）：遠處看不看得出是一堆火，拿這個大小去問 island_sight
+	--（SPEC §4.2 火光與煙）。【假設，沒有文獻：燒得正旺＝一根柴的營火，火焰約半公尺；火小了取一半；
+	-- 餘燼沒有火焰，只剩一小堆發紅的炭】
+	flame_m = { lively = 0.5, low = 0.25, embers = 0.1 },
 }
 local FIRE_CHECK_EVERY = 1 -- 每隔多久看一次火燒完了沒（真實秒；只是查看的間隔，燒多久看的是世界時鐘）
 local EPS = 1e-6
@@ -81,19 +85,29 @@ function island_nodes.fire_left(pos)
 	return math.max(0, math.min(1, (meta:get_float("out_at") - island_clock.now()) / total))
 end
 
--- 快照講的火的樣子（SPEC §3.5.1 添柴、§4.2）：燒得正旺／火小了／快熄了，只剩餘燼
-function island_nodes.fire_size_zh(pos)
+-- 火現在是哪一種樣子（SPEC §3.5.1 添柴）：FIRE.size_zh、FIRE.flame_m 的鍵（lively／low／embers）
+function island_nodes.fire_size(pos)
 	local F = island_nodes.FIRE
 	if not burn_per_whole(pos) then
-		return F.size_zh.lively -- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆）：燒著就是旺的
+		return "lively" -- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆）：燒著就是旺的
 	end
 	local left = island_nodes.fuel_left(pos)
 	if left > F.lively_fuel + EPS then
-		return F.size_zh.lively
+		return "lively"
 	elseif left > F.stub_frac + EPS then
-		return F.size_zh.low
+		return "low"
 	end
-	return F.size_zh.embers
+	return "embers"
+end
+
+-- 快照講的火的樣子（SPEC §3.5.1 添柴、§4.2）：燒得正旺／火小了／快熄了，只剩餘燼
+function island_nodes.fire_size_zh(pos)
+	return island_nodes.FIRE.size_zh[island_nodes.fire_size(pos)]
+end
+
+-- 這堆火的火焰現在多大（公尺；SPEC §4.2 火光與煙）
+function island_nodes.flame_m(pos)
+	return island_nodes.FIRE.flame_m[island_nodes.fire_size(pos)]
 end
 
 -- 這根柴（island_items.FUEL 的一筆）添不添得進這堆火：nil＝添得進；
@@ -346,6 +360,8 @@ core.register_node("island_nodes:sea_water_flowing", {
 --              （SPEC §4.5「拆除得回」）
 --   _dismantle_s 拆一件要多久（模擬秒）：一樣不在這裡寫，island_items 照配方的 dismantle_mins 換算填進來
 --   _rain_days 露天捱得住幾個大雨日（rain_soft 群組的牆才有；island_weather 結算）
+-- 不只構件，任何方塊都可以寫：
+--   _guide     這個方塊在通則的哪一條（條目的 key；false＝不列，旁邊寫理由）。沒寫的照群組對應（island_guide.node_key）
 -- 結構規則也是資料（SPEC §4.5「構件總表」的三欄，規則只認這些、不比名字）：
 --   擋風＝實心（walkable）而且沒有 porous 群組；遮雨＝實心而且沒有 rain_open 群組（柱子、籬笆這類有縫的不算頂）；
 --   通行＝實心的過不去，碰撞箱比一格高的連最多跨一格的牲口也過不去，walkable=false 的走得過
@@ -682,6 +698,7 @@ core.register_node("island_nodes:ware_spot", {
 	walkable = false,
 	groups = { crumbly = 3, ware_site = 1 },
 	_site = "ground",
+	_guide = false, -- 通則不列：這一格就是地上，擺著的坯各有自己的條目（island_guide.node_key）
 })
 -- 露天堆燒的柴堆：柴本身就是燃料，點了燒一輪就剩一堆灰（裡面是燒好的東西），拿空了灰堆就沒了
 local PILE_BOX = { type = "fixed", fixed = { -0.5, -0.5, -0.5, 0.5, 0.1, 0.5 } }
@@ -701,6 +718,7 @@ core.register_node("island_nodes:firing_pile_lit", {
 	walkable = false,
 	groups = { choppy = 3, ware_site = 1, fire = 1, not_in_creative_inventory = 1 },
 	_site = "pile", _state_zh = "燒著火", _unlit = "island_nodes:firing_pile_ash",
+	_guide = "island_nodes:firing_pile", -- 通則歸柴堆那一條（點著、燒完都在那一條裡講）
 	on_timer = fire_timer,
 })
 core.register_node("island_nodes:firing_pile_ash", {
@@ -711,6 +729,7 @@ core.register_node("island_nodes:firing_pile_ash", {
 	walkable = false,
 	groups = { crumbly = 3, ware_site = 1, not_in_creative_inventory = 1 },
 	_site = "pile",
+	_guide = "island_nodes:firing_pile",
 })
 -- 窯：黏土和石塊就地砌的小窯，有火膛、有頂。火包在裡面，雨澆不熄；熄了窯還在
 local KILN_TILE = "island_dirt.png^[colorize:#a0522d:140"

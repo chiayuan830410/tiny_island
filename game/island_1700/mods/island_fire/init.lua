@@ -184,7 +184,7 @@ function world.on_out(cell, how)
 	if how == "doused" and burned < PARTIAL_FRAC and cell.was then
 		-- 才剛燒起來就熄了：東西還在
 		if cell.items and crate then
-			crate.place(cell, cell.items)
+			crate.place(cell, cell.items, { name = cell.was, param2 = cell.p2 }) -- 放回原本那一種箱籃架櫃，不是開局的貨箱
 		else
 			core.set_node(cell, { name = cell.was, param2 = cell.p2 })
 		end
@@ -332,24 +332,29 @@ end
 -- 營火、灶這類圍著的火把火星濺到旁邊（SPEC §3.5.4「火源」）：看節點資料上的 _spark
 --   p＝每一輪、旁邊每一格被引燃的機率再乘多少；up＝往上搆得到幾格
 -- round＝第幾輪（同一輪同一堆火的結果固定）。回傳 false＝那不是會濺火星的火
+-- 火星搆得到的格子：身邊一圈、往下一格、往上 up 格（同一個 up 只算一次）
 local spark_offsets = {}
+local function spark_cells(up)
+	local offs = spark_offsets[up]
+	if not offs then
+		offs = {}
+		for _, o in ipairs(model.NEAR) do
+			if o[2] >= -1 and o[2] <= up then
+				offs[#offs + 1] = o
+			end
+		end
+		spark_offsets[up] = offs
+	end
+	return offs
+end
+
 function island_fire.spark_from(pos, round, t)
 	local node = node_at(pos)
 	local sp = node and core.registered_nodes[node.name] and core.registered_nodes[node.name]._spark
 	if not sp then
 		return false
 	end
-	local offs = spark_offsets[sp.up]
-	if not offs then
-		offs = {}
-		for _, o in ipairs(model.NEAR) do
-			if o[2] >= -1 and o[2] <= sp.up then
-				offs[#offs + 1] = o
-			end
-		end
-		spark_offsets[sp.up] = offs
-	end
-	sim:spread({ x = pos.x, y = pos.y, z = pos.z, n = round, strength = sp.p, offsets = offs },
+	sim:spread({ x = pos.x, y = pos.y, z = pos.z, n = round, strength = sp.p, offsets = spark_cells(sp.up) },
 		t or island_clock.now())
 	return true
 end

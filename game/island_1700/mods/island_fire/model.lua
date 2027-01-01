@@ -37,6 +37,7 @@ M.FUELS = {
 		built = true },
 	post = { zh = "木柱", k_wind = 0.005, ros0 = 0.002, burn_s = 2700, ignite = 0.2, dry_h = 168, built = true,
 		drop = { "island_items:charred_wood", 1 } },
+	-- 開局的貨箱：Ken 2027-01-01 定「先不燒」，方塊上暫時不寫 _fuel；等實局看過火的行為再開，數字留在這裡
 	crate = { zh = "貨箱", k_wind = 0.005, ros0 = 0.002, burn_s = 2700, ignite = 0.2, dry_h = 168, built = true },
 	-- 2027-01-01 整合時補：同一天新增的構件與家具照材質歸類。木板做的比照貨箱（本來就是木箱）、
 	-- 草蓆和布比照茅草頂【假設：都沒有各自的數字】

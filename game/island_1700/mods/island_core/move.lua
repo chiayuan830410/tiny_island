@@ -22,9 +22,11 @@ local function is_liquid(def)
 	return def.liquidtype ~= nil and def.liquidtype ~= "none"
 end
 
--- 這一格實心的東西頂面有多高（竹籬的碰撞箱比一格高，跨不跨得過要看它）
+-- 這一格實心的東西頂面有多高（竹籬的碰撞箱比一格高，跨不跨得過要看它）。
+-- 跟引擎同一條規矩：沒寫 collision_box 的 nodebox，碰撞就是 node_box——
+-- 不照這條，兩格高的竹門、木門（node_box 高到 1.5）會被當成一格高，關著的門牲口一跨就出去了
 local function top_of(def, y)
-	local cb = def.collision_box
+	local cb = def.collision_box or (def.drawtype == "nodebox" and def.node_box)
 	if cb and cb.type == "fixed" and cb.fixed then
 		local f = cb.fixed
 		if type(f[1]) == "table" then

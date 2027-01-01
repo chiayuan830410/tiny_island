@@ -421,6 +421,9 @@ case("火光與煙：對象寫火光，朝看得到的火光走；近了走到�
 	local g = T.flat(300, 60, 30)
 	local by = vector.offset(g, -14, 0, 0)
 	core.set_node(by, { name = FIRE })
+	-- 直接擺出來的火堆上面沒有柴，是「只剩餘燼」，白天十幾公尺內才認得出來（SPEC §4.2 火光與煙）；
+	-- 這裡要的是一堆燒得正旺的火，照點火的程序添一根柴
+	island_nodes.light_fire(by, core.registered_nodes[FIRE]._burn_s, 1)
 	a = T.actor(vector.offset(g, 14, 0, 0), {}, { name = "近火" })
 	T.sleep(1)
 	-- 原本白天 20 公尺外就只看得到煙；照火焰的大小算，白天六十幾公尺內看得出是一堆火
@@ -772,7 +775,8 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 		end
 		st.act, st.queue, st.wake, st.instant_key = { kind = "idle" }, nil, nil, nil -- 不累積「碰壁重試」
 		st.obj:set_pos(p0)
-		T.check(ok, tag .. "：對象「" .. target .. "」沒有往那裡走（" .. tostring(a.kind) .. "，剛剛：" .. tostring(wake) .. "）")
+		T.check(ok, tag .. "：對象「" .. target .. "」沒有往那裡走（" .. tostring(a.kind) .. "，剛剛：" .. tostring(wake) .. "；要去 " .. core.pos_to_string(vector.round(p))
+			.. "，實際往 " .. (a.target and core.pos_to_string(vector.round(a.target)) or "（沒有目的地）") .. "）")
 	end
 	-- 快照每一欄的每一行都有登記它講的地方；登記的叫法就是那一行裡的字；叫法和整行原文都走得過去
 	local function every_line(col, list, tag)
@@ -784,7 +788,16 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 			T.check(e.place ~= nil, tag .. "這一行講的地方沒登記（快照加新東西要接上走路）：" .. line)
 			if e.place then
 				T.check(line:find(e.place.names[1], 1, true), tag .. "叫法「" .. e.place.names[1] .. "」是這一行裡的字：" .. line)
-				goes_to(e.place.names[1], e.place.pos, tag .. line)
+				-- 只寫叫法：同一欄有好幾個同樣叫法的（天然長的兩叢月桃），走向最近的那一個；整行照抄才是指定那一個
+				local here = st.obj:get_pos()
+				local nearest = e.place.pos
+				for _, o in ipairs(regs) do
+					if o.place and o.place.names[1] == e.place.names[1]
+						and vector.distance(here, o.place.pos) < vector.distance(here, nearest) then
+						nearest = o.place.pos
+					end
+				end
+				goes_to(e.place.names[1], nearest, tag .. line)
 				goes_to(line, e.place.pos, tag .. line)
 			end
 		end

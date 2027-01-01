@@ -46,14 +46,15 @@ function island_nodes.mine_mins(m, level)
 	return m.mins * (D.PICK_TIME[level] or D.PICK_TIME[#D.PICK_TIME])
 end
 
--- 石頭地：方塊已經在 init.lua 註冊，這裡補上挖法
+-- 石頭地：方塊已經在 init.lua 註冊，這裡補上挖法。
+-- 要走 override_item：引擎註冊後的定義表擋掉一般的寫入（__newindex 是空函式），直接指定會靜靜地丟掉
 local R = D.ROCK
 local rock_names = { R.zh }
 for _, a in ipairs(R.also) do
 	rock_names[#rock_names + 1] = a
 end
-core.registered_nodes[R.node]._mine = minable({ key = R.id, node = R.node, zh = R.zh, names = rock_names,
-	item = R.item, level = R.level, mins = R.mins, n = R.n, open_only = true, rock = R })
+core.override_item(R.node, { _mine = minable({ key = R.id, node = R.node, zh = R.zh, names = rock_names,
+	item = R.item, level = R.level, mins = R.mins, n = R.n, open_only = true, rock = R }) })
 
 -- 噴氣孔：一格實心的岩石，頂上一個洞。挖不動（沒有 _mine）
 local F = D.FUMAROLE

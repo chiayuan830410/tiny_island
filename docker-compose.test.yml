@@ -2,6 +2,9 @@
 services:
   luanti-test:
     image: ghcr.io/luanti-org/luanti:5.18.1
+    # 測試不連任何東西：不給網路，compose 就不會替每個工作目錄各建一個網路
+    # （worktree 一多，Docker 的位址池會被用光，測試連容器都起不來）
+    network_mode: none
     command: ["--config", "/etc/minetest/minetest.conf", "--world", "/var/lib/minetest/world", "--gameid", "island_1700"]
     volumes:
       - ./server/testdata:/var/lib/minetest/

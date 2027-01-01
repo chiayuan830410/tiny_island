@@ -44,7 +44,8 @@ local function animals_near(pos, r, keep)
 	return out
 end
 
--- 對象欄指名的那一種裡最近的；沒指名＝最近的。回傳 那一隻, named（指名了卻不在 list 裡的名字）
+-- 對象欄指名的那一種裡最近的；沒指名＝最近的。
+-- 回傳 那一隻, named（指名了卻不在 list 裡的名字）, picked（對象裡確實寫了牠的名字）
 local function pick_animal(target, list)
 	local ids = {}
 	for i, a in ipairs(list) do
@@ -55,7 +56,7 @@ local function pick_animal(target, list)
 	if named then
 		return nil, named
 	end
-	return list[i or 1]
+	return list[i or 1], nil, i ~= nil
 end
 
 -- 走到牠旁邊、花一點時間，然後 fn(st, a)；到了牠已經走遠＝照實講
@@ -143,11 +144,13 @@ function island_actors.do_lead(st, target)
 	if mine then
 		return idle(st, "手上已經牽著" .. island_animals.SPECIES[mine._sp].zh .. "了")
 	end
-	-- 對象欄寫了、卻不是養著的牲口（在場但不是這一類、或認不出的字）：照實講（SPEC §4.3 對象怎麼認）
-	if island_actors.refused(st, "lead", target) then
+	local a, named, picked = pick_animal(target, animals_near(pos, LEAD_SEE_M, function(_, sp) return sp.tame end))
+	-- 對象欄寫了、卻認不出是哪一種動物（在場的別的東西、認不出的字）：照實講，不拿最近的那一隻頂替
+	-- （SPEC §4.3 對象怎麼認）。要先用自己的認法找過才問：指名而且找到的那一隻，
+	-- unresolved 分不出「用得上」和「一樣也認不出」，先問會把在場的牲口講成沒看到
+	if not picked and not named and island_actors.refused(st, "lead", target) then
 		return
 	end
-	local a, named = pick_animal(target, animals_near(pos, LEAD_SEE_M, function(_, sp) return sp.tame end))
 	if not a then
 		return idle(st, island_actors.report(st, "lead", target,
 			named and ("附近沒看到" .. named) or "附近沒看到養著的牲口"))

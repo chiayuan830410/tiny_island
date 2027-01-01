@@ -535,6 +535,93 @@ case("生水的病原不是陡門檻（SPEC §4.1）：連喝幾十次生溪水�
 		("連喝 %d 公升溪水，染上的只有 %.3f（算出來是 %.3f），不是人人都病"):format(LITRES, hit / N, want))
 end)
 
+case("生水每公升只擲一次骰，跟分幾口喝無關（SPEC §4.1、§4.3）：一口喝完、一秒一口、零碎的步長擲的次數都一樣；零頭記著接下去算；發病頻率不因為分口而變", function()
+	-- 喝 litres 公升，每一口 step 公升（最後一口喝剩下的），回傳擲了幾次
+	local function draws_of(litres, step, source)
+		local b = island_body.new(60, 30, 1)
+		local got = 0
+		while got < litres do
+			local l = math.min(step, litres - got)
+			island_body.drink(b, l, source or "stream")
+			got = got + l
+		end
+		return b.draws, b
+	end
+	for _, step in ipairs({ 1, 0.5, 0.01, 0.0096, 0.0037, 1 / 3 }) do
+		T.eq((draws_of(1, step)), 1, ("一公升、每口 %.4f 公升：擲一次"):format(step))
+		T.eq((draws_of(4, step)), 4, ("四公升、每口 %.4f 公升：擲四次"):format(step))
+	end
+	-- 零頭記著：捧一次溪水 1.2 公升擲一次，捧五次共 6 公升擲六次
+	local b = island_body.new(60, 30, 2)
+	island_body.drink(b, 1.2, "stream")
+	T.eq(b.draws, 1, "1.2 公升擲一次")
+	T.check(math.abs(b.raw_l - 0.2) < 1e-6, "零頭 0.2 公升記著（" .. b.raw_l .. "）")
+	for _ = 1, 4 do
+		island_body.drink(b, 1.2, "stream")
+	end
+	T.eq(b.draws, 6, "再捧四次，一共 6 公升擲六次")
+	-- 燒開過的水、椰子水不算進那一公升
+	island_body.drink(b, 3, "boiled")
+	island_body.drink(b, 3, "nut")
+	T.eq(b.draws, 6, "燒開過的水不擲、也不湊進生水的那一公升")
+	-- 不到一公升不擲
+	T.eq((draws_of(0.9, 0.01)), 0, "只喝了 0.9 公升：還沒擲")
+	-- 舊存檔的身體沒有這兩個欄位，照樣算
+	local old = island_body.new(60, 30, 3)
+	old.raw_l, old.raw_p = nil, nil
+	island_body.drink(old, 1, "stream")
+	T.eq(old.draws, 1, "舊存檔的身體喝一公升也擲一次")
+	-- 那一公升的機率照水源加權：半公升溪水加半公升井水＝兩個機率的平均；分口不改變機率
+	local W = island_body.WATER
+	local seen
+	local real = island_body.expose
+	island_body.expose = function(body, p)
+		seen = p
+		return real(body, p)
+	end
+	local ok, err = pcall(function()
+		local m = island_body.new(60, 30, 4)
+		island_body.drink(m, 0.5, "stream")
+		island_body.drink(m, 0.5, "well")
+		T.check(math.abs(seen - (W.stream.ill_per_l + W.well.ill_per_l) / 2) < 1e-9, "混著喝的那一公升：機率是加權平均（" .. tostring(seen) .. "）")
+		seen = nil
+		draws_of(1, 0.0096)
+		T.check(math.abs(seen - W.stream.ill_per_l) < 1e-9, "一口一口喝的一公升溪水：機率還是 " .. W.stream.ill_per_l .. "（" .. tostring(seen) .. "）")
+	end)
+	island_body.expose = real
+	assert(ok, err)
+	-- 頻率：兩萬人各喝一公升，一秒一口，染上的比例還是對得上表上的數
+	local N, hit = 20000, 0
+	for i = 1, N do
+		local body = island_body.new(60, 30, i)
+		for _ = 1, 100 do
+			island_body.drink(body, 0.01, "stream")
+		end
+		if body.incubate_h > 0 then
+			hit = hit + 1
+		end
+	end
+	T.check(math.abs(hit / N - W.stream.ill_per_l) < 0.0012, ("一口一口喝的發病頻率 %.4f ≈ %.4f"):format(hit / N, W.stream.ill_per_l))
+end)
+
+case("倒水認容器（SPEC §3.5.1）：完整的名字先認；「鐵鍋」裡的「鍋」不另外算一口陶鍋；只寫「鍋」＝身上有的那一種", function()
+	local function zh(text, held)
+		local out = {}
+		for _, e in ipairs(island_actors.containers_in(text, { held = held or {} })) do
+			out[#out + 1] = e.c.zh
+		end
+		return table.concat(out, "、")
+	end
+	local IRON, CLAY = { { name = "island_items:iron_pot", count = 1 } }, { { name = "island_items:clay_pot", count = 1 } }
+	T.eq(zh("倒進鐵鍋，用竹筒的水", IRON), "鐵鍋、竹筒", "鐵鍋只算一樣")
+	T.eq(zh("鐵鍋的水倒進陶鍋"), "鐵鍋、陶鍋", "兩口鍋都寫了全名")
+	T.eq(zh("水囊的水倒進鍋", IRON), "水囊、鐵鍋", "只寫鍋：身上是鐵鍋")
+	T.eq(zh("水囊的水倒進鍋", CLAY), "水囊、陶鍋", "只寫鍋：身上是陶鍋")
+	T.eq(zh("水囊的水倒進鍋"), "水囊、鐵鍋", "只寫鍋、身上沒有鍋：照容器表的順序")
+	T.eq(zh("鐵鍋的水倒進鍋", CLAY), "鐵鍋、陶鍋", "全名之外另外寫的鍋是另一口")
+	T.eq(zh("水囊和竹筒"), "水囊、竹筒", "沒有簡稱的照舊")
+end)
+
 case("病程（SPEC §4.1）：喝下生水要兩天以上才發病；吃得飽的人幾天就好，餓到虛弱的人拖著好不了、會病死", function()
 	-- 潛伏期：染上的當下不算發病，最短 2 天（附錄 B）
 	local b = island_body.new(60, 30, 1)
@@ -634,17 +721,32 @@ case("對象指名：指名吃刺莓、身上沒有，不會改成喝水囊", fu
 	island_actors.do_eat(st, "那叢上的刺莓")
 	T.eq(st.wake, "身上沒有刺莓", "照實回報沒有")
 	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
-	-- 沒指名：照舊，沒有吃的就喝水囊（喝要花時間，喝完才有回報）
+end)
+
+-- 2027-01-01 Ken 裁示：吃和喝是兩個動作。以前沒指名、身上沒吃的時，世界替他把水囊喝了
+case("沒指名、身上只有一筒水：吃不會改成喝，水量不變，照實回報沒有吃的", function()
+	local st = fake({ { name = "island_items:bamboo_tube_full", count = 1 } })
+	st.body.water_deficit = 2
 	island_actors.do_eat(st, "")
-	island_actors.busy_step(st, st.act.left)
-	T.eq(st.wake, "喝光了水囊裡的水，口不渴了；水囊空了", "沒指名的預設行為保留")
+	T.eq(st.act.kind, "idle", "沒有開始喝")
+	T.eq(st.wake, "身上沒有能直接吃的東西", "照實回報沒有吃的")
+	T.eq(st.held[1].name, "island_items:bamboo_tube_full", "竹筒還是滿的")
+	T.eq(st.held[1].count, 1, "竹筒還是一筒")
+	T.eq(st.body.water_deficit, 2, "身體的缺水沒變")
+	-- 指名裝著水的容器也一樣：它不是能直接吃的東西，不替他喝
+	island_actors.do_eat(st, "竹筒")
+	T.eq(st.act.kind, "idle", "寫了竹筒也沒有開始喝")
+	T.eq(st.held[1].name, "island_items:bamboo_tube_full", "竹筒還是滿的（指名）")
+	T.eq(st.body.water_deficit, 2, "身體的缺水沒變（指名）")
 end)
 
 -- 喝水照喝的量算時間（SPEC §4.3 喝水、附錄 B「喝水的速度」）：不開引擎，用 step 同一份 busy_step 推
 local function drink_fake(deficit)
 	local st = fake({ { name = "island_items:waterskin_full", count = 1 } })
 	st.body.water_deficit = deficit
-	island_actors.do_eat(st, "") -- 身上沒吃的：喝水囊，跟 drink 走同一條喝的路
+	-- 指名水囊就只喝身上的水囊，不去看身邊的溪水（不必開引擎）；位置只是 do_drink 要讀
+	st.obj = { get_pos = function() return { x = 0, y = 0, z = 0 } end }
+	island_actors.do_drink(st, "水囊")
 	return st
 end
 -- 照 dt 一小步一小步推到做完（或推滿 max 秒）
@@ -1317,6 +1419,21 @@ case("看不看得到：日夜與月光、被火光照亮的人、自己發光�
 	T.check(Sg.range(flame, 2, NIGHT_DARK) > 200, "夜裡兩百公尺外看得出是一堆火")
 	T.check(Sg.range(flame, 2, DAY) < 80, "白天要近得多：" .. Sg.range(flame, 2, DAY))
 	T.eq(Sg.range(flame, 2, NIGHT_DARK), Sg.range(flame, 2, NIGHT_MOON), "有沒有月亮，火看起來一樣")
+	-- 火焰多大照火的樣子（island_nodes.FIRE.flame_m）：每一種樣子都有大小，火越小看得出是一堆火的距離越近
+	local F = island_nodes.FIRE
+	local function fire_range(size, cond)
+		return math.floor(Sg.range({ size = F.flame_m[size], glow = true,
+			day_contrast = island_actors.FIRE_SIGHT.flame_day_contrast }, Sg.RECOGNIZE, cond))
+	end
+	for size in pairs(F.size_zh) do
+		T.check(F.flame_m[size], "火的樣子「" .. size .. "」沒寫火焰多大")
+	end
+	say("看得出是一堆火（白天／夜裡，公尺）：燒得正旺 %d／%d、火小了 %d／%d、只剩餘燼 %d／%d",
+		fire_range("lively", DAY), fire_range("lively", NIGHT_DARK), fire_range("low", DAY), fire_range("low", NIGHT_DARK),
+		fire_range("embers", DAY), fire_range("embers", NIGHT_DARK))
+	T.check(fire_range("lively", DAY) > fire_range("low", DAY) and fire_range("low", DAY) > fire_range("embers", DAY),
+		"白天：火越小越要走近")
+	T.check(fire_range("embers", NIGHT_DARK) < 50 and fire_range("embers", DAY) < 15, "餘燼夜裡四十幾公尺、白天十幾公尺內才看得出來")
 end)
 
 case("看不看得到：雨、草叢裡的小東西、在動的東西", function()
@@ -1390,6 +1507,11 @@ case("視線：遠處的樹林看不穿，從樹冠上面看得過去；山那�
 		"可是人站在枝葉底下、屋頂底下就看不到山")
 end)
 
+-- 東岸沙灘上的一處：乾的（比海面高一格），南北各一兩百公尺內沒有比它高的地。
+-- 地形是真的島（雜訊照引擎的種子算；puretest 與引擎測試同一座），不是基準剖面：原本取的 (480,0)
+-- 在真的島上是一窪水深一公尺的潟湖，岸外還有一道沙洲——站在裡面看不到海，也看不到十公尺外高一公尺的地後面的人
+local BEACH_X, BEACH_Z = 480, 80
+
 -- 站在 (x,z) 的地上，白天看得到哪些地形大目標（沒載入的世界：全部照天然地形）
 local function land_seen(x, z, cond)
 	local eye = { x = x, y = island_mapgen.height(x, z) + 2, z = z }
@@ -1409,7 +1531,8 @@ local function land_seen(x, z, cond)
 end
 
 case("遠處的地形：不載入地圖，照 mapgen 的算式知道山、海、沙灘、樹林、溪、湖在哪，看不看得到照地形算", function()
-	local beach = land_seen(480, 0)
+	local beach = land_seen(BEACH_X, BEACH_Z)
+	T.check(island_mapgen.height(BEACH_X, BEACH_Z) > 0, "取的那一點在水面上")
 	T.check(beach.peak and beach.sea and beach.forest, "沙灘上：看得到山頂、海、樹林")
 	T.check(not beach.lake and not beach.stream, "沙灘上：看不到山頂的湖、幾百公尺外的溪")
 	local inland = land_seen(350, 0)
@@ -1423,7 +1546,7 @@ case("遠處的地形：不載入地圖，照 mapgen 的算式知道山、海、
 	-- 每一種最多一個：快照的「遠處」欄不會超過六句
 	T.check(#island_mapgen.landmarks(350, 40) <= 6, "最多六個")
 	-- 夜裡沒有月亮：山的輪廓還在，五公尺寬的溪要走近
-	T.check(land_seen(480, 0, NIGHT_DARK).peak, "夜裡看得到山的輪廓")
+	T.check(land_seen(BEACH_X, BEACH_Z, NIGHT_DARK).peak, "夜裡看得到山的輪廓")
 	T.eq(Sg.level({ size = 5 }, 150, NIGHT_DARK), Sg.DETECT, "夜裡一百五十公尺外的溪看不出是溪")
 end)
 
@@ -1507,9 +1630,9 @@ end
 
 case("快照：近的人認得出是誰、遠的只說有一個人、更遠的只說有東西在動、山另一邊的看不到；遠處欄講地形", function()
 	in_fake_world(12, function(person)
-		local me = person(9001, "看的人", 480, 0)
-		local near, near_pos = person(9002, "阿近", 480, 30)
-		local far = person(9003, "阿遠", 480, -150)
+		local me = person(9001, "看的人", BEACH_X, BEACH_Z)
+		local near, near_pos = person(9002, "阿近", BEACH_X, BEACH_Z + 30)
+		local far = person(9003, "阿遠", BEACH_X, BEACH_Z - 150)
 		person(9005, "山後", -480, 0)
 		me.known[9002], me.known[9003], me.known[9005] = "阿近", "阿遠", "山後"
 		local snap = island_actors.snapshot(me)
@@ -1528,13 +1651,13 @@ case("快照：近的人認得出是誰、遠的只說有一個人、更遠的�
 		T.check(#snap["遠處"] <= 6, "遠處欄最多六句")
 		T.eq(snap["時刻"], "中午", "白天的時刻不提月亮")
 		-- 看著他走遠：認出來之後只要還看得出是個人，就還知道是誰
-		near_pos.z = 150
+		near_pos.z = BEACH_Z + 150
 		seen = joined(island_actors.snapshot(me)["看到"])
 		T.check(seen:find("阿近（南", 1, true), "看著走遠的人還叫得出名字：" .. seen)
 		-- 中間斷過（這一輪看不到），再出現就只是一個人
 		near_pos.x, near_pos.z = -480, 0
 		island_actors.snapshot(me)
-		near_pos.x, near_pos.z = 480, 150
+		near_pos.x, near_pos.z = BEACH_X, BEACH_Z + 150
 		seen = joined(island_actors.snapshot(me)["看到"])
 		T.check(not seen:find("阿近", 1, true) and seen:find("一個人（南，一兩百步外）", 1, true), "斷過就認不出來：" .. seen)
 		T.check(joined(island_actors.snapshot(me)["方位"]):find("最後看到阿近是在南", 1, true), "方位欄記得最後認出他的地方")
@@ -1557,9 +1680,9 @@ case("快照：夜裡沒有月亮，十五公尺外的人認不出來、一百�
 	local back = island_clock.now()
 	island_clock.advance(22 * 86400 - back) -- 登島後第 22 天：半夜月亮不在天上
 	in_fake_world(0, function(person)
-		local me = person(9001, "看的人", 480, 0)
-		person(9002, "阿近", 480, 15)
-		person(9003, "阿遠", 480, -150)
+		local me = person(9001, "看的人", BEACH_X, BEACH_Z)
+		person(9002, "阿近", BEACH_X, BEACH_Z + 15)
+		person(9003, "阿遠", BEACH_X, BEACH_Z - 150)
 		local snap = island_actors.snapshot(me)
 		local seen = joined(snap["看到"])
 		T.check(seen:find("一個人（南，不遠處）", 1, true), "十五公尺外看得出是個人、認不出是誰：" .. seen)
@@ -1568,9 +1691,9 @@ case("快照：夜裡沒有月亮，十五公尺外的人認不出來、一百�
 	end)
 	island_clock.advance(back - island_clock.now())
 	in_fake_world(12, function(person)
-		local me = person(9001, "看的人", 480, 0)
+		local me = person(9001, "看的人", BEACH_X, BEACH_Z)
 		for i = 1, 30 do
-			person(9100 + i, "遠" .. i, 480 + (i % 3), -100 - i * 3)
+			person(9100 + i, "遠" .. i, BEACH_X + (i % 3), BEACH_Z - 100 - i * 3)
 		end
 		local t0 = os.clock()
 		local snap
@@ -2104,6 +2227,18 @@ case("火星：沙地上的營火永遠不延燒；乾草地上的會；剛下�
 	-- 火堆旁邊清出一圈（半徑 1 格）沙土：火星搆不到草
 	T.eq(rounds_until_escape(function(x, z) return (math.abs(x) > 1 or math.abs(z) > 1) and "grass" or nil end, 1), nil,
 		"四周清出一格寬：點不著")
+end)
+
+case("開局的貨箱暫時不燒（Ken 2027-01-01）：放得了東西、不是燃料；自己做的箱籃架櫃照樣會燒；挖掉草皮露出來的土不會燒", function()
+	local crate = core.registered_nodes["island_items:crate"]
+	T.check(crate and crate.groups.crate and not crate._fuel and not crate._surface_fuel, "開局的貨箱不是燃料")
+	T.check(FM.FUELS.crate, "燃料表留著貨箱那一列（開的時候用）")
+	for _, name in ipairs({ "wooden_chest", "basket", "cloth_sack", "bamboo_shelf", "cabinet" }) do
+		local def = core.registered_nodes["island_nodes:" .. name]
+		T.check(def and def.groups.crate and FM.FUELS[def._fuel or ""], name .. " 放得了東西，也會燒")
+	end
+	local dirt = core.registered_nodes["island_nodes:dirt"]
+	T.check(not dirt._fuel and not dirt._surface_fuel, "挖掉草皮露出來的是土：不會燒")
 end)
 
 case("延燒：順著風燒得遠、逆風燒得近；光禿的地帶擋得住；結果跟一步處理幾件無關", function()
@@ -3336,16 +3471,19 @@ case("苧麻、線、布（SPEC §3.5.3）：一條條配方接得起來，份�
 	T.check(math.abs(net - kg("island_items:fishing_net")) < 1, "漁網約 8 kg（" .. net .. "）")
 end)
 
-case("衣服的保暖（SPEC §4.1）：開局那身 0.67 clo＝乾的 24°C；布衣再低 1.5°C；濕透歸零；只算一件", function()
+case("衣服的保暖（SPEC §4.1）：開局那身 0.67 clo＝乾的 24°C；布衣再低 1.5°C；濕透歸零；穿著的才算、各件相加", function()
 	local C = island_body.CFG
 	T.check(math.abs(island_body.lct_still(0, 0) - 24) < 0.05, "開局的衣服、乾：約 24°C（" .. island_body.lct_still(0, 0) .. "）")
 	T.eq(island_body.lct_still(1, 0), C.lct_naked_c, "濕透：等同裸身 28°C")
 	T.eq(island_body.lct_still(1, 0.25), C.lct_naked_c, "穿了布衣、濕透：一樣歸零")
 	T.check(math.abs(island_body.lct_still(0, 0) - island_body.lct_still(0, 0.25) - 1.5) < 1e-9, "布衣：低 1.5°C")
-	local two = { { name = "island_items:clothes", count = 1 }, { name = "island_items:clothes", count = 1 },
-		{ name = "island_items:cloth", count = 3 } }
-	T.eq(island_items.extra_clo(two), 0.25, "兩件布衣只算一件；一匹布不是衣服")
+	local two = { { name = "island_items:clothes", count = 2 }, { name = "island_items:cloth", count = 3 } }
+	T.eq(island_items.extra_clo(two), 0, "帶在身上沒穿的布衣不保暖")
+	two[#two + 1] = { name = "island_items:clothes", count = 1, worn = true }
+	T.eq(island_items.extra_clo(two), 0.25, "穿著的那一件才算；一匹布不是衣服")
 	T.eq(island_items.extra_clo({}), 0, "沒帶衣服＝0")
+	-- 開局那身不是物品：什麼都沒帶的人就是 0.67 clo（開局的事實，不必穿）
+	T.check(math.abs(island_body.lct_still(0, island_items.extra_clo({})) - 24) < 0.05, "開局：身上沒東西也有那身衣褲")
 	-- 同樣 21°C 乾、沒風、坐著 8 小時：穿布衣的少燒熱量
 	local b1, b2 = island_body.new(60, 30), island_body.new(60, 30)
 	for _ = 1, 32 do
@@ -3856,22 +3994,35 @@ case("護甲：護住的部位照資料減傷、流的血跟著減；沒護到�
 		end
 		local line = island_items.armor_line(name)
 		T.check(line and not line:find("%d"), name .. " 的通則只講護哪裡、不講數字：" .. tostring(line))
-		T.check(a.worn == "戴著" or a.worn == "穿著" or a.worn == "拿著", name .. " 寫了穿在身上的樣子")
+		local how = island_items.WEARABLE[name].state
+		T.check(how == "戴著" or how == "穿著" or how == "舉著", name .. " 寫了穿在身上的樣子")
 		local has_recipe
 		for _, r in ipairs(island_items.RECIPES) do
 			has_recipe = has_recipe or r.product == name
 		end
 		T.check(has_recipe, name .. " 有配方")
 	end
+	-- 穿著的一筆（SPEC §3.5.1「穿戴」）
+	local function W(id)
+		return { name = I .. id, count = 1, worn = true }
+	end
+	for name in pairs(island_items.ARMOR) do
+		local w = island_items.WEARABLE[name]
+		T.check(w and w.slot and w.state and w.on and w.off, name .. " 在穿戴表上寫了哪一層、字眼")
+	end
 	T.eq(island_items.guard_of({ { name = I .. "knife" } }), nil, "沒有護甲＝nil")
+	T.eq(island_items.guard_of({ { name = I .. "leather_armor", count = 1 }, { name = I .. "wooden_shield", count = 1 } }, true), nil,
+		"帶在身上沒穿、沒舉的不算")
 	-- r1=0.3 打在身上、r2=0.9 砍、r3=0.99 沒傷到大血管
 	local bare = island_body.hit(body(), knife, 0.3, 0.9, 0.99)
-	local g = island_items.guard_of({ { name = I .. "leather_armor" } })
+	T.eq(island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "leather_armor" } })).dmg, bare.dmg,
+		"沒穿的皮甲不減傷")
+	local g = island_items.guard_of({ W("leather_armor") })
 	local w = island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, g)
 	local cut = island_items.ARMOR[I .. "leather_armor"].cut
 	T.check(math.abs(w.dmg - bare.dmg * (1 - cut)) < 1e-9, "皮甲護著身上：砍傷少 " .. cut * 100 .. "%")
 	T.check(math.abs(w.bleed - bare.bleed * (1 - cut)) < 1e-9, "流的血跟著少")
-	T.eq(w.guard, I .. "leather_armor", "傷口記著是哪一件擋的（磨損用）")
+	T.eq(#w.guard .. w.guard[1], "1" .. I .. "leather_armor", "傷口記著是哪一件擋的（磨損用）")
 	-- 刺（r2 小）減得比砍少
 	local stab_bare = island_body.hit(body(), knife, 0.3, 0.1, 0.99)
 	local stab = island_body.hit(body(), knife, 0.3, 0.1, 0.99, nil, g)
@@ -3881,11 +4032,16 @@ case("護甲：護住的部位照資料減傷、流的血跟著減；沒護到�
 	local head = island_body.hit(body(), knife, 0.01, 0.9, 0.99, nil, g)
 	T.eq(head.dmg, head_bare.dmg, "皮甲護不到頭")
 	T.eq(head.guard, nil, "沒擋到＝沒有哪一件磨損")
-	-- 兩件護同一處：只算減得最多的那一件
-	g = island_items.guard_of({ { name = I .. "leather_armor" }, { name = I .. "iron_armor" } })
+	-- 兩層穿著的護同一處（鎖子甲外面穿鐵甲）：一層一層減，兩件都記著（各磨損一次）
+	g = island_items.guard_of({ W("chainmail"), W("iron_armor"), { name = I .. "leather_armor", count = 1 } })
 	w = island_body.hit(body(), knife, 0.3, 0.9, 0.99, nil, g)
-	T.check(math.abs(w.dmg - bare.dmg * (1 - island_items.ARMOR[I .. "iron_armor"].cut)) < 1e-9, "皮甲＋鐵甲只算鐵甲")
-	T.eq(w.guard, I .. "iron_armor", "擋的是鐵甲")
+	local pass = (1 - island_items.ARMOR[I .. "chainmail"].cut) * (1 - island_items.ARMOR[I .. "iron_armor"].cut)
+	T.check(math.abs(w.dmg - bare.dmg * pass) < 1e-9, "鎖子甲＋鐵甲：兩層相乘；沒穿的皮甲不算")
+	T.eq(table.concat(w.guard, ","), I .. "chainmail," .. I .. "iron_armor", "擋到的是穿著的那兩件")
+	T.check(island_items.WEARABLE[I .. "chainmail"].slot ~= island_items.WEARABLE[I .. "iron_armor"].slot, "鎖子甲跟甲不同層，疊得起來")
+	T.eq(island_items.WEARABLE[I .. "leather_armor"].slot, island_items.WEARABLE[I .. "iron_armor"].slot, "皮甲跟鐵甲同一層")
+	T.eq(island_items.worn_in_slot({ W("iron_armor") }, "vest").name, I .. "iron_armor", "查得到這一層穿著什麼")
+	T.eq(island_items.worn_in_slot({ { name = I .. "iron_armor" } }, "vest"), nil, "沒穿的不佔那一層")
 	-- 傷到大血管的機率跟著減：r3 剛好落在「沒護甲會傷到、有護甲不會」的那一段
 	local p = island_body.INJURY.major_p.cut.torso
 	T.check(island_body.hit(body(), knife, 0.3, 0.9, p * 0.9).major, "沒護甲：傷到大血管")
@@ -3902,30 +4058,98 @@ case("護甲：護住的部位照資料減傷、流的血跟著減；沒護到�
 	local foot_bare = island_body.hit(body(), knife, 0.99, 0.9, 0.99)
 	T.eq(foot_bare.part, "foot", "r1 最大的那一段＝腳")
 	T.eq(island_body.PART_ZH.foot, "腳", "腳有中文名")
-	local foot = island_body.hit(body(), knife, 0.99, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "leather_boots" } }))
-	T.check(foot.dmg < foot_bare.dmg and foot.guard == I .. "leather_boots", "皮靴護腳")
+	local foot = island_body.hit(body(), knife, 0.99, 0.9, 0.99, nil, island_items.guard_of({ W("leather_boots") }))
+	T.check(foot.dmg < foot_bare.dmg and foot.guard[1] == I .. "leather_boots", "皮靴護腳")
 	local arm_bare = island_body.hit(body(), knife, 0.7, 0.9, 0.99)
 	T.eq(arm_bare.part, "arm", "r1=0.7＝手臂")
-	local arm = island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "leather_bracers" } }))
+	local arm = island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ W("leather_bracers") }))
 	T.check(arm.dmg < arm_bare.dmg, "護臂護手臂")
-	T.check(island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ { name = I .. "chainmail" } })).dmg < arm.dmg,
+	T.check(island_body.hit(body(), knife, 0.7, 0.9, 0.99, nil, island_items.guard_of({ W("chainmail") })).dmg < arm.dmg,
 		"鎖子甲也護手臂，擋砍比皮的多")
-	-- 木盾拿在手上才擋：手空不出來（睡著、倒地、兩手拉弓）就不算
-	local shield = { { name = I .. "wooden_shield" } }
-	T.eq(island_items.guard_of(shield, false), nil, "手空不出來：木盾不算")
+	-- 木盾舉著才擋，而且人要醒著；舉著佔一隻手
+	local shield = { W("wooden_shield") }
+	T.eq(island_items.guard_of(shield, false), nil, "睡著、倒地：舉著的木盾不算")
 	g = island_items.guard_of(shield, true)
 	T.check(g and g.torso and g.arm and not g.head, "舉著的木盾護身上和手臂")
-	T.check(island_items.guard_of({ { name = I .. "leather_cap" } }, false).head, "穿在身上的不管手空不空都算")
-	T.check(island_items.armor_line(I .. "wooden_shield"):find("拿在手上", 1, true), "通則講木盾要拿在手上")
-	-- 旁人看得出來：照身上的順序、同一種只講一次；沒有護甲＝nil
-	T.eq(island_items.worn_zh({ { name = I .. "iron_helmet" }, { name = I .. "knife" }, { name = I .. "leather_armor" },
-		{ name = I .. "wooden_shield" }, { name = I .. "iron_helmet" } }), "戴著鐵盔、穿著皮甲、拿著木盾", "看得出穿戴著什麼")
-	T.eq(island_items.worn_zh({ { name = I .. "knife" } }), nil, "沒有護甲就沒得講")
-	-- 護甲算重量（負重照既有的重量表）、皮甲算一件厚背心的保暖
+	T.check(island_items.guard_of({ W("leather_cap") }, false).head, "穿在身上的不管醒不醒都算")
+	T.check(island_items.armor_line(I .. "wooden_shield"):find("舉起來（put_on）才算數", 1, true), "通則講木盾要舉起來")
+	T.check(island_items.armor_line(I .. "iron_helmet"):find("戴上（put_on）才算數", 1, true), "通則講鐵盔要戴上")
+	T.eq(island_items.hands_busy(shield), 1, "舉著的木盾佔一隻手")
+	T.eq(island_items.hands_busy({ { name = I .. "wooden_shield" }, W("iron_armor") }), 0, "沒舉的木盾、穿著的甲不佔手")
+	-- 旁人看得出來：只列穿著的，照身上的順序、同一種只講一次；沒有＝nil
+	local on = { W("iron_helmet"), { name = I .. "knife" }, W("leather_armor"), W("wooden_shield"),
+		{ name = I .. "iron_helmet", count = 1 }, { name = I .. "leather_trousers", count = 1 }, W("clothes") }
+	T.eq(island_items.worn_zh(on, true), "戴著鐵盔、穿著皮甲、舉著木盾", "看得出穿著什麼；沒穿的皮褲、布衣不列")
+	T.eq(island_items.worn_zh(on, false), "戴著鐵盔、穿著皮甲", "睡著、倒地的人不算舉著盾")
+	T.eq(island_items.worn_zh({ { name = I .. "iron_helmet" } }, true), nil, "帶著沒穿就沒得講")
+	-- 「身上」欄：穿戴類的註明穿著沒有；不是穿戴類的、貨箱和地上的不加註
+	T.eq(table.concat(island_items.list_zh(on, nil, true), "、"),
+		"鐵盔〔戴著〕、刀、皮甲（護身的皮背心）〔穿著〕、木盾〔舉著〕、鐵盔〔沒戴〕、皮褲〔沒穿〕、布衣（長袖上衣）〔穿著〕", "身上欄的寫法")
+	T.eq(table.concat(island_items.list_zh({ { name = I .. "iron_helmet", count = 2 } }), "、"), "鐵盔×2", "不是身上的不加註")
+	-- 護甲算重量（負重照既有的重量表；穿著、帶著都算）、皮甲穿著算一件厚背心的保暖
 	T.check(island_items.kg(I .. "iron_armor") > island_items.kg(I .. "leather_armor"), "鐵甲比皮甲重")
-	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" } }), 0.22, "皮甲保暖 0.22 clo")
-	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" }, { name = I .. "clothes" } }), 0.25, "跟布衣一起只算最暖的一件")
-	T.eq(island_items.extra_clo({ { name = I .. "iron_armor" } }), 0, "鐵甲不保暖")
+	T.eq(island_items.extra_clo({ { name = I .. "leather_armor" } }), 0, "沒穿的皮甲不保暖")
+	T.eq(island_items.extra_clo({ W("leather_armor") }), 0.22, "穿著的皮甲保暖 0.22 clo")
+	T.check(math.abs(island_items.extra_clo({ W("leather_armor"), W("clothes") }) - 0.47) < 1e-9, "跟穿著的布衣加在一起")
+	T.eq(island_items.extra_clo({ W("iron_armor") }), 0, "鐵甲不保暖")
+end)
+
+case("穿上、脫下（SPEC §3.5.1「穿戴」）：穿上才算穿著；每種做不成的情況照實回報；重量不變；存檔讀得回來", function()
+	local I = "island_items:"
+	local D = island_items.DRESS
+	local st = fake({ { name = I .. "leather_armor", count = 2 }, { name = I .. "iron_armor", count = 1 },
+		{ name = I .. "clothes", count = 1 }, { name = I .. "wooden_shield", count = 1 }, { name = I .. "knife", count = 1 } })
+	st.log, st.name = {}, "測試"
+	local function run(action, target)
+		island_actors.do_dress(st, target, action == "put_on")
+		local secs = st.act.kind == "busy" and st.act.left or 0
+		if secs > 0 then
+			T.eq(st.act.effort, island_actors.EFFORT.dress, "穿脫有寫強度")
+			island_actors.busy_step(st, secs)
+		end
+		return st.wake, secs
+	end
+	local kg0 = island_actors.carried_kg(st)
+	T.eq(island_actors.guard_of(st), nil, "做出來、拿到的一律沒穿")
+	T.eq(run("put_on", ""), "沒寫要穿戴哪一件，沒穿上", "沒寫哪一件：不替他挑")
+	T.eq(run("take_off", ""), "沒寫要脫下哪一件，沒脫下", "沒寫脫哪一件")
+	T.eq(run("put_on", "刀"), "刀不是穿戴在身上的東西，沒穿上", "不是穿戴的東西")
+	T.eq(run("take_off", "皮甲"), "皮甲帶在身上，沒有穿著", "沒穿著的脫不了")
+	local said, secs = run("put_on", "皮甲")
+	T.eq(said, "穿上了皮甲", "穿上")
+	T.eq(secs, D.on_s, "穿上要 " .. D.on_s .. " 秒")
+	T.check(island_actors.guard_of(st).torso, "穿著的皮甲擋得到")
+	T.eq(island_actors.held_count(st, I .. "leather_armor"), 1, "另一件還是沒穿的（拿得走的只有它）")
+	T.eq(run("put_on", "鐵甲"), "身上已經穿著皮甲，鐵甲沒穿上", "同一層已經穿了別的：不替他先脫再穿")
+	T.eq(run("put_on", "皮甲"), "身上已經穿著皮甲，皮甲沒穿上", "同一種的第二件也穿不上")
+	T.eq(run("put_on", "布衣"), "穿上了布衣", "不同層疊得起來")
+	T.eq(island_items.extra_clo(st.held), 0.47, "皮甲＋布衣的保暖加起來")
+	T.eq(run("put_on", "布衣"), "已經穿著布衣了", "已經穿著")
+	said, secs = run("put_on", "木盾")
+	T.eq(said .. secs, "舉起了木盾" .. D.hand_on_s, "舉盾是同一個動作，快得多")
+	T.eq(island_items.hands_busy(st.held), 1, "舉著佔一隻手")
+	st.act = { kind = "sleep" }
+	T.eq(island_actors.guard_of(st).arm, nil, "睡著：舉著的木盾不算（皮甲照算）")
+	st.act = { kind = "idle" }
+	T.check(math.abs(island_actors.carried_kg(st) - kg0) < 1e-9, "穿著、帶著一樣重")
+	-- 穿著的不會被順手拿走
+	island_actors.do_put_down(st, I .. "clothes")
+	T.eq(st.wake, "布衣穿著，沒有脫下，沒放下", "放下：只剩穿著的那一件，照實講")
+	T.eq(island_actors.take_units(st, I .. "leather_armor", 2), nil, "兩件皮甲裡穿著的那一件拿不走")
+	-- 存檔：穿著的狀態跟著那一筆走
+	st.last_pos = vector.new(0, 0, 0)
+	-- （真的寫成字串再讀回來在引擎案例裡驗：純計算的環境沒有 core.serialize）
+	local rec = island_actors.record(st)
+	T.eq(island_items.worn_zh(rec.held, true), island_items.worn_zh(st.held, true), "存檔讀回來穿著的還是那幾件")
+	T.eq(island_items.extra_clo(rec.held), 0.47, "讀回來保暖一樣")
+	-- 脫下：沒用過的併回沒穿的那一疊
+	said, secs = run("take_off", "皮甲")
+	T.eq(said .. secs, "脫下了皮甲" .. D.off_s, "脫下")
+	T.eq(island_actors.held_count(st, I .. "leather_armor"), 2, "兩件都是沒穿的了")
+	T.eq(island_actors.guard_of(st).torso.cut.items[1], I .. "wooden_shield", "身上只剩木盾擋")
+	T.eq(run("take_off", "木盾"), "收起了木盾", "收盾")
+	T.eq(island_actors.guard_of(st), nil, "都脫了：沒有東西擋")
+	T.eq(run("put_on", "鐵甲"), "穿上了鐵甲", "那一層空出來了才穿得上")
 end)
 
 case("劍與鍛打：鐵劍、鐵箭鏃、鐵盔、鐵甲用鐵料或廢鐵在鍛爐打，銅劍用銅錠；會用壞、壞了留下金屬", function()
@@ -3974,7 +4198,7 @@ case("劍與鍛打：鐵劍、鐵箭鏃、鐵盔、鐵甲用鐵料或廢鐵在�
 	local bow = island_guide.lookup("竹弓")
 	T.check(bow:find("拿來射", 1, true) and not bow:find("拿來打", 1, true), "通則的竹弓：" .. bow)
 	T.check(island_guide.lookup("鐵劍"):find("有刃", 1, true), "通則的鐵劍講得出有刃")
-	T.check(island_guide.lookup("皮甲"):find("帶在身上就算穿著", 1, true), "通則的皮甲講得出怎麼穿")
+	T.check(island_guide.lookup("皮甲"):find("穿上（put_on）才算數", 1, true), "通則的皮甲講得出怎麼穿")
 end)
 
 -- 通則是全部載完才建的，建不起來整個伺服器開不了機（2027-01-01 整合時抓到：沒有成品的配方讓它拋錯）
@@ -3987,5 +4211,189 @@ case("通則建得起來：每一樣東西、每一條做法都講得成話（�
 		if not r.product then
 			T.check(r.under and island_guide.lookup(r.zh) ~= "", r.zh .. " 沒有成品的做法掛在別的條目底下、查得到")
 		end
+	end
+end)
+
+-- 角色怎麼看到通則（SPEC 附錄 G「角色怎麼看到」，Ken 2027-01-01 裁示）：固定的那一份、每一份快照附的、查的
+local function guide_items()
+	local items, others = {}, {}
+	for _, e in ipairs(island_guide.entries()) do
+		table.insert(e.cat == "物品" and items or others, e)
+	end
+	return items, others
+end
+
+case("通則固定的那一份：物品只列名字、一樣不漏，其餘各類是全文；每次產生一字不差；給人看的那一份每一條都有全文", function()
+	island_guide.build()
+	local text, full = island_guide.text(), island_guide.full_text()
+	local items, others = guide_items()
+	T.check(#items > 100 and #others > 50, "物品 " .. #items .. " 條、其餘 " .. #others .. " 條")
+	-- 名字那一行：「## 物品」那一節最後一個非空行
+	local names, n_names = {}, 0
+	local list = (text:match("## 物品\n\n[^\n]+\n\n([^\n]+)") or "") .. "｜"
+	local at = 1
+	while true do
+		local a, b = list:find("｜", at, true)
+		if not a then
+			break
+		end
+		names[list:sub(at, a - 1)] = true
+		n_names = n_names + 1
+		at = b + 1
+	end
+	T.eq(n_names, #items, "清單上的名字數＝物品的條數（名字裡沒有分隔用的「｜」）")
+	for _, e in ipairs(items) do
+		local title = e.title or e.zh
+		T.check(names[title], "物品的名字在清單裡：" .. title)
+		T.check(not text:find("### " .. title .. "\n", 1, true), "固定的那一份沒有物品的條目：" .. title)
+		T.check(not text:find(e.brief, 1, true), "固定的那一份沒有物品的內容：" .. title)
+		T.check(full:find("### " .. title .. "\n\n- " .. e.brief, 1, true), "給人看的那一份有這一條：" .. title)
+	end
+	for _, e in ipairs(others) do
+		local sec = "### " .. (e.title or e.zh) .. "\n\n- " .. e.brief
+		T.check(text:find(sec, 1, true) and full:find(sec, 1, true), "物品以外的條目是全文：" .. e.zh)
+		for _, m in ipairs(e.more) do
+			T.check(text:find("- " .. m, 1, true), e.zh .. " 的每一句都在")
+		end
+	end
+	T.check(#text < #full / 2, ("固定的那一份（%d 位元組）比全部的全文（%d）短得多"):format(#text, #full))
+	T.eq(island_guide.text(), text, "固定的那一份每次產生都一樣（提示詞不變才吃得到快取）")
+	-- 物品那一節開頭講的數字是設定的那幾個；只講條目在哪裡看得到，不講該不該查
+	local C = island_guide.CFG
+	local intro = text:match("## 物品\n\n([^\n]+)")
+	T.check(intro:find("一次最多 " .. C.entry_max .. " 條", 1, true) and intro:find("接下來 " .. C.resend_turns .. " 次輸入不再附", 1, true)
+		and intro:find("留最近查的 " .. C.consult_keep .. " 條", 1, true) and intro:find("（consult，", 1, true), intro)
+	for _, word in ipairs({ "應該", "最好", "記得要", "建議", "先查" }) do
+		T.check(not intro:find(word, 1, true), "不暗示行為：" .. word)
+	end
+	local md = island_guide.export_md()
+	T.check(md:sub(1, 8) == "# 通則" and md:sub(-#full) == full, "GUIDE.md＝給人看的說明＋每一條的全文")
+	T.check(not text:find("selftest", 1, true) and not text:find("自動產生", 1, true), "固定的那一份沒有給開發者看的話")
+end)
+
+case("快照的通則欄：身上的、眼前的物品附整條，材料都在場的做法做出來的成品也附（只一層）；身上的先、近的先；一次最多幾條、附過的隔一陣子才再附；物品以外的只附一句", function()
+	island_guide.build()
+	local C = island_guide.CFG
+	local POLE, ROPE, WALL = "island_items:bamboo_pole", "island_items:rope", "island_nodes:bamboo_wall"
+	local function line_of(key)
+		local e = island_guide.entry(key)
+		return e.zh .. "：" .. island_guide.full(e):gsub("^【.-】", "")
+	end
+	local function has(lines, want)
+		for i, l in ipairs(lines or {}) do
+			if l == want then
+				return i
+			end
+		end
+	end
+	T.eq(island_guide.turn({}), nil, "什麼都沒有就沒有這一欄")
+	-- 身上有竹竿：附竹竿的整條；竹牆片要竹竿和繩子，繩子不在場就不附
+	local lines, keys = island_guide.turn({ POLE }, { held = { [POLE] = true } })
+	T.eq(has(lines, line_of(POLE)), 1, "竹竿的整條排第一")
+	T.check(line_of(POLE):find("可以拿來做", 1, true), "整條不只第一句：" .. line_of(POLE))
+	T.check(not has(lines, line_of(WALL)), "材料沒到齊的做法不附（竹牆片還要繩子）")
+	-- 每一條只要竹竿就做得出來的做法，成品都排進去了（超過上限的算在「還有幾條」裡）
+	local solo = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		local only = next(r.ingredients) ~= nil -- 沒有材料的做法（開爐）不算
+		for name in pairs(r.ingredients) do
+			only = only and name == POLE
+		end
+		if only then
+			solo[r.product or r.under] = true
+		end
+	end
+	local n_solo = 0
+	for key in pairs(solo) do
+		n_solo = n_solo + 1
+		T.check(has(lines, line_of(key)) or n_solo + 1 > C.entry_max, "只要竹竿就做得出來的有附：" .. island_guide.entry(key).zh)
+	end
+	T.check(n_solo > 0, "竹竿自己就做得出東西")
+	-- 繩子也在眼前（地上，3 公尺外）：竹牆片的整條附上了，裡面有做法
+	lines, keys = island_guide.turn({ ROPE, POLE }, { held = { [POLE] = true }, dist = { [ROPE] = 3, [POLE] = 0 } })
+	T.check(has(lines, line_of(POLE)) < has(lines, line_of(ROPE)), "身上的排在眼前的前面（不照看到的先後）")
+	T.check(has(lines, line_of(WALL)) and line_of(WALL):find("竹竿×4、繩子×1", 1, true), "竹牆片的做法附上了")
+	T.check(has(lines, line_of(ROPE)) < has(lines, line_of(WALL)), "成品排在身上的、眼前的後面")
+	-- 只往外一層：要用竹牆片當材料的東西不附（竹牆片不在場）
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.ingredients[WALL] then
+			T.check(not has(lines, line_of(r.product or r.under)), "成品的成品不附：" .. r.zh)
+		end
+	end
+	-- 近的先
+	local AXE, KNIFE = "island_items:axe", "island_items:knife"
+	lines = island_guide.turn({ AXE, KNIFE }, { dist = { [AXE] = 9, [KNIFE] = 2 } })
+	T.check(has(lines, line_of(KNIFE)) < has(lines, line_of(AXE)), "眼前的東西近的先")
+	-- 物品以外的（流水、梅花鹿）：全文在提示詞裡，這裡只附一句，而且不佔物品的名額
+	lines = island_guide.turn({ "stream", "animal:deer", POLE })
+	T.check(has(lines, island_guide.brief("stream")) and has(lines, island_guide.brief("animal:deer")), "物品以外的附一句")
+	T.check(has(lines, line_of(POLE)) < has(lines, island_guide.brief("stream")), "物品的整條在前")
+	-- 一次最多 entry_max 條，沒附上的講還有幾條；附過的記下來，下一份接著附還沒附過的
+	local many = {}
+	local items = guide_items()
+	for i = 1, C.entry_max + 7 do
+		many[i] = items[i].key
+	end
+	local first, sent_keys = island_guide.turn(many, { turn = 1 })
+	T.eq(#sent_keys, C.entry_max, "一次最多附幾條")
+	local tail = first[#first]
+	T.check(tail:find("^還有 %d+ 條這一次沒附上$"), "沒附上的講還有幾條：" .. tail)
+	local sent = {}
+	for _, k in ipairs(sent_keys) do
+		sent[k] = 1
+	end
+	local second, second_keys = island_guide.turn(many, { turn = 2, sent = sent })
+	for _, k in ipairs(second_keys) do
+		T.check(not sent[k], "附過的下一份不再附：" .. k)
+	end
+	T.check(has(second, line_of(many[C.entry_max + 1])), "下一份接著附上一次沒附上的")
+	-- 隔了 resend_turns 份之後再附
+	local again = island_guide.turn({ POLE }, { turn = 1 + C.resend_turns, sent = { [POLE] = 1 } })
+	T.check(not has(again, line_of(POLE)), "還在期限內不附")
+	again = island_guide.turn({ POLE }, { turn = 2 + C.resend_turns, sent = { [POLE] = 1 } })
+	T.check(has(again, line_of(POLE)), "過了期限再附")
+	-- 裝著水的鍋：條目不在名字清單裡，拿在手上時照樣附它自己那一條
+	lines = island_guide.turn({ "island_items:iron_pot_water_2" }, { held = { ["island_items:iron_pot_water_2"] = true } })
+	T.check(lines[1]:find("裡面有 2 公升淡水", 1, true), "手上的鍋講裡面有幾公升：" .. lines[1])
+end)
+
+case("查通則的一條：名字對上一條就給全文；沒有這個名字、對到好幾條都照實回報，不挑", function()
+	island_guide.build()
+	local e = island_guide.entry("island_items:bamboo_pole")
+	local full, report = island_guide.consult("竹竿")
+	T.eq(full, island_guide.full(e), "查到的是竹竿那一條的全文")
+	T.eq(report, "查了通則的「竹竿」", "回報查了哪一條")
+	-- 別的叫法對上唯一一條：回報講的是條目的名字
+	local rice = island_guide.entry("island_items:rice")
+	full, report = island_guide.consult("米")
+	T.eq(full, island_guide.full(rice), "「米」查到米那一條")
+	T.eq(report, "查了通則的「" .. rice.zh .. "」", "回報寫條目的名字")
+	-- 物品以外的也查得到；名字中間有空白不影響
+	T.check((island_guide.consult(" 梅花鹿 ")):find("【梅花鹿】", 1, true), "查得到梅花鹿")
+	-- 沒有這個名字
+	full, report = island_guide.consult("飛機")
+	T.eq(full, nil, "沒有的東西查不到")
+	T.eq(report, "通則裡沒有「飛機」這一條", "查不到照實講")
+	-- 沒有這個名字，但有些條目的名字裡有這幾個字：列出來，不挑一條給他
+	full, report = island_guide.consult("鹿")
+	T.eq(full, nil, "「鹿」不是哪一條的名字")
+	T.check(report:find("^通則裡沒有「鹿」這一條，名字裡有「鹿」的是：") and report:find("梅花鹿", 1, true), report)
+	-- 一個名字對到好幾條（燒開水：鐵鍋、陶鍋各有做法）：講對到哪幾條，不挑
+	full, report = island_guide.consult("燒開水")
+	T.eq(full, nil, "對到好幾條不給全文")
+	T.check(report:find("^通則裡叫「燒開水」的有 %d+ 條：") and report:find("鐵鍋", 1, true) and report:find("陶鍋", 1, true)
+		and report:find("沒寫是哪一條，什麼也沒查", 1, true), report)
+	full, report = island_guide.consult("")
+	T.eq(full, nil, "沒寫對象")
+	T.eq(report, "沒寫要查通則的哪一條，什麼也沒查", "沒寫對象的回報")
+	-- 名字清單上的每一個名字都查得到它自己那一條（清單是拿來查的）
+	for _, it in ipairs((guide_items())) do
+		local title = it.title or it.zh
+		local got = island_guide.consult(title)
+		T.eq(got, island_guide.full(it), "清單上的名字查得到：" .. title)
+	end
+	-- 回報只講事實
+	for _, word in ipairs({ "應該", "最好", "建議", "可以試" }) do
+		T.check(not report:find(word, 1, true), "不暗示行為")
 	end
 end)

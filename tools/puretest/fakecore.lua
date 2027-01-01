@@ -35,10 +35,21 @@ function M.load(mods_dir, mods, extra)
 			("%s 在 %s 裡登記：名字要以「%s:」開頭，或前面加「:」"):format(name, tostring(current_mod), tostring(current_mod)))
 		return name
 	end
+	-- 跟引擎同一條規矩（builtin/game/register.lua）：登記完的定義，直接往上面加新欄位會被悄悄丟掉
+	--（改已經有的欄位可以）；要加得用 core.override_item。不照做的程式在這裡讀得到、到真引擎裡讀不到
+	--（2027-01-01：石頭地的挖法直接寫在 core.registered_nodes[…]._mine 上）
+	local function sealed(def)
+		return setmetatable(def, { __newindex = function() end })
+	end
+	-- 開機時所有 mod 都載完才跑的那一批（register_on_mods_loaded）：假引擎也要跑，
+	-- 不然只在那裡補上的資料（例如有陶碗才加的油燈配方）純計算測試看不到（2027-01-02：油燈第二條配方漏寫拆除工時，
+	-- 純計算測試沒抓到、真引擎才抓到）
+	local on_loaded = {}
 	local real = {
 		settings = {
 			get = function() return nil end,
 			get_bool = function(_, _, default) return default end,
+			set = function() end,
 		},
 		registered_nodes = {}, registered_items = {}, registered_entities = {}, registered_craftitems = {},
 		luaentities = {}, CONTENT_AIR = 126,
@@ -54,16 +65,19 @@ function M.load(mods_dir, mods, extra)
 			if def.walkable == nil then
 				def.walkable = true -- 引擎的預設：沒寫就是實心的
 			end
-			rawget(core, "registered_nodes")[own(name)] = def
+			rawget(core, "registered_nodes")[own(name)] = sealed(def)
 		end,
-		register_craftitem = function(name, def) rawget(core, "registered_items")[own(name)] = def end,
+		register_craftitem = function(name, def) rawget(core, "registered_items")[own(name)] = sealed(def) end,
 		-- 改寫已登記的定義（跟引擎一樣是把欄位蓋上去）：資料寫在 override 裡的屬性，純計算測試也要看得到
 		override_item = function(name, fields)
 			local def = rawget(core, "registered_nodes")[name] or rawget(core, "registered_items")[name]
 			for k, v in pairs(def and fields or {}) do
-				def[k] = v
+				rawset(def, k, v)
 			end
 		end,
+		-- 引擎在所有 mod 都載完之後才叫這些（「別的 mod 提供的東西存在才接上」都寫在這裡面）：
+		-- 原本這裡不叫，那一段接出來的配方純計算測試看不到（2027-01-01：油燈的另一條配方）
+		register_on_mods_loaded = function(fn) on_loaded[#on_loaded + 1] = fn end,
 		-- 假世界是空的：找方塊、找身邊的東西一律什麼都沒有
 		find_nodes_in_area = function() return {} end,
 		find_nodes_in_area_under_air = function() return {} end,
@@ -86,6 +100,10 @@ function M.load(mods_dir, mods, extra)
 	for _, name in ipairs(mods) do
 		current_mod = name
 		dofile(mods_dir .. name .. "/init.lua")
+	end
+	current_mod = nil -- 引擎也一樣：載完之後 get_current_modname() 是 nil
+	for _, fn in ipairs(on_loaded) do
+		fn()
 	end
 end
 

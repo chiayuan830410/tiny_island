@@ -110,22 +110,26 @@ local function how_zh(with_zh)
 	return with_zh and ("用" .. with_zh) or "徒手"
 end
 
--- 這個人身上的護甲護住了什麼（給 island_body.hit；沒有護甲＝nil）
--- 拿在手上才擋的（木盾）：世界裡還沒有「手上拿著什麼」，用最小的做法——人醒著、
--- 當下不是在用兩手都佔著的東西射（弓、弩），就算舉著（SPEC §3.5.1 護甲）
-function island_actors.guard_of(st)
-	local a = st.act or {}
-	local hands_free = a.kind ~= "sleep" and a.kind ~= "down" and not (a.ranged and a.ranged.two_hands)
-	return island_items.guard_of(st.held, hands_free)
+-- 這個人醒著嗎（舉著的木盾醒著才擋得了、旁人才看得到舉著；SPEC §3.5.1 護甲）
+function island_actors.awake(st)
+	local k = st.act and st.act.kind
+	return k ~= "sleep" and k ~= "down"
 end
 
--- 護甲擋了這一下：擋的那一件磨損一次（SPEC §3.5.1 護甲），壞了照工具壞掉的規矩回報給穿的人
+-- 這個人穿著的護甲護住了什麼（給 island_body.hit；什麼都沒穿＝nil）
+function island_actors.guard_of(st)
+	return island_items.guard_of(st.held, island_actors.awake(st))
+end
+
+-- 護甲擋了這一下：擋到的每一件各磨損一次（SPEC §3.5.1 護甲），壞了照工具壞掉的規矩回報給穿的人
 function island_actors.guard_worn(victim, w)
-	local name = w.guard
+	local names = w.guard
 	w.guard = nil -- 只是這一下傳話用的，不留在傷口上
-	local entry = name and island_actors.entry_by_name(victim, name)
-	if entry then
-		island_actors.wear_tool(victim, entry)
+	for _, name in ipairs(names or {}) do
+		local entry = island_actors.worn_entry(victim, name)
+		if entry then
+			island_actors.wear_tool(victim, entry)
+		end
 	end
 end
 
@@ -400,7 +404,7 @@ function island_actors.fight_step(st, a, dt, pos)
 		end
 		flog("hit", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh or "徒手",
 			part = w.part, kind = w.kind, dmg = math.floor(w.dmg0 * 100 + 0.5) / 100, major = w.major, dead = dead or nil,
-			guard = w.guard })
+			guard = w.guard and table.concat(w.guard, "、") or nil })
 	end
 	if a.victim then
 		local victim = a.victim
@@ -523,6 +527,12 @@ function island_actors.do_attack(st, intent, pos)
 				(named and ("身上沒有" .. named) or island_actors.ACTS_ON.attack_with.unknown) .. "，沒動手"))
 			return
 		end
+	end
+	-- 要兩手的（弓、弩）：舉著木盾空不出手，世界不替他收盾（SPEC §3.5.1 護甲）
+	local busy, by = island_items.hands_busy(st.held)
+	if ranged and ranged.two_hands and busy > 0 then
+		idle(st, island_items.WEARABLE[by].state .. island_actors.short_zh(by) .. "，空不出兩手，" .. ranged.hold_zh)
+		return
 	end
 	if ranged and ranged.thrown then
 		ammo = weapon -- 擲的：出去的就是它自己

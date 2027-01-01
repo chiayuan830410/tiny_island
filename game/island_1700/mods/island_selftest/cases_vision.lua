@@ -85,13 +85,16 @@ case("夜裡：沒有月亮時十五公尺外的人認不出是誰，他站在�
 	local snap = island_actors.snapshot(a)
 	T.eq(snap["時刻"], "深夜，沒有月光，很黑", "時刻欄")
 	T.check(txt(snap["看到"]):find("一個人（東，不遠處）", 1, true), "看得出是個人、認不出是誰：" .. txt(snap["看到"]))
-	core.set_node(vector.offset(g, 9, 0, 0), { name = "island_nodes:campfire" })
+	-- 一堆剛點著、有柴的火（直接放方塊的火沒有柴，是「只剩餘燼」）
+	local fire = vector.offset(g, 9, 0, 0)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	island_nodes.light_fire(fire, core.registered_nodes["island_nodes:campfire"]._burn_s, 1)
 	T.sleep(2)
 	a.tracked = nil
 	local s = seen(a)
 	T.check(s:find("乙某（東，不遠處）", 1, true), "火光照著就認得出來：" .. s)
-	T.check(s:find("有一堆火在東", 1, true), "火本身夜裡看得清楚：" .. s)
-	core.remove_node(vector.offset(g, 9, 0, 0))
+	T.check(s:find("有一堆火在東不遠處，燒得正旺", 1, true), "火本身夜裡看得清楚：" .. s)
+	core.remove_node(fire)
 	-- 滿月（第 37 天半夜；時鐘只往前撥，所以取下一次滿月）：時刻欄講月光
 	T.set_day(37)
 	core.set_timeofday(0)
@@ -102,17 +105,51 @@ case("夜裡：沒有月亮時十五公尺外的人認不出是誰，他站在�
 	T.remove(b)
 end)
 
+case("火的樣子：三十公尺外白天看得出燒得正旺、火小了的火是一堆火，只剩餘燼的只看得到煙，走到十公尺內才看得出來", function()
+	noon()
+	local g = T.flat(-40, 300, 24)
+	clear_animals(g)
+	local st = T.actor(vector.offset(g, -15, 0, 0), {})
+	local fire = vector.offset(g, 15, 0, 0)
+	local per = core.registered_nodes["island_nodes:campfire"]._burn_s
+	local F = island_nodes.FIRE
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	island_nodes.light_fire(fire, per, 1)
+	T.sleep(1)
+	local s = seen(st)
+	T.check(s:find("有一堆火在東幾十步外，" .. F.size_zh.lively, 1, true), "燒得正旺的火三十公尺外看得出來：" .. s)
+	-- 火上的柴剩不到半根：火小了，火焰小一半，三十公尺還看得出來（白天到 33 公尺）
+	core.get_meta(fire):set_float("out_at", island_clock.now() + per * (F.stub_frac + F.lively_fuel) / 2)
+	s = seen(st)
+	T.check(s:find("有一堆火在東幾十步外，" .. F.size_zh.low, 1, true), "火小了三十公尺外還看得出來：" .. s)
+	-- 剩不到一截殘柴：餘燼，三十公尺外看不出是一堆火，只看得到煙
+	core.get_meta(fire):set_float("out_at", island_clock.now() + per * F.stub_frac / 2)
+	s = seen(st)
+	T.check(not s:find("一堆火", 1, true), "餘燼三十公尺外看不出是一堆火：" .. s)
+	T.check(s:find("東幾十步外有一道煙", 1, true), "看到的是煙：" .. s)
+	-- 走到十公尺內
+	st.obj:set_pos(vector.offset(g, 5, 0, 0))
+	T.sleep(1)
+	s = seen(st)
+	T.check(s:find("有一堆火在東不遠處，" .. F.size_zh.embers, 1, true), "走到十公尺看得出是一堆快熄的火：" .. s)
+	core.remove_node(fire)
+	island_weather.force = nil
+	T.remove(st)
+end)
+
 case("地上的東西：草叢裡的小東西要走近才認得出來，遠一點只知道地上有東西；沙地上、成堆的看得遠", function()
 	noon()
 	local g = T.flat(-120, 380, 30)
 	clear_animals(g)
 	local st = T.actor(g, {})
 	core.add_item(vector.offset(g, 15, 0.5, 0), "island_items:axe 1")
-	core.add_item(vector.offset(g, 0, 0.5, 25), "island_items:rice 500")
+	-- 一大堆米放在跟斧頭差不多遠的地方（另一個方向）：同樣在草裡、同樣的距離，差別只在那一堆有多大。
+	-- 不放更遠：地上的東西只存在於「啟用中」的區塊，看的人四周只保證 16 公尺（SPEC §4.2 已知限制）
+	core.add_item(vector.offset(g, 0, 0.5, 14), "island_items:rice 500")
 	T.sleep(2)
 	local s = seen(st)
 	T.check(not s:find("斧頭", 1, true) and s:find("有東西（東，不遠處）", 1, true), "草叢裡十五公尺外：只知道有東西：" .. s)
-	T.check(s:find("地上有米", 1, true), "二十五公尺外的一大堆米認得出來：" .. s)
+	T.check(s:find("地上有米", 1, true), "十四公尺外的一大堆米認得出來：" .. s)
 	-- 同一把斧頭，底下換成沙地
 	for dx = 13, 17 do
 		for dz = -2, 2 do
@@ -223,6 +260,7 @@ case("快照上限：四十個人加一地的東西，「看到」不超過二�
 	local others = {}
 	for i = 1, 12 do -- 身邊一圈認得出來的人
 		others[#others + 1] = T.actor(vector.offset(g, math.cos(i) * 8, 0, math.sin(i) * 8), {}, { name = "近" .. i })
+		me.known[others[i].id] = others[i].name -- 認識的人才叫得出名字（不認識的是「一個陌生人」）
 	end
 	for i = 1, 28 do -- 五十幾公尺外一排只看得出是人的
 		others[#others + 1] = T.actor(vector.offset(g, 56, 0, -28 + i * 2), {}, { name = "遠" .. i })
