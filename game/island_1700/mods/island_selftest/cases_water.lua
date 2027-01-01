@@ -639,7 +639,9 @@ case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比�
 	T.eq(T.count(st, "island_items:bamboo_tube_full"), 0, "竹筒喝空了")
 	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 3, "變回空的")
 	-- 身上沒有滿的了：走去附近的水邊喝
-	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，口不渴了", "喝空了就走去溪邊喝")
+	-- 渴不渴照喝完當下的身體講（SPEC §4.3 喝水）：還缺約 2 公升的人捧一次 1.2 公升不夠，再捧一次才不渴
+	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，還是渴", "喝空了就走去溪邊喝")
+	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，口不渴了", "再捧一次就不渴了")
 
 	-- 再裝一次
 	st.obj:set_pos(spring)
@@ -818,7 +820,7 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 	local full = island_guide.lookup("燒開水") or ""
 	T.check(full:find("做法（craft，對象寫「燒開水」）：附近要有燒著的火；裡面的水有 1 公升約要 6 分鐘、2 公升約要 12 分鐘", 1, true),
 		"查燒開水查得到做法（在鍋那一條、工時照實）：" .. full)
-	T.check((island_guide.lookup("溪水") or ""):find("燒開過的就沒有", 1, true), "流水那一條講到燒開")
+	T.check((island_guide.lookup("溪水") or ""):find("燒開過的水不會", 1, true), "流水那一條講到燒開")
 	island_weather.force = nil
 	core.remove_node(fire)
 	T.remove(st)
@@ -969,9 +971,17 @@ case("端水：溪邊裝鍋→自己走到十公尺外的火邊→水還在→�
 		st.act, st.queue = { kind = "idle" }, nil
 		return d
 	end
-	local slow, fast = walk_1s({ { name = pot_water(2), count = 1 } }), walk_1s({ { name = POT, count = 1 } })
-	T.check(fast > 1 and math.abs(slow / fast - island_items.CARRY.walk_factor) < 0.01,
-		("一模擬秒：端著水走 %.2f 公尺、空鍋 %.2f 公尺（%.2f 倍）"):format(slow, fast, slow / fast))
+	-- 走多快照 §3.1 的速度函式（平的草地空手約 0.84 m/s，不是以前的 2.6）；鍋裡的 2 公升水本身也是負重，
+	-- 所以兩者的比＝端水的五成 × 負重那一項的比（同一個函式算），不是剛好五成
+	local function load_f(held)
+		st.held = held
+		return island_pace.load_factor(island_actors.carried_kg(st) / st.body.weight)
+	end
+	local wet, dry = { { name = pot_water(2), count = 1 } }, { { name = POT, count = 1 } }
+	local want = island_items.CARRY.walk_factor * load_f(wet) / load_f(dry)
+	local slow, fast = walk_1s(wet), walk_1s(dry)
+	T.check(fast > 0.3 and math.abs(slow / fast - want) < 0.01,
+		("一模擬秒：端著水走 %.3f 公尺、空鍋 %.3f 公尺（%.3f 倍，應為 %.3f）"):format(slow, fast, slow / fast, want))
 	st.note = nil
 	feel = table.concat(island_actors.snapshot(st)["身體"], "｜")
 	T.check(not feel:find("端著", 1, true), "空鍋身體欄沒有那一句：" .. feel)
@@ -1224,13 +1234,14 @@ case("煮飯要水：鍋裡沒水照實講（不白走到火邊）；1–2 公�
 	T.eq(T.count(st, "island_items:congee"), 8, "八碗")
 	-- 喝一碗粥：有熱量、補到水、不帶生水的病原（用生水煮的也一樣，煮開了）
 	cook(4)
-	st.body.water_deficit, st.body.pathogen = 2, 0
+	st.body.water_deficit, st.body.pathogen, st.body.draws, st.body.raw_l = 2, 0, 0, 0
 	local before = st.body.reserve
 	T.eq(T.intent(st, { action = "eat", target = "粥" }, 60), "喝了一碗粥", "吃粥")
 	T.check(st.body.reserve > before, "有熱量")
 	T.check(math.abs(st.body.water_deficit - (2 - 0.375)) < 0.05, "一碗補 0.375 公升水（剩 " .. st.body.water_deficit .. "）")
-	-- 吃的那幾分鐘身體也在清病原，所以比 0.005 少一點點；粥裡的水要是照生水算會到 0.01 以上
-	T.check(st.body.pathogen > 0.004 and st.body.pathogen < 0.006, "只有熟食那一點病原，水不帶（" .. st.body.pathogen .. "）")
+	-- 發病是機率模型（SPEC §4.1）：熟食一份擲一次骰；粥裡的水煮開過，不擲、也不算進「喝了多少生水」
+	T.eq(st.body.draws, 1, "只有熟食那一次骰，粥裡的水不擲")
+	T.eq(st.body.raw_l, 0, "粥裡的水不算生水")
 	-- 沒鍋、沒米照舊先講
 	st.held = { { name = "island_items:rice", count = 1 } }
 	T.eq(T.intent(st, { action = "cook_rice" }, 20), "沒有鍋", "沒鍋")
@@ -1245,30 +1256,42 @@ case("煮飯要水：鍋裡沒水照實講（不白走到火邊）；1–2 公�
 end)
 
 -- 自動走過去只走向看得到、記得的水（SPEC §4.3「自動走過去」、§4.2「記得的水」）。
--- 起因：原本喝水、裝水會自己走到 40 m 內的溪，不管看不看得到——半夜只看得到 6 m 的人也走得到，等於憑空知道水在哪
-case("自動走過去：半夜看不到的溪不會自己走過去；白天看過的記得、半夜也走得回去；走到了沒有水就不再記得", function()
+-- 起因：原本喝水、裝水會自己走到 40 m 內的溪，不管看不看得到，等於憑空知道水在哪。
+-- 看不看得到照視角函式（SPEC §4.2）：一格水白天、沒有月亮的半夜都看得到約 20 m（身邊的水只掃到這麼遠），
+-- 所以「看不到」用距離做（23 m），不是用天黑做——這一條原本假設半夜只看得到 6 m，那是改成視角函式之前的數
+case("自動走過去：看不到的溪不會自己走過去（白天、半夜都一樣）；看過的記得、半夜也走得回去；走到了沒有水就不再記得", function()
+	T.far_land(false) -- 只管身邊挖的那段水（同「看過流水的地方」）
 	local g = T.flat(-330, -200, 14) -- 同「看過流水的地方」：查過 45 m 內沒有天然的溪
 	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
 	local w = vector.offset(g, 10, -1, 0)
 	for dz = -1, 1 do
 		core.set_node(vector.offset(w, 0, 0, dz), { name = "island_nodes:water_source" })
 	end
-	core.set_timeofday(0) -- 半夜：只看得到身邊 6 m
-	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
-	T.sleep(1)
-	T.check(not seen_text(st):find("流水", 1, true), "半夜看不到十步外的流水：" .. seen_text(st))
+	local out = vector.offset(g, -13, 0, 0) -- 離水 23 m：比身邊的水掃得到的範圍遠一點
+	local st = T.actor(out, { { name = "island_items:waterskin_empty", count = 1 } })
+	for _, tod in ipairs({ 0.5, 0 }) do
+		core.set_timeofday(tod)
+		T.sleep(1)
+		local tag = tod == 0 and "半夜" or "白天"
+		T.check(vector.distance(st.obj:get_pos(), w) > island_actors.sight_r("water"), tag .. "：水在看得到的範圍外")
+		T.check(not seen_text(st):find("流水", 1, true), tag .. "看不到二十幾公尺外的流水：" .. seen_text(st))
+	end
+	-- 動作只在半夜試一輪（同一句碰壁的回報連著來會被記成「試過了」、越試越久，那是另一條規則）
 	T.eq(T.intent(st, { action = "drink" }, 20), "附近沒看到水，也不記得哪裡有水，身上也沒有水", "喝水：看不到也不記得就照實講")
 	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "附近沒看到淡水，也不記得哪裡有淡水", "裝水也是")
 	T.eq(T.intent(st, { action = "walk", target = "溪邊" }, 20), "看不到那個地方，不知道往哪邊走，沒有動", "走路也不替他找")
-	T.check(vector.distance(st.obj:get_pos(), g) < 1, "人沒有動")
-	-- 白天看過一次：記得在哪
-	core.set_timeofday(0.5)
+	T.check(vector.distance(st.obj:get_pos(), out) < 1, "人沒有動")
+	-- 走近看過一次（半夜十步外也看得到）：記得在哪
+	st.obj:set_pos(g)
+	T.sleep(1)
 	T.check(seen_text(st):find("東不遠處有流水", 1, true) or seen_text(st):find("東幾步外有流水", 1, true),
-		"白天看得到：" .. seen_text(st))
-	core.set_timeofday(0)
+		"走近了看得到：" .. seen_text(st))
+	st.obj:set_pos(out)
+	T.sleep(1)
+	T.check(not seen_text(st):find("流水", 1, true), "走遠了又看不到：" .. seen_text(st))
 	local where = table.concat(island_actors.snapshot(st)["方位"] or {}, "｜")
-	T.check(where:find("看過流水的地方在東", 1, true), "半夜看不到了、方位欄記得：" .. where)
-	T.eq(T.intent(st, { action = "fill_waterskin" }, 60), "水囊裝滿了", "記得的溪：自己走回去裝")
+	T.check(where:find("看過流水的地方在東", 1, true), "看不到了、方位欄記得：" .. where)
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 120), "水囊裝滿了", "記得的溪：半夜自己走回去裝")
 	T.check(not st.in_water, "沒有踩進水裡")
 	-- 溪沒了：記得的人走回去才知道，之後不再記得
 	st.obj:set_pos(g)

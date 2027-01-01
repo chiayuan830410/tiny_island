@@ -604,6 +604,24 @@ case("生水每公升只擲一次骰，跟分幾口喝無關（SPEC §4.1、§4.
 	T.check(math.abs(hit / N - W.stream.ill_per_l) < 0.0012, ("一口一口喝的發病頻率 %.4f ≈ %.4f"):format(hit / N, W.stream.ill_per_l))
 end)
 
+case("倒水認容器（SPEC §3.5.1）：完整的名字先認；「鐵鍋」裡的「鍋」不另外算一口陶鍋；只寫「鍋」＝身上有的那一種", function()
+	local function zh(text, held)
+		local out = {}
+		for _, e in ipairs(island_actors.containers_in(text, { held = held or {} })) do
+			out[#out + 1] = e.c.zh
+		end
+		return table.concat(out, "、")
+	end
+	local IRON, CLAY = { { name = "island_items:iron_pot", count = 1 } }, { { name = "island_items:clay_pot", count = 1 } }
+	T.eq(zh("倒進鐵鍋，用竹筒的水", IRON), "鐵鍋、竹筒", "鐵鍋只算一樣")
+	T.eq(zh("鐵鍋的水倒進陶鍋"), "鐵鍋、陶鍋", "兩口鍋都寫了全名")
+	T.eq(zh("水囊的水倒進鍋", IRON), "水囊、鐵鍋", "只寫鍋：身上是鐵鍋")
+	T.eq(zh("水囊的水倒進鍋", CLAY), "水囊、陶鍋", "只寫鍋：身上是陶鍋")
+	T.eq(zh("水囊的水倒進鍋"), "水囊、鐵鍋", "只寫鍋、身上沒有鍋：照容器表的順序")
+	T.eq(zh("鐵鍋的水倒進鍋", CLAY), "鐵鍋、陶鍋", "全名之外另外寫的鍋是另一口")
+	T.eq(zh("水囊和竹筒"), "水囊、竹筒", "沒有簡稱的照舊")
+end)
+
 case("病程（SPEC §4.1）：喝下生水要兩天以上才發病；吃得飽的人幾天就好，餓到虛弱的人拖著好不了、會病死", function()
 	-- 潛伏期：染上的當下不算發病，最短 2 天（附錄 B）
 	local b = island_body.new(60, 30, 1)
