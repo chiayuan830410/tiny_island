@@ -105,6 +105,9 @@ local function recipe_line(r)
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
 	end
+	if r.note then
+		s = s .. "；" .. r.note
+	end
 	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
 	-- 要做多久：配方的模擬分鐘照實印（以前四捨五入到十分鐘，6、12、18、24 印成 10、10、20、20）
 	return s .. "；約要 " .. island_guide.duration_zh(r.mins)

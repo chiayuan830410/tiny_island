@@ -26,6 +26,16 @@ item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
 item("fishing_net", "漁網", "net", 1, { net = 1 })
 item("god_statue", "神像", "statue")
+-- 工具壞了留下的東西（SPEC §4.6「壞了留下什麼」；哪一種工具留下什麼寫在 wear.lua 的 left、handle.head）。
+-- 鐵頭沒有刃的用途（groups 空的）：裝上木柄才又是斧頭、鋤頭、刀。
+-- 鐵頭三樣的縮圖（island_item_<id>.png）在縮圖的分支；其餘三樣暫借相近的縮圖
+item("axe_head", "斧頭的鐵頭（沒有柄）", "axe_head")
+item("hoe_head", "鋤頭的鐵頭（沒有柄）", "hoe_head")
+item("knife_blade", "刀身（沒有柄）", "knife_blade")
+item("broken_handle", "斷掉的木柄", "handle", 10)
+item("scrap_iron", "廢鐵（一兩）", "sharp_stone", 99) -- 一兩＝37.5 克（清代衡制，附錄 E）
+item("fire_steel", "火鐮（沒有火石）", "flint")
+item("iron_pot_cracked", "裂了的鐵鍋", "pot")
 
 -- 材料與糧（可疊；1 個＝1 份，份量定義見 SPEC）
 item("rice", "米（一斤裝）", "rice", 99)
@@ -36,11 +46,24 @@ item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
 -- 能當柴燒的東西（SPEC §3.5.1 火堆）。frac＝燒得了「一根完好枝柴燒到熄」的幾分之幾；
 -- 順序＝生火沒指名用哪一種時先拿哪一種。
 -- 竹竿：能燒（SPEC §3.5.1，2027-01-01 加）；燒多久沒有文獻，暫與枝柴相同【假設】
+local BROKEN_HANDLE_FRAC = 0.25 -- 比例（一根完好枝柴燒到熄的幾分之幾）
 island_items.FUEL = {
 	{ name = island_nodes.FIRE.whole_item, frac = 1 },
 	{ name = "island_items:bamboo_pole", frac = 1 },
+	-- 斷掉的木柄：照重量算，0.5 公斤 ÷ 一根枝柴 2 公斤【假設】
+	{ name = "island_items:broken_handle", frac = BROKEN_HANDLE_FRAC },
 	{ name = island_nodes.FIRE.stub_item, frac = island_nodes.FIRE.stub_frac },
 }
+-- 能當柴的東西講成一串：「一根枝柴、一根竹竿、一截斷掉的木柄或一截殘柴」（用法、通則共用，柴表多一種這裡自動跟著變）
+local FUEL_UNIT = { ["island_items:broken_handle"] = "截", [island_nodes.FIRE.stub_item] = "截" }
+function island_items.fuel_zh()
+	local out = {}
+	for _, f in ipairs(island_items.FUEL) do
+		local def = core.registered_items[f.name]
+		out[#out + 1] = (FUEL_UNIT[f.name] or "根") .. ((def and def.description or f.name):gsub("（.*）", ""))
+	end
+	return "一" .. table.concat(out, "、一", 1, #out - 1) .. "或一" .. out[#out]
+end
 item("bamboo_pole", "竹竿", "bamboo", 20)
 item("fruit", "野果", "fruit", 30)
 item("salt", "鹽（一斤裝）", "salt", 99)
@@ -295,6 +318,14 @@ island_items.KG["island_nodes:thatch_roof"] = 12
 island_items.KG["island_nodes:earth_wall"] = 40
 island_items.KG["island_nodes:bamboo_fence"] = 6
 island_items.KG["island_items:charred_wood"] = 0.2 -- 【假設】
+-- 工具壞了留下的東西【假設】：鐵頭＝整把減掉一支木柄（0.5）；火鐮的鋼片約 50 克；裂了的鍋重量不變
+island_items.KG["island_items:axe_head"] = 1.0
+island_items.KG["island_items:hoe_head"] = 1.5
+island_items.KG["island_items:knife_blade"] = 0.35 -- 刀柄約 0.15 公斤；換上的木柄會削小，成品照刀的 0.5 算
+island_items.KG["island_items:broken_handle"] = 0.5
+island_items.KG["island_items:scrap_iron"] = 0.0375
+island_items.KG["island_items:fire_steel"] = 0.05
+island_items.KG["island_items:iron_pot_cracked"] = 5.0
 island_items.KG["island_nodes:stove"] = 26
 island_items.KG["island_nodes:door"] = 17
 -- 就地砌的牆：重量＝用掉的材料（沒有人拿得動，這個數只給通則印）
@@ -392,7 +423,12 @@ island_items.USE = {
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）",
 	["island_items:knife"] = "削竹竿、削木柄的工具",
-	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
+	["island_items:flint_steel"] = "生火用（start_fire），每次用掉" .. island_items.fuel_zh(),
+	["island_items:axe_head"] = "斧頭的木柄斷了剩下的鐵頭；裝上木柄又是一把斧頭",
+	["island_items:hoe_head"] = "鋤頭的木柄斷了剩下的鐵頭；裝上木柄又是一把鋤頭",
+	["island_items:knife_blade"] = "刀柄壞了剩下的刀身；裝上木柄又是一把刀",
+	["island_items:broken_handle"] = ("能當柴生火（start_fire，對象寫「斷掉的木柄」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒到火熄剩下一截殘柴")
+		:format(math.floor(1 / BROKEN_HANDLE_FRAC + 0.5)),
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
 	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米加 " .. fmt_l(island_items.COOK_WATER_L)
@@ -576,10 +612,10 @@ if ent then -- 純計算測試的環境沒有引擎內建的實體
 		if not (clicker and clicker:is_player()) then
 			return
 		end
-		local name, count, used = island_items.parse_stack(self.itemstring)
-		core.chat_send_player(clicker:get_player_name(), ("地上的東西：%s ×%d（共約 %.1f 公斤）%s"):format(
-			island_items.label(name, used), count, island_items.kg(name) * count,
-			island_items.WEAR[name] and ("　還剩 %d%%"):format((1 - island_items.wear_frac(name, used)) * 100 + 0.5) or ""))
+		local name, count, used, hw = island_items.parse_stack(self.itemstring)
+		-- 新舊跟角色看到的是同一個寫法（十分制，SPEC §4.6）
+		core.chat_send_player(clicker:get_player_name(), ("地上的東西：%s ×%d（共約 %.1f 公斤）"):format(
+			island_items.label(name, used, hw), count, island_items.kg(name) * count))
 	end
 	ent.on_punch = function() end
 end

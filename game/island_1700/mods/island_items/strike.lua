@@ -32,6 +32,14 @@ island_items.STRIKE = {
 	[P .. "rammer"] = { len = 1.2 },
 	[P .. "stone"] = { len = 0.12 },
 	[P .. "coconut"] = { len = 0.2 },
+	-- 工具壞了留下的東西（SPEC §4.6）：沒有柄的鐵頭握在手裡，比裝了柄的短；利度照原本那把【假設】
+	[P .. "axe_head"] = { len = 0.15, edge = true, sharp = 0.6 },
+	[P .. "hoe_head"] = { len = 0.2, edge = true, sharp = 0.3 },
+	[P .. "knife_blade"] = { len = 0.2, edge = true, point = true, sharp = 0.85 },
+	[P .. "broken_handle"] = { len = 0.25 },
+	[P .. "scrap_iron"] = { len = 0.1 },
+	[P .. "fire_steel"] = { len = 0.08 },
+	[P .. "iron_pot_cracked"] = { len = 0.35 },
 }
 island_items.SOFT = {}
 for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "fruit", "salt", "cloth", "rope",

@@ -1001,16 +1001,16 @@ function island_actors.snapshot(st)
 			end
 		elseif op and le.name == "__builtin:item" and le.itemstring ~= "" then
 			-- 地上的東西。大小照那一堆的重量算（island_sight.size_of_kg）：成堆的遠遠看得到，零散的要走近
-			local iname, cnt, used = island_items.parse_stack(le.itemstring)
+			local iname, cnt, used, hw = island_items.parse_stack(le.itemstring)
 			if iname then
 				local lvl, d = item_look(pos, op, iname, cnt, cond)
 				if lvl >= Sg.IDENTIFY then
 					gkeys[#gkeys + 1] = iname
 					sight[iname] = "地上的" .. island_actors.item_zh(iname)
-					saw(d, "地上有" .. island_items.label(iname, used)
+					saw(d, "地上有" .. island_items.label(iname, used, hw)
 						.. (cnt > 1 and ("×" .. cnt) or "")
 						.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. sight_dist(d) .. "）", op,
-						{ island_items.label(iname, used), island_actors.item_zh(iname) }, sight[iname])
+						{ island_items.label(iname, used, hw), island_actors.item_zh(iname) }, sight[iname])
 				elseif lvl >= Sg.DETECT then
 					far_thing(op, d, false)
 				end
@@ -1303,7 +1303,7 @@ function island_actors.snapshot(st)
 	st.far_at = land_at -- 「遠處」欄每一行講的地方
 	st.recall_at = recall
 
-	-- 工具看得出用了多少（「斧頭（用舊了）」；SPEC §4.6）
+	-- 工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
 	local held = island_items.list_zh(st.held)
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）

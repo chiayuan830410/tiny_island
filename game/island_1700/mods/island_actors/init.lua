@@ -767,7 +767,7 @@ function island_actors.step(st, dt, real_dt, first)
 				local take = math.min(wanted, island_actors.fits(st, a.want))
 				left_behind = take < wanted
 				for _, c in ipairs(island_crate.take(a.crate, a.want, take)) do
-					island_actors.add_raw(st, a.want, c.count, c.used)
+					island_actors.add_raw(st, a.want, c.count, c.used, c.hw)
 					taken = taken + c.count
 				end
 				if taken > 0 then
@@ -777,20 +777,20 @@ function island_actors.step(st, dt, real_dt, first)
 			for _, o in ipairs(a.crate and {} or island_actors.objects_at_hand(pos)) do
 				local le = o:get_luaentity()
 				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
-					local iname, cnt, used = island_items.parse_stack(le.itemstring)
+					local iname, cnt, used, hw = island_items.parse_stack(le.itemstring)
 					if (not a.want or iname == a.want) and (not a.n or taken < a.n) then
 						local take = math.min(cnt, island_actors.fits(st, iname), a.n and (a.n - taken) or cnt)
 						if take < cnt and not (a.n and taken + take >= a.n) then
 							left_behind = true
 						end
 						if take > 0 then
-							island_actors.add_raw(st, iname, take, used)
+							island_actors.add_raw(st, iname, take, used, hw)
 							taken = taken + take
 							got[#got + 1] = iname .. " " .. take
 							if take >= cnt then
 								o:remove()
 							else
-								le:set_item(island_items.make_stack(iname, cnt - take, used))
+								le:set_item(island_items.make_stack(iname, cnt - take, used, hw))
 							end
 						end
 					end

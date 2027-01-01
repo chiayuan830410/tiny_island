@@ -21,7 +21,7 @@ core.register_node(NODE, {
 		end
 		local rows = {}
 		for _, it in ipairs(core.deserialize(core.get_meta(pos):get_string("items")) or {}) do
-			rows[#rows + 1] = core.formspec_escape(island_items.label(it.name, it.used)) .. "," .. it.count
+			rows[#rows + 1] = core.formspec_escape(island_items.label(it.name, it.used, it.hw)) .. "," .. it.count
 		end
 		core.show_formspec(clicker:get_player_name(), "island_crate:view",
 			"formspec_version[6]size[7,8]label[0.4,0.5;貨箱裡的東西（" .. #rows .. " 種）]"
@@ -57,7 +57,7 @@ function island_crate.contents(pos)
 	return load(pos)
 end
 
--- 拿出最多 n 個（同一種有好幾筆就照順序拿）；回傳拿到的每一批 { {count=, used=}, ... }
+-- 拿出最多 n 個（同一種有好幾筆就照順序拿）；回傳拿到的每一批 { {count=, used=, hw=}, ... }
 function island_crate.take(pos, name, n)
 	local items, out = load(pos), {}
 	local i = 1
@@ -65,7 +65,7 @@ function island_crate.take(pos, name, n)
 		local it = items[i]
 		if it.name == name then
 			local got = math.min(n, it.count)
-			out[#out + 1] = { count = got, used = it.used }
+			out[#out + 1] = { count = got, used = it.used, hw = it.hw }
 			it.count = it.count - got
 			n = n - got
 		end
@@ -92,20 +92,20 @@ function island_crate.count(pos, name)
 	return n
 end
 
--- 放進去。used＝那一件用掉多少（用過的工具一件一筆，不跟別的疊）
-function island_crate.put(pos, name, n, used)
+-- 放進去。used＝那一件用掉多少、hw＝柄用掉幾成（用過的工具一件一筆，不跟別的疊）
+function island_crate.put(pos, name, n, used, hw)
 	local items = load(pos)
-	if (used or 0) <= 0 then
+	if island_items.fresh(used, hw) then
 		for _, it in ipairs(items) do
-			if it.name == name and (it.used or 0) <= 0 then
+			if it.name == name and island_items.fresh(it.used, it.hw) then
 				it.count = it.count + n
 				save(pos, items)
 				return
 			end
 		end
-		used = nil
+		used, hw = nil, nil
 	end
-	items[#items + 1] = { name = name, count = n, used = used }
+	items[#items + 1] = { name = name, count = n, used = used, hw = hw }
 	save(pos, items)
 end
 

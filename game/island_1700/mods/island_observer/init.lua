@@ -33,16 +33,10 @@ function island_observer_show(player, st)
 	local function join(list, sep)
 		return (list and #list > 0) and table.concat(list, sep or "、") or "（無）"
 	end
-	-- 觀察者看得到工具還剩幾成（角色只看得到「用舊了」這類詞）
-	local function left_pct(it)
-		return island_items.WEAR[it.name] and (it.used or 0) > 0
-			and ("%d%%"):format((1 - island_items.wear_frac(it.name, it.used)) * 100 + 0.5) or nil
-	end
+	-- 工具的新舊跟角色快照同一個寫法（十分制，SPEC §4.6）
 	local held = {}
 	for _, it in ipairs(st.held or {}) do
-		local pct = left_pct(it)
-		held[#held + 1] = island_actors.item_zh(it.name)
-			.. ((it.count or 1) > 1 and ("×" .. it.count) or "") .. (pct and ("（剩 " .. pct .. "）") or "")
+		held[#held + 1] = island_items.label(it.name, it.used, it.hw) .. ((it.count or 1) > 1 and ("×" .. it.count) or "")
 	end
 	local feel = st.body and island_body.feelings(st.body) or {}
 	if st.head_under then
