@@ -92,7 +92,8 @@ function island_items.work_x(name)
 	return island_items.WORK_X[name] or 1
 end
 
--- 取火的法子（SPEC §3.5.1「取火」）。一種一筆，順序＝身上有好幾種時先用哪一種：
+-- 取火的法子（SPEC §3.5.1「取火」）。一種一筆，順序＝用得上的有好幾種時先用哪一種：
+--   near_fire  不靠身上的東西：身邊有燒著的火就用它引火（zh＝它的叫法；gone＝做到一半那堆火熄了的回報）
 --   item       身上要有的那樣東西
 --   with_group 還要身上有這個群組的任何一件（石英要配鐵器）；alone＝只有 item、沒有配的那一件時照實講的話
 --   tinder     要不要火絨（生起來的那一次用掉一份 TINDER）
@@ -101,6 +102,9 @@ end
 --   fail／fail_rain  沒生起來時照實講的話
 -- 耗損在磨損表（wear.lua）。數字的出處與哪些是【假設】：SPEC §3.5.1「取火」表
 island_items.IGNITERS = {
+	-- 引火：抽一根著火的柴去點另一堆。時間查無【假設：5 分鐘】；不耗任何器具
+	{ near_fire = true, zh = "身邊燒著的火", mins = 5, p = { dry = 1, damp = 1, rain = 1 },
+		gone = "身邊的火熄了，沒引著火" },
 	{ item = "island_items:flint_steel", mins = 14.4, p = { dry = 1, damp = 1, rain = 1 } },
 	{ item = "island_items:quartz", with_group = "steel", tinder = true, mins = 14.4,
 		p = { dry = 1, damp = 1, rain = 1 },
@@ -112,6 +116,77 @@ island_items.IGNITERS = {
 }
 -- 火絨：點得著的乾草、纖維（順序＝先用哪一種）。乾濕沒做【假設：拿在手上的都算乾的】
 island_items.TINDER = { "island_items:thatch", "island_items:fiber" }
+
+-- 誰點得了火（start_fire、炭坑、窯、煉爐共用這一個判斷；SPEC §3.5.1「對外的判斷」）。
+-- held＝身上的東西 { {name=, count=}, ... }；near_fire＝身邊有沒有燒著的火。
+local function holds(held, pred)
+	for _, it in ipairs(held or {}) do
+		if (it.count or 1) > 0 and pred(it.name) then
+			return it.name
+		end
+	end
+end
+local function plain_zh(name)
+	local d = core.registered_items[name]
+	return ((d and d.description or name):gsub("（.*）", ""))
+end
+-- 用得上的取火法子（照表的順序）, 缺了配件的那一筆（只有石英、沒有鐵器）
+function island_items.igniters_for(held, near_fire)
+	local ready, lacking = {}, nil
+	for _, ig in ipairs(island_items.IGNITERS) do
+		if ig.near_fire then
+			if near_fire then
+				ready[#ready + 1] = ig
+			end
+		elseif core.registered_items[ig.item] and holds(held, function(n) return n == ig.item end) then
+			local partner = not ig.with_group or holds(held, function(n)
+				local def = core.registered_items[n]
+				return def and def.groups and (def.groups[ig.with_group] or 0) > 0
+			end)
+			if partner then
+				ready[#ready + 1] = ig
+			else
+				lacking = lacking or ig
+			end
+		end
+	end
+	return ready, lacking
+end
+-- 身上的火絨（沒有＝nil）
+function island_items.tinder_held(held)
+	for _, name in ipairs(island_items.TINDER) do
+		if holds(held, function(n) return n == name end) then
+			return name
+		end
+	end
+end
+-- 用 ig 這個法子現在缺什麼（不缺＝nil）；ig＝nil＝一種法子都用不上（lacking＝igniters_for 的第二個回傳）
+function island_items.kindle_lack(held, ig, lacking)
+	if not ig then
+		return lacking and ("身上有" .. plain_zh(lacking.item) .. "，" .. lacking.alone .. "，沒生火")
+			or "身上沒有取得了火的東西，生不了火"
+	end
+	if ig.tinder and not island_items.tinder_held(held) then
+		local names = {}
+		for i, name in ipairs(island_items.TINDER) do
+			names[i] = plain_zh(name)
+		end
+		return "手邊沒有火絨（" .. table.concat(names, "、") .. "），生不了火"
+	end
+end
+-- 點得了＝回傳那一筆取火法子（照表的順序第一個用得上、火絨也齊的）；點不了＝nil, 照實講的原因
+function island_items.can_kindle(held, near_fire)
+	local ready, lacking = island_items.igniters_for(held, near_fire)
+	local why
+	for _, ig in ipairs(ready) do
+		local lack = island_items.kindle_lack(held, ig)
+		if not lack then
+			return ig
+		end
+		why = why or lack
+	end
+	return nil, why or island_items.kindle_lack(held, nil, lacking)
+end
 
 -- 能吃的東西。順序＝沒指名要吃什麼時先拿哪一樣（熟的先）。
 -- kcal：一份的熱量；pathogen：吃下去的病原量（生食高）。
@@ -457,6 +532,10 @@ local function odds_zh(p)
 end
 -- 一種取火的法子一句（還沒有那樣物品的不講：石英由別的任務加）
 function island_items.igniter_line(ig)
+	if ig.near_fire then
+		return ig.zh .. "：用它引火，另生一堆新的火；不用取火的器具、不用火絨，只用掉新那堆火的柴；約 "
+			.. math.floor(ig.mins + 0.5) .. " 分鐘"
+	end
 	if not core.registered_items[ig.item] then
 		return nil
 	end

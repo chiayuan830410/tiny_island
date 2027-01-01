@@ -502,6 +502,19 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 		end
 	end
 
+	-- 引火：身邊有燒著的火，再生一堆不耗火鑽、不用火絨，只用掉柴；火沒了就又要火鑽
+	island_actors.apply_intent(st, { action = "start_fire" })
+	T.check(st.act.kind == "busy" and st.act.left == 5 * 60, "用身邊的火引火：5 分鐘（" .. tostring(st.wake) .. "）")
+	T.wait(function() return st.act.kind == "idle" end, 60, "引火")
+	T.eq(st.wake, "火生起來了", "從燒著的火引出另一堆")
+	T.eq(T.count(st, DW), 2, "只用掉一把枯枝")
+	T.eq(T.count(st, "island_items:fiber"), 5, "火絨沒動")
+	for _, it in ipairs(st.held) do
+		if it.name == DRILL then
+			T.eq(it.used, tries, "火鑽沒有多耗")
+		end
+	end
+	T.eq(#core.find_nodes_in_area(vector.offset(g, -4, -1, -4), vector.offset(g, 4, 2, 4), { "group:fire" }), 2, "現在有兩堆火")
 	-- 這條鏈做下來是大半天的工，中途沒吃沒喝；後面量的是工時，換一副不渴不累的身體，免得累了變慢
 	st.body = island_body.new(60, 30)
 	-- 8–10 搓繩、綁石斧

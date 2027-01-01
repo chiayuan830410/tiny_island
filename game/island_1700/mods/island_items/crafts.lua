@@ -193,7 +193,7 @@ for _, r in ipairs({
 	{ id = "twine_rattan", zh = "藤繩", product = "island_items:rope", count = 1,
 		ingredients = { ["island_items:rattan"] = 2 }, mins = 36 },
 	{ id = "knap", zh = "打石", also = { "尖石", "敲石", "打製石器" }, product = "island_items:sharp_stone", count = 1,
-		ingredients = { ["island_items:stone"] = 2 }, mins = 108 }, -- 一塊當錘、一塊敲出刃【假設：1–2 小時/件】
+		ingredients = { ["island_items:stone"] = 2 }, mins = 30 }, -- 一塊當錘、一塊敲出刃。30 分鐘是 Ken 指定的（2027-01-01，無文獻；原本 108）
 	-- 茅草頂、土牆的工時照研究文件的建議值 0.5 人日/m²（一人日 8 小時【假設】→ 一格 240 模擬分鐘）。
 	-- 這個數本身也是【假設】：文獻查不到台灣的工時，茅草頂只有英國造價反推的 0.6–1.75 人日/m²（可信度低）
 	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,

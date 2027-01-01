@@ -496,17 +496,19 @@ case("空手起步：採集得到的東西出發，照配方表做得出石斧�
 	-- 取火表：每一筆欄位齊全；至少有一種是空手做得出來的；要配的群組真的有物品
 	local reachable = false
 	for _, ig in ipairs(island_items.IGNITERS) do
-		T.check(ig.mins > 0, "試一次多久：" .. ig.item)
+		local label = ig.item or ig.zh
+		T.check(ig.item or (ig.near_fire and ig.zh and ig.gone), "不是身上的東西就是身邊的火：" .. tostring(label))
+		T.check(ig.mins > 0, "試一次多久：" .. label)
 		for _, k in ipairs({ "dry", "damp", "rain" }) do
-			T.check(ig.p[k] >= 0 and ig.p[k] <= 1 and (k == "dry" or ig.p[k] <= ig.p.dry), "機會在 0～1、越濕越難：" .. ig.item)
+			T.check(ig.p[k] >= 0 and ig.p[k] <= 1 and (k == "dry" or ig.p[k] <= ig.p.dry), "機會在 0～1、越濕越難：" .. label)
 		end
 		if ig.p.dry < 1 then
-			T.check(ig.fail and ig.fail_rain, "不一定成的要寫沒成的回報：" .. ig.item)
+			T.check(ig.fail and ig.fail_rain, "不一定成的要寫沒成的回報：" .. label)
 		end
 		if ig.with_group then
-			T.check(ig.alone and island_items.group_names(ig.with_group) ~= "", "要配的那一類有東西：" .. ig.item)
+			T.check(ig.alone and island_items.group_names(ig.with_group) ~= "", "要配的那一類有東西：" .. label)
 		end
-		reachable = reachable or (have[ig.item] and not ig.with_group)
+		reachable = reachable or (ig.item and have[ig.item] and not ig.with_group) or false
 	end
 	T.check(reachable, "有一種取火的法子空手做得出來")
 	for _, name in ipairs(island_items.TINDER) do
@@ -552,6 +554,26 @@ case("空手起步：採集得到的東西出發，照配方表做得出石斧�
 	f.held[#f.held + 1] = { name = "island_items:thatch", count = 1 }
 	island_actors.do_start_fire(f, "用火鑽")
 	T.eq(f.act.hand, "island_items:fire_drill", "對象寫了火鑽就用火鑽")
+
+	-- 對外的判斷 can_kindle（炭坑、窯共用）：身邊的火排最前面、什麼都不用；要火絨的核過火絨；點不了講得出原因
+	local K = island_items.can_kindle
+	T.check(island_items.IGNITERS[1].near_fire, "身邊燒著的火排在表的最前面")
+	T.eq(K({}, true), island_items.IGNITERS[1], "身邊有火：空手也點得了")
+	T.eq(K(f.held, true), island_items.IGNITERS[1], "身邊有火：帶著火石、火鑽也先用火")
+	T.eq(K(f.held, false).item, "island_items:flint_steel", "身邊沒火：火石")
+	local ig0, why = K({}, false)
+	T.check(ig0 == nil and why == "身上沒有取得了火的東西，生不了火", "空手、身邊沒火：點不了")
+	ig0, why = K({ { name = "island_items:fire_drill", count = 1 } }, false)
+	T.check(ig0 == nil and why == "手邊沒有火絨（茅草、纖維），生不了火", "火鑽沒有火絨：點不了")
+	T.eq(K({ { name = "island_items:fire_drill", count = 1 }, { name = "island_items:fiber", count = 1 } }, false).item,
+		"island_items:fire_drill", "火鑽加火絨：點得了")
+	T.check(island_items.igniter_line(island_items.IGNITERS[1]):find("5 分鐘", 1, true), "引火講得成話")
+	-- 打石 30 分鐘（Ken 指定）
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.id == "knap" then
+			T.eq(r.mins, 30, "打石的工時")
+		end
+	end
 
 	-- 通則的用法與磨損表
 	T.check(island_items.USE["island_items:deadwood"] and island_items.USE["island_items:fire_drill"], "枯枝、火鑽有用法")

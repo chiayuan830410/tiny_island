@@ -769,51 +769,32 @@ local function who_salt(st)
 	return n
 end
 
--- 身上現在用得上的取火法子（SPEC §3.5.1「取火」表，照表的順序）。
--- 回傳 用得上的清單, 缺了配件的那一筆（只有石英、沒有鐵器）
-local function igniters_held(st)
-	local ready, lacking = {}, nil
-	for _, ig in ipairs(island_items.IGNITERS) do
-		if core.registered_items[ig.item] and island_actors.holds(st, ig.item) then
-			if not ig.with_group or island_actors.entry_by_group(st, ig.with_group) then
-				ready[#ready + 1] = ig
-			else
-				lacking = lacking or ig
-			end
-		end
-	end
-	return ready, lacking
+-- 身邊有沒有燒著的火（引火用；「就在旁邊」，跟煮飯、烤東西同一個距離）
+local function fire_beside(st)
+	local pos = st.obj and st.obj:get_pos()
+	return pos and at_hand(pos, FIRE) ~= nil or false
 end
 
-local function held_tinder(st)
-	for _, name in ipairs(island_items.TINDER) do
-		if island_actors.holds(st, name) then
-			return name
-		end
-	end
-end
-
+-- start_fire 永遠是生一堆新的火（添柴是另一個動作）。誰點得了火、缺什麼：island_items 的取火表與
+-- igniters_for／kindle_lack（炭坑、窯共用同一套，SPEC §3.5.1「對外的判斷」）
 function island_actors.do_start_fire(st, target)
-	local ready, lacking = igniters_held(st)
-	if #ready == 0 then
-		st.wake = lacking and ("身上有" .. short_zh(lacking.item) .. "，" .. lacking.alone .. "，沒生火")
-			or "身上沒有取得了火的東西，生不了火"
-		st.act = { kind = "idle" }
-		return
-	end
-	-- 對象寫了哪一種取火的法子就用那一種；沒寫（或寫的那一種不在身上）照表的順序
+	local ready, lacking = island_items.igniters_for(st.held, fire_beside(st))
+	-- 對象寫了哪一種取火的東西就用那一種；沒寫（或寫的那一種用不上）照表的順序
 	local ig = ready[1]
 	do
-		local items = {}
-		for i, r in ipairs(ready) do
-			items[i] = r.item
+		local items, of = {}, {}
+		for _, r in ipairs(ready) do
+			if r.item then
+				items[#items + 1], of[r.item] = r.item, r
+			end
 		end
 		local i = island_actors.pick_named(target or "", island_actors.entries_of(items), items,
 			{ extra = island_actors.item_vocab() })
-		ig = i and ready[i] or ig
+		ig = i and of[items[i]] or ig
 	end
-	if ig.tinder and not held_tinder(st) then
-		st.wake = "手邊沒有火絨（" .. island_items.tinder_names() .. "），生不了火"
+	local lack = island_items.kindle_lack(st.held, ig, lacking)
+	if lack then
+		st.wake = lack
 		st.act = { kind = "idle" }
 		return
 	end
@@ -860,13 +841,18 @@ function island_actors.do_start_fire(st, target)
 			at = at or vector.round(pos)
 			fire = core.get_node(at).name == "air" and "island_nodes:campfire" or nil
 		end
-		local tool = island_actors.entry_by_name(st2, ig.item)
-		local tinder = ig.tinder and held_tinder(st2)
+		local tool = ig.item and island_actors.entry_by_name(st2, ig.item)
+		local tinder = ig.tinder and island_items.tinder_held(st2.held)
+		-- 做的這段時間裡東西可能被放下、火可能熄了：做完那一刻這個法子還用不用得上
+		local still = false
+		for _, r in ipairs(island_items.igniters_for(st2.held, fire_beside(st2))) do
+			still = still or r == ig
+		end
 		-- 成不成：看當下的天氣，擲一次固定種子的亂數（世界時鐘的秒數＋這個人；不做個人熟練度）
 		local wet = fire_weather(pos)
 		local lit = island_clock.rand(math.floor(island_clock.now()), who_salt(st2)) < ig.p[wet]
-		if fire and not (tool and (not ig.with_group or island_actors.entry_by_group(st2, ig.with_group))) then
-			st2.wake = short_zh(ig.item) .. "不在手上了，生不了火"
+		if fire and not still then
+			st2.wake = ig.gone or (short_zh(ig.item) .. "不在手上了，生不了火")
 		elseif fire and ig.tinder and not tinder then
 			st2.wake = "手邊沒有火絨了"
 		elseif fire and not island_actors.holds(st2, fuel.name) then
