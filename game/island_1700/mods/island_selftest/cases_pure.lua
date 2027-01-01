@@ -31,6 +31,45 @@ case("天氣產生器：決定性、年雨量與雨日數貼近恆春統計、�
 	T.check(typhoon_days / years > 2 and typhoon_days / years < 7, "颱風日數/年 " .. typhoon_days / years)
 end)
 
+case("固定種子亂數：第一個參數不論大小、正負、有沒有小數，擲出來都落在 [0,1) 且均勻", function()
+	-- 動物用 編號×100003＋小時 當參數，編號上千就到 10^8；曾因乘積超過 2^53 平均只剩 0.34
+	local N = 40000
+	local bases = { small = 0, ["1e6"] = 1e6, ["1e9"] = 1e9, ["1e12"] = 1e12, ["-1e9"] = -1e9, ["負的小數"] = -123.37,
+		["正的小數"] = 1e6 + 0.5, ["動物下蛋"] = 5000 * 100003 }
+	for label, base in pairs(bases) do
+		local sum, buckets, lo, hi = 0, {}, 1, 0
+		for k = 0, 9 do buckets[k] = 0 end
+		for i = 0, N - 1 do
+			local u = island_clock.rand(base + i, 4713)
+			sum = sum + u
+			lo, hi = math.min(lo, u), math.max(hi, u)
+			local k = math.floor(u * 10)
+			buckets[k] = (buckets[k] or 0) + 1
+		end
+		local mean = sum / N
+		T.check(lo >= 0 and hi < 1, label .. "：落在 [0,1)（最小 " .. lo .. "、最大 " .. hi .. "）")
+		T.check(math.abs(mean - 0.5) < 0.01, label .. "：平均 " .. mean)
+		for k = 0, 9 do
+			-- 每桶期望 N/10＝4000，標準差約 60；±300 是五個標準差
+			T.check(math.abs(buckets[k] - N / 10) < 300, label .. "：第 " .. k .. " 桶 " .. tostring(buckets[k]))
+		end
+	end
+	-- 第二個參數同樣不怕大
+	local sum = 0
+	for i = 0, N - 1 do sum = sum + island_clock.rand(7, 1e12 + i) end
+	T.check(math.abs(sum / N - 0.5) < 0.01, "第二個參數很大時平均 " .. sum / N)
+	-- 小參數的輸出不變（天氣、性別等既有測試釘住的數字靠這個）；數值是修正前的程式算出來的
+	local pinned = {
+		{ 0, 0, 0.27282851003110409 }, { 1, 4712, 0.09589981846511364 }, { 2, 4712, 0.026156160049140453 },
+		{ 1234, 1, 0.4107411652803421 }, { 1234, 2, 0.19825744908303022 }, { -5, 3, 0.22125388775020838 },
+		{ 2027, 9001, 0.85440280800685287 }, { 32435, 9004, 0.73349799448624253 },
+		{ 30000907, 4713, 0.12283188942819834 }, { 20000150, 4711, 0.6598117696121335 },
+	}
+	for _, p in ipairs(pinned) do
+		T.eq(island_clock.rand(p[1], p[2]), p[3], ("rand(%s, %s)"):format(p[1], p[2]))
+	end
+end)
+
 case("氣溫：一月比七月冷、清晨比午後冷", function()
 	-- 登島日是一年第 100 天；往後 270 天約 1 月、90 天約 7 月
 	local jan = island_weather.day_info(275)

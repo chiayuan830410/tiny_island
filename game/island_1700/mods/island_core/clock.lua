@@ -209,8 +209,18 @@ local function mul32(x, y)
 	return bit.tobit(xl * yl + bit.lshift(bit.band(xh * yl + xl * yh, 0xffff), 16))
 end
 
+-- 參數先取整數、再取除以 2^32 的餘數（0..2^32-1），這兩步對任何大小的 double 都是精確的。
+-- 不能把原數直接丟給 bit：超過 2^53 的數，LuaJIT 解譯器和 JIT 編譯後轉出來的不一樣
+-- （實測 ARM64：同一個參數解譯時恆為 0.82、JIT 後又是另一個數），動物編號上千乘出來就到這個量級。
+-- 小於約 3×10^7 的整數參數，結果與舊寫法逐位元相同（a*73856093 還在精確範圍內，取低 32 位一樣）。
+local TWO32 = 4294967296
+local function u32(x)
+	return math.floor(x) % TWO32
+end
+local SEED_MIX = mul32(u32(SEED), 83492791)
+
 function island_clock.rand(a, b)
-	local h = bit.bxor(a * 73856093, (b or 0) * 19349663, SEED * 83492791)
+	local h = bit.bxor(mul32(u32(a), 73856093), mul32(u32(b or 0), 19349663), SEED_MIX)
 	h = bit.bxor(h, bit.rshift(h, 13))
 	h = mul32(h, 1274126177)
 	h = bit.bxor(h, bit.rshift(h, 16))
