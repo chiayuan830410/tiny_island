@@ -301,6 +301,19 @@ local function idle(st, wake)
 	st.act = { kind = "idle" }
 end
 
+-- 看得到的、不認識的人裡最近的那位（「陌生人」這個寫法指的人；止血也用）
+function island_actors.nearest_stranger(st, pos)
+	local vf = island_actors.vision_factor()
+	local near, nd
+	for _, other in pairs(island_actors.all()) do
+		local op = other.id ~= st.id and not st.known[other.id] and island_actors.pos_of(other)
+		if op and island_actors.sees_person(pos, op, vf) and (not nd or vector.distance(pos, op) < nd) then
+			near, nd = other, vector.distance(pos, op)
+		end
+	end
+	return near
+end
+
 -- times 欄寫的是幾下：數字、國字數字；「打到倒下」＝math.huge；沒寫＝一下；看不出來＝nil
 local function parse_times(text)
 	text = tostring(text or "")
@@ -373,13 +386,7 @@ function island_actors.do_attack(st, intent, pos)
 	end
 	-- 不認識的人：寫「陌生人」＝看得到的裡面最近那位
 	if target:find(STRANGER, 1, true) then
-		local near, nd
-		for _, other in pairs(island_actors.all()) do
-			local op = other.id ~= st.id and not st.known[other.id] and island_actors.pos_of(other)
-			if op and island_actors.sees_person(pos, op, vf) and (not nd or vector.distance(pos, op) < nd) then
-				near, nd = other, vector.distance(pos, op)
-			end
-		end
+		local near = island_actors.nearest_stranger(st, pos)
 		if not near then
 			idle(st, "附近沒看到陌生人，沒動手")
 			return

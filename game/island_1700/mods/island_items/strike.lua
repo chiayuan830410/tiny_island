@@ -49,6 +49,9 @@ for name, w in pairs(island_items.WATER_ITEM) do
 	island_items.STRIKE[name] = island_items.STRIKE[w.c.empty]
 	island_items.SOFT[name] = island_items.SOFT[w.c.empty]
 end
+-- 能拿來包傷口的東西（SPEC §4.3 止血）：用掉一件
+island_items.DRESSING = { [P .. "cloth"] = true }
+
 -- 拿在手上的構件（木柱、牆片…）：又大又重的硬東西【假設：一律當一公尺長的鈍物】
 local PART_LEN_M = 1.0
 

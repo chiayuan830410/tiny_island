@@ -625,3 +625,68 @@ case("失血：淺的傷口血自己止；傷到大血管約一刻鐘昏倒、�
 	feel = table.concat(island_body.feelings(b), "｜")
 	T.check(feel:find("頭暈、心跳得很快（", 1, true), "失血兩成的感覺：" .. feel)
 end)
+
+case("止血：按住一陣子，一般的傷口血就止了；手腳的大血管徒手按一成、用布五成止得住；頭和身上的壓不住；按著的時候流得少", function()
+	local I = island_body.INJURY
+	local knife = island_items.strike_props("island_items:knife")
+	local function looks(x)
+		return table.concat(island_body.injury_looks(x), "、")
+	end
+	-- 一般的傷口：按完就止
+	local b = { weight = 60 }
+	island_body.hit(b, knife, 0.7, 0.9, 0.99)
+	T.check(island_body.bleeding(b) > 0, "在流血")
+	T.eq(island_body.press_done(b, "hand", 0.5), "stopped", "徒手按：止住了")
+	T.eq(island_body.bleeding(b), 0, "不流了")
+	T.eq(looks(b), "受了傷", "徒手按的看不出包了布")
+	T.eq(island_body.press_done(b, "hand", 0.5), nil, "沒在流血：沒有東西可按")
+	-- 手臂的大血管（r1=0.7＝手臂、r3=0＝大血管）
+	local function limb()
+		local x = { weight = 60 }
+		T.check(island_body.hit(x, knife, 0.7, 0.9, 0).major, "傷到大血管")
+		return x
+	end
+	local function tally(how)
+		local ok, n = 0, 200
+		for i = 1, n do
+			local x = limb()
+			if island_body.press_done(x, how, (i - 0.5) / n) == "less" then
+				ok = ok + 1
+				T.check(not x.wounds[1].major and x.wounds[1].bleed < I.major_l_min, "止住的變成會自己止的")
+			else
+				T.check(x.wounds[1].major, "沒止住的還是大血管")
+			end
+		end
+		return ok / n
+	end
+	local hand, cloth = tally("hand"), tally("cloth")
+	core.log("action", ("[selftest] 　手腳大血管止得住的比例：徒手 %.0f%%、用布 %.0f%%"):format(hand * 100, cloth * 100))
+	T.check(math.abs(hand - I.press.hand.limb_p) < 0.02, "徒手：" .. hand)
+	T.check(math.abs(cloth - I.press.cloth.limb_p) < 0.02, "用布：" .. cloth)
+	-- 止住之後：血自己慢慢止，人活下來
+	b = limb()
+	T.eq(island_body.press_done(b, "cloth", 0.5), "less", "用布包：大血管的止住了，還在慢慢流")
+	T.check(looks(b):find("傷口包著布", 1, true), "看得出包著布：" .. looks(b))
+	for _ = 1, 6 * 24 do
+		T.eq(island_body.injury_step(b, 1 / 6), nil, "沒死")
+	end
+	T.eq(island_body.bleeding(b), 0, "一天後血止了")
+	T.check(island_body.blood_frac(b) < I.dizzy_frac, "失血不到頭暈那條線：" .. island_body.blood_frac(b))
+	-- 身上的大血管（r1=0.3＝身上）：壓不住
+	for _, how in ipairs({ "hand", "cloth" }) do
+		b = { weight = 60 }
+		island_body.hit(b, knife, 0.3, 0.9, 0)
+		T.eq(island_body.press_done(b, how, 0.0), "still", how .. "：身上的大血管壓不住")
+		T.eq(island_body.bleeding(b), I.major_l_min, "照舊在流")
+	end
+	-- 按著的那段時間流得少
+	local free, held = limb(), limb()
+	held.press = { by = 1, how = "cloth" }
+	island_body.injury_step(free, 1 / 6)
+	island_body.injury_step(held, 1 / 6)
+	T.check(math.abs(held.blood_lost - free.blood_lost * I.press.cloth.flow) < 1e-9, "用布按著：流掉的是沒按的三成")
+	-- 每一種能包傷口的東西都是拿得起來的軟東西
+	for name in pairs(island_items.DRESSING) do
+		T.check(island_items.KG[name] and island_items.SOFT[name], name .. " 是拿得起來的軟東西")
+	end
+end)

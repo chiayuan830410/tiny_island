@@ -46,6 +46,19 @@ local I = {
 	-- 痛和失血讓人做事、走路變慢（乘在體力係數上）【假設】
 	pain_slow = 0.5,        -- 傷到倒地那條線時慢掉幾成
 	dizzy_slow = 0.8, weak_slow = 0.5,
+	-- 止血（SPEC §4.1「止血」；出處見附錄 D）：按住傷口一陣子。hand＝徒手按；cloth＝用布包紮綁緊。
+	--   min      要按多久（分鐘）：股動脈小洞徒手壓到止血中位數 10 分鐘（Schulz-Schüpke 等 2014）；一般割傷壓 10 分鐘（NHS）
+	--   flow     按著的時候，血流剩幾成【假設】
+	--   limb_p   傷到大血管、傷在手臂或腿上：按完止得住的機率（止得住＝變成會自己慢慢止的）。
+	--            徒手：豬的股動脈只用紗布加壓 21 隻止住 2 隻（Acheson 2005、Kheirabadi 2009）；
+	--            布：臨時做的布條止血帶約一半完全阻斷（Salchner 等 2023；假人上絞緊的 68%，Altamirano 等 2015）
+	--   after    止得住之後，流速剩大血管流速的幾成（接著照一般傷口每 clot_half_min 減半）【假設】
+	-- 頭和身上的大血管從外面壓不住（不可壓迫性出血）：按著的時候流得少一點，放手照舊
+	press = {
+		hand = { min = 10, flow = 0.5, limb_p = 0.1, after = 0.2 },
+		cloth = { min = 10, flow = 0.3, limb_p = 0.5, after = 0.1 },
+	},
+	compressible = { arm = true, leg = true }, -- 哪些部位的大血管從外面壓得住
 	seen_frac = 0.05,       -- 傷到受得了的幾成以上，別人看得出他受了傷【假設】
 	stagger_factor = 0.75,  -- 痛和失血讓他慢到幾成以下，別人看得出他搖搖晃晃【假設】
 }
@@ -169,14 +182,16 @@ function island_body.injury_step(b, h)
 	local lost = b.blood_lost or 0
 	local mins = h * 60
 	local decay = 0.5 ^ (mins / I.clot_half_min)
+	-- 有人按著傷口：這段時間流得少
+	local held = b.press and I.press[b.press.how].flow or 1
 	for i = #(list or {}), 1, -1 do
 		local w = list[i]
 		if w.bleed then
 			if w.major then
-				lost = lost + w.bleed * mins
+				lost = lost + w.bleed * mins * held
 			else
 				-- 這段時間裡流掉的＝流速從 bleed 一路減半下來的積分
-				lost = lost + w.bleed * I.clot_half_min / math.log(2) * (1 - decay)
+				lost = lost + w.bleed * I.clot_half_min / math.log(2) * (1 - decay) * held
 				w.bleed = w.bleed * decay
 				if w.bleed < 1e-4 then
 					w.bleed = nil -- 血止住了
@@ -203,6 +218,36 @@ function island_body.injury_step(b, h)
 	end
 	b.blood_lost = lost
 	return nil
+end
+
+-- 按完了（how＝"hand" 徒手按／"cloth" 用布包）；r＝0..1 的固定種子亂數。
+-- 一般的傷口按這麼久血就止了；傷到大血管的，手腳上的有 limb_p 的機率止得住（變成會自己慢慢止的），
+-- 頭和身上的壓不住。用布包的傷口記著包了布（別人看得出來）。
+-- 回傳 "stopped"（都止住了）／"less"（大血管的止住了，還在慢慢流）／"still"（還有止不住的）／nil（本來就沒在流）
+function island_body.press_done(b, how, r)
+	local P = I.press[how]
+	local any, less, still = false, false, false
+	for i, w in ipairs(b.wounds or {}) do
+		if w.bleed then
+			any = true
+			if not w.major then
+				w.bleed = nil
+			elseif I.compressible[w.part] and (r + i * 0.618) % 1 < P.limb_p then
+				w.major = nil
+				w.bleed = I.major_l_min * P.after
+				less = true
+			else
+				still = true
+			end
+			if how == "cloth" then
+				w.dressed = true
+			end
+		end
+	end
+	if not any then
+		return nil
+	end
+	return still and "still" or less and "less" or "stopped"
 end
 
 -- 痛和失血讓人慢多少（0..1，乘在體力係數上）
@@ -289,6 +334,12 @@ function island_body.injury_looks(b, dead)
 	if island_body.bleeding(b) > 0 then
 		out[#out + 1] = "在流血"
 	end
+	for _, w in ipairs(b.wounds or {}) do
+		if w.dressed then
+			out[#out + 1] = "傷口包著布"
+			break
+		end
+	end
 	return out
 end
 
@@ -297,7 +348,7 @@ function island_body.injury_lines(b)
 	local out = {}
 	for _, w in ipairs(b.wounds or {}) do
 		out[#out + 1] = ("%s%s傷 %.2f%s%s"):format(PART_ZH[w.part], KIND_ZH[w.kind], w.dmg,
-			w.major and "（大血管）" or (w.bleed and "（流血）" or ""),
+			(w.major and "（大血管）" or (w.bleed and "（流血）" or "")) .. (w.dressed and "（包著布）" or ""),
 			w.by_name and ("←" .. w.by_name .. "#" .. w.by .. (w.with and ("用" .. w.with) or "徒手")) or "")
 	end
 	if #out > 0 or (b.blood_lost or 0) > 0 then

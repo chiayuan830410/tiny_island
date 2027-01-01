@@ -251,6 +251,14 @@ island_actors.ACTS_ON = {
 	-- 用什麼打（attack 的 with 欄）：身上帶著的任何一樣東西
 	attack_with = { on = "身上帶著的東西", none = "沒動手", unknown = HELD_NONE,
 		fits = function(t) return item_of(t) end },
+	-- 止血：對象是人（不寫＝自己）；with 是拿來包的東西
+	stop_bleeding = { on = "人", none = "沒做什麼", unknown = "認不出要替誰止血，沒做什麼",
+		fits = function() return false end },
+	stop_bleeding_with = { on = "能拿來包傷口的東西", none = "沒包", unknown = HELD_NONE,
+		fits = function(t)
+			local it = item_of(t)
+			return it and island_items.DRESSING[it] and it or nil
+		end },
 	pick_up = { on = "擺在地上或貨箱裡的東西", none = "沒拿到", skip = { held = true },
 		fits = function(t) return item_of(t) end },
 	eat = { on = "能直接吃的東西", none = "沒吃", unknown = HELD_NONE,

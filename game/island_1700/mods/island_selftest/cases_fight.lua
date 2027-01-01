@@ -331,3 +331,51 @@ case("打幾下由他決定：沒寫＝一下就停、回報打中哪裡與對�
 	T.remove(a)
 	T.remove(b)
 end)
+
+case("止血：按住自己或別人的傷口一陣子；用布包用掉一塊、看得出包著布；沒在流血、東西不對、手鬆開各有各的回報", function()
+	local CLOTH = "island_items:cloth"
+	local g, a, b = pair(300, 220, 3, { { name = CLOTH, count = 2 }, { name = KNIFE, count = 1 } })
+	local props = island_items.strike_props(KNIFE)
+	T.eq(T.intent(a, { action = "stop_bleeding" }, 30), "身上沒有在流血的傷口，沒做什麼", "自己沒傷")
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "乙某" }, 30), "乙某身上沒有在流血的傷口，沒做什麼", "對方沒傷")
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "林阿水" }, 30), "認不出要替誰止血，沒做什麼", "不認得的人")
+	-- 自己手臂上一刀（沒傷到大血管）：徒手按十分鐘，血止了
+	island_body.hit(a.body, props, 0.7, 0.9, 0.99)
+	island_actors.apply_intent(a, { action = "stop_bleeding", target = "自己" })
+	T.eq(a.act.kind, "busy", "按著")
+	T.check(a.body.press and a.body.press.by == a.id, "傷口有人按著")
+	T.check(txt(island_actors.snapshot(b)["看到"]):find("正按著自己的傷口", 1, true), "旁人看得出他按著自己的傷口")
+	T.wait(idle(a), 120, "按完")
+	T.eq(a.wake, "按著自己的傷口按了一陣子，血止住了", "回報")
+	T.eq(island_body.bleeding(a.body), 0, "不流了")
+	T.eq(T.count(a, CLOTH), 2, "徒手按不用布")
+	-- 替別人：with 寫錯東西、寫不在身上的東西，都不改成徒手按
+	island_body.hit(b.body, props, 0.7, 0.9, 0.99)
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "乙某", with = "刀" }, 30), "刀不是能拿來包傷口的東西，沒包", "刀不能包")
+	T.check(T.intent(a, { action = "stop_bleeding", target = "乙某", with = "繩子" }, 30):find("沒包$"), "身上沒有的東西")
+	T.check(island_body.bleeding(b.body) > 0, "還在流")
+	-- 用布包：用掉一塊、看得出包著布、被包的人知道
+	island_actors.apply_intent(a, { action = "stop_bleeding", target = "乙某", with = "布" })
+	T.check(txt(island_actors.snapshot(b)["看到"]):find("正按著我的傷口", 1, true), "被按的人看得出來")
+	T.wait(idle(a), 120, "包完")
+	T.eq(a.wake, "用布把乙某的傷口包起來了，血止住了", "回報")
+	T.eq(T.count(a, CLOTH), 1, "用掉一塊布")
+	T.check(txt(b.memory):find("甲某用布把我的傷口包起來了，血止住了", 1, true), "被包的人記得：" .. txt(b.memory))
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("傷口包著布", 1, true), "看得出包著布")
+	-- 身上的大血管：壓不住
+	b.body.wounds = {}
+	T.check(island_body.hit(b.body, props, 0.3, 0.9, 0).major, "傷到身上的大血管")
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "乙某", with = "布" }, 120),
+		"用布把乙某的傷口包起來了，血還是一直湧出來，止不住", "壓不住")
+	T.eq(T.count(a, CLOTH), 0, "布還是用掉了")
+	-- 按到一半去做別的事：手鬆開，這次不算
+	b.body.wounds, b.body.blood_lost = {}, 0
+	island_body.hit(b.body, props, 0.7, 0.9, 0.99)
+	island_actors.apply_intent(a, { action = "stop_bleeding", target = "乙某" })
+	T.sleep(1)
+	island_actors.apply_intent(a, { action = "observe" })
+	T.wait(function() return not b.body.press end, 30, "手鬆開了")
+	T.check(island_body.bleeding(b.body) > 0, "沒按完，還在流")
+	T.remove(a)
+	T.remove(b)
+end)

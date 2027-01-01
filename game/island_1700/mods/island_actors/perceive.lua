@@ -552,6 +552,10 @@ function island_actors.snapshot(st)
 					doing = "坐著休息"
 				elseif other.act.pose == "observe" then
 					doing = "在張望"
+				elseif other.act.pose == "press" then
+					-- 按著誰的傷口，旁人看得出來（SPEC §4.2）
+					local v = other.act.press_label
+					doing = "正按著" .. (v == st and "我" or v and (st.known[v.id] or "一個陌生人") or "自己") .. "的傷口"
 				end
 				local looks = other.body and island_body.looks(other.body)
 				seen[#seen + 1] = { d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
@@ -1909,6 +1913,10 @@ dispatch = function(st, intent)
 	end
 	if act == "open" or act == "close" then
 		island_actors.do_door(st, act == "open")
+		return
+	end
+	if act == "stop_bleeding" then
+		island_actors.do_stop_bleeding(st, intent, pos) -- aid.lua
 		return
 	end
 	if act == "attack" then

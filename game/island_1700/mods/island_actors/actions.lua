@@ -158,6 +158,7 @@ island_clock.on_tick(function(dt)
 				elseif st.body.fatigue < 0.5 then
 					st.sleep_alerted = false
 				end
+				island_actors.press_check(st)
 				-- 失血的警報（遲滯帶）：頭暈心悸那條線（SPEC §4.1 受傷與失血）
 				local bf = island_body.blood_frac(st.body)
 				if bf >= island_body.INJURY.dizzy_frac and not st.blood_alerted then
