@@ -234,3 +234,74 @@ case("動作紀錄：開始與結束各一行，帶船、編號、身體在做�
 	T.check(lines[5].ev == "death" and lines[5].cause == "脫水" and lines[5].ship == "south" and lines[5].id == st.id,
 		"死亡：" .. core.write_json(lines[5]))
 end)
+
+-- 擋模型亂試的等待（SPEC §5）：數字照 SPEC 寫死，程式改了數字要先改 SPEC
+local RETRY_STEP_REAL_S = 10
+local OBSERVE_S, OBSERVE_EXTRA_REAL_S = 8, 8
+local REAL_TOL_S = 0.6 -- 伺服器一步約 0.09 真實秒，加上測試輪到的誤差
+
+-- 同一件立刻做不成的事連做三次；回傳第三次多等了幾個真實秒、幾個模擬秒
+local function third_failure(st)
+	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	T.eq(st.act.kind, "idle", "前兩次立刻知道做不成")
+	local t0, s0 = core.get_us_time(), island_clock.now()
+	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	T.eq(st.act.kind, "busy", "第三次要多等")
+	T.wait(function() return st.act.kind == "idle" end, 30, "等完")
+	T.eq(st.wake, "手上沒有竹牆", "等完仍然知道為什麼做不成")
+	return (core.get_us_time() - t0) / 1e6, island_clock.now() - s0
+end
+
+case("時鐘：擋模型亂試的等待是真實秒，1、5、1/20 倍都一樣；看一圈本身仍是模擬秒", function()
+	local g = T.flat(200, 610, 14)
+	for _, key in ipairs({ "1", "5", "1/20" }) do
+		T.speed(key)
+		local st = T.actor(g, {})
+		T.sleep(1)
+		local real_s, sim_s = third_failure(st)
+		T.check(math.abs(real_s - RETRY_STEP_REAL_S) < REAL_TOL_S,
+			("%s 倍：第三次多等了 %.2f 真實秒（應為 %d）"):format(key, real_s, RETRY_STEP_REAL_S))
+		T.check(math.abs(sim_s - RETRY_STEP_REAL_S * island_clock.scale()) < island_clock.scale() * REAL_TOL_S,
+			("%s 倍：等的時候世界照常走了 %.0f 模擬秒"):format(key, sim_s))
+		-- 連續觀察：前兩次只花看一圈的 8 模擬秒，第三次看完再多站 8 真實秒
+		for i = 1, 3 do
+			local t0 = core.get_us_time()
+			T.eq(T.intent(st, { action = "observe" }, 30), "四周看了一圈", "第 " .. i .. " 次觀察的回報")
+			local real = (core.get_us_time() - t0) / 1e6
+			local want = OBSERVE_S / island_clock.scale() + (i == 3 and OBSERVE_EXTRA_REAL_S or 0)
+			T.check(math.abs(real - want) < REAL_TOL_S,
+				("%s 倍第 %d 次觀察：%.2f 真實秒（應為 %.2f）"):format(key, i, real, want))
+			local rec = st.last_act
+			T.check(i == 3 or math.abs(rec.sim_s - OBSERVE_S) <= 1.5,
+				("%s 倍第 %d 次觀察：看一圈 %.1f 模擬秒（應為 %d）"):format(key, i, rec.sim_s, OBSERVE_S))
+		end
+		T.remove(st)
+	end
+end)
+
+case("時鐘：世界暫停時，擋模型亂試的等待不倒數、世界不走；繼續後接著等完", function()
+	T.speed("1")
+	local g = T.flat(200, 610, 14)
+	local st = T.actor(g, {})
+	T.sleep(1)
+	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	local t0 = core.get_us_time()
+	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	T.eq(st.act.kind, "busy", "第三次要多等")
+	T.sleep(2)
+	island_speed.pause("測試", "test")
+	local left, s0 = st.act.left, island_clock.now()
+	local p0 = core.get_us_time()
+	T.sleep(4)
+	local paused_s = (core.get_us_time() - p0) / 1e6
+	T.check(st.act.kind == "busy" and st.act.left == left, ("暫停中沒有倒數（剩 %.2f → %.2f）"):format(left, st.act.left))
+	T.eq(island_clock.now(), s0, "暫停中世界時鐘不走")
+	island_speed.resume()
+	T.wait(function() return st.act.kind == "idle" end, 30, "繼續後等完")
+	local waited = (core.get_us_time() - t0) / 1e6 - paused_s
+	T.check(math.abs(waited - RETRY_STEP_REAL_S) < REAL_TOL_S,
+		("扣掉暫停，一共等了 %.2f 真實秒（應為 %d）"):format(waited, RETRY_STEP_REAL_S))
+	T.remove(st)
+end)

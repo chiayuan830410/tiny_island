@@ -88,13 +88,16 @@ local STANDOFF_M = 1.3      -- 走去水邊、火邊時，停在離那一格這�
 local EDGE_MARGIN = 2       -- 朝一個方向走，離深水還有這麼遠就停（公尺）
 local WALK_STEP = 25        -- 走路每一段多長（公尺）；走完一段看一眼要不要停
 local WALK_FAR_M = 200      -- 只說方向時最多一路走多遠（公尺）
--- 耗時的單位都是模擬秒（SPEC §5：世界只有一個時鐘）
+-- 動作的耗時是世界裡的事，單位都是模擬秒（SPEC §5：世界只有一個時鐘）
 local OBSERVE_S = 8         -- 停下來看一圈要多久（模擬秒）
-local OBSERVE_FREE = 2      -- 連續觀察幾次以內不加時間
-local OBSERVE_MAX_S = 40    -- 連續觀察最久停多久（模擬秒）
 local REST_S = 1440         -- 歇一會＝兩個這麼久（模擬秒；24 分鐘），連續歇著每次再多一個【假設】
-local RETRY_STEP_S = 10     -- 同一件做不成的事連做第三次起，每次多耗多久才知道結果（模擬秒）
-local RETRY_MAX_S = 120     -- 上面那個最多耗多久（模擬秒）
+-- 擋模型亂試的等待（SPEC §5「擋模型亂試的等待」）：防的是真實的呼叫次數，所以是真實秒——
+-- 用模擬秒的話 1 倍速下 8 模擬秒只有 0.1 真實秒，等於沒擋；暫停時世界不推進，這段也不倒數
+local OBSERVE_FREE = 2           -- 連續觀察幾次以內不多等
+local OBSERVE_EXTRA_REAL_S = 8   -- 連續觀察第三次起，看完之後每次再多站多久（真實秒）
+local OBSERVE_EXTRA_MAX_REAL_S = 32 -- 上面那個最多多站多久（真實秒）
+local RETRY_STEP_REAL_S = 10     -- 同一件做不成的事連做第三次起，每次多等多久才知道結果（真實秒）
+local RETRY_MAX_REAL_S = 120     -- 上面那個最多等多久（真實秒）
 local AT_ONCE = 0           -- 走到之後接著回報、接著做，不另外花時間（模擬秒）
 local SWIM_STEP = 40        -- 朝遠處的島一次最多游幾公尺
 local SHORE_NEAR = 30       -- 這個距離內的岸看得一清二楚（公尺）
@@ -1161,8 +1164,8 @@ land = function(st, intent)
 		st.instant_key, st.instant_n = key, 1
 	end
 	if st.instant_n >= 3 then
-		st.act = { kind = "busy", left = math.min(RETRY_MAX_S, RETRY_STEP_S * (st.instant_n - 2)), state = "stand",
-			done_wake = st.wake }
+		st.act = { kind = "busy", real = true, state = "stand", done_wake = st.wake,
+			left = math.min(RETRY_MAX_REAL_S, RETRY_STEP_REAL_S * (st.instant_n - 2)) }
 	end
 end
 
@@ -1926,10 +1929,16 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "observe" then
-		-- 停下來看一圈用不了多久；連續一直看才越看越久（擋呼叫風暴）
-		local extra = math.max(0, (st.idle_streak or 0) - OBSERVE_FREE) * OBSERVE_S
-		st.act = { kind = "busy", left = math.min(OBSERVE_MAX_S, OBSERVE_S + extra),
-			done_wake = "四周看了一圈", pose = act, state = "stand" }
+		-- 停下來看一圈用不了多久（世界裡的事）；連續一直看，看完還要多站一會才再問模型（擋呼叫風暴）
+		st.act = { kind = "busy", left = OBSERVE_S, done_wake = "四周看了一圈", pose = act, state = "stand" }
+		local extra = math.min(OBSERVE_EXTRA_MAX_REAL_S,
+			math.max(0, (st.idle_streak or 0) - OBSERVE_FREE) * OBSERVE_EXTRA_REAL_S)
+		if extra > 0 then
+			st.act.done = function(st2)
+				st2.act = { kind = "busy", real = true, left = extra, done_wake = "四周看了一圈",
+					pose = act, state = "stand" }
+			end
+		end
 		return
 	end
 	if act == "rest" then
