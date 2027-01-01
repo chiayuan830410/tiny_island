@@ -1925,6 +1925,20 @@ function island_actors.do_craft(st, target, reason)
 			end
 		end
 	end
+	-- 燒炭要在挖好的空炭坑旁邊：先看身邊的坑，再看材料——坑已經蓋上土在悶燒，
+	-- 材料自然早就堆進去了，講「缺原木」「缺土堆」是答非所問（SPEC §3.5.3「燒炭」第 2 步）
+	local pit
+	if recipe.pit then
+		local pos = st.obj:get_pos()
+		local PIT = island_items.CHARCOAL
+		pit = core.find_node_near(pos, PIT.reach_m, { PIT.pit })
+		if not pit then
+			st.wake = core.find_node_near(pos, PIT.reach_m, { PIT.pit_lit }) and "身邊的炭坑已經蓋上土在悶燒了"
+				or "身邊沒有挖好的炭坑"
+			st.act = { kind = "idle" }
+			return
+		end
+	end
 	for iname, cnt in pairs(recipe.ingredients) do
 		if not has_material(st, iname, cnt, recipe.in_place or recipe.pit or recipe.ground) then
 			-- 材料是「裝著水的容器」時講清楚缺的是水，不然身上明明有空鍋卻說缺鐵鍋
@@ -1977,18 +1991,9 @@ function island_actors.do_craft(st, target, reason)
 			return
 		end
 	end
-	-- 燒炭：要在挖好的空炭坑旁邊，要點得著火（取火表的任何一種法子，SPEC §3.5.1「取火」）
+	-- 燒炭：要點得著火（取火表的任何一種法子，SPEC §3.5.1「取火」）；坑在上面材料之前就找好了
 	local C = island_items.CHARCOAL
-	local pit
-	if recipe.pit then
-		local pos = st.obj:get_pos()
-		pit = core.find_node_near(pos, C.reach_m, { C.pit })
-		if not pit then
-			st.wake = core.find_node_near(pos, C.reach_m, { C.pit_lit }) and "身邊的炭坑已經蓋上土在悶燒了"
-				or "身邊沒有挖好的炭坑"
-			st.act = { kind = "idle" }
-			return
-		end
+	if pit then
 		local _, no_fire = island_items.can_kindle(st.held, fire_beside(st))
 		if no_fire then
 			st.wake = "炭坑點不著：" .. no_fire
