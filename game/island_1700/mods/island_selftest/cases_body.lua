@@ -341,6 +341,31 @@ case("重現根因：別的要求正在生成同一個生成單位時，引擎�
 	T.eq(empty, 0, "叫 fn 的當下讀到空的次數")
 end)
 
+-- 2027-01-01 完整測試偶發「張望不比站著累（0.6 → 0.60024…）」：案例照時鐘量窗口，
+-- 身體卻是每 10 模擬秒才結算一次（SPEC §5），撥數字那一刻還沒結算的幾秒落進了窗口。
+-- 5 倍速一步就三十幾秒、撥的那一刻離上一拍多遠是碰運氣；這裡用 1/20 倍（一步 0.3 秒）
+-- 刻意在快要結算前撥，每次都排得到
+case("重現根因：身體每 10 模擬秒結算一次，照時鐘量一段時間累了多少會多算上一拍沒結算的那幾秒", function()
+	T.speed("1/20")
+	local st = T.actor(T.flat(330, -330, 20))
+	local b = st.body
+	local rate = island_body.EFFORT.still.fatigue_h
+	T.wait(function()
+		return st.act.kind == "idle" and island_clock.now() - island_actors.body_settled_at >= 9
+	end, 30, "快要結算")
+	b.fatigue, b.sleep_pressure = 0.6, 0.3
+	local t_clock, t_settled = island_clock.now(), island_actors.body_settled_at
+	T.wait(function() return island_actors.body_settled_at > t_settled end, 30, "下一次結算")
+	local clock_h = (island_clock.now() - t_clock) / 3600
+	local settled_h = (island_actors.body_settled_at - t_settled) / 3600
+	local rise = b.fatigue - 0.6
+	core.log("action", ("[selftest] 　時鐘量 %.1f 秒、兩次結算之間 %.1f 秒；疲勞漲了 %.6f")
+		:format(clock_h * 3600, settled_h * 3600, rise))
+	T.check(rise > rate * clock_h + 1e-6, "照時鐘量：站著看起來比站著累（重現到了）")
+	T.check(math.abs(rise - rate * settled_h) < 1e-9, "照兩次結算之間量：剛好是站著的速率")
+	T.remove(st)
+end)
+
 -- 勞動強度（SPEC §4.1「勞動強度」表）：2027-01-01 實局，歇著、張望的動作狀態是 busy，
 -- 身體結算把 busy 一律當勞動算——歇了一會反而更累、更餓
 case("歇一會：疲勞下降、燒的熱量照坐著算，不是勞動；張望照站著算", function()
@@ -353,9 +378,11 @@ case("歇一會：疲勞下降、燒的熱量照坐著算，不是勞動；張�
 	local bmr_h = island_body.CFG.bmr_kcal_per_kg * b.weight / 24
 	-- 做了一陣活：疲勞 0.6，其中睡眠壓力 0.3
 	b.fatigue, b.sleep_pressure = 0.6, 0.3
-	local f0, r0, t0 = b.fatigue, b.reserve, island_clock.now()
+	-- 量的時間是兩次身體結算之間（SPEC §5）：撥回 0.6 的當下，上一拍之後的幾秒還沒結算，
+	-- 會在下一拍一起算進來；照時鐘量，張望那 30 幾秒的窗口偶爾就多出幾秒的疲勞（偶發失敗的根因）
+	local f0, r0, t0 = b.fatigue, b.reserve, island_actors.body_settled_at
 	T.eq(T.intent(st, { action = "rest" }, 120), "歇了一會", "歇完了")
-	local hours = (island_clock.now() - t0) / 3600
+	local hours = (island_actors.body_settled_at - t0) / 3600
 	local kcal_h = (r0 - b.reserve) / hours
 	core.log("action", ("[selftest] 　歇了 %.2f 小時：疲勞 %.3f → %.3f，每小時燒 %.0f kcal")
 		:format(hours, f0, b.fatigue, kcal_h))
@@ -365,9 +392,12 @@ case("歇一會：疲勞下降、燒的熱量照坐著算，不是勞動；張�
 		"燒的熱量照坐著歇算（每小時 " .. kcal_h .. "，勞動是 " .. bmr_h * E.moderate.par .. "）")
 	-- 張望：站著，疲勞只漲睡眠壓力那一點
 	b.fatigue, b.sleep_pressure = 0.6, 0.3
-	f0, r0, t0 = b.fatigue, b.reserve, island_clock.now()
+	f0, r0, t0 = b.fatigue, b.reserve, island_actors.body_settled_at
+	local c0 = island_clock.now()
 	T.intent(st, { action = "observe" }, 30)
-	hours = (island_clock.now() - t0) / 3600
+	hours = (island_actors.body_settled_at - t0) / 3600
+	core.log("action", ("[selftest] 　張望：時鐘量 %.1f 秒、兩次結算之間 %.1f 秒；疲勞 %.6f → %.6f")
+		:format(island_clock.now() - c0, hours * 3600, f0, b.fatigue))
 	T.check(b.fatigue - f0 <= E.still.fatigue_h * hours + 1e-6, "張望不比站著累（" .. f0 .. " → " .. b.fatigue .. "）")
 	island_weather.force = nil
 	T.remove(st)
