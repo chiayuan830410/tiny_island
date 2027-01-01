@@ -392,6 +392,40 @@ function island_actors.do_speak(st, text, to_name, claimed)
 	return n, who
 end
 
+-- 把東西遞給身邊的人（SPEC §4.3 給）。對方拿得動多少給多少
+function island_actors.do_give(st, other, itemname, count)
+	st.act = { kind = "idle" }
+	local label = st.known[other.id] or "那個人"
+	local zh = island_actors.item_zh(itemname)
+	local pos, op = st.obj:get_pos(), not other.dead and other.obj:get_pos()
+	if not op or vector.distance(pos, op) > 4 then
+		st.wake = label .. "走開了，東西沒給出去"
+		return
+	end
+	if other.act.kind == "sleep" then
+		st.wake = label .. "睡著了，東西沒給出去"
+		return
+	end
+	local have = 0
+	for _, it in ipairs(st.held) do
+		if it.name == itemname then
+			have = it.count or 1
+		end
+	end
+	local n = math.min(count, have, island_actors.fits(other, itemname))
+	if n < 1 then
+		st.wake = have < 1 and "身上沒有那樣東西" or (label .. "身上的東西已經重得拿不動了，東西沒給出去")
+		return
+	end
+	island_actors.take_from_held(st, itemname, n)
+	island_actors.add_raw(other, itemname, n)
+	st.wake = ("把%s %d 個給了%s"):format(zh, n, label)
+	-- 收到的人知道誰給了什麼
+	local from = other.known[st.id] or "一個陌生人"
+	island_actors.remember(other, ("%s給了我%s %d 個"):format(from, zh, n))
+	island_actors.log_event(st, ("給 %s：%s %d"):format(other.name, zh, n))
+end
+
 function island_actors.do_start_fire(st)
 	if not island_actors.holds(st, "island_items:flint_steel") then
 		st.wake = "沒有火石，生不了火"

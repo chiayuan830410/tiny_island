@@ -101,6 +101,7 @@ local CRATE_LOOK_M = 6      -- 走到貨箱這麼近才看得到裡面（公尺�
 local CRATE_HERE_M = 10     -- 人在自己的貨箱這麼近，方位欄就講「就在旁邊」不給方向（公尺）
 local CRATE_REACH_M = 16    -- 拿、放東西時，這麼近的貨箱會自己走過去（公尺；跟地上的東西一樣）
 local CRATE_FETCH_M = 60     -- 貨箱在這麼近以內，指名要拿的東西附近沒有，就先走回貨箱邊再拿（公尺）
+local GIVE_REACH_M = 2.5    -- 遞東西要走到對方這麼近（公尺）
 local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺）
 local KNOWN_WALK_MIN_GAIN = 5 -- 往認得的地方走，一段（25 m）至少要靠近這麼多才接著走（公尺）
 local FISH_SEE_M = 25       -- 這麼近的魚群，下 fish 會自己走到水邊（公尺）
@@ -1210,6 +1211,44 @@ dispatch = function(st, intent)
 		end
 		st.wake = "身上沒有那樣東西"
 		st.act = { kind = "idle" }
+		return
+	end
+
+	if act == "give" then
+		-- 給誰寫在「說話的對象」欄；沒寫就看對象欄裡有沒有提到認得的人
+		local person = find_person(st, intent.to) or find_person(st, target)
+		if not person then
+			st.wake = "沒說清楚要給誰，東西沒給出去"
+			st.act = { kind = "idle" }
+			return
+		end
+		local label = st.known[person.id]
+		local want, n = parse_item_ref((target:gsub(label, "")))
+		local best, bscore
+		for _, it in ipairs(st.held) do
+			local sc = name_score(it.name, want)
+			if sc and (not bscore or sc > bscore) then
+				best, bscore = it.name, sc
+			end
+		end
+		if not best then
+			st.wake = "身上沒有那樣東西"
+			st.act = { kind = "idle" }
+			return
+		end
+		local how = approach(st, pos, person, intent, GIVE_REACH_M)
+		if how == "lost" then
+			st.wake = "走到最後看到" .. label .. "的地方，沒看到他，東西沒給出去"
+		elseif how == "unknown" then
+			st.wake = "不知道" .. label .. "現在在哪裡，東西沒給出去"
+		end
+		if how == "here" then
+			st.act = { kind = "busy", left = 1.5, hand = best, done = function(st2)
+				island_actors.do_give(st2, person, best, n or 1)
+			end }
+		elseif how ~= "going" then
+			st.act = { kind = "idle" }
+		end
 		return
 	end
 

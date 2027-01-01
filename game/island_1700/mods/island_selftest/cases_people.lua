@@ -88,3 +88,30 @@ case("說話：指名的人在幾十步外會先走近才開口；不知道他�
 	T.remove(a)
 	T.remove(b)
 end)
+
+case("給東西：對方在幾十步外會先走過去再給，收到的人記得誰給的；找不到人東西還在身上", function()
+	local g, a, b = pair(230, -440, 40)
+	a.held = { { name = "island_items:waterskin_full", count = 3 } }
+	island_actors.snapshot(a)
+	local wake = T.intent(a, { action = "give", target = "水囊 2", to = "乙某" }, 120)
+	T.eq(wake, "把水囊（滿） 2 個給了乙某", "給出去了")
+	T.eq(T.count(a, "island_items:waterskin_full"), 1, "甲剩一個")
+	T.eq(T.count(b, "island_items:waterskin_full"), 2, "乙有兩個")
+	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) < 4, "走到身邊才給")
+	T.check(txt(b.memory):find("甲某給了我水囊（滿） 2 個", 1, true), "乙記得：" .. txt(b.memory))
+	-- 沒寫幾個＝一個
+	wake = T.intent(a, { action = "give", target = "水囊", to = "乙某" }, 60)
+	T.eq(T.count(b, "island_items:waterskin_full"), 3, "沒寫幾個就給一個：" .. tostring(wake))
+	-- 身上沒有、找不到人
+	wake = T.intent(a, { action = "give", target = "水囊", to = "乙某" }, 60)
+	T.eq(wake, "身上沒有那樣東西", "沒有東西可給")
+	a.held = { { name = "island_items:rice", count = 1 } }
+	b.obj:set_pos(T.ground(g.x + 150, g.z))
+	a.seen = nil
+	T.sleep(1)
+	wake = T.intent(a, { action = "give", target = "米", to = "乙某" }, 60)
+	T.eq(wake, "不知道乙某現在在哪裡，東西沒給出去", "找不到人")
+	T.eq(T.count(a, "island_items:rice"), 1, "米還在身上")
+	T.remove(a)
+	T.remove(b)
+end)
