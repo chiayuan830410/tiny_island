@@ -101,14 +101,36 @@ end
 -- 等一塊地生成完、讀進記憶體，在同一步裡叫 fn（要讀地圖就在 fn 裡讀），回傳 fn 的結果。
 -- 不直接用 core.emerge_area：它回報「全部完成」時，先回報的區塊可能已經被卸掉、
 -- 被別的要求搶先生成的區塊可能還是空的（island_core.emerge 開頭的說明，SPEC §7）
+-- fn 是在引擎的回報裡跑的，不在案例的協程裡：fn 裡的檢查失敗先接住，回到案例裡再報
+-- （直接讓它在引擎的回報裡丟出去，整個伺服器會停下來，後面的案例全部沒跑）
 function T.emerge(minp, maxp, fn)
-	local done, res = false, nil
+	local done, ok, res = false, true, nil
 	island_core.emerge(minp, maxp, function()
-		res = fn and fn()
+		if fn then
+			ok, res = pcall(fn)
+		end
 		done = true
 	end)
 	T.wait(function() return done end, 120, "地形生成")
+	if not ok then
+		error(res, 0)
+	end
 	return res
+end
+
+-- 好幾塊地要一起讀（例如一塊地和它轉 90 度的那一塊）：boxes＝{ {minp,maxp}, ... }。
+-- 一塊一塊等到生成完；等後面幾塊的時候，前面的沒有人鎖著、照樣會閒置期滿被卸掉，
+-- 所以最後一塊到手的那一步把前面幾塊同步讀回來（都生成過了，讀得回來），在同一步裡叫 fn
+function T.emerge_all(boxes, fn)
+	for i = 1, #boxes - 1 do
+		T.emerge(boxes[i][1], boxes[i][2])
+	end
+	return T.emerge(boxes[#boxes][1], boxes[#boxes][2], function()
+		for i = 1, #boxes - 1 do
+			core.load_area(boxes[i][1], boxes[i][2])
+		end
+		return fn and fn()
+	end)
 end
 
 -- 載入一塊地（半徑 r，預設 24）並回傳 (x,z) 的地表上方座標
