@@ -20,9 +20,7 @@ local next_id = 0
 
 -- 時間的單位一律是模擬秒、速度是公尺／模擬秒（SPEC §5：世界只有一個時鐘）。
 -- 乘上 island_clock.scale() 才是畫面上的真實秒。
-local WALK_MPS = 2.6 -- 走路（公尺／模擬秒；約時速 9.4 km，Tobler 無路近似【假設】）
-local SWIM_FACTOR = 0.5 -- 在水裡前進的速度是走路的幾成【假設】
-local RUN_FACTOR = 1.5  -- 追獵用跑的，是走路的幾倍【假設】
+-- 人走多快、跑多快、游多快：全部問 island_pace（island_core/pace.lua，SPEC §3.1），這裡沒有速度的數字。
 local CHOP_S_PER_TRUNK = 864 -- 樹幹每一格高要揮斧多久（模擬秒；14.4 分鐘）【假設，之後接品質/熟練】
 local CHOP_S_BAMBOO = 720    -- 砍一叢竹（模擬秒；12 分鐘）【假設】
 local PICKUP_S = 1.5         -- 彎腰撿、從箱裡拿要多久（模擬秒）
@@ -475,13 +473,39 @@ local function walk_blocked(st, a, pos, why)
 	return false
 end
 
+-- 這個人現在每踏進一柱走多快（island_move.advance 的 pace）。running＝用跑的（追獵物）。
+-- 整個人的條件（負重、亮度、年齡、體力）一小步裡不變，先算好；坡度、地表、水深每一柱問一次。
+-- 「這一帶的坡度」記在人身上（st.slope）：看的是近一段路的平均，不是腳下這一格的台階
+local function pace_of(st, pos, running)
+	local body = st.body
+	local inp = {
+		path = false, -- 人踩出來的路還沒做（SPEC §14）
+		load = body and island_actors.carried_kg(st) / body.weight or 0,
+		light = island_actors.light_at(pos),
+		age = body and body.age,
+		stamina = body and island_body.stamina_factor(body) or 1,
+		spent = running and (st.wind or island_pace.CFG.run_wind_s) <= 0,
+	}
+	local was_floating
+	return function(ground, depth, floating, dy, run)
+		-- 浮著的時候、下水與上岸的那一步，腳的高低差是浮力不是坡
+		local slope_dy = (floating or was_floating) and 0 or dy
+		was_floating = floating
+		st.slope = island_pace.slope_after(st.slope or 0, slope_dy, run)
+		if floating then
+			return island_pace.swim(inp)
+		end
+		inp.slope, inp.terrain, inp.wade = st.slope, ground and ground._terrain, depth
+		return running and island_pace.run(inp) or island_pace.walk(inp)
+	end
+end
+
 -- 往前走 budget 個模擬秒。這一段走完、小腦又接了下一段，回傳沒用完的模擬秒（接著走，不會每段頓一下）
 local function walk_some(st, budget)
 	local a, obj = st.act, st.obj
 	local pos = obj:get_pos()
-	local stam = st.body and island_body.stamina_factor(st.body) or 1
-	local speed = WALK_MPS * (st.in_water and SWIM_FACTOR or 1) * stam
-	local dist = speed * budget
+	local pace = pace_of(st, pos)
+	local left = budget
 	local leftover
 	for _ = 1, 64 do -- 一小步裡最多換幾次目標點（路徑點、繞路）
 		local wp = st.path and st.path[st.path_i]
@@ -493,7 +517,7 @@ local function walk_some(st, budget)
 				st.act = { kind = "idle" }
 				obj:move_to(pos, true)
 				q.done(st)
-				leftover = dist / speed
+				leftover = left
 			else
 				st.act = st.queue or { kind = "idle" }
 				st.queue = nil
@@ -503,11 +527,11 @@ local function walk_some(st, budget)
 			end
 			break
 		end
-		local np, moved, status = island_move.advance(pos, wp.x, wp.z, dist, BODY)
+		local np, moved, status, used = island_move.advance(pos, wp.x, wp.z, left, BODY, pace)
 		if moved > 0 then
 			obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = np.x, y = pos.y, z = np.z }))) -- 面向走的方向
 		end
-		pos, dist = np, dist - moved
+		pos, left = np, left - used
 		if status == "arrived" then
 			st.path_i = st.path_i + 1
 		elseif status == "unloaded" then
@@ -520,7 +544,7 @@ local function walk_some(st, budget)
 				return nil
 			end
 		else
-			break -- 這一小步的路程用完了
+			break -- 這一小步的時間用完了
 		end
 	end
 	obj:move_to(pos, true) -- 給畫面的是平順的位移，不是瞬間跳過去
@@ -581,6 +605,13 @@ function island_actors.step(st, dt, real_dt, first)
 	else
 		st.submerged = 0
 		st.breath_alerted = false
+	end
+	-- 沒在跑的時候，跑的力氣慢慢回來（跟動物同一套力竭規則，SPEC §3.1）
+	if a.kind ~= "hunt" and st.wind then
+		st.wind = st.wind + island_pace.CFG.run_wind_back * dt
+		if st.wind >= island_pace.CFG.run_wind_s then
+			st.wind = nil -- 回滿了
+		end
 	end
 	if a.kind == "idle" then
 		return
@@ -674,12 +705,17 @@ function island_actors.step(st, dt, real_dt, first)
 				end
 			end
 		else
-			-- 追獵用跑的；體力差跑不快。只追到打得到的距離，不衝過頭
-			local stam = st.body and island_body.stamina_factor(st.body) or 1
-			local run = math.min(WALK_MPS * RUN_FACTOR * stam * dt, d - STRIKE_REACH_M * 0.8)
-			local np = island_move.advance(pos, tp.x, tp.z, run, BODY)
-			obj:move_to(np, true)
-			st.last_pos = np
+			-- 追獵用跑的（SPEC §3.1）：全力跑撐不了多久，力氣用完只剩小跑。只追到打得到的距離，不衝過頭
+			local hd = math.sqrt((tp.x - pos.x) ^ 2 + (tp.z - pos.z) ^ 2)
+			local go = math.min(hd, d - STRIKE_REACH_M * 0.8)
+			if go > 0 then
+				local k = go / hd
+				local np = island_move.advance(pos, pos.x + (tp.x - pos.x) * k, pos.z + (tp.z - pos.z) * k,
+					dt, BODY, pace_of(st, pos, true))
+				obj:move_to(np, true)
+				st.last_pos = np
+			end
+			st.wind = math.max(0, (st.wind or island_pace.CFG.run_wind_s) - dt)
 		end
 		return
 	end

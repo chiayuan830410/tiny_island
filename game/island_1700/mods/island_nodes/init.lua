@@ -69,28 +69,33 @@ local function fire_timer(pos)
 	return false
 end
 
-local function solid(name, desc, tex, groups)
+-- terrain＝人踩在上面是哪一種地表（island_pace.TERRAIN 的 key，SPEC §3.1 走路速度）。
+-- 節點定義的 `_terrain` 欄；沒寫的實心節點一律當硬地（firm）
+local function solid(name, desc, tex, groups, terrain)
 	core.register_node("island_nodes:" .. name, {
 		description = desc,
 		tiles = { "island_" .. tex .. ".png" },
 		groups = groups or { cracky = 3 },
+		_terrain = terrain,
 	})
 end
 
-solid("stone", "石", "stone", { cracky = 2 })
-solid("dirt", "土", "dirt", { crumbly = 3 })
-solid("sand", "沙", "sand", { crumbly = 3 })
-solid("gravel", "碎石", "gravel", { crumbly = 2 })
+solid("stone", "石", "stone", { cracky = 2 }, "rock")
+solid("dirt", "土", "dirt", { crumbly = 3 }, "firm")
+solid("sand", "沙", "sand", { crumbly = 3 }, "sand")
+solid("gravel", "碎石", "gravel", { crumbly = 2 }, "gravel")
 
 core.register_node("island_nodes:grass", {
 	description = "草地",
 	tiles = { "island_grass.png", "island_dirt.png", "island_grass_side.png" },
 	groups = { crumbly = 3 },
+	_terrain = "grass",
 })
 core.register_node("island_nodes:grass_dark", {
 	description = "深草地",
 	tiles = { "island_grass_dark.png", "island_dirt.png", "island_grass_dark_side.png" },
 	groups = { crumbly = 3 },
+	_terrain = "grass_dark",
 })
 
 -- 樹：砍伐規則之後在 island_actors 做（AI 的動作），這裡先定義材質。

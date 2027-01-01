@@ -7,6 +7,7 @@ dofile(MP .. "/clock.lua")
 dofile(MP .. "/events.lua")
 dofile(MP .. "/loaded.lua")
 dofile(MP .. "/move.lua")
+dofile(MP .. "/pace.lua")
 dofile(MP .. "/fires.lua")
 
 

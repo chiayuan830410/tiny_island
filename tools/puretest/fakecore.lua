@@ -1,0 +1,67 @@
+-- 不開遊戲引擎就把 mods 載進來：一個什麼都不做的假 core。
+-- 共用：tools/puretest/run.lua（純計算的規則測試）、tools/walktime/run.lua（步行時間的量測）。
+
+local M = {}
+
+local function json(v)
+	local t = type(v)
+	if t == "table" then
+		local out = {}
+		if #v > 0 or next(v) == nil then
+			for i, x in ipairs(v) do out[i] = json(x) end
+			return "[" .. table.concat(out, ",") .. "]"
+		end
+		for k, x in pairs(v) do out[#out + 1] = json(tostring(k)) .. ":" .. json(x) end
+		return "{" .. table.concat(out, ",") .. "}"
+	elseif t == "string" then
+		return '"' .. v:gsub('[%c"\\]', function(c) return ("\\u%04x"):format(c:byte()) end) .. '"'
+	end
+	return tostring(v)
+end
+
+-- mods：照相依順序的 mod 名字；extra：要另外補上的 core 函式（例如量測用的 get_perlin）
+function M.load(mods_dir, mods, extra)
+	local current_mod
+	local storage = { get_string = function() return "" end, set_string = function() end,
+		get_int = function() return 0 end, set_int = function() end,
+		get_float = function() return 0 end, set_float = function() end }
+	local real = {
+		settings = {
+			get = function() return nil end,
+			get_bool = function(_, _, default) return default end,
+		},
+		registered_nodes = {}, registered_items = {}, registered_entities = {}, registered_craftitems = {},
+		luaentities = {}, CONTENT_AIR = 126,
+		get_modpath = function(name) return mods_dir .. name end,
+		get_current_modname = function() return current_mod end,
+		get_mod_storage = function() return storage end,
+		get_worldpath = function() return "/tmp" end,
+		get_us_time = function() return os.clock() * 1e6 end,
+		get_timeofday = function() return 0.5 end,
+		write_json = json,
+		log = function(level, msg) if (msg or level):find("%[selftest%] 　") then print(msg or level) end end,
+		register_node = function(name, def)
+			if def.walkable == nil then
+				def.walkable = true -- 引擎的預設：沒寫就是實心的
+			end
+			rawget(core, "registered_nodes")[name] = def
+		end,
+		register_craftitem = function(name, def) rawget(core, "registered_items")[name] = def end,
+	}
+	for k, v in pairs(extra or {}) do
+		real[k] = v
+	end
+	-- 其餘的 core.xxx 一律是「什麼都不做、回傳 nil」的函式
+	core = setmetatable(real, { __index = function() return function() end end })
+	minetest = core
+
+	dofile("/builtin/vector.lua")
+	dofile("/builtin/misc_helpers.lua")
+
+	for _, name in ipairs(mods) do
+		current_mod = name
+		dofile(mods_dir .. name .. "/init.lua")
+	end
+end
+
+return M

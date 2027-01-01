@@ -107,8 +107,40 @@ local function height(x, z)
 	return floor(h), channel, t
 end
 
--- 給別的 mod 查天然地形用（遠處的火光有沒有被山擋住，SPEC §4.2）：不必把那一帶的區塊載進來
-island_mapgen = { height = height, R = R }
+-- 這一柱最上面那一格是什麼（節點名去掉 island_nodes: 的部分）。h, channel, t＝height() 的回傳
+local function surface(h, channel, t)
+	if t >= 1.0 then
+		return (h <= SEA - 4) and "gravel" or "sand" -- 淺水鋪沙
+	elseif channel then
+		return "gravel" -- 溪床
+	elseif h <= SEA + 2 and t > 0.90 then
+		return "sand" -- 海灘帶
+	elseif t < RIM_T then
+		return "gravel" -- 火口內
+	elseif h > 90 then
+		return "stone" -- 高處岩坡
+	elseif t < 0.55 then
+		return "grass_dark" -- 山坡深綠
+	end
+	return "grass"
+end
+
+-- 這一柱的水面在哪一格（y）、是哪種水；沒有水回傳 nil。
+-- 海：岸外到海平面；火口湖：蓄到缺口高度；溪：貼河床單層
+local function water(h, channel, t)
+	if t >= 1.0 then
+		return h < SEA and SEA or nil, "sea_water_source"
+	elseif t < RIM_T and h < NOTCH then
+		return NOTCH, "water_source"
+	elseif channel then
+		return h + 1, "water_source" -- 火口緣內側比缺口高的溪道也算
+	end
+	return nil
+end
+
+-- 給別的 mod 查天然地形用（遠處的火光有沒有被山擋住，SPEC §4.2；步行時間的量測 tools/walktime.sh）：
+-- 不必把那一帶的區塊載進來
+island_mapgen = { height = height, surface = surface, water = water, R = R }
 
 core.register_on_generated(function(minp, maxp, blockseed)
 	if minp.y > PEAK + 20 or maxp.y < -60 then
@@ -120,12 +152,10 @@ core.register_on_generated(function(minp, maxp, blockseed)
 
 	local c_stone = core.get_content_id("island_nodes:stone")
 	local c_dirt = core.get_content_id("island_nodes:dirt")
-	local c_grass = core.get_content_id("island_nodes:grass")
-	local c_grassd = core.get_content_id("island_nodes:grass_dark")
-	local c_sand = core.get_content_id("island_nodes:sand")
-	local c_gravel = core.get_content_id("island_nodes:gravel")
-	local c_water = core.get_content_id("island_nodes:water_source")
-	local c_sea = core.get_content_id("island_nodes:sea_water_source")
+	local cid = setmetatable({}, { __index = function(tbl, name)
+		tbl[name] = core.get_content_id("island_nodes:" .. name)
+		return tbl[name]
+	end })
 	local c_tree = core.get_content_id("island_nodes:tree")
 	local c_leaves = core.get_content_id("island_nodes:leaves")
 	local c_leavesf = core.get_content_id("island_nodes:leaves_fruit")
@@ -139,6 +169,9 @@ core.register_on_generated(function(minp, maxp, blockseed)
 	for z = minp.z, maxp.z do
 		for x = minp.x, maxp.x do
 			local h, channel, t = height(x, z)
+			local top = cid[surface(h, channel, t)]
+			local wtop, wname = water(h, channel, t)
+			local wid = wtop and cid[wname]
 			for y = y0, y1 do
 				local vi = area:index(x, y, z)
 				local id
@@ -147,30 +180,9 @@ core.register_on_generated(function(minp, maxp, blockseed)
 				elseif y <= h - 1 then
 					id = (t < 1.0) and c_dirt or c_stone
 				elseif y == h then
-					if t >= 1.0 then
-						id = (y <= SEA - 4) and c_gravel or c_sand -- 淺水鋪沙
-					elseif channel then
-						id = c_gravel -- 溪床
-					elseif h <= SEA + 2 and t > 0.90 then
-						id = c_sand -- 海灘帶
-					elseif t < RIM_T then
-						id = c_gravel -- 火口內
-					elseif h > 90 then
-						id = c_stone -- 高處岩坡
-					elseif t < 0.55 then
-						id = c_grassd -- 山坡深綠
-					else
-						id = c_grass
-					end
-				else
-					-- 空中：水的歸屬
-					if y <= SEA and t >= 1.0 then
-						id = c_sea -- 海
-					elseif t < RIM_T and y <= NOTCH and y > h then
-						id = c_water -- 火口湖：蓄到缺口高度
-					elseif channel and y == h + 1 then
-						id = c_water -- 溪水貼河床（單層）
-					end
+					id = top
+				elseif wid and y <= wtop then
+					id = wid -- 空中：水的歸屬
 				end
 				if id then
 					data[vi] = id
