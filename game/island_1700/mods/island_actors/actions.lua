@@ -996,7 +996,9 @@ local DOOR_S = 3       -- 開、關一次花多久（模擬秒；SPEC §4.3「�
 local function doorway_blocked(p)
 	for _, o in ipairs(core.get_objects_in_area(vector.offset(p, -0.5, -0.5, -0.5), vector.offset(p, 0.5, 1.5, 0.5))) do
 		local le = o:get_luaentity()
-		if le and le.name ~= "__builtin:item" and o:get_properties().physical then
+		-- 人（_st）或動物（_sp）。不能看引擎的 physical：世界只有一個時鐘之後，人和動物的實體
+		-- 都不交給引擎碰撞（physical=false，SPEC §5「移動的做法」）
+		if le and (le._st or le._sp) then
 			return true
 		end
 	end

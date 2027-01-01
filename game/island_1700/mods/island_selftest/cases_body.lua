@@ -18,6 +18,8 @@ case("身體被收走：當場接回去，走到一半的路、後面排的事�
 	T.sleep(1)
 	local lost0 = island_actors.lost
 	local goal = vector.offset(g, 20, 0, 0)
+	-- 要趁走到一半把身體拿掉：用最慢的檔（預設的 5 倍檔一步就走完四十公尺，SPEC §5）
+	T.speed("1/20")
 	island_actors.walk_to(st, goal, { kind = "busy", left = 0.5, done_wake = "排的事做完了" })
 	T.wait(function() return st.obj:get_pos().x > g.x - 10 end, 30, "走了一段")
 	-- 從遊戲這邊看，自己把實體拿掉跟引擎收走是同一回事：手上的 ObjectRef 失效
@@ -30,6 +32,7 @@ case("身體被收走：當場接回去，走到一半的路、後面排的事�
 	T.wait(idle(st), 30, "走完、排的事做完")
 	T.eq(st.wake, "排的事做完了", "後面排的事照做")
 	T.check(vector.distance(st.obj:get_pos(), goal) < 1.5, "走到原來要去的地方")
+	T.speed()
 
 	-- 睡著的人接回來還是躺著
 	st.act = { kind = "sleep" }
