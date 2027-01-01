@@ -523,7 +523,7 @@ local function pour(st, src, src_name, target)
 	local dest = island_actors.held_fillable(st, target, function(c)
 		return c ~= src and not c.open_top
 	end)
-	local short = sr(c.short or c.zh)
+	local short = (src.short or src.zh)
 	if not dest then
 		return "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container)
 	end
@@ -545,7 +545,7 @@ function island_actors.do_fill_skin(st, target)
 	local fresh = at_hand(pos, FRESH) or at_hand(pos, WELL) -- 井水也裝得（SPEC §4.5 井）
 	local src, src_name = island_actors.held_water(st, target, function(c) return c.open_top end)
 	if src then
-		local names_src = target and target ~= "" and target:find(sr(c.short or c.zh), 1, true)
+		local names_src = target and target ~= "" and target:find(src.short or src.zh, 1, true)
 		local names_other = false
 		for _, c in ipairs(island_items.WATER_CONTAINERS) do
 			if c ~= src and target and target:find(c.zh, 1, true) then
