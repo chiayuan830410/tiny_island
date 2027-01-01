@@ -7,7 +7,7 @@ local MODS_DIR = "/game/mods/"
 -- 案例用得到的 mod，照相依順序
 -- LOAD 是全域：貼圖總覽圖（tools/textures/dump.lua）載同一串
 LOAD = { "island_core", "island_nodes", "island_items", "island_body", "island_weather", "island_fire", "island_farm",
-	"island_mapgen", "island_animals", "island_actors", "island_brain", "island_opening" }
+	"island_mapgen", "island_animals", "island_actors", "island_brain", "island_opening", "island_guide" }
 
 dofile("/tools/puretest/fakecore.lua").load(MODS_DIR, LOAD, {
 	-- 地形雜訊一律回 0：島的形狀只剩基準剖面（山、谷、溪都在），每次算出來都一樣

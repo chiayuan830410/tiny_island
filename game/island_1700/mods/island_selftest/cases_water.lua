@@ -500,8 +500,12 @@ case("通則：拿著、看到的東西各附一句；查得到全文；查不�
 	T.check(text:find("## 物品", 1, true) and text:find("## 動物", 1, true) and text:find("## 作物", 1, true)
 		and text:find("### 梅花鹿", 1, true) and text:find("### 稻子", 1, true), "全文有分類和條目")
 	for _, e in ipairs(island_guide.entries()) do
-		T.check(text:find("### " .. e.zh .. "\n\n- " .. e.brief, 1, true), "全文有這一條：" .. e.zh)
+		T.check(text:find("### " .. (e.title or e.zh) .. "\n\n- " .. e.brief, 1, true), "全文有這一條：" .. e.zh)
 	end
+	-- 裝著水的容器一種一條：不照水量各列一條（全文每一輪都送給模型）
+	T.check(not text:find("### [^\n]*（裝著") and not text:find("### [^\n]*（滿"), "全文沒有照水量分開的條目")
+	T.check(island_guide.entry("island_items:iron_pot_water_2").brief:find("裡面有 2 公升淡水", 1, true),
+		"手上那一樣的一句話還是講裡面有幾公升")
 	T.check(not text:find("selftest", 1, true) and not text:find("自動產生", 1, true), "全文沒有給開發者看的話")
 	T.check(text == island_guide.text(), "全文每次產生都一樣")
 	local md = island_guide.export_md()
@@ -812,8 +816,8 @@ case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝�
 
 	-- 通則查得到燒開水的做法；流水那一條講得到生水的後果
 	local full = island_guide.lookup("燒開水") or ""
-	T.check(full:find("做法（craft，對象寫「燒開水」）：裝著 1 公升水的鐵鍋×1；附近要有燒著的火；約要 6 分鐘", 1, true),
-		"查燒開水查得到做法（材料是裝著水的鍋、工時照實）：" .. full)
+	T.check(full:find("做法（craft，對象寫「燒開水」）：附近要有燒著的火；裡面的水有 1 公升約要 6 分鐘、2 公升約要 12 分鐘", 1, true),
+		"查燒開水查得到做法（在鍋那一條、工時照實）：" .. full)
 	T.check((island_guide.lookup("溪水") or ""):find("燒開過的就沒有", 1, true), "流水那一條講到燒開")
 	island_weather.force = nil
 	core.remove_node(fire)

@@ -114,7 +114,8 @@ case("通則：每條配方的工時、材料跟配方表一致（不四捨五�
 	for _, r in ipairs(island_items.RECIPES) do
 		T.eq(r.mins, math.floor(r.mins), r.zh .. " 的工時是整數分鐘")
 		-- 沒有固定成品的做法（開爐、重打）掛在 under 那樣東西的條目底下
-		local entry = e[r.product or r.under]
+		-- 裝著水的容器每一格水量的條目不列在全文裡（併進容器那一條），用 entry() 拿
+		local entry = island_guide.entry(r.product or r.under)
 		T.check(entry, "配方的成品有條目：" .. (r.product or r.under))
 		local line
 		for _, m in ipairs(entry.more) do

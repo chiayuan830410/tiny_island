@@ -3740,3 +3740,16 @@ case("物品縮圖：每一樣拿得起來的東西都有自己的圖，檔案�
 		end
 	end
 end)
+
+-- 通則是全部載完才建的，建不起來整個伺服器開不了機（2027-01-01 整合時抓到：沒有成品的配方讓它拋錯）
+case("通則建得起來：每一樣東西、每一條做法都講得成話（開爐、重打這類沒有成品的也是）", function()
+	island_guide.build()
+	T.check(#island_guide.entries() > 100, "通則的條數（" .. #island_guide.entries() .. "）")
+	local text = island_guide.text()
+	T.check(not text:find("nil", 1, true), "通則裡沒有印出 nil")
+	for _, r in ipairs(island_items.RECIPES) do
+		if not r.product then
+			T.check(r.under and island_guide.lookup(r.zh) ~= "", r.zh .. " 沒有成品的做法掛在別的條目底下、查得到")
+		end
+	end
+end)

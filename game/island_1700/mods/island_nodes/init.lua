@@ -437,6 +437,7 @@ function island_nodes.register_process(id, def)
 			paramtype = "light",
 			walkable = false,
 			groups = { snappy = 3, buildpart = 1, porous = 1, not_in_creative_inventory = 1 },
+			_fuel = "bamboo_build", -- 竹竿搭的架子、竹筒：火燒得到（SPEC §3.5.4）
 			_measure = def.measure, _state_zh = state_zh,
 		}
 		for k, v in pairs(extra) do
@@ -807,6 +808,19 @@ core.register_node("island_nodes:ox_cart", {
 	on_blast = function() end,
 	_measure = "輛",
 })
+-- 延燒的燃料種類（SPEC §3.5.4 燃料表）：2027-01-01 新增的構件與家具照材質歸類——竹編竹搭的、木板做的、草蓆和布。
+-- 土、石、磚、瓦、陶、爐子不會燒，不列。曬架、釀酒的竹筒在 register_process 那裡給
+for fuel, names in pairs({
+	bamboo_build = { "ladder", "scaffold", "fence_gate", "fence_gate_open", "bamboo_bed", "basket", "bamboo_shelf" },
+	plank = { "plank_wall", "plank_door", "plank_door_open", "table", "stool", "sign", "wooden_chest", "cabinet",
+		"loom", "ox_cart" },
+	woven = { "straw_mat", "cloth_sack", "flag" },
+}) do
+	for _, name in ipairs(names) do
+		assert(core.registered_nodes["island_nodes:" .. name], "延燒燃料表列了不存在的構件：" .. name)
+		core.override_item("island_nodes:" .. name, { _fuel = fuel })
+	end
+end
 dofile(core.get_modpath("island_nodes") .. "/texture_pending.lua")
 -- 確實該共用的貼圖（SPEC §10「方塊的樣子」）：不同的方塊原則上各用各的貼圖，例外只有這幾張，
 -- 每張寫明哪幾個方塊用、為什麼。不在這張表裡的共用＝自動測試報錯（同一個方塊自己的各面不算共用）。

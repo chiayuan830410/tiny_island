@@ -877,6 +877,7 @@ local function closed(c)
 	return not c.open_top
 end
 island_items.closed_container = closed
+island_items.WATER_USE = {} -- 空容器 → 裝著水的時候怎麼用（不分水量的一句，通則用）
 for _, c in ipairs(island_items.WATER_CONTAINERS) do
 	local cap = fmt_l(c.water_l)
 	-- 裝水的規則（SPEC §4.3 裝水）：溪水、井水就在旁邊就裝滿；不在旁邊而 40 m 內有，會先走過去
@@ -894,37 +895,43 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 	end
 	local pour_use = "裡面的水可以倒進別的容器（fill_waterskin，對象寫兩樣容器，例如「"
 		.. (c.short or c.zh) .. "的水倒進" .. (other.short or other.zh) .. "」）"
+	-- 裝著水的這個容器怎麼用。head＝開頭那半句：一樣物品一句時講裡面有幾公升；
+	-- 通則把同一種容器併成一條（SPEC 附錄 G），那一條用不分水量的講法
+	local function held_use(head, boiled)
+		local s = head .. "可以喝（drink），"
+		if c.steps == 1 then
+			s = s .. "一次喝完，喝完變成空" .. c.zh
+		else
+			s = s .. "一次喝 " .. fmt_l(c.step_l) .. " 公升"
+		end
+		if c.open_top then
+			local sp = {}
+			for _, e in ipairs(island_items.CARRY.moves) do
+				sp[#sp + 1] = e.spill and e.zh or nil
+			end
+			for _, e in ipairs(island_items.CARRY.actions) do
+				sp[#sp + 1] = e.spill and e.zh or nil
+			end
+			s = s .. "；" .. (c.short or c.zh) .. "口是開的，帶在身上走路是兩手端著慢慢走，水不會灑；"
+				.. table.concat(sp, "、") .. "，水會灑光；放在地上、放進貨箱、遞給人不會灑"
+		end
+		if c.on_fire then
+			s = s .. "；火邊可以拿它煮飯（cook_rice，一斤米要 " .. fmt_l(island_items.COOK_WATER_L) .. " 公升水；鍋裡有 3 公升以上煮出來是粥）"
+		end
+		s = s .. "；" .. pour_use
+		if c.on_fire and not boiled then
+			s = s .. "；在燒著的火邊可以燒開（craft，對象寫「燒開水」）"
+		end
+		return s
+	end
 	for n = 1, c.steps do
 		for _, boiled in ipairs({ false, true }) do
 			local name = island_items.water_item(c, n, boiled)
 			local w = island_items.WATER_ITEM[name]
-			local s = "裡面有 " .. fmt_l(w.l) .. " 公升" .. (boiled and "燒開過的淡水" or "淡水") .. "，可以喝（drink），"
-			if c.steps == 1 then
-				s = s .. "一次喝完，喝完變成空" .. c.zh
-			else
-				s = s .. "一次喝 " .. fmt_l(c.step_l) .. " 公升"
-			end
-			if c.open_top then
-				local sp = {}
-				for _, e in ipairs(island_items.CARRY.moves) do
-					sp[#sp + 1] = e.spill and e.zh or nil
-				end
-				for _, e in ipairs(island_items.CARRY.actions) do
-					sp[#sp + 1] = e.spill and e.zh or nil
-				end
-				s = s .. "；" .. (c.short or c.zh) .. "口是開的，帶在身上走路是兩手端著慢慢走，水不會灑；"
-					.. table.concat(sp, "、") .. "，水會灑光；放在地上、放進貨箱、遞給人不會灑"
-			end
-			if c.on_fire then
-				s = s .. "；火邊可以拿它煮飯（cook_rice，一斤米要 " .. fmt_l(island_items.COOK_WATER_L) .. " 公升水；鍋裡有 3 公升以上煮出來是粥）"
-			end
-			s = s .. "；" .. pour_use
-			if c.on_fire and not boiled then
-				s = s .. "；在燒著的火邊可以燒開（craft，對象寫「燒開水」）"
-			end
-			island_items.USE[name] = s
+			island_items.USE[name] = held_use("裡面有 " .. fmt_l(w.l) .. " 公升" .. (boiled and "燒開過的淡水" or "淡水") .. "，", boiled)
 		end
 	end
+	island_items.WATER_USE[c.empty] = held_use("裝著水的時候（看得出裝了幾公升、燒開過沒有）：", true)
 end
 
 for _, spoiled in pairs(island_items.SPOILED) do
@@ -1157,3 +1164,12 @@ dofile(core.get_modpath("island_items") .. "/animal_parts.lua") -- 要接在配�
 dofile(core.get_modpath("island_items") .. "/crate.lua")
 dofile(core.get_modpath("island_items") .. "/charcoal.lua")
 dofile(core.get_modpath("island_items") .. "/cart.lua")
+
+-- 會燒的東西（SPEC §3.5.4；上面 FLAMMABLE 那張表的後半）：2027-01-01 同一天新增的物品裡，木、竹、草、纖維、布、
+-- 羽毛、穀子做的。放在最後是因為這些物品散在各個檔裡註冊，要等全部載完才核得到有沒有這樣東西
+for _, name in ipairs({ "broken_handle", "deadwood", "fire_drill", "charcoal", "plank", "rice_straw", "cane_top",
+	"ramie_stem", "ramie_fiber", "thread", "cloth_strip", "clothes", "net_panel", "cart_wheel", "cart_frame",
+	"tongs", "wooden_bucket", "wheat", "feather" }) do
+	assert(core.registered_items["island_items:" .. name], "會燒的東西表列了不存在的物品：" .. name)
+	island_items.FLAMMABLE["island_items:" .. name] = true
+end

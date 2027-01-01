@@ -131,7 +131,7 @@ local function recipe_line(r)
 	if r.note then
 		s = s .. "；" .. r.note
 	end
-	s = s .. (r.count > 1 and ("；一次做出 " .. r.count .. " 個") or "")
+	s = s .. ((r.count or 1) > 1 and ("；一次做出 " .. r.count .. " 個") or "") -- 開爐、重打沒有固定的成品，也就沒有個數
 	s = s .. (r.ground and "；材料放在腳邊的地上也算" or "")
 	-- 要做多久：配方的模擬分鐘照實印（以前四捨五入到十分鐘，6、12、18、24 印成 10、10、20、20）
 	-- 有石器做得慢的那一類工具：印的是鐵器的時間，講明白
@@ -377,7 +377,37 @@ local function build()
 			more[#more + 1] = "能拿來把在流血的傷口包紮綁緊（stop_bleeding，with 寫它），包一次用掉一個"
 		end
 		more[#more + 1] = "一個約 " .. jin(island_items.kg(name))
-		add(name, "物品", zh, brief, more, aliases).craftable = made_here
+		local e = add(name, "物品", zh, brief, more, aliases)
+		e.craftable = made_here
+		if island_items.WATER_ITEM[name] then
+			-- 裝著水的容器：一格水量一樣物品（鐵鍋 8 樣、木提桶 16 樣），全文裡併進那個容器的一條（下面），
+			-- 不各列一條——全文每一輪都送給模型。條目本身留著：快照的「通則」欄照手上那一樣講裡面有幾公升
+			table.remove(entries)
+		end
+	end
+	-- 一種容器一條：空的那一樣當本條，補上裝著水的時候怎麼用、燒開要多久（從配方表算）
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		local e = by_key[c.empty]
+		e.title = c.zh
+		e.more[#e.more + 1] = island_items.WATER_USE[c.empty]
+		local boil, boil_zh = {}, nil
+		for n = 1, c.steps do
+			for _, r in ipairs(island_items.RECIPES) do
+				if r.product == c.boiled[n] then
+					boil_zh = boil_zh or r
+					boil[#boil + 1] = island_items.fmt_l(island_items.WATER_ITEM[c.raw[n]].l) .. " 公升約要 "
+						.. island_guide.duration_zh(r.mins)
+				end
+			end
+		end
+		if boil_zh then
+			e.more[#e.more + 1] = "做法（craft，對象寫「" .. boil_zh.zh .. "」）：" .. boil_zh.near_zh .. "；裡面的水有 "
+				.. table.concat(boil, "、")
+			e.aliases[#e.aliases + 1] = boil_zh.zh
+			for _, a in ipairs(boil_zh.also or {}) do
+				e.aliases[#e.aliases + 1] = a
+			end
+		end
 	end
 
 	-- 作物：全部從作物表算
@@ -724,7 +754,7 @@ function island_guide.text()
 			out[#out + 1] = "## " .. cat
 			out[#out + 1] = ""
 		end
-		out[#out + 1] = "### " .. e.zh
+		out[#out + 1] = "### " .. (e.title or e.zh)
 		out[#out + 1] = ""
 		out[#out + 1] = "- " .. e.brief
 		for _, m in ipairs(e.more) do
@@ -748,6 +778,13 @@ function island_guide.entries()
 	return entries
 end
 
+-- 單一條目（含沒列在全文裡的：裝著水的容器每一格水量各一條）
+function island_guide.entry(key)
+	return by_key[key]
+end
+
+-- 純計算測試沒有「全部載完」那一刻，自己叫一次（tools/puretest；案例「通則建得起來」）
+island_guide.build = build
 core.register_on_mods_loaded(function()
 	build()
 	-- 每次開機把最新的通則寫進世界資料夾；tools/selftest.sh 會把它抄回專案根目錄的 GUIDE.md
