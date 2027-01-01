@@ -271,6 +271,7 @@ function island_farm.update(pos)
 	local hot_run = meta:get_int("hot_run")
 	-- 近水的田一直是濕的（用現在有沒有水，代表這整段日子；改道引水後才看得出差別）
 	local irrigated = water_within(field_pos, FRESH)
+	local dead_why
 	for day = last, today - 1 do
 		local info = island_weather.day_info(day)
 		bucket = irrigated and cap or math.min(cap, bucket + info.rain)
@@ -296,19 +297,15 @@ function island_farm.update(pos)
 			stress = stress + 1
 			dry_run = dry_run + 1
 		end
-		if crop.wilt_days and dry_run > crop.wilt_days then
-			die(pos, "缺水")
-			return DEAD
-		end
-		if crop.overripe_days and ripe_days > crop.overripe_days then
-			die(pos, "熟過頭")
-			return DEAD
-		end
-		if crop.heat and hot_run > crop.heat.die_days then
-			die(pos, "天太熱")
-			return DEAD
+		dead_why = (crop.wilt_days and dry_run > crop.wilt_days and "缺水")
+			or (crop.overripe_days and ripe_days > crop.overripe_days and "熟過頭")
+			or (crop.heat and hot_run > crop.heat.die_days and "天太熱")
+		if dead_why then
+			break
 		end
 	end
+	-- 死掉的那一格也把算到死那天的數字記下來：不記的話，事後看（island_farm.inspect、觀察者）
+	-- 看到的是上一次補算的舊數字，最後那段渴了幾天、熟了幾天都不見了
 	meta:set_int("last", today)
 	meta:set_float("bucket", bucket)
 	meta:set_int("growth", growth)
@@ -316,6 +313,10 @@ function island_farm.update(pos)
 	meta:set_int("dry_run", dry_run)
 	meta:set_int("ripe_days", ripe_days)
 	meta:set_int("hot_run", hot_run)
+	if dead_why then
+		die(pos, dead_why)
+		return DEAD
+	end
 	local frac = growth / crop.days
 	local stage = frac >= 1 and 4 or (1 + math.floor(frac * 3))
 	local want = "island_farm:" .. def._crop .. "_" .. stage
