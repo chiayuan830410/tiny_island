@@ -372,7 +372,7 @@ case("竹門：關著擋風擋路、開著走得過；門口有人關不上；�
 	T.remove(st)
 end)
 
-case("灶：就地砌、火生在灶裡燒得久一倍、能烤東西取暖；露天照樣被雨澆熄，灶還在", function()
+case("灶：就地砌、火生在灶裡燒得久一倍、能烤東西取暖、燒著時生火＝往灶裡添柴；露天照樣被雨澆熄，灶還在", function()
 	local STOVE, LIT, FIRE, STONE = "island_nodes:stove", "island_nodes:stove_lit", "island_nodes:campfire", "island_items:stone"
 	local g = T.flat(-100, -320, 8)
 	local st = T.actor(g, { { name = STONE, count = 3 }, { name = "island_items:dirt_pile", count = 1 },
@@ -392,18 +392,19 @@ case("灶：就地砌、火生在灶裡燒得久一倍、能烤東西取暖；�
 	T.eq(core.get_node(north).name, LIT, "灶燒著")
 	local stove_secs = core.get_meta(north):get_float("burn_s") -- 燒多久記在火上（模擬秒，世界時鐘）
 	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
-	T.check(txt:find("一口灶（北就在旁邊，燒著火）", 1, true), "快照看得到灶燒著火：" .. txt)
+	T.check(txt:find("一口灶（北就在旁邊，燒著火，燒得正旺）", 1, true), "快照看得到灶燒著火、火的樣子：" .. txt)
 	T.check(island_weather.env_at(base).fire, "灶邊算在火邊（取暖、烘乾）")
 	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 40), "做好了：烤地瓜", "灶上烤東西")
-	-- 灶已經燒著：再生火就是在旁邊地上另生一堆；同一根柴，灶裡燒得久一倍
-	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "另生一堆營火")
-	local camp = core.find_node_near(base, 2, { FIRE })
-	T.check(camp, "旁邊有一堆營火")
-	T.eq(stove_secs, 2 * core.get_meta(camp):get_float("burn_s"), "灶裡的火燒得比營火久一倍")
-	-- 露天下雨：兩個都熄，灶還在
+	-- 同一根柴，灶裡燒得久一倍（SPEC §4.5：營火 6 小時、灶 12 小時）
+	T.eq(stove_secs, 12 * 3600, "灶裡一根柴燒 12 小時")
+	T.eq(core.registered_nodes[FIRE]._burn_s * 2, stove_secs, "灶裡的火燒得比營火久一倍")
+	-- 灶已經燒著：再生火就是往灶裡添柴，不另生一堆營火（SPEC §3.5.1 添柴）
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "把枝柴添進了灶裡的火，燒得正旺", "往灶裡添柴")
+	T.check(not core.find_node_near(base, 3, { FIRE }), "沒有另生一堆營火")
+	T.check(math.abs(island_nodes.fuel_left(north) - 2) < 0.02, "灶裡現在堆著兩根柴：" .. island_nodes.fuel_left(north))
+	-- 露天下雨：熄了，灶還在
 	island_weather.force = { rate = 10, temp = 20, wind = 3 }
 	T.wait(function() return core.get_node(north).name == STOVE end, 15, "露天的灶火被雨澆熄，灶還在")
-	T.wait(function() return core.get_node(camp).name ~= FIRE end, 15, "營火也熄了")
 	-- 有頂遮著：灶火不怕雨
 	core.set_node(vector.offset(north, 0, 3, 0), { name = "island_nodes:thatch_roof" })
 	T.eq(T.intent(st, { action = "start_fire" }, 40), "灶裡的火生起來了", "熄了的灶可以再生火")
@@ -617,5 +618,101 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	T.sleep(1)
 	T.eq(on_ground(stove, STUB, 2) + on_ground(stove, BR, 2), 0, "灶裡的殘柴燒完也什麼都不剩")
 	T.check(island_guide.lookup("殘柴"):find("10 分之一", 1, true), "通則查得到殘柴：" .. island_guide.lookup("殘柴"))
+	T.remove(st)
+end)
+
+-- 添柴（SPEC §3.5.1 添柴）：燒著的火（營火、灶裡的火、餘燼）添柴不用火石；有上限；熄的時候照添進去的算剩多少
+case("添柴：燒著的火添柴延長、不耗火石、有上限、餘燼也添得起來；下雨照堆著的柴留下；灶裡一樣", function()
+	local F = island_nodes.FIRE
+	local FIRE, BR, STUB, POLE, FLINT = "island_nodes:campfire", F.whole_item, F.stub_item,
+		"island_items:bamboo_pole", "island_items:flint_steel"
+	local g = T.flat(-100, -480, 8)
+	local st = T.actor(g, { { name = FLINT, count = 1 }, { name = BR, count = 6 }, { name = POLE, count = 1 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local per = core.registered_nodes[FIRE]._burn_s -- 一根完好的柴在營火裡燒多久（模擬秒）
+	local function flint_used()
+		local e = island_actors.entry_by_name(st, FLINT)
+		return e and (e.used or 0)
+	end
+	local function near_line()
+		for _, l in ipairs(island_actors.snapshot(st)["看到"]) do
+			if l:find("有一堆火在", 1, true) then
+				return l
+			end
+		end
+		return ""
+	end
+	local function set_left(at, units) -- 把火快轉到「還剩 units 根完好的柴沒燒」
+		core.get_meta(at):set_float("out_at", island_clock.now() + units * core.registered_nodes[core.get_node(at).name]._burn_s)
+	end
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "先生一堆火")
+	local at = core.find_node_near(base, 2, { FIRE })
+	T.check(at, "旁邊有一堆火")
+	local used0 = flint_used()
+	T.eq(used0, 1, "生火用了一次火石")
+	T.check(near_line():find("燒得正旺", 1, true), "剛生的火燒得正旺：" .. near_line())
+	-- 添柴：火多燒一根柴的時間，不用火石，不另生一堆
+	local out0 = core.get_meta(at):get_float("out_at")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "把枝柴添進了火裡，燒得正旺", "添一根枝柴")
+	T.check(math.abs(core.get_meta(at):get_float("out_at") - out0 - per) < 1, "燒完的時刻往後延一根柴的時間（模擬秒）")
+	T.eq(flint_used(), used0, "添柴不耗火石")
+	T.eq(T.count(st, BR), 4, "用掉一根枝柴")
+	T.eq(#core.find_nodes_in_area(vector.offset(base, -3, -2, -3), vector.offset(base, 3, 2, 3), { "group:fire" }), 1,
+		"還是只有一堆火")
+	-- 登記表照火記的時刻算燒完
+	local rec
+	for _, r in ipairs(island_core.fires.list()) do
+		if vector.equals(r, at) then rec = r end
+	end
+	T.check(rec and math.abs(rec.out - core.get_meta(at):get_float("out_at")) < 1, "火的登記表記的是延後的時刻")
+	-- 身上沒有火石也添得了；指名竹竿就添竹竿
+	island_actors.take_from_held(st, FLINT, 1)
+	T.eq(T.intent(st, { action = "start_fire", target = "竹竿" }, 40), "把竹竿添進了火裡，燒得正旺", "沒火石也添得了柴")
+	T.eq(T.count(st, POLE), 0, "竹竿添進去了")
+	-- 上限：火上已經有將近三根，再添會超過＝不添、柴還在身上
+	T.check(island_nodes.fuel_left(at) > F.max_fuel - 1, "火上堆著快三根柴：" .. island_nodes.fuel_left(at))
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火上的柴已經堆滿了，放不下這根枝柴", "堆滿了")
+	T.eq(T.count(st, BR), 4, "柴沒用掉")
+	T.check(island_nodes.fuel_left(at) <= F.max_fuel + 1e-6, "火上的柴不超過上限")
+	-- 火的樣子：火小了、快熄了只剩餘燼
+	set_left(at, 0.3)
+	T.check(near_line():find("火小了", 1, true), "柴快燒完：火小了：" .. near_line())
+	set_left(at, F.stub_frac * 0.5)
+	T.check(near_line():find("快熄了，只剩餘燼", 1, true), "只剩餘燼：" .. near_line())
+	-- 餘燼：添柴就燒起來，不用火石（身上已經沒火石）
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "把枝柴添進了火裡，燒得正旺", "餘燼添柴燒起來")
+	T.eq(core.get_node(at).name, FIRE, "火還在")
+	-- 下雨澆熄：照堆著還沒燒的柴留下。添過 4 根完好的柴（生火 1、枝柴 2、竹竿 1），還剩 2.5 根沒燒：
+	-- 25 截＋每根本來會剩的 4 截＝29 截 → 湊滿 11 截還回完好的一根，兩根、剩 7 截殘柴
+	set_left(at, 2.5)
+	island_weather.force = { rate = 10, temp = 26, wind = 3 }
+	T.wait(function() return core.get_node(at).name ~= FIRE end, 15, "露天的火被雨澆熄")
+	island_weather.force = nil
+	T.sleep(1)
+	T.eq(on_ground(at, BR, 2), 2, "還回兩根完好的柴")
+	local stubs = on_ground(at, STUB, 2)
+	T.check(stubs >= 6 and stubs <= 7, "剩六、七截殘柴（等雨的那幾秒也在燒）：" .. stubs)
+	-- 火熄了：沒有火石就生不了火
+	for _, o in ipairs(core.get_objects_inside_radius(base, 4)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" then o:remove() end
+	end
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "沒有火石，生不了火", "火熄了要火石")
+	-- 灶：添柴延長的是灶的時間（一根 12 小時），燒完照添進去的根數剩殘柴
+	local stove = vector.offset(base, 0, 0, -1)
+	core.set_node(stove, { name = "island_nodes:stove" })
+	island_actors.add_raw(st, FLINT, 1)
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "灶裡的火生起來了", "灶裡生火")
+	local sper = core.registered_nodes["island_nodes:stove_lit"]._burn_s
+	local sout = core.get_meta(stove):get_float("out_at")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "把枝柴添進了灶裡的火，燒得正旺", "往灶裡添柴")
+	T.check(math.abs(core.get_meta(stove):get_float("out_at") - sout - sper) < 1, "灶裡添一根多燒 12 小時")
+	T.eq(flint_used(), 1, "灶裡添柴也不耗火石")
+	core.get_meta(stove):set_float("out_at", island_clock.now())
+	T.wait(function() return core.get_node(stove).name == "island_nodes:stove" end, 10, "灶裡的柴燒完，灶還在")
+	T.sleep(1)
+	T.eq(on_ground(stove, STUB, 2), 2, "兩根完好的柴燒完剩兩截殘柴")
+	T.check(island_guide.lookup("火"):find("添進那堆火", 1, true), "通則講得出添柴：" .. island_guide.lookup("火"))
 	T.remove(st)
 end)

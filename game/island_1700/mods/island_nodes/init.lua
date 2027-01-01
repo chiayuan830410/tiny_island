@@ -4,23 +4,55 @@
 island_nodes = {}
 
 -- 柴會燒掉（SPEC §3.5.1 火堆）。一根完好的枝柴燒到火熄，剩下一截燒不旺的殘柴；
--- 殘柴還能再生一次火，只燒得了一小段時間，燒完什麼都不剩。數字集中在這裡：
+-- 殘柴還能再生一次火，只燒得了一小段時間，燒完什麼都不剩。數字集中在這裡（柴的份量單位＝一根完好的柴）：
 island_nodes.FIRE = {
 	whole_item = "island_items:branches",     -- 完好的一根柴
 	stub_item = "island_items:charred_wood",  -- 殘柴
 	stub_frac = 0.1, -- 一截殘柴還能燒多久：一根完好的柴燒到熄那段時間的幾分之幾【假設】
+	-- 添柴（SPEC §3.5.1 添柴）：一堆火上還沒燒掉的柴最多這麼多（根完好的柴）【假設：查不到；取一晚加一個白天】
+	max_fuel = 3,
+	-- 快照講火的樣子：還沒燒掉的柴超過這麼多（根）＝燒得正旺；不到 stub_frac＝餘燼【假設】
+	lively_fuel = 0.5,
+	size_zh = { lively = "燒得正旺", low = "火小了", embers = "快熄了，只剩餘燼" },
 }
 local FIRE_CHECK_EVERY = 1 -- 每隔多久看一次火燒完了沒（真實秒；只是查看的間隔，燒多久看的是世界時鐘）
+local EPS = 1e-6
+
+-- 這種柴燒完會不會剩一截殘柴（完好的會、殘柴本身不會）；frac＝island_items.FUEL 的份量
+local function leaves_stub(frac)
+	return frac > island_nodes.FIRE.stub_frac + EPS
+end
+
+-- 一根完好的柴在這堆火裡燒多久（模擬秒）：寫在火的方塊定義上（灶比營火久）
+local function burn_per_whole(pos)
+	local def = core.registered_nodes[core.get_node(pos).name]
+	return def and def._burn_s
+end
 
 -- 點起一堆火，燒 burn_s 個模擬秒。燒到什麼時候記在節點上（世界時鐘的時刻），
 -- 不用引擎的計時器倒數：那是真實秒，中途換倍速就不準了。
--- fuel_frac＝用的那種柴是「一根完好的柴」的幾分之幾（island_items.FUEL）；熄的時候才算得出還剩多少
+-- fuel_frac＝用的那種柴是「一根完好的柴」的幾分之幾（island_items.FUEL）；
+-- wholes＝火上添過幾根完好的柴（每一根燒到熄都剩一截殘柴），熄的時候才算得出剩多少
 function island_nodes.light_fire(pos, burn_s, fuel_frac)
 	local meta = core.get_meta(pos)
 	meta:set_float("out_at", island_clock.now() + burn_s)
 	meta:set_float("burn_s", burn_s)
 	meta:set_float("fuel_frac", fuel_frac or 1)
+	meta:set_int("wholes", leaves_stub(fuel_frac or 1) and 1 or 0)
 	core.get_node_timer(pos):start(FIRE_CHECK_EVERY)
+end
+
+-- 這堆火上還沒燒掉的柴（單位＝一根完好的柴）
+function island_nodes.fuel_left(pos)
+	local meta = core.get_meta(pos)
+	local per = burn_per_whole(pos)
+	local left_s = math.max(0, meta:get_float("out_at") - island_clock.now())
+	if not per then
+		-- 方塊上沒寫一根柴燒多久的火：照點火時記的那一根算
+		local total = meta:get_float("burn_s")
+		return total > 0 and (meta:get_float("fuel_frac") or 1) * left_s / total or 0
+	end
+	return left_s / per
 end
 
 -- 這堆火還剩幾成沒燒（1＝剛點著、0＝該熄了）
@@ -33,30 +65,68 @@ function island_nodes.fire_left(pos)
 	return math.max(0, math.min(1, (meta:get_float("out_at") - island_clock.now()) / total))
 end
 
+-- 快照講的火的樣子（SPEC §3.5.1 添柴、§4.2）：燒得正旺／火小了／快熄了，只剩餘燼
+function island_nodes.fire_size_zh(pos)
+	local F = island_nodes.FIRE
+	local left = island_nodes.fuel_left(pos)
+	if left > F.lively_fuel + EPS then
+		return F.size_zh.lively
+	elseif left > F.stub_frac + EPS then
+		return F.size_zh.low
+	end
+	return F.size_zh.embers
+end
+
+-- 添柴（SPEC §3.5.1 添柴）：把份量 frac 的柴加進燒著的火，火多燒那根柴在這種火裡燒得了的時間。
+-- 不用火石——餘燼也還是燒著的火。回傳 true；火上的柴已經堆滿（超過 max_fuel）回傳 false、什麼都不變
+function island_nodes.add_fuel(pos, frac)
+	local F = island_nodes.FIRE
+	local left = island_nodes.fuel_left(pos)
+	if left + frac > F.max_fuel + EPS then
+		return false
+	end
+	local meta = core.get_meta(pos)
+	local per = burn_per_whole(pos) or (meta:get_float("burn_s") / math.max(EPS, meta:get_float("fuel_frac")))
+	meta:set_float("out_at", island_clock.now() + (left + frac) * per)
+	-- 沒記根數的舊火：照點火時那一根算
+	local wholes = meta:contains("wholes") and meta:get_int("wholes")
+		or (leaves_stub(meta:get_float("fuel_frac") > 0 and meta:get_float("fuel_frac") or 1) and 1 or 0)
+	meta:set_int("wholes", wholes + (leaves_stub(frac) and 1 or 0))
+	core.get_node_timer(pos):start(FIRE_CHECK_EVERY)
+	return true
+end
+
 -- 火熄了（燒完、被雨澆熄）：灶還在，變回沒火的灶（定義裡的 _unlit）；營火是整堆沒了。
--- 原地留下的柴照「還剩多少可燒的時間」算：這堆火是用哪種柴生的記在方塊上（fuel_frac），
--- 還剩幾成沒燒看世界時鐘。doused＝被雨澆熄（還沒燒到熄）
+-- 原地留下的柴照「還剩多少沒燒」算：每 stub_frac 一截殘柴，再加添進去的每一根完好的柴本來就會剩的一截；
+-- 湊滿一根完好的柴沒燒到的份量就還回完好的一根（最多還回添進去的根數）。doused＝被雨澆熄（還沒燒到熄）
 function island_nodes.fire_out(pos, doused)
 	local F = island_nodes.FIRE
 	local def = core.registered_nodes[core.get_node(pos).name]
-	local frac = core.get_meta(pos):get_float("fuel_frac")
-	if frac <= 0 then
-		frac = 1 -- 沒記＝完好的一根（舊存檔裡的火）
+	local meta = core.get_meta(pos)
+	local wholes
+	if meta:contains("wholes") then
+		wholes = meta:get_int("wholes")
+	else -- 舊存檔裡的火：照點火時記的那一根算（沒記＝完好的一根）
+		local frac = meta:get_float("fuel_frac")
+		wholes = leaves_stub(frac > 0 and frac or 1) and 1 or 0
 	end
-	-- 還沒燒掉的份量（一根完好的柴燒到熄＝1）
-	local left = doused and frac * island_nodes.fire_left(pos) or 0
-	-- 換成幾截殘柴；完好的柴就算燒到熄也還剩一截，殘柴燒完就沒了
-	local stubs = math.floor(left / F.stub_frac + 0.5) + (frac > F.stub_frac + 1e-6 and 1 or 0)
-	local whole = math.floor(1 / F.stub_frac + 0.5) + 1 -- 幾乎沒燒到：還是完好的一根
+	local left = doused and island_nodes.fuel_left(pos) or 0
+	local stubs = math.floor(left / F.stub_frac + 0.5) + wholes
+	local per_whole = math.floor(1 / F.stub_frac + 0.5) + 1 -- 一根完好的柴幾乎沒燒到＝這麼多截
+	local back = math.min(wholes, math.floor(stubs / per_whole))
+	stubs = stubs - back * per_whole
 	local unlit = def and def._unlit
 	if unlit then
 		core.set_node(pos, { name = unlit })
 	else
 		core.remove_node(pos)
 	end
+	local drop_at = unlit and vector.offset(pos, 0, 0.6, 0) or pos
+	if back > 0 then
+		core.add_item(drop_at, F.whole_item .. " " .. back)
+	end
 	if stubs > 0 then
-		core.add_item(unlit and vector.offset(pos, 0, 0.6, 0) or pos,
-			stubs >= whole and (F.whole_item .. " 1") or (F.stub_item .. " " .. stubs))
+		core.add_item(drop_at, F.stub_item .. " " .. stubs)
 	end
 end
 
