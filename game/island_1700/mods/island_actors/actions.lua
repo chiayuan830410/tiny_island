@@ -764,7 +764,7 @@ function island_actors.do_eat(st, target)
 			if island_actors.take_from_held(st2, f.name, 1) then
 				island_body.eat(st2.body, f.kcal, f.pathogen)
 				if f.water_l then
-					island_body.drink(st2.body, f.water_l, false)
+					island_body.drink(st2.body, f.water_l, false, f.water_boiled)
 				end
 				st2.wake = f.done
 			end
@@ -980,10 +980,15 @@ function island_actors.do_cook(st, target)
 		if not island_actors.wear_tool(st2, island_actors.entry_by_name(st2, now_name)) then
 			swap(st2, now_name, w.c.empty)
 		end
-		-- 一斤糙米約 2,100 大卡＝三餐（原本算兩餐 1,300 大卡，少算了四成）
-		island_actors.add_to_held(st2, "island_items:cooked_rice", 3)
-		st2.wake = "飯煮好了，鍋裡的水煮乾了"
-		island_actors.remember(st2, "我煮了一鍋飯")
+		-- 水少是飯、水多是粥（island_items.COOK_RICE）；一斤糙米約 2,100 大卡，煮成什麼總熱量都一樣
+		local r = island_items.cook_result(w.l)
+		island_actors.add_to_held(st2, r.product, r.n)
+		if r.min_l > island_items.COOK_WATER_L then
+			st2.wake = ("鍋裡的水多，煮出來是%s：%d %s；鍋空了"):format(r.zh, r.n, r.unit)
+		else
+			st2.wake = "飯煮好了，鍋裡的水煮乾了"
+		end
+		island_actors.remember(st2, "我煮了一鍋" .. r.zh)
 	end }
 end
 

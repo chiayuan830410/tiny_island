@@ -151,6 +151,7 @@
     { "pattern": "^剖開椰子", "category": "ok", "milestones": ["ate", "drank"] },
     { "pattern": "^(吃了|啃了|生吞了|生吃了|剝了.+吃|敲開.+吃了)", "category": "ok", "milestones": ["ate"] },
     { "pattern": "^飯煮好了", "category": "ok", "milestones": ["cooked"] },
+    { "pattern": "^鍋裡的水多，煮出來是", "category": "ok", "milestones": ["cooked"] },
     { "pattern": "^火生起來了", "category": "ok", "milestones": ["fire"] },
     { "pattern": "^樹倒了，東西散落在地上", "category": "ok", "milestones": ["chopped"] },
     { "pattern": "^做好了：", "category": "ok", "milestones": ["crafted"] },

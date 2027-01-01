@@ -181,6 +181,39 @@ end
 -- 煮飯（cook_rice）一斤米要鍋裡有多少水（公升）。糙米煮飯米比水約 1：1.3–1.8（體積），取 1.5；
 -- 一斤 600 g 糙米約 0.7 公升 → 水約 1.1 公升，取鍋的一格 1 公升（SPEC 附錄 E）
 island_items.COOK_WATER_L = 1
+-- 一斤米、鍋裡有幾公升水，煮出來是什麼（SPEC §3.5.1「煮飯要水：飯與粥」）。由多到少排，取第一筆水量夠的。
+--   min_l  鍋裡至少這麼多水（公升）；n＝煮出幾份；zh＝回報怎麼叫；unit＝一份的量詞
+-- 分界：一斤米約 0.7 公升。飯的米水體積比約 1：1.5、全粥 1：5（東京都西多摩保健所），取中點 1：3.25——
+-- 2 公升（1：2.8）靠飯這一邊，算飯（偏軟）；3 公升（1：4.2）、4 公升（1：5.6）算粥。
+-- 同一斤米熱量不變，粥分成比較多碗、每碗比較稀；幾碗【假設】：一碗連湯約 0.6 公斤
+local RICE_KCAL_PER_JIN = 2100 -- 一斤糙米的熱量（大卡）；三餐飯各 700
+island_items.COOK_RICE = {
+	{ min_l = 4, product = "island_items:congee", n = 8, zh = "粥", unit = "碗" },
+	{ min_l = 3, product = "island_items:congee_thick", n = 6, zh = "稠粥", unit = "碗" },
+	{ min_l = island_items.COOK_WATER_L, product = "island_items:cooked_rice", n = 3, zh = "飯", unit = "餐" },
+}
+item("congee_thick", "稠粥（一碗）", "cooked_rice", 20) -- 縮圖暫用熟飯的（要另外畫，見回報）
+item("congee", "粥（一碗）", "cooked_rice", 20)
+for _, r in ipairs(island_items.COOK_RICE) do
+	if r.product ~= "island_items:cooked_rice" then
+		-- 一碗的重量＝（米 0.6 公斤＋水）÷ 碗數，不算煮掉的水氣【假設】；
+		-- water_l＝一碗比一餐飯多出來的水（飯本身吸的那 1 公升，飯和粥都沒另外算）；煮過了，照燒開過的水算
+		island_items.KG[r.product] = (island_items.KG["island_items:rice"] + r.min_l) / r.n
+		table.insert(island_items.FOOD, 2, {
+			name = r.product, kcal = RICE_KCAL_PER_JIN / r.n, pathogen = 0.005,
+			water_l = (r.min_l - island_items.COOK_WATER_L) / r.n, water_boiled = true,
+			done = "喝了一碗" .. r.zh,
+		})
+	end
+end
+-- 鍋裡有 l 公升水時，一斤米煮出什麼（COOK_RICE 的一筆；水不夠＝nil）
+function island_items.cook_result(l)
+	for _, r in ipairs(island_items.COOK_RICE) do
+		if l >= r.min_l - 1e-9 then
+			return r
+		end
+	end
+end
 
 -- 開口的容器（鍋）裝著水帶在身上：怎麼走、什麼時候灑（SPEC §3.5.1「端著水走」）。
 -- 每一種移動方式、每一個動作一筆——灑不灑是它們的屬性，判定只查這張表（island_actors.carry_check）。
@@ -349,12 +382,15 @@ island_items.USE = {
 	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
 	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
-	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水",
+	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）",
 	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
 	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
-	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米加 " .. fmt_l(island_items.COOK_WATER_L) .. " 公升水煮成三餐飯",
+	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米加 " .. fmt_l(island_items.COOK_WATER_L)
+		.. " 公升水煮成三餐飯；鍋裡的水有 3 公升煮成六碗稠粥，4 公升煮成八碗粥，米一樣多、粥比較稀",
+	["island_items:congee_thick"] = "米加很多水煮的（cook_rice，一斤米、鍋裡 3 公升水）；一碗的米是一餐飯的一半，喝下去也補到水",
+	["island_items:congee"] = "米加很多水煮的（cook_rice，一斤米、鍋裡 4 公升水）；比稠粥稀，一碗的米不到一餐飯的四成，喝下去也補到水",
 	["island_items:paddy"] = "稻子的種子，撒在整好的田裡（sow）；舂過變成米",
 	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
 	["island_items:log"] = "砍倒樹得到的木料",
@@ -435,7 +471,7 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 					.. table.concat(sp, "、") .. "，水會灑光；放在地上、放進貨箱、遞給人不會灑"
 			end
 			if c.on_fire then
-				s = s .. "；火邊可以拿它煮飯（cook_rice，一斤米要 " .. fmt_l(island_items.COOK_WATER_L) .. " 公升水）"
+				s = s .. "；火邊可以拿它煮飯（cook_rice，一斤米要 " .. fmt_l(island_items.COOK_WATER_L) .. " 公升水；鍋裡有 3 公升以上煮出來是粥）"
 			end
 			s = s .. "；" .. pour_use
 			if c.on_fire and not boiled then

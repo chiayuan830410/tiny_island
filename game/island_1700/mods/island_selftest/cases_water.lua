@@ -1076,7 +1076,7 @@ case("倒水：站在淡水邊寫兩樣容器，有寫「倒」才是倒水；�
 	T.remove(st)
 end)
 
-case("煮飯要水：鍋裡沒水、水不夠照實講（不白走到火邊）；有水煮得成，煮完鍋空了；生水、燒開過的水都能煮", function()
+case("煮飯要水：鍋裡沒水照實講（不白走到火邊）；1–2 公升煮成飯、3 公升稠粥、4 公升粥，煮完鍋空了；粥補得到水、不帶生水的病原", function()
 	local g = T.flat(-80, 70)
 	sunny()
 	local fire = vector.offset(g, 6, 0, 0)
@@ -1098,6 +1098,25 @@ case("煮飯要水：鍋裡沒水、水不夠照實講（不白走到火邊）�
 	-- 燒開過的水一樣能煮
 	st.held = { { name = pot_water(1, true), count = 1 }, { name = "island_items:rice", count = 1 } }
 	T.eq(T.intent(st, { action = "cook_rice" }, 240), "飯煮好了，鍋裡的水煮乾了", "燒開過的水也能煮")
+	-- 2 公升還是飯；3 公升是稠粥 6 碗、4 公升是粥 8 碗：米一樣多，總熱量不變
+	local function cook(n_l, boiled)
+		st.held = { { name = pot_water(n_l, boiled), count = 1 }, { name = "island_items:rice", count = 1 } }
+		return T.intent(st, { action = "cook_rice" }, 240)
+	end
+	T.eq(cook(3), "鍋裡的水多，煮出來是稠粥：6 碗；鍋空了", "3 公升：稠粥")
+	T.eq(T.count(st, "island_items:congee_thick"), 6, "六碗")
+	T.eq(T.count(st, POT), 1, "鍋空了")
+	T.eq(cook(4, true), "鍋裡的水多，煮出來是粥：8 碗；鍋空了", "4 公升：粥")
+	T.eq(T.count(st, "island_items:congee"), 8, "八碗")
+	-- 喝一碗粥：有熱量、補到水、不帶生水的病原（用生水煮的也一樣，煮開了）
+	cook(4)
+	st.body.water_deficit, st.body.pathogen = 2, 0
+	local before = st.body.reserve
+	T.eq(T.intent(st, { action = "eat", target = "粥" }, 60), "喝了一碗粥", "吃粥")
+	T.check(st.body.reserve > before, "有熱量")
+	T.check(math.abs(st.body.water_deficit - (2 - 0.375)) < 0.05, "一碗補 0.375 公升水（剩 " .. st.body.water_deficit .. "）")
+	-- 吃的那幾分鐘身體也在清病原，所以比 0.005 少一點點；粥裡的水要是照生水算會到 0.01 以上
+	T.check(st.body.pathogen > 0.004 and st.body.pathogen < 0.006, "只有熟食那一點病原，水不帶（" .. st.body.pathogen .. "）")
 	-- 沒鍋、沒米照舊先講
 	st.held = { { name = "island_items:rice", count = 1 } }
 	T.eq(T.intent(st, { action = "cook_rice" }, 20), "沒有鍋", "沒鍋")
@@ -1105,7 +1124,8 @@ case("煮飯要水：鍋裡沒水、水不夠照實講（不白走到火邊）�
 	T.eq(T.intent(st, { action = "cook_rice" }, 20), "沒有米", "沒米")
 	-- 通則講得到
 	T.check(island_items.USE[POT]:find("鍋裡要有水", 1, true), "空鍋那一條講到要水")
-	T.check(island_items.USE["island_items:rice"]:find("加 1 公升水", 1, true), "米那一條講到水量")
+	T.check(island_items.USE["island_items:rice"]:find("加 1 公升水", 1, true)
+		and island_items.USE["island_items:rice"]:find("4 公升煮成八碗粥", 1, true), "米那一條講到水量、水多是粥")
 	island_weather.force = nil
 	core.remove_node(fire)
 	T.remove(st)

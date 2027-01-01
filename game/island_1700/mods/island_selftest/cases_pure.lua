@@ -477,3 +477,30 @@ case("端水：灑不灑的表蓋住每一個動作和每一種移動方式；�
 	T.eq(C.walk_factor, 0.5, "端著走是平常的五成（Santhiranayagam 等 2015）")
 	T.eq(C.step_m, 1.5, "一步高低差超過 1.5 m 算爬高、落下")
 end)
+
+case("飯與粥：一斤米照鍋裡的水量煮成飯、稠粥、粥；總熱量都是 2,100 大卡，粥每碗多出來的水加起來＝多放的水", function()
+	local function r(l)
+		local x = island_items.cook_result(l)
+		return x and (x.zh .. x.n)
+	end
+	T.eq(r(0.5), nil, "不到 1 公升煮不了")
+	T.eq(r(1), "飯3", "1 公升：飯")
+	T.eq(r(2), "飯3", "2 公升（體積比 1：2.8，靠飯這一邊）：還是飯")
+	T.eq(r(3), "稠粥6", "3 公升：稠粥")
+	T.eq(r(4), "粥8", "4 公升：粥")
+	local food = {}
+	for _, f in ipairs(island_items.FOOD) do
+		food[f.name] = f
+	end
+	T.eq(island_items.FOOD[1].name, "island_items:cooked_rice", "沒指名還是先吃飯")
+	for _, x in ipairs(island_items.COOK_RICE) do
+		local f = food[x.product]
+		T.check(f and core.registered_items[x.product], "是能吃的物品：" .. x.product)
+		T.check(math.abs(f.kcal * x.n - 2100) < 1e-6, "總熱量不變：" .. x.zh)
+		T.check(math.abs((f.water_l or 0) * x.n - (x.min_l - island_items.COOK_WATER_L)) < 1e-6, "多放的水都在碗裡：" .. x.zh)
+		T.check(not f.water_l or f.water_boiled, "粥裡的水是煮開過的：" .. x.zh)
+		T.check(island_items.USE[x.product] or x.product == "island_items:cooked_rice", "有用法：" .. x.product)
+	end
+	T.check(math.abs(island_items.kg("island_items:congee_thick") - 0.6) < 1e-9, "稠粥一碗 0.6 公斤")
+	T.check(math.abs(island_items.kg("island_items:congee") - 0.575) < 1e-9, "粥一碗 0.575 公斤")
+end)
