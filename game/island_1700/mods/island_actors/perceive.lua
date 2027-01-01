@@ -356,6 +356,8 @@ end
 
 -- 眼睛看得到的範圍（公尺）：感知與找路之前先把這個範圍從磁碟載進來，
 -- 沒有玩家在線時遠處的區塊不會自己載入（還沒生成過的地不會因此生成）
+island_actors.sees_person = sees_person
+island_actors.vision_factor = vision_factor
 local SIGHT_LOAD = 64
 function island_actors.load_sight(pos)
 	core.load_area(vector.offset(pos, -SIGHT_LOAD, -24, -SIGHT_LOAD),
@@ -533,8 +535,14 @@ function island_actors.snapshot(st)
 				local doing = ({
 					idle = "站著", sleep = "躺著睡覺", walk = "正在走路", work = other.act.zh,
 					chop = "正在砍樹", pickup = "在撿東西", busy = "在忙著做事",
-					rest = "坐著休息", observe = "在張望",
+					rest = "坐著休息", observe = "在張望", down = "倒在地上不動",
 				})[other.act.kind] or "站著"
+				if other.act.kind == "hunt" then
+					-- 正在打誰、手上拿著什麼，旁人看得出來（SPEC §4.2）
+					local v = other.act.victim
+					doing = "正在追打" .. (v == st and "我" or v and (st.known[v.id] or "一個陌生人") or other.act.label)
+						.. (other.act.with_zh and ("，手上拿著" .. other.act.with_zh) or "")
+				end
 				if going then
 					doing = "正往" .. going .. "走"
 				end
@@ -582,6 +590,9 @@ function island_actors.snapshot(st)
 	local gkeys = {}
 	for _, it in ipairs(st.held) do
 		gkeys[#gkeys + 1] = it.name
+	end
+	if st.body and st.body.wounds and #st.body.wounds > 0 then
+		gkeys[#gkeys + 1] = "wound" -- 身上有傷：附「傷」那一條
 	end
 
 	-- 樹（最近 4 棵，含座標代號供指認）
@@ -1122,6 +1133,8 @@ local function approach(st, pos, other, intent, reach)
 	return "going"
 end
 
+island_actors.approach = approach
+
 local dispatch
 
 -- 意圖落地。同一件「立刻就有結果」的事連做第三次起，每次要多花一段時間才知道結果：
@@ -1131,6 +1144,10 @@ local land
 function island_actors.apply_intent(st, intent)
 	-- 身體暫時不在而且放不回去：意圖作廢，「剛剛」原封不動（SPEC §7）
 	if st.dead or not island_actors.body(st) then
+		return
+	end
+	-- 倒在地上不省人事的人什麼都做不了（SPEC §4.1 受傷與失血）：意圖作廢
+	if st.act.kind == "down" then
 		return
 	end
 	land(st, intent)
@@ -1895,45 +1912,7 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "attack" then
-		-- 先只獵動物（人與人的攻擊之後做）；目標＝對象指名的那一種裡最近的，沒指名＝最近的
-		local near = {}
-		for _, ent in pairs(core.luaentities) do
-			local id = (ent.name or ""):match("^island_animals:(%w+)$")
-			local op = id and island_animals.SPECIES[id] and ent.object:get_pos()
-			local d = op and vector.distance(pos, op)
-			if d and d <= 40 then
-				near[#near + 1] = { obj = ent.object, id = id, d = d }
-			end
-		end
-		table.sort(near, function(a, b) return a.d < b.d end)
-		local ids = {}
-		for i, n in ipairs(near) do
-			ids[i] = n.id
-		end
-		local i, named = island_actors.pick_named(target, island_actors.animal_entries(), ids,
-			{ extra = island_actors.item_vocab() })
-		if named then
-			st.wake = "附近沒看到" .. named
-			st.act = { kind = "idle" }
-			return
-		end
-		-- 對象欄寫了東西、但不是哪一種動物：在場的別的東西（灌叢、樹、身上的東西）照實講它在哪，
-		-- 認不出的字也照實講，不拿最近的動物來打（跟砍樹同一個做法，identify.lua）；沒寫才打最近的
-		local said = not i and island_actors.unresolved(st, act, target, nil)
-		if said then
-			st.wake = said
-			st.act = { kind = "idle" }
-			return
-		end
-		local hit = near[i or 1]
-		local prey, pzh = hit and hit.obj, hit and island_animals.SPECIES[hit.id].zh
-		if prey then
-			st.act = { kind = "hunt", prey = prey }
-			island_actors.log_event(st, "開始追獵" .. pzh)
-		else
-			st.wake = island_actors.report(st, act, target, "附近沒看到能下手的獵物")
-			st.act = { kind = "idle" }
-		end
+		island_actors.do_attack(st, intent, pos) -- fight.lua
 		return
 	end
 	if act == "observe" then

@@ -388,10 +388,10 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	st.act, st.queue = { kind = "idle" }, nil
 	island_actors.take_from_held(st, "island_items:axe", 1)
 	-- 攻擊、放構件、放下、播種
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是動物，沒動手", "打月桃")
+	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "打月桃")
 	-- 旁邊剛好有動物也一樣：指名月桃不拿最近的動物來打（整合時偶發：附近有野生的椰子蟹就追過去了）
 	local crab = island_animals.spawn_at("crab", vector.offset(st.obj:get_pos(), 3, 0.5, 0), 1)
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是動物，沒動手", "旁邊有動物時打月桃")
+	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "旁邊有動物時打月桃")
 	island_animals.remove(crab)
 	T.eq(T.intent(st, { action = "place", target = "布 北邊" }, 30), "布在身上，可是它不是能搭起來的構件或土堆，沒擺", "拿布當構件擺")
 	says({ action = "put_down", target = "月桃" }, "月桃在", "，可是它不是身上帶著的東西，沒放下", "放下月桃")
@@ -511,7 +511,7 @@ case("對象欄寫了在場但不是這一類、或認不出的東西：照實�
 	refused("cook_rice", "早餐", "身上沒有那樣東西", "")
 	refused("harvest", "早餐", "附近沒看到那樣東西", "")
 	refused("chop_tree", "早餐", "附近沒看到那樣東西", "")
-	refused("attack", "早餐", "附近沒看到那樣東西", "")
+	refused("attack", "早餐", "認不出要打的是誰、是什麼，沒動手", "")
 	refused("pick_up", "早餐", "這附近沒看到早餐", "")
 	T.check(#bad == 0, table.concat(bad, "｜"))
 

@@ -109,6 +109,12 @@ local function ask(st)
 			end
 			return
 		end
+		-- 等回覆的這段時間裡他被打了、或倒下了（SPEC §4.1 受傷與失血）：這個決定是照舊的情況想的，作廢；
+		-- 被打的人「剛剛」已經寫著誰打了他，下一輪照新的情況重新想
+		if not st.act.thinking then
+			core.log("action", "[island_brain] " .. st.name .. " 想到一半被打斷，這次的決定作廢")
+			return
+		end
 		st.act = { kind = "idle" }
 		local kind, resp = classify(res)
 		if kind == "pause" then

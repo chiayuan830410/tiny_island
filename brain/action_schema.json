@@ -48,6 +48,9 @@
     },
     "introduce_as": {
       "type": "string"
+    },
+    "with": {
+      "type": "string"
     }
   },
   "required": [

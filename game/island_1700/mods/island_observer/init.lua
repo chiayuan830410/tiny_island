@@ -5,7 +5,7 @@
 -- 寫在 /who 後面時，/who 裡讀到的是不存在的全域變數，一執行整台伺服器就當掉（2027-01-01 11:48）
 local ACT_ZH = {
 	idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
-	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵", work = "幹活",
+	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追打", down = "倒地", work = "幹活",
 }
 
 core.register_chatcommand("who", {
@@ -15,9 +15,10 @@ core.register_chatcommand("who", {
 		for _, st in pairs(island_actors.all()) do
 			if not st.dead and st.obj:get_pos() then
 				local p = st.obj:get_pos()
-				lines[#lines + 1] = ("#%d　%s　%s(%d, %d, %d)　%s"):format(
+				local inj = st.body and island_body.injury_lines(st.body) or {}
+				lines[#lines + 1] = ("#%d　%s　%s(%d, %d, %d)　%s%s"):format(
 					st.id, st.name, st.ship and ((island_actors.ship_label(st.ship) or st.ship) .. "　") or "",
-					p.x, p.y, p.z, ACT_ZH[st.act.kind] or st.act.kind)
+					p.x, p.y, p.z, ACT_ZH[st.act.kind] or st.act.kind, inj[1] and ("　" .. inj[#inj]) or "")
 			end
 		end
 		if #lines == 0 then
@@ -59,6 +60,7 @@ function island_observer_show(player, st)
 			.. (st.brain or "（沒接）")
 			.. ((st.relation or "") ~= "" and ("｜" .. st.relation) or "")) or "",
 		"■ 身體：" .. join(feel),
+		"■ 傷勢：" .. join(st.body and island_body.injury_lines(st.body) or {}),
 		"■ 身上：" .. join(held) .. ("（約 %.0f 公斤）"):format(island_actors.carried_kg(st)),
 		"",
 		"■ 最後的打算：" .. (li.action or "（還沒想過）")
@@ -270,6 +272,11 @@ local function feel_line(st)
 		table.insert(feel, 1, "頭在水裡")
 	elseif st.in_water then
 		table.insert(feel, 1, "泡在水裡")
+	end
+	-- 傷勢給觀察者看數字（最後一句：傷幾成、失血幾成）
+	local inj = st.body and island_body.injury_lines(st.body) or {}
+	if #inj > 0 then
+		feel[#feel + 1] = inj[#inj]
 	end
 	return table.concat(feel, "、")
 end

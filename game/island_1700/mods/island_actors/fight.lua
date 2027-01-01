@@ -1,0 +1,359 @@
+-- 打（attack，SPEC §4.3 攻擊、§4.1 受傷與失血；D40）：追上去一下一下打，對象是人或動物。
+-- 這裡只有動作的執行與後果：誰被打中哪裡、傷成怎樣由 island_body/injury.lua 算；
+-- 被打的人要怎麼反應、旁邊的人要不要管，世界一概不替他們做（第一原則）。
+
+local HUNT_GIVE_UP_S = 90    -- 追這麼久還追不上就放棄（模擬秒）
+local HUNT_LOST_M = 50       -- 對方跑到這麼遠就追丟了（公尺）
+local STRIKE_REACH_M = 1.9   -- 這麼近才打得到（公尺）
+local STRIKE_EVERY_S = 1.2   -- 揮一下要多久（模擬秒）
+local RUN_FACTOR = 1.5       -- 追打用跑的，是走路的幾倍【假設】
+local ANIMAL_M = 40          -- 這麼近的動物才下得了手（公尺）
+local RAND_SALT = 4800       -- 打中哪裡、傷成怎樣的固定種子亂數用的鹽
+-- 動物的統稱：寫這些字＝在場最近的一隻動物（只會是動物，不會落到人身上）
+local GENERIC_ANIMAL = { "獵物", "動物", "野獸" }
+-- with 欄寫這些字＝徒手
+local BARE_WORDS = { "徒手", "空手", "拳", "手", "腳" }
+local STRANGER = "陌生人"
+island_actors.FIGHT = { reach_m = STRIKE_REACH_M, every_s = STRIKE_EVERY_S, give_up_s = HUNT_GIVE_UP_S }
+
+-- 每件事一行（SPEC §7）：伺服器日誌的 [fight] 與世界資料夾的 events.jsonl，給事後找因果用，角色看不到
+local function flog(ev, f)
+	f.ev = ev
+	f.sim = math.floor(island_clock.now())
+	core.log("action", "[fight] " .. core.write_json(f))
+	island_core.event("fight", f)
+end
+island_actors.fight_log = flog
+
+local function who(st)
+	return st.name .. "#" .. st.id
+end
+
+local function is_bare(text)
+	for _, w in ipairs(BARE_WORDS) do
+		if text == w or (#w > 3 and text:find(w, 1, true)) then
+			return true
+		end
+	end
+	return false
+end
+
+-- 死因（只給觀察者與紀錄）：被誰、用什麼打的，從傷口上記的資料組出來
+function island_actors.killed_cause(st, how)
+	local seen, parts = {}, {}
+	for _, w in ipairs(st.body and st.body.wounds or {}) do
+		if w.by_name then
+			local key = w.by_name .. "#" .. w.by .. (w.with and ("用" .. w.with) or "徒手")
+			if not seen[key] then
+				seen[key] = true
+				parts[#parts + 1] = key
+			end
+		end
+	end
+	if #parts == 0 then
+		return how
+	end
+	local by = table.concat(parts, "、")
+	return how == "失血" and ("被" .. by .. "打傷，失血而死") or ("被" .. by .. "打死")
+end
+
+-- 倒在地上不省人事／醒過來（身體結算與挨打的當下都會叫）
+function island_actors.go_down(st)
+	if st.dead or st.act.kind == "down" then
+		return
+	end
+	island_actors.act_end(st, "倒下了")
+	st.act = { kind = "down" }
+	st.queue = nil
+	if st.obj and st.obj:get_pos() then
+		st.obj:set_properties({ nametag = island_actors.label(st) .. "（倒地）" })
+		island_actors.pose(st, true)
+	end
+	island_actors.log_event(st, "倒在地上，不省人事")
+	flog("down", { who = who(st), id = st.id, hurt = island_body.hurt_level(st.body), blood = island_body.blood_frac(st.body) })
+end
+
+function island_actors.get_up(st)
+	st.act = { kind = "idle" }
+	st.wake = "醒過來了，人倒在地上"
+	if st.obj and st.obj:get_pos() then
+		st.obj:set_properties({ nametag = island_actors.label(st) })
+	end
+	island_actors.log_event(st, "醒過來了")
+	flog("up", { who = who(st), id = st.id })
+end
+
+-- 別人怎麼稱呼 other（認識＝他記得的稱呼；不認識＝一個陌生人）
+local function label_for(viewer, other)
+	return viewer.known[other.id] or "一個陌生人"
+end
+
+local function how_zh(with_zh)
+	return with_zh and ("用" .. with_zh) or "徒手"
+end
+
+-- 被打中的人知道什麼（SPEC §4.1 被打的人）：醒著、看得到對方＝知道是誰、用什麼、打中哪裡；
+-- 睡著＝被痛醒，只知道哪裡痛；不省人事＝什麼都不知道。打斷他手上的事，讓他重新想
+local function struck(victim, st, w, with_zh)
+	local k = victim.act.kind
+	if k == "down" then
+		return
+	end
+	local part = island_body.PART_ZH[w.part]
+	local text
+	if k == "sleep" then
+		text = "睡到一半被打醒了，" .. part .. "很痛"
+		island_actors.remember(victim, "睡著的時候被人打了")
+		victim.obj:set_properties({ nametag = island_actors.label(victim) })
+	else
+		local vp, ap = island_actors.pos_of(victim), island_actors.pos_of(st)
+		local sees = vp and ap and island_actors.sees_person(vp, ap, island_actors.vision_factor())
+		text = "被" .. (sees and (label_for(victim, st) .. how_zh(with_zh)) or "看不到的人")
+			.. island_body.WOUND_VERB[w.kind] .. "中" .. part
+		island_actors.remember(victim, text)
+	end
+	-- 自己正在打人的不打斷（他手上的事就是打）；其餘的事都停下來
+	if k ~= "hunt" then
+		victim.act = { kind = "idle" }
+		victim.queue = nil
+		victim.wake = text
+	end
+end
+
+-- 旁邊的人（SPEC §4.1 旁人）：看得到的記住看到了什麼；看不到、在說話聽得到的距離內的聽到聲音（一場只講一次）
+local function witnesses(st, victim, with_zh, a)
+	local vp, ap = island_actors.pos_of(victim), island_actors.pos_of(st)
+	if not vp or not ap then
+		return
+	end
+	local vf = island_actors.vision_factor()
+	a.heard_by = a.heard_by or {}
+	for _, other in pairs(island_actors.all()) do
+		local op = other ~= st and other ~= victim and island_actors.pos_of(other)
+		local k = op and other.act.kind
+		if op and other.body and k ~= "sleep" and k ~= "down" then
+			if island_actors.sees_person(op, vp, vf) or island_actors.sees_person(op, ap, vf) then
+				local text = "看到" .. label_for(other, st) .. how_zh(with_zh) .. "打" .. label_for(other, victim)
+				island_actors.remember(other, text)
+				other.wake = other.wake or text
+			elseif vector.distance(op, vp) <= island_actors.HEAR_M and not a.heard_by[other.id] then
+				a.heard_by[other.id] = true
+				other.heard = other.heard or {}
+				other.heard[#other.heard + 1] = island_actors.dir_word(vp.x - op.x, vp.z - op.z)
+					.. island_actors.dist_word(vector.distance(op, vp)) .. "傳來打鬥的聲音"
+				other.wake = other.wake or "聽到打鬥的聲音"
+			end
+		end
+	end
+end
+
+local function summary(a)
+	return how_zh(a.with_zh) .. "打了" .. a.label .. " " .. a.n .. " 下"
+end
+
+local function stop(st, a, tail)
+	st.act = { kind = "idle" }
+	st.wake = (a.n > 0 and (summary(a) .. "，") or "") .. tail
+	flog("attack_end", { by = who(st), by_id = st.id, target = a.target_log, hits = a.n, result = tail })
+end
+
+-- 每一小步：追、夠近就揮一下
+function island_actors.fight_step(st, a, dt, pos)
+	local obj = st.obj
+	local tp
+	if a.victim then
+		tp = island_actors.pos_of(a.victim)
+	else
+		tp = a.prey:get_pos()
+	end
+	if not tp then
+		stop(st, a, a.label .. "不見了")
+		return
+	end
+	a.t = (a.t or 0) + dt
+	local d = vector.distance(pos, tp)
+	if a.t > HUNT_GIVE_UP_S then
+		stop(st, a, "追了半天追不上，讓" .. a.pron .. "跑了")
+		return
+	end
+	if d > HUNT_LOST_M then
+		stop(st, a, a.label .. "跑遠了，追丟了")
+		return
+	end
+	obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = tp.x, y = pos.y, z = tp.z })))
+	a.cool = (a.cool or 0) - dt
+	if d >= STRIKE_REACH_M then
+		-- 用跑的；體力差、受了傷跑不快。只追到打得到的距離，不衝過頭
+		local stam = st.body and island_body.stamina_factor(st.body) or 1
+		local run = math.min(island_actors.WALK_MPS * RUN_FACTOR * stam * dt, d - STRIKE_REACH_M * 0.8)
+		local np = island_move.advance(pos, tp.x, tp.z, run, island_actors.BODY)
+		obj:move_to(np, true)
+		st.last_pos = np
+		return
+	end
+	if a.cool > 0 then
+		return
+	end
+	a.cool = STRIKE_EVERY_S
+	-- 手上那一樣還在不在（壞了、不見了就停手：世界不替他換一樣）
+	local entry = a.with and island_actors.entry_by_name(st, a.with)
+	if a.with and not entry then
+		stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
+		return
+	end
+	local props = a.with and island_items.strike_props(a.with)
+	st.strikes = (st.strikes or 0) + 1
+	local seed = st.id * 7919 + st.strikes
+	local r1, r2, r3 = island_clock.rand(seed, RAND_SALT), island_clock.rand(seed, RAND_SALT + 1),
+		island_clock.rand(seed, RAND_SALT + 2)
+	local by = { id = st.id, name = st.name, with = a.with_zh }
+	local w, dead
+	if a.victim then
+		local cause
+		w, cause = island_body.hit(a.victim.body, props, r1, r2, r3, by)
+		dead = cause ~= nil
+	else
+		local _
+		dead, _, w = island_animals.hurt(a.prey, props, r1, r2, r3, by)
+	end
+	a.n = a.n + 1
+	flog("hit", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh or "徒手",
+		part = w.part, kind = w.kind, dmg = math.floor(w.dmg0 * 100 + 0.5) / 100, major = w.major, dead = dead or nil })
+	-- 手上的東西每揮中一下磨損一次（SPEC §4.6）；軟的東西打中的是手，不算用它
+	local broke = entry and props and island_actors.wear_tool(st, entry)
+	if a.victim then
+		local victim = a.victim
+		witnesses(st, victim, a.with_zh, a)
+		if dead then
+			island_actors.log_event(st, "打死了" .. victim.name)
+			island_actors.die(victim, island_actors.killed_cause(victim, "傷重"))
+			stop(st, a, "他倒下，死了")
+			return
+		end
+		struck(victim, st, w, a.with_zh)
+		if not island_body.conscious(victim.body) then
+			island_actors.go_down(victim)
+			stop(st, a, "他倒在地上不動了")
+			return
+		end
+	elseif dead then
+		island_actors.log_event(st, "獵倒了一隻" .. a.label)
+		stop(st, a, "牠倒下了，東西散落在地上")
+		return
+	end
+	if broke and not island_actors.entry_by_name(st, a.with) then
+		stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
+	end
+end
+
+local function begin(st, a)
+	a.kind, a.n = "hunt", 0
+	st.act = a
+	island_actors.log_event(st, "開始追打" .. a.label .. "（" .. how_zh(a.with_zh) .. "）")
+	flog("attack_start", { by = who(st), by_id = st.id, target = a.target_log, with = a.with_zh or "徒手" })
+end
+
+local function idle(st, wake)
+	st.wake = wake
+	st.act = { kind = "idle" }
+end
+
+-- attack 落地。target＝打誰、打什麼（一定要寫）；with＝用身上哪一樣（不寫＝徒手）
+function island_actors.do_attack(st, intent, pos)
+	local target, with_txt = intent.target or "", intent.with or ""
+	-- 用什麼打：指名了卻不在身上＝照實講，不改成徒手、不換別的
+	local weapon
+	if with_txt ~= "" and not is_bare(with_txt) then
+		local named
+		weapon, named = island_actors.pick_held(st, with_txt)
+		if not weapon then
+			idle(st, island_actors.report(st, "attack_with", with_txt,
+				(named and ("身上沒有" .. named) or island_actors.ACTS_ON.attack_with.unknown) .. "，沒動手"))
+			return
+		end
+	end
+	local a = { with = weapon, with_zh = weapon and island_actors.short_zh(weapon) or nil }
+	if target == "" then
+		idle(st, "沒寫要打誰、打什麼，沒動手")
+		return
+	end
+	local vf = island_actors.vision_factor()
+	-- 認得的人：寫他的稱呼。看得到＝追上去；看不到＝走到最後看到他的地方（跟走向人、給東西同一套）
+	local person = island_actors.find_person(st, target)
+	if person then
+		local label = st.known[person.id]
+		if st.dead_seen and st.dead_seen[person.id] then
+			idle(st, label .. "已經死了，沒動手")
+			return
+		end
+		local op = island_actors.pos_of(person)
+		if op and island_actors.sees_person(pos, op, vf) then
+			a.victim, a.label, a.pron, a.target_log = person, label, "他", who(person)
+			begin(st, a)
+			return
+		end
+		local how = island_actors.approach(st, pos, person, intent, STRIKE_REACH_M)
+		if how == "lost" then
+			idle(st, "走到最後看到" .. label .. "的地方，沒看到他，沒動手")
+		elseif how == "unknown" then
+			idle(st, "不知道" .. label .. "現在在哪裡，沒動手")
+		end
+		return
+	end
+	-- 不認識的人：寫「陌生人」＝看得到的裡面最近那位
+	if target:find(STRANGER, 1, true) then
+		local near, nd
+		for _, other in pairs(island_actors.all()) do
+			local op = other.id ~= st.id and not st.known[other.id] and island_actors.pos_of(other)
+			if op and island_actors.sees_person(pos, op, vf) and (not nd or vector.distance(pos, op) < nd) then
+				near, nd = other, vector.distance(pos, op)
+			end
+		end
+		if not near then
+			idle(st, "附近沒看到陌生人，沒動手")
+			return
+		end
+		a.victim, a.label, a.pron, a.target_log = near, "那個陌生人", "他", who(near)
+		begin(st, a)
+		return
+	end
+	-- 動物：指名的那一種裡最近的；寫統稱＝最近的一隻。魚群不是一隻一隻打的（那是 fish）
+	local near = {}
+	for _, ent in pairs(core.luaentities) do
+		local id = (ent.name or ""):match("^island_animals:(%w+)$")
+		local sp = id and island_animals.SPECIES[id]
+		local op = sp and not sp.school and ent.object:get_pos()
+		local d = op and vector.distance(pos, op)
+		if d and d <= ANIMAL_M then
+			near[#near + 1] = { obj = ent.object, id = id, d = d }
+		end
+	end
+	table.sort(near, function(x, y) return x.d < y.d end)
+	local ids = {}
+	for i, n in ipairs(near) do
+		ids[i] = n.id
+	end
+	local i, named = island_actors.pick_named(target, island_actors.animal_entries(), ids,
+		{ extra = island_actors.item_vocab() })
+	if named then
+		idle(st, "附近沒看到" .. named)
+		return
+	end
+	if not i then
+		if next(island_actors.mentions(target, { { key = 1, names = GENERIC_ANIMAL } }, island_actors.item_vocab())) then
+			i = 1
+			if not near[1] then
+				idle(st, "附近沒看到能下手的獵物")
+				return
+			end
+		else
+			-- 寫了、卻不是認得的人也不是哪一種動物：在場的別的東西照實講它在哪，認不出的字也照實講
+			idle(st, island_actors.unresolved(st, "attack", target, nil) or island_actors.ACTS_ON.attack.unknown)
+			return
+		end
+	end
+	local hit = near[i]
+	a.prey, a.label, a.pron = hit.obj, island_animals.SPECIES[hit.id].zh, "牠"
+	a.target_log = a.label
+	begin(st, a)
+end

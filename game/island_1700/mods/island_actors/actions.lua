@@ -67,6 +67,10 @@ end
 
 -- 死亡：原地留下遺體、身上的東西散落在旁邊的地上、實體移除、記錄（SPEC §4.1 死後）
 local function die(st, cause)
+	-- 失血而死：把是誰、用什麼打傷的接上去（傷口上記著；fight.lua）
+	if cause == "失血" then
+		cause = island_actors.killed_cause(st, cause)
+	end
 	island_actors.log_event(st, "死了（" .. cause .. "）")
 	island_actors.act_end(st, "死了（" .. cause .. "）")
 	island_actors.act_log(st, "death", { cause = cause })
@@ -116,7 +120,7 @@ island_clock.on_tick(function(dt)
 		if st.body and not st.dead and st.obj:get_pos() then
 			local k = st.act.kind
 			local activity = (k == "sleep") and "sleep"
-				or (k == "idle" or k == "rest" or k == "observe") and "rest"
+				or (k == "idle" or k == "rest" or k == "observe" or k == "down") and "rest"
 				or (k == "chop" or k == "hunt") and "heavy"
 				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
 				or (k == "walk") and "light" or "work"
@@ -153,6 +157,23 @@ island_clock.on_tick(function(dt)
 					st.wake = st.wake or "累得眼皮直打架，很想睡"
 				elseif st.body.fatigue < 0.5 then
 					st.sleep_alerted = false
+				end
+				-- 失血的警報（遲滯帶）：頭暈心悸那條線（SPEC §4.1 受傷與失血）
+				local bf = island_body.blood_frac(st.body)
+				if bf >= island_body.INJURY.dizzy_frac and not st.blood_alerted then
+					st.blood_alerted = true
+					st.wake = st.wake or "頭暈，心跳得很快"
+				elseif bf < island_body.INJURY.dizzy_frac * 0.6 then
+					st.blood_alerted = false
+				end
+				-- 昏過去、失血太多＝倒在地上不省人事；緩過來就醒
+				local out = not island_body.conscious(st.body)
+				if out and k ~= "down" then
+					island_actors.go_down(st)
+					k = "down"
+				elseif not out and k == "down" then
+					island_actors.get_up(st)
+					k = "idle"
 				end
 				-- 寒冷警報（遲滯帶）
 				if st.body.cold > 8 and not st.cold_alerted then

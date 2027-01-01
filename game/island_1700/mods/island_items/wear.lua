@@ -6,7 +6,7 @@
 -- 每種工具一列。數字的出處與哪些是【假設】：SPEC §4.6「工具耐用度」表。
 --   per    單位："min"＝模擬分鐘的工時（做多久耗多少）、"use"＝次（用一次耗 1）
 --   life   整件報廢前總共用得了多少（單位＝per）；日常磨利含在工時裡，不另外算
---   hit_min 拿它揮中一下（attack）算多少分鐘的工（只有 per="min" 而且能當兵器的才有）
+--   hit_min 拿它揮中一下（attack）算多少分鐘的工（per="min" 的硬東西才有；漁網是軟的，打人不算用它）
 --   broken 壞掉那一刻照實回報的話
 local H = 60 -- 一小時幾分鐘
 local STONE_EDGE_HITS = 1000 -- 石刃揮擊幾下報廢（次）
@@ -18,7 +18,7 @@ island_items.WEAR = {
 		broken = "斧頭的刃崩裂了，不能用了" },
 	["island_items:knife"] = { per = "min", life = 1000 * H, hit_min = 0.1,
 		broken = "刀磨得只剩窄窄一條，斷了，不能用了" },
-	["island_items:hoe"] = { per = "min", life = 1000 * H,
+	["island_items:hoe"] = { per = "min", life = 1000 * H, hit_min = 0.1,
 		broken = "鋤頭的刃磨到只剩一小截，裂了，不能用了" },
 	-- 打製石器：每砍 15–30 分鐘要重新打出刃口（Putz 等 2023）；打幾次石頭就太小【假設：20–30 次】
 	["island_items:stone_axe"] = { per = "min", life = STONE_AXE_LIFE, hit_min = STONE_AXE_LIFE / STONE_EDGE_HITS,
@@ -35,13 +35,13 @@ island_items.WEAR = {
 	["island_items:fishing_net"] = { per = "min", life = 2000 * H,
 		broken = "漁網爛得到處是破洞，兜不住魚了" },
 	-- 竹刃「很快就鈍」，沒有數字【假設】
-	["island_items:sharp_bamboo"] = { per = "min", life = 4 * H,
+	["island_items:sharp_bamboo"] = { per = "min", life = 4 * H, hit_min = 5, -- 刺中一下＝捕魚出手一次
 		broken = "削尖的竹竿尖端裂開了，不能用了" },
 	-- 木臼用到臼底磨穿，幾年查無【假設：天天舂一小時、用二十年】
-	["island_items:mortar"] = { per = "min", life = 7000 * H,
+	["island_items:mortar"] = { per = "min", life = 7000 * H, hit_min = 0.1,
 		broken = "木臼的底舂穿了，不能用了" },
 	-- 查無【假設】
-	["island_items:rammer"] = { per = "min", life = 500 * H,
+	["island_items:rammer"] = { per = "min", life = 500 * H, hit_min = 0.1,
 		broken = "夯具的模板裂了、杵頭也劈開了，不能用了" },
 }
 -- 皮水囊用幾年查無【假設：一天裝兩次、用三年】。fill=true＝裝一次水算用一次（鍋不算：鍋是煮一鍋算一次）

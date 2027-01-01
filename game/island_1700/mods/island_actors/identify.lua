@@ -103,7 +103,7 @@ function island_actors.identify(st, text)
 		local sp = le and le._sp and island_animals and island_animals.SPECIES[le._sp]
 		local op = sp and o:get_pos()
 		if op then
-			add({ sp.zh }, { kind = "animal", label = sp.zh, where = at(pos, op), pron = "牠" }, op)
+			add({ sp.zh }, { kind = "animal", label = sp.zh, where = at(pos, op), pron = "牠", school = sp.school ~= nil }, op)
 		end
 	end
 	if island_farm then
@@ -245,8 +245,12 @@ island_actors.ACTS_ON = {
 	chop_tree = { on = "樹或竹子", none = "沒砍", skip = { held = true, ground = true, crate = true },
 		unknown = SEEN_NONE, plain_items = true,
 		fits = function(t) return t.kind == "tree" or t.kind == "bamboo" end },
-	attack = { on = "動物", none = "沒動手", unknown = SEEN_NONE,
-		fits = function(t) return t.kind == "animal" end },
+	-- 打的對象：人由稱呼認（fight.lua），這裡只管「寫的是在場的別的東西」；魚群不是一隻一隻打的
+	attack = { on = "打得到的人或動物", none = "沒動手", unknown = "認不出要打的是誰、是什麼，沒動手",
+		fits = function(t) return t.kind == "animal" and not t.school end },
+	-- 用什麼打（attack 的 with 欄）：身上帶著的任何一樣東西
+	attack_with = { on = "身上帶著的東西", none = "沒動手", unknown = HELD_NONE,
+		fits = function(t) return item_of(t) end },
 	pick_up = { on = "擺在地上或貨箱裡的東西", none = "沒拿到", skip = { held = true },
 		fits = function(t) return item_of(t) end },
 	eat = { on = "能直接吃的東西", none = "沒吃", unknown = HELD_NONE,
