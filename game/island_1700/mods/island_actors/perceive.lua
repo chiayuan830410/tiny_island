@@ -20,6 +20,7 @@ local function dist_word(d)
 	elseif d < 25 then return "不遠處"
 	else return "遠處" end
 end
+island_actors.dir_word, island_actors.dist_word = dir_word, dist_word
 
 -- 記得的地方有多遠（比 dist_word 遠得多；用步數的量級講，不給公尺）
 local function far_word(d)
@@ -1323,7 +1324,8 @@ dispatch = function(st, intent)
 			local bases = island_actors.tree_bases_near({ x = tx, y = pos.y, z = tz }, 3)
 			base = bases[1]
 		else
-			-- 指名了樹種就找那一種（SPEC §4.3「對象怎麼認」）；沒指名＝最近的樹
+			-- 指名了樹種就找那一種（SPEC §4.3「對象怎麼認」）；指名的樹種附近沒有＝照實說；
+			-- 對象講的是在場、但不是樹的東西＝照實講，不拿最近的樹來砍（identify.lua）；都沒有＝最近的樹
 			local bases = island_actors.tree_bases_near(pos, 20)
 			local kinds = {}
 			for i, b in ipairs(bases) do
@@ -1331,8 +1333,9 @@ dispatch = function(st, intent)
 			end
 			local i, named = island_actors.pick_named(target, island_actors.tree_entries(), kinds,
 				{ extra = island_actors.item_vocab() })
-			if named then
-				st.wake = "附近沒看到" .. named
+			local said = not i and island_actors.report(st, act, target, named and ("附近沒看到" .. named) or nil)
+			if said then
+				st.wake = said
 				st.act = { kind = "idle" }
 				return
 			end
@@ -1435,7 +1438,11 @@ dispatch = function(st, intent)
 		end
 		st.wake = target ~= "" and ((island_crate.near(pos, CRATE_REACH_M) and "貨箱裡和附近的地上都沒有" or "這附近沒看到")
 			.. target) or "這附近地上沒有東西可以撿"
-		if st.crate and vector.distance(pos, st.crate) > CRATE_REACH_M then
+		-- 指名的東西在場、只是不是擺著的東西（長在樹上的果、灌叢、動物）：照實講，不說成沒看到
+		local said = island_actors.report(st, act, target, nil)
+		if said then
+			st.wake = said
+		elseif st.crate and vector.distance(pos, st.crate) > CRATE_REACH_M then
 			st.wake = st.wake .. "（我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z)
 				.. "，" .. far_word(vector.distance(pos, st.crate)) .. "，太遠拿不到）"
 		end
@@ -1472,7 +1479,7 @@ dispatch = function(st, intent)
 			island_actors.do_put_down(st, best, n)
 			return
 		end
-		st.wake = named and ("身上沒有" .. named) or "身上沒有那樣東西"
+		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or "身上沒有那樣東西")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1495,7 +1502,7 @@ dispatch = function(st, intent)
 			best = st.held[1] and st.held[1].name
 		end
 		if not best then
-			st.wake = named and ("身上沒有" .. named) or "身上沒有那樣東西"
+			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or "身上沒有那樣東西")
 			st.act = { kind = "idle" }
 			return
 		end
@@ -1539,7 +1546,7 @@ dispatch = function(st, intent)
 			if far then
 				go_beside(st, pos, far, kinds, zh, { kind = "drinkarrive" })
 			else
-				st.wake = "附近找不到水，身上也沒有水"
+				st.wake = island_actors.report(st, act, target, "附近找不到水，身上也沒有水")
 				st.act = { kind = "idle" }
 			end
 		end
@@ -1574,7 +1581,7 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "cook_rice" then
-		island_actors.do_cook(st)
+		island_actors.do_cook(st, target)
 		return
 	end
 	if act == "gather" then
@@ -1667,7 +1674,7 @@ dispatch = function(st, intent)
 			st.act = { kind = "hunt", prey = prey }
 			island_actors.log_event(st, "開始追獵" .. pzh)
 		else
-			st.wake = "附近沒看到能下手的獵物"
+			st.wake = island_actors.report(st, act, target, "附近沒看到能下手的獵物")
 			st.act = { kind = "idle" }
 		end
 		return

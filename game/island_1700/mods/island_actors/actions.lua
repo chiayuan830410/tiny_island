@@ -559,7 +559,8 @@ function island_actors.do_fill_skin(st, target)
 	end
 	local c, name = island_actors.held_fillable(st, target)
 	if not c then
-		st.wake = "身上沒有空的" .. island_items.water_container_names("、")
+		st.wake = island_actors.report(st, "fill_waterskin", target,
+			"身上沒有空的" .. island_items.water_container_names("、"))
 	elseif fresh then
 		-- 裝一次水算用一次（磨損表上寫了 fill 的容器才算，SPEC §4.6）；裝到裂了就是沒裝成
 		local w = island_items.WEAR[name]
@@ -634,7 +635,8 @@ function island_actors.do_eat(st, target)
 		pick = can[i]
 	elseif named then
 		local held = island_actors.pick_held(st, target)
-		st.wake = held and (short_zh(held) .. "不能直接吃") or ("身上沒有" .. named)
+		-- 指名的東西在場（在身上但不能吃、還結在樹上、在地上）：講它在哪、是不是能吃的（identify.lua）；哪裡都沒有＝身上沒有
+		st.wake = island_actors.report(st, "eat", target, held and (short_zh(held) .. "不能直接吃") or ("身上沒有" .. named))
 		st.act = { kind = "idle" }
 		return
 	end
@@ -654,7 +656,7 @@ function island_actors.do_eat(st, target)
 	if pick then -- 裝著水的容器
 		st.wake = drink_container(st, island_items.WATER_ITEM[pick].c, pick)
 	else
-		st.wake = "身上沒有能直接吃的東西"
+		st.wake = island_actors.report(st, "eat", target, "身上沒有能直接吃的東西")
 	end
 	st.act = { kind = "idle" }
 end
@@ -754,12 +756,12 @@ function island_actors.do_start_fire(st, target)
 	if i then
 		fuel = fuel_of[have[i]]
 	elseif named then
-		st.wake = "身上沒有" .. named
+		st.wake = island_actors.report(st, "start_fire", target, "身上沒有" .. named)
 		st.act = { kind = "idle" }
 		return
 	end
 	if not fuel then
-		st.wake = "手邊沒有柴（枝柴或竹竿）"
+		st.wake = island_actors.report(st, "start_fire", target, "手邊沒有柴（枝柴或竹竿）")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -813,23 +815,23 @@ local function go_to_fire(st, pos, redo)
 	return true
 end
 
-function island_actors.do_cook(st)
+function island_actors.do_cook(st, target)
 	local pos = st.obj:get_pos()
 	-- 沒鍋沒米先講：不白走一趟火邊
 	if not island_actors.holds(st, "island_items:iron_pot") then
 		-- 鍋還在、只是裝著水：照實講（煮飯的規則沒改，要的仍是空鍋，SPEC §3.5.1）
 		local c = island_actors.held_water(st, nil, function(c) return c.empty == "island_items:iron_pot" end)
-		st.wake = c and (c.zh .. "裡裝著水") or "沒有鍋"
+		st.wake = c and (c.zh .. "裡裝著水") or island_actors.report(st, "cook_rice", target, "沒有鍋")
 		st.act = { kind = "idle" }
 		return
 	end
 	if not island_actors.holds(st, "island_items:rice") then
-		st.wake = "沒有米"
+		st.wake = island_actors.report(st, "cook_rice", target, "沒有米")
 		st.act = { kind = "idle" }
 		return
 	end
 	if not at_hand(pos, FIRE) then
-		if not go_to_fire(st, pos, island_actors.do_cook) then
+		if not go_to_fire(st, pos, function(st2) island_actors.do_cook(st2, target) end) then
 			st.wake = "附近沒有燒著的火"
 			st.act = { kind = "idle" }
 		end
@@ -1231,6 +1233,11 @@ local function has_support(target)
 	return false
 end
 
+-- 能擺出來的東西：構件（本身就是方塊）和土堆
+function island_actors.placeable(itemname)
+	return core.registered_nodes[itemname] ~= nil or itemname == "island_items:dirt_pile"
+end
+
 -- 構件要落在哪一格（放置和就地砌共用）：對象欄的方位＝身旁那格，那格有東西就往上疊；
 -- 「上面」＝頭頂上方。講不清楚、擺不下、沒支撐：回傳 nil 和原因。part＝要擺的是哪一種方塊
 function place_cell(st, target_text, reason_text, part)
@@ -1273,21 +1280,18 @@ function place_cell(st, target_text, reason_text, part)
 end
 
 function island_actors.do_place(st, target_text, reason_text)
-	local function placeable(name)
-		return core.registered_nodes[name] ~= nil or name == "island_items:dirt_pile"
-	end
 	-- 對象欄指名了就只看對象欄（理由欄常提到別的構件）；對象欄沒提到任何東西才看理由欄
-	local part, named = island_actors.pick_held(st, target_text or "", placeable)
+	local part, named = island_actors.pick_held(st, target_text or "", island_actors.placeable)
 	if not part and not named then
-		part = island_actors.pick_held(st, reason_text or "", placeable)
+		part = island_actors.pick_held(st, reason_text or "", island_actors.placeable)
 	end
 	if not part and named and not island_actors.pick_held(st, target_text) then
-		st.wake = "手上沒有" .. named
+		st.wake = island_actors.report(st, "place", target_text, "手上沒有" .. named)
 		st.act = { kind = "idle" }
 		return
 	end
 	if not part then
-		st.wake = "手上沒有能擺出來的那樣東西"
+		st.wake = island_actors.report(st, "place", target_text, "手上沒有能擺出來的那樣東西")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1542,12 +1546,12 @@ function island_actors.do_sow(st, target_text, reason_text)
 	end
 	local crop = crop_id and island_farm.CROPS[crop_id]
 	if crop and not island_actors.holds(st, crop.seed) then
-		st.wake = "身上沒有" .. short_zh(crop.seed)
+		st.wake = island_actors.report(st, "sow", target_text, "身上沒有" .. short_zh(crop.seed))
 		st.act = { kind = "idle" }
 		return
 	end
 	if not crop then
-		st.wake = "身上沒有能拿來種的東西"
+		st.wake = island_actors.report(st, "sow", target_text, "身上沒有能拿來種的東西")
 		st.act = { kind = "idle" }
 		return
 	end
@@ -1603,7 +1607,7 @@ function island_actors.do_harvest(st, target)
 	if #todo == 0 then
 		local zh = want and island_farm.CROPS[want].zh
 		st.wake = unripe and ("田裡的" .. (zh or "") .. "還沒熟，收不得")
-			or (zh and ("附近沒有能收的" .. zh) or "附近沒有能收的作物")
+			or island_actors.report(st, "harvest", target, zh and ("附近沒有能收的" .. zh) or "附近沒有能收的作物")
 		st.act = { kind = "idle" }
 		return
 	end
