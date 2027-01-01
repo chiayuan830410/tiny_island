@@ -1351,11 +1351,11 @@ dispatch = function(st, intent)
 	end
 
 	if act == "drink" then
-		-- 身邊有淡水喝淡水；有滿水囊就地喝水囊；否則才走向遠處的水
+		-- 身邊有淡水喝淡水；身上有裝滿的容器就地喝；否則才走向遠處的水
 		if island_actors.water_near(pos, 2.5, island_actors.FRESH)
-			or island_actors.holds(st, "island_items:waterskin_full")
+			or island_actors.held_container(st, "full")
 			or island_actors.water_near(pos, 2.5, island_actors.SEAW) then
-			island_actors.do_drink(st)
+			island_actors.do_drink(st, target)
 		else
 			local far = island_actors.water_near(pos, 40, island_actors.FRESH)
 				or island_actors.water_near(pos, 40, island_actors.SEAW)
@@ -1369,7 +1369,7 @@ dispatch = function(st, intent)
 		return
 	end
 	if act == "fill_waterskin" then
-		island_actors.do_fill_skin(st)
+		island_actors.do_fill_skin(st, target)
 		return
 	end
 	if act == "eat" then

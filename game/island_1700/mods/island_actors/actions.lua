@@ -279,21 +279,43 @@ island_actors.water_near = water_near
 island_actors.FRESH = FRESH
 island_actors.SEAW = SEAW
 
--- 喝水。回饋必須講明來源（溪水／水囊／海水），不然角色會把帳記錯
+-- 身上的裝水容器（SPEC §3.5.1，認容器表、不比名字）。state＝"full" 或 "empty"；
+-- 對象裡寫了哪一種就用那一種，沒寫照容器表的順序
+function island_actors.held_container(st, state, target)
+	local first
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if island_actors.holds(st, c[state]) then
+			if target and target ~= "" and target:find(c.zh, 1, true) then
+				return c
+			end
+			first = first or c
+		end
+	end
+	return first
+end
+
+-- 把一個裝滿的容器喝光：回報講明喝的是哪一樣、喝完還渴不渴（一筒竹筒不夠很渴的人喝）
+local function drink_container(st, c)
+	island_actors.take_from_held(st, c.full, 1)
+	island_actors.add_to_held(st, c.empty, 1)
+	island_body.drink(st.body, c.water_l, false)
+	local quenched = island_body.thirst_level(st.body) <= island_body.NOT_THIRSTY
+	return ("喝光了%s裡的水，%s；%s空了"):format(c.zh, quenched and "口不渴了" or "還是渴", c.zh)
+end
+
+-- 喝水。回饋必須講明來源（溪水／水囊、竹筒／海水），不然角色會把帳記錯
 -- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
-function island_actors.do_drink(st)
+function island_actors.do_drink(st, target)
 	local pos = st.obj:get_pos()
 	local fw = water_near(pos, 2.5, FRESH)
 	local sw = water_near(pos, 2.5, SEAW)
+	local full = island_actors.held_container(st, "full", target)
 	if fw then
 		island_body.drink(st.body, 1.2, false)
 		st.wake = "捧起溪水喝了，口不渴了"
-	elseif island_actors.holds(st, "island_items:waterskin_full") then
-		-- 附近沒淡水：喝水囊裡的水
-		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
-		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
-		island_body.drink(st.body, 1.8, false)
-		st.wake = "喝光了水囊裡的水，口不渴了；水囊空了"
+	elseif full then
+		-- 附近沒淡水：喝身上容器裡的水
+		st.wake = drink_container(st, full)
 	elseif sw then
 		island_body.drink(st.body, 1.0, true)
 		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
@@ -304,14 +326,16 @@ function island_actors.do_drink(st)
 	st.act = { kind = "idle" }
 end
 
-function island_actors.do_fill_skin(st)
+-- 裝水（動作名沿用 fill_waterskin）：一次把一個空的容器裝滿
+function island_actors.do_fill_skin(st, target)
 	local pos = st.obj:get_pos()
-	if not island_actors.holds(st, "island_items:waterskin_empty") then
-		st.wake = "沒有空水囊"
+	local empty = island_actors.held_container(st, "empty", target)
+	if not empty then
+		st.wake = "身上沒有空的" .. island_items.water_container_names("或")
 	elseif water_near(pos, 2.5, FRESH) then
-		island_actors.take_from_held(st, "island_items:waterskin_empty", 1)
-		island_actors.add_to_held(st, "island_items:waterskin_full", 1)
-		st.wake = "水囊裝滿了"
+		island_actors.take_from_held(st, empty.empty, 1)
+		island_actors.add_to_held(st, empty.full, 1)
+		st.wake = empty.zh .. "裝滿了"
 	elseif water_near(pos, 2.5, SEAW) then
 		st.wake = "這水又鹹又苦，沒裝"
 	else
@@ -347,11 +371,9 @@ function island_actors.do_eat(st, target)
 		end }
 		return
 	end
-	if island_actors.holds(st, "island_items:waterskin_full") then
-		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
-		island_actors.add_to_held(st, "island_items:waterskin_empty", 1)
-		island_body.drink(st.body, 1.8, false)
-		st.wake = "喝光了水囊裡的水"
+	local full = island_actors.held_container(st, "full", target)
+	if full then
+		st.wake = drink_container(st, full)
 	else
 		st.wake = "身上沒有能直接吃的東西"
 	end

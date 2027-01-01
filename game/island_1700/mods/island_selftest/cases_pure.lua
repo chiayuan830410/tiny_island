@@ -109,3 +109,24 @@ case("試跑人數：每船三個人時不核對男女名額，其餘照舊", fu
 	T.check(ok, tostring(err))
 	T.check(not island_opening.validate({ people = {}, cargo = {} }), "改回十人後照十人核對")
 end)
+
+case("裝水的容器是資料：每一種都有空的、滿的、用法，滿的＝空的＋水；竹筒用刀或斧都做得出來", function()
+	T.check(#island_items.WATER_CONTAINERS >= 2, "至少有水囊和竹筒")
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		T.check(core.registered_items[c.empty] and core.registered_items[c.full], "兩態都是物品：" .. c.zh)
+		T.check(island_items.USE[c.empty] and island_items.USE[c.full], "兩態都有用法：" .. c.zh)
+		T.check(c.water_l > 0, "裝得了水：" .. c.zh)
+		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
+	end
+	T.eq(island_items.water_container_names("或"), "水囊或竹筒", "名字照表的順序")
+	local tube
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.product == "island_items:bamboo_tube_empty" then
+			tube = r
+		end
+	end
+	T.check(tube and tube.ingredients["island_items:bamboo_pole"] == 1 and tube.count == 3, "竹竿一根做三個竹筒")
+	for _, tool in ipairs({ "island_items:knife", "island_items:axe", "island_items:stone_axe" }) do
+		T.check((core.registered_items[tool].groups[tube.tool_group] or 0) > 0, "這樣工具做得了竹筒：" .. tool)
+	end
+end)

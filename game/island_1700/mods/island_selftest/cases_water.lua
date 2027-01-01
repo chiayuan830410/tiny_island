@@ -515,3 +515,95 @@ case("貨箱在幾十步外：說要拿箱裡的東西，會先走回去再拿",
 	T.remove(st)
 	core.remove_node(g)
 end)
+
+case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比水囊裝得少；缺工具、缺材料照實回報；快照和通則看得到", function()
+	local g = T.flat(-250, 120, 14)
+	T.set_day(1)
+	for dy = 0, 2 do -- 一叢三節高的竹子
+		core.set_node(vector.offset(g, -4, dy, 0), { name = "island_nodes:bamboo" })
+	end
+	local spring = vector.offset(g, 8, 0, 0) -- 站在這裡搆得到東邊兩步的流水
+	for dz = -1, 1 do
+		core.set_node(vector.offset(spring, 2, -1, dz), { name = "island_nodes:water_source" })
+	end
+	T.check(not island_actors.water_near(g, 3, island_actors.FRESH), "竹子這邊搆不到水")
+	T.check(island_actors.water_near(spring, 2.5, island_actors.FRESH), "溪邊搆得到水")
+
+	-- 砍竹（斧頭）→ 撿竹竿 → 做竹筒（斧頭也有刃，不必另外有刀）
+	local st = T.actor(g, { { name = "island_items:axe", count = 1 } })
+	T.eq(T.intent(st, { action = "chop_tree" }, 60), "樹倒了，東西散落在地上", "竹子砍倒了")
+	T.intent(st, { action = "pick_up", target = "竹竿" }, 60)
+	T.eq(T.count(st, "island_items:bamboo_pole"), 3, "三節竹得三根竹竿")
+	T.eq(T.intent(st, { action = "craft", target = "竹筒" }, 60), "做好了：竹筒", "用斧頭做得出竹筒")
+	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 3, "一根竹竿做出三個竹筒")
+	T.eq(T.count(st, "island_items:bamboo_pole"), 2, "用掉一根竹竿")
+	local txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("竹筒（空）：站在淡水邊可以裝滿（fill_waterskin），裝得下 1 公升", 1, true), "身上的竹筒有一句：" .. txt)
+
+	-- 沒水的地方裝不了；到溪邊一次裝滿一個
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身邊沒有水", "竹子這邊沒水")
+	st.obj:set_pos(spring)
+	T.sleep(1)
+	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("流水：", 1, true) and txt:find("水囊或竹筒裝滿", 1, true), "流水那一句講得到竹筒：" .. txt)
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "竹筒" }, 20), "竹筒裝滿了", "裝滿了")
+	T.eq(T.count(st, "island_items:bamboo_tube_full"), 1, "一個滿的")
+	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 2, "兩個空的")
+	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("竹筒（滿）：裡面有 1 公升淡水，可以喝（drink）", 1, true), "滿的竹筒有一句：" .. txt)
+
+	-- 走開再喝：喝光一筒補 1 公升；很渴的人喝一筒還是渴
+	st.obj:set_pos(g)
+	T.sleep(1)
+	st.body.water_deficit = 3
+	T.eq(T.intent(st, { action = "drink" }, 20), "喝光了竹筒裡的水，還是渴；竹筒空了", "喝竹筒")
+	T.check(math.abs(st.body.water_deficit - 2) < 1e-6, "補了 1 公升（剩 " .. st.body.water_deficit .. "）")
+	T.eq(T.count(st, "island_items:bamboo_tube_full"), 0, "竹筒喝空了")
+	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 3, "變回空的")
+	-- 身上沒有滿的了：走去附近的水邊喝
+	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，口不渴了", "喝空了就走去溪邊喝")
+
+	-- 再裝一次
+	st.obj:set_pos(spring)
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "竹筒裝滿了", "再裝滿")
+	T.eq(T.count(st, "island_items:bamboo_tube_full"), 1, "又有一個滿的")
+
+	-- 跟水囊比：水囊一次補 1.8 公升；兩樣都有時，對象寫哪一樣就喝哪一樣，沒寫水囊先
+	st.obj:set_pos(g)
+	T.sleep(1)
+	st.held[#st.held + 1] = { name = "island_items:waterskin_full", count = 2 }
+	st.body.water_deficit = 3
+	T.eq(T.intent(st, { action = "drink" }, 20), "喝光了水囊裡的水，還是渴；水囊空了", "沒寫就先喝水囊")
+	T.check(math.abs(st.body.water_deficit - 1.2) < 1e-6, "水囊補 1.8 公升（剩 " .. st.body.water_deficit .. "）")
+	st.body.water_deficit = 0.9
+	T.eq(T.intent(st, { action = "drink", target = "竹筒" }, 20), "喝光了竹筒裡的水，口不渴了；竹筒空了", "寫了竹筒就喝竹筒")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊沒動")
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
+	end
+	T.check(math.abs(island_items.kg("island_items:waterskin_full") - 2.1) < 1e-9, "水囊滿的還是 2.1 公斤")
+	-- 沒東西吃時，吃＝喝身上的水（跟喝同一套）
+	st.body.water_deficit = 0
+	T.eq(T.intent(st, { action = "eat" }, 20), "喝光了水囊裡的水，口不渴了；水囊空了", "沒得吃就喝水囊")
+
+	-- 缺材料、缺工具、沒有空容器
+	local a = T.actor(vector.offset(g, 0, 0, 4), { { name = "island_items:knife", count = 1 } })
+	T.eq(T.intent(a, { action = "craft", target = "竹筒" }, 20), "材料不夠，缺竹竿", "沒有竹竿")
+	a.held[#a.held + 1] = { name = "island_items:bamboo_pole", count = 1 }
+	T.eq(T.intent(a, { action = "craft", target = "竹筒" }, 60), "做好了：竹筒", "用刀也做得出來")
+	local b = T.actor(vector.offset(g, 0, 0, -4), { { name = "island_items:bamboo_pole", count = 1 } })
+	T.eq(T.intent(b, { action = "craft", target = "竹筒" }, 20), "沒有趁手的工具，做不了", "沒有刀斧做不了")
+	b.obj:set_pos(spring)
+	T.sleep(1)
+	T.eq(T.intent(b, { action = "fill_waterskin" }, 20), "身上沒有空的水囊或竹筒", "沒有空容器")
+
+	-- 通則查得到做法；竹竿那一條寫得出能做竹筒
+	local full = island_guide.lookup("竹筒") or ""
+	T.check(full:find("做法（craft，對象寫「竹筒」）：竹竿×1；工具：刀或斧頭", 1, true)
+		and full:find("一次做出 3 個", 1, true), "查竹筒查得到做法：" .. full)
+	T.check((island_guide.lookup("竹竿") or ""):find("竹筒", 1, true), "竹竿那一條寫得出能做竹筒")
+	T.remove(st)
+	T.remove(a)
+	T.remove(b)
+end)

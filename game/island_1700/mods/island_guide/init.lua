@@ -16,7 +16,8 @@ local BRIEF_MAX = 14     -- 一份快照最多附幾句（多的要自己查）
 -- 世界元素（不是物品也不是動物的）：key → { zh, 類別, 一句話, 其他叫法 }
 local WORLD = {
 	{ "sea", "大海", "鹹水，喝了更渴；近岸的淺水裡有魚；離海兩步內的作物會被鹽害死", { "海", "海水", "海邊" } },
-	{ "stream", "流水", "淡水，可以喝（drink）、可以裝水囊（fill_waterskin）；溪裡有魚；旁邊兩步內的田土一直是濕的",
+	{ "stream", "流水", "淡水，可以喝（drink）、可以把空的" .. island_items.water_container_names("或")
+		.. "裝滿（fill_waterskin）；溪裡有魚；旁邊兩步內的田土一直是濕的",
 		{ "溪", "溪水", "淡水", "湖", "河" } },
 	{ "deep", "深水", "腳踩不到底；頭泡在水裡太久會溺死", {} },
 	{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹葉擋不了雨", { "樹木" } },
@@ -59,7 +60,7 @@ local function add(key, cat, zh, brief, more, aliases)
 end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
-local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", mortar = "木臼" }
+local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼" }
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do
@@ -95,8 +96,10 @@ local function build()
 		local zh = item_zh(name)
 		local more = {}
 		local aliases = { (zh:gsub("（.*）", "")) }
+		local made_here = false
 		for _, r in ipairs(island_items.RECIPES) do
 			if r.product == name then
+				made_here = true
 				-- 配方的叫法（「烤鹿肉」「舂米」）也查得到這一條
 				aliases[#aliases + 1] = r.zh
 				for _, a in ipairs(r.also or {}) do
@@ -126,7 +129,7 @@ local function build()
 			or (#made > 0 and ("可以拿來做" .. table.concat(made, "、")))
 			or (#more > 1 and more[1])
 			or "目前沒有派得上用場的地方"
-		add(name, "物品", zh, brief, more, aliases)
+		add(name, "物品", zh, brief, more, aliases).craftable = made_here
 	end
 
 	-- 作物：全部從作物表算
@@ -205,7 +208,7 @@ local function build()
 	end)
 end
 
--- 一句話：「水囊（空）：站在淡水邊可以裝滿（fill_waterskin）」
+-- 一句話：「水囊（空）：站在淡水邊可以裝滿（fill_waterskin），裝得下 1.8 公升」
 function island_guide.brief(key)
 	local e = by_key[key]
 	return e and (e.zh .. "：" .. e.brief)
@@ -231,20 +234,25 @@ function island_guide.full(e)
 	return s
 end
 
--- 角色查通則：名字一模一樣的先、其次是對象裡提到的條目名最長的
+-- 角色查通則：名字一模一樣的先、其次是對象裡提到的條目名最長的。
+-- 同一個叫法對到好幾條（「竹筒」＝竹筒（空）和竹筒（滿））：有做法的那一條先，不然查不到怎麼做
 function island_guide.lookup(text)
 	text = (text or ""):gsub("%s", "")
-	local best, blen
+	local best, blen, same
 	for _, e in ipairs(entries) do
 		for _, name in ipairs({ e.zh, unpack(e.aliases) }) do
-			if name == text then
+			if name == text and (e.zh == text or e.craftable) then
 				return island_guide.full(e)
+			end
+			if name == text then
+				same = same or e
 			end
 			if name ~= "" and text:find(name, 1, true) and (not blen or #name > blen) then
 				best, blen = e, #name
 			end
 		end
 	end
+	best = same or best
 	return best and island_guide.full(best)
 end
 

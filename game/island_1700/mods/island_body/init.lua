@@ -175,7 +175,9 @@ local function score(v, pts)
 	end
 	return 10
 end
-local THIRST_PTS = { { 0.6, 3 }, { 1.2, 5 }, { 2.0, 8 }, { CFG.dehydration_death_frac / 0.02, 10 } }
+-- 缺水量（以體重 2% 為 1）在這以下就是「不渴」：感覺欄和喝完水的回報用同一條線
+island_body.NOT_THIRSTY = 0.6
+local THIRST_PTS = { { island_body.NOT_THIRSTY, 3 }, { 1.2, 5 }, { 2.0, 8 }, { CFG.dehydration_death_frac / 0.02, 10 } }
 local HUNGER_PTS = { { 0.45, 4 }, { 0.7, 7 }, { 1, 10 } }
 local FATIGUE_PTS = { { 0.5, 4 }, { 0.75, 7 }, { 0.9, 9 }, { 1, 10 } }
 
@@ -186,7 +188,7 @@ function island_body.feelings(b)
 		out[#out + 1] = ("%s（%d/10）"):format(word, n)
 	end
 	local th = b.water_deficit / (b.weight * 0.02)
-	add(th > 2.0 and "渴得頭昏" or th > 1.2 and "很渴" or th > 0.6 and "有點渴" or "不渴", score(th, THIRST_PTS))
+	add(th > 2.0 and "渴得頭昏" or th > 1.2 and "很渴" or th > island_body.NOT_THIRSTY and "有點渴" or "不渴", score(th, THIRST_PTS))
 	local hu = 1 - b.reserve / b.cap
 	add(hu > 0.7 and "餓得發慌" or hu > 0.45 and "肚子餓了" or "不太餓", score(hu, HUNGER_PTS))
 	add(b.fatigue > 0.9 and "睏得快睜不開眼" or b.fatigue > 0.75 and "非常疲倦"

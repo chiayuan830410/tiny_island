@@ -13,6 +13,18 @@ island_items.RECIPES = {
 		known = true,
 	},
 	{
+		-- 竹筒（SPEC §3.5.1、附錄 C）：在竹節下方砍斷、留竹節當底。竹竿 1 m、節間約 30 cm → 三節三個；
+		-- 一個約 10 分鐘【假設：工時查無】
+		id = "bamboo_tube",
+		zh = "竹筒",
+		also = { "竹水筒" },
+		product = "island_items:bamboo_tube_empty", count = 3,
+		ingredients = { ["island_items:bamboo_pole"] = 1 },
+		tool_group = "blade", -- 刀、鐵斧、石斧都行
+		secs = 30,
+		known = true,
+	},
+	{
 		id = "handle",
 		zh = "木柄",
 		product = "island_items:handle", count = 1,
