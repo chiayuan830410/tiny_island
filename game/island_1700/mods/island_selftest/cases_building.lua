@@ -54,7 +54,7 @@ case("意圖：同一件立刻失敗的事連做第三次起要多花時間", fu
 	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
 	T.eq(st.act.kind, "busy", "第三次：要耗一段時間")
 	T.wait(function() return st.act.kind == "idle" end, 30, "耗完")
-	T.eq(st.wake, "手上沒有能擺出來的那樣東西", "耗完之後仍然知道為什麼做不成")
+	T.eq(st.wake, "手上沒有竹牆", "耗完之後仍然知道為什麼做不成")
 	-- 換一件事就不罰
 	island_actors.apply_intent(st, { action = "dig", target = "腳邊" })
 	T.eq(st.act.kind, "busy", "換成挖土：正常開始做")

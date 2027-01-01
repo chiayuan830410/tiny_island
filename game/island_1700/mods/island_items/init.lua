@@ -148,7 +148,7 @@ end
 -- 灌叢也分種：月桃（葉鞘撕成纖維）、黃藤（藤條；林子裡才有）、其餘是一般的灌叢
 island_items.BUSH_SPECIES = {
 	alpinia = { zh = "月桃", gives = "island_items:fiber", n = 3, regrow_days = 120 },
-	rattan = { zh = "黃藤", gives = "island_items:rattan", n = 2, regrow_days = 180 },
+	rattan = { zh = "黃藤", gives = "island_items:rattan", n = 2, regrow_days = 180, loose = { "藤" } }, -- loose：對象裡的統稱
 }
 function island_items.bush_species(pos)
 	local k = (pos.x * 11 + pos.z * 5) % 3

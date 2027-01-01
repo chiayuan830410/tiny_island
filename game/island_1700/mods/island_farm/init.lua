@@ -11,7 +11,7 @@ island_farm = {}
 -- 一格＝1 平方公尺。產量與種子的單位是「斤裝」（0.6 kg）。
 island_farm.CROPS = {
 	rice = {
-		zh = "稻子",
+		zh = "稻子", also = { "稻" }, -- also：對象裡平常的叫法（SPEC §4.3「對象怎麼認」）
 		seed = "island_items:paddy", product = "island_items:paddy",
 		days = 115,           -- 播種到黃熟（天）【假設：傳統在來稻天數查無】
 		yield_per_m2 = 0.25,  -- 斤/格＝1,500 kg/公頃（日治初期約 1,650）
@@ -36,7 +36,7 @@ island_farm.CROPS = {
 	},
 	-- 2027-01-01 加：芋、花生（康熙年間台灣都有：番俗六考「斫樹燔根以種芋」、諸羅縣志「落花生」）
 	taro = {
-		zh = "芋頭", tex = "sweet_potato",
+		zh = "芋頭", also = { "芋" }, tex = "sweet_potato",
 		seed = "island_items:taro", product = "island_items:taro",
 		days = 210,           -- 旱芋約 180 天成熟；全期 180–270【假設取 210】
 		yield_per_m2 = 1.0,   -- 斤/格＝6,000 kg/公頃【假設：傳統產量查無，世界平均 6,900】

@@ -97,20 +97,20 @@ end
 function island_actors.do_gather(st, target)
 	target = target or ""
 	local pos = st.obj:get_pos()
-	-- 附近採得到的東西：{ names＝對象裡提到哪些字算是指它, at＝位置, run＝到了之後做什麼 }
+	-- 附近採得到的東西：{ names＝叫法, loose＝統稱（「果」「草」，沒有叫法對得上時才算）, at＝位置, run＝到了之後做什麼 }
 	local cands = {}
 	for _, base in ipairs(island_actors.tree_bases_near(pos, GATHER_SEE_M)) do
 		if core.get_node(base).name == "island_nodes:tree" then
 			local sp = island_items.tree_species(base)
 			local f = fruit_of(base)
 			if f then
-				cands[#cands + 1] = { names = { zh(f.item), sp and sp.zh or "樹", "果", "摘" }, at = base, run = function(st2)
+				cands[#cands + 1] = { names = { zh(f.item), sp and sp.zh }, loose = { "樹", "果", "摘" }, at = base, run = function(st2)
 					storage:set_string(key("fruit", base), tostring(island_clock.day()))
 					take(st2, f.item, f.n, "摘了" .. zh(f.item) .. " " .. f.n .. " 個")
 				end }
 			end
 			if sp and sp.fiber and regrown("fiber", base, FIBER_FROM_TREE.regrow_days) then
-				cands[#cands + 1] = { names = { "纖維", sp.zh, "葉" }, at = base, run = function(st2)
+				cands[#cands + 1] = { names = { zh("island_items:fiber"), sp.zh }, loose = { "葉" }, at = base, run = function(st2)
 					storage:set_string(key("fiber", base), tostring(island_clock.day()))
 					take(st2, "island_items:fiber", FIBER_FROM_TREE.n, "撕了" .. sp.zh .. "的葉子，得到纖維 " .. FIBER_FROM_TREE.n .. " 束")
 				end }
@@ -119,7 +119,7 @@ function island_actors.do_gather(st, target)
 	end
 	for _, b in ipairs(island_actors.named_bushes(pos, GATHER_SEE_M)) do
 		if regrown("bush", b.pos, b.sp.regrow_days) then
-			cands[#cands + 1] = { names = { b.zh, zh(b.sp.gives), "藤", "纖維" }, at = b.pos, run = function(st2)
+			cands[#cands + 1] = { names = { b.zh, zh(b.sp.gives) }, loose = b.sp.loose, at = b.pos, run = function(st2)
 				storage:set_string(key("bush", b.pos), tostring(island_clock.day()))
 				take(st2, b.sp.gives, b.sp.n, "採了" .. b.zh .. "，得到" .. zh(b.sp.gives) .. " " .. b.sp.n)
 			end }
@@ -128,7 +128,7 @@ function island_actors.do_gather(st, target)
 	-- 茅草：腳下或身邊的草地，割多少從那一格的草量扣（鹿吃的是同一份草）
 	local grass = core.find_node_near(pos, 3, { "island_nodes:grass", "island_nodes:grass_dark" }, true)
 	if grass and island_grass then
-		cands[#cands + 1] = { names = { "茅草", "草", "割" }, at = vector.offset(grass, 0, 1, 0), run = function(st2)
+		cands[#cands + 1] = { names = { zh("island_items:thatch") }, loose = { "草", "割" }, at = vector.offset(grass, 0, 1, 0), run = function(st2)
 			local p2 = st2.obj:get_pos()
 			local n = math.min(THATCH_MAX, math.floor(island_grass.kg(p2.x, p2.z, p2.y) / THATCH_KG))
 			if n < 1 then
@@ -141,22 +141,29 @@ function island_actors.do_gather(st, target)
 	end
 	local gravel = core.find_node_near(pos, GATHER_SEE_M, { "island_nodes:gravel" }, true)
 	if gravel then
-		cands[#cands + 1] = { names = { "石", "卵石" }, at = vector.offset(gravel, 0, 1, 0), run = function(st2)
+		cands[#cands + 1] = { names = { zh("island_items:stone"), "卵石" }, loose = { "石" }, at = vector.offset(gravel, 0, 1, 0), run = function(st2)
 			take(st2, "island_items:stone", STONE_N, "撿了石塊 " .. STONE_N .. " 塊")
 		end }
 	end
 
-	-- 指名的先對名字；沒指名就採最近的
-	local pick, pd
-	for _, c in ipairs(cands) do
-		local hit = target == ""
-		for _, n in ipairs(c.names) do
-			hit = hit or target:find(n, 1, true) ~= nil
+	-- 指名的照 SPEC §4.3「對象怎麼認」對名字（「野果」不會因為有個「果」字就摘到椰子）；
+	-- 同樣對得上的採最近的；沒指名就採最近的
+	table.sort(cands, function(a, b) return vector.distance(pos, a.at) < vector.distance(pos, b.at) end)
+	local pick = target == "" and cands[1] or nil
+	if target ~= "" then
+		local keys = {}
+		for i, c in ipairs(cands) do
+			c.key, keys[i] = i, i
 		end
-		local d = vector.distance(pos, c.at)
-		if hit and (not pd or d < pd) then
-			pick, pd = c, d
+		local vocab = table.copy(island_actors.item_vocab())
+		for _, sp in pairs(island_items.TREE_SPECIES) do
+			vocab[#vocab + 1] = sp.zh
 		end
+		for _, sp in pairs(island_items.BUSH_SPECIES) do
+			vocab[#vocab + 1] = sp.zh
+		end
+		local i = island_actors.pick_named(target, cands, keys, { extra = vocab })
+		pick = i and cands[i]
 	end
 	if not pick then
 		st.wake = target ~= "" and ("這附近沒有採得到的" .. target) or "這附近沒有採得到的東西"
