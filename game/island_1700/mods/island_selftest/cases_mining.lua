@@ -1,0 +1,223 @@
+-- 礦點與採礦（SPEC §3.1、§3.5.4、§4.3 挖掘）：生成出來的礦點跟規則對得上；挖礦要不要鎬、得到什麼、
+-- 挖完那一格就沒有了；鎬會磨損；快照叫得出名字。
+
+local case, T = island_selftest.case, island_selftest.T
+
+local RATE_MIN = island_clock.RATE / 60 -- 動作計時的一秒＝幾模擬分鐘
+
+local function mine_of(id)
+	return core.registered_nodes["island_nodes:ore_" .. id]._mine
+end
+
+-- 等一個挖的動作做完要給幾真實秒（模擬分鐘 → 真實秒，外加走過去的時間）
+local function secs(mins)
+	return mins / RATE_MIN + 30
+end
+
+local function seen_txt(st)
+	return table.concat(island_actors.snapshot(st)["看到"], "｜")
+end
+
+local function emerge(minp, maxp, what)
+	local done = false
+	core.emerge_area(minp, maxp, function(_, _, remaining)
+		done = done or remaining == 0
+	end)
+	T.wait(function() return done end, 120, "生成 " .. what)
+end
+
+case("生成出來的礦點跟規則對得上：東邊那一份每一格都是該有的方塊；南邊那一份的高度一模一樣；礦點上不長樹", function()
+	-- 東邊軸線一帶（噴氣孔、硫磺地、褐鐵礦、銅礦、石英脈、岩洞）和它轉 90 度的南邊那一份
+	emerge({ x = 40, y = 40, z = -48 }, { x = 112, y = 170, z = 48 }, "東邊的礦點")
+	emerge({ x = -48, y = 40, z = 40 }, { x = 48, y = 170, z = 112 }, "南邊的礦點")
+	local checked = {}
+	for _, p in ipairs(island_mapgen.ore_plan()) do
+		if p.at == "axis" and (p.k == 0 or p.k == 1) then
+			local y = island_mapgen.ore_y(p)
+			local at = { x = p.x, y = y, z = p.z }
+			T.eq(core.get_node(at).name, p.node, ("(%d,%d,%d)"):format(p.x, y, p.z))
+			checked[p.node] = (checked[p.node] or 0) + 1
+			if p.k == 0 then
+				-- 轉 90 度的那一格（南邊那一份）高度要一樣：四個方向的礦點地形相同
+				local y2 = island_mapgen.ore_y({ x = -p.z, z = p.x, k = 1, in_cave = p.in_cave })
+				T.eq(y2, y, ("(%d,%d) 轉 90 度後的高度"):format(p.x, p.z))
+			end
+			if not p.in_cave then
+				local above = core.get_node(vector.offset(at, 0, 1, 0)).name
+				T.check(core.get_item_group(above, "tree") == 0 and core.get_item_group(above, "bamboo") == 0
+					and core.get_item_group(above, "bush") == 0, ("(%d,%d) 礦上面長了東西：%s"):format(p.x, p.z, above))
+			end
+		end
+	end
+	for _, o in ipairs(island_nodes.ORES) do
+		if o.id ~= "jade" and o.id ~= "gold_ore" then
+			T.check((checked[o.node] or 0) > 0, "東、南兩份裡沒有" .. o.zh)
+		end
+	end
+	T.eq(checked[island_nodes.FUMAROLE.node], 2, "東、南各一個噴氣孔")
+end)
+
+case("岩洞：洞口進得去、洞裡淨空兩格、硝土頭上有岩石遮著（淋不到雨）", function()
+	emerge({ x = 80, y = 40, z = -16 }, { x = 112, y = 170, z = 16 }, "東邊的岩洞")
+	local S = island_mapgen.ORE
+	local cave = S.caves()[1]
+	local floor = island_mapgen.height(cave.mouth.x, cave.mouth.z)
+	for _, c in ipairs(cave.cells) do
+		for dy = 1, S.CAVE.room do
+			T.eq(core.get_node({ x = c.x, y = floor + dy, z = c.z }).name, "air", ("洞裡 (%d,%d) 上面第 %d 格"):format(c.x, c.z, dy))
+		end
+	end
+	T.eq(core.get_node({ x = cave.mouth.x, y = floor + 1, z = cave.mouth.z }).name, "air", "洞口是空的")
+	local niter = 0
+	for _, p in ipairs(S.plan()) do
+		if p.in_cave and p.k == 0 then
+			niter = niter + 1
+			T.eq(core.get_node({ x = p.x, y = floor, z = p.z }).name, "island_nodes:ore_niter_earth", "洞底的硝土")
+			local roof = false
+			for dy = S.CAVE.room + 1, 12 do -- 跟天氣的遮蔽同一個高度（SPEC §3.3：頭頂 12 格內有實心方塊）
+				local def = core.registered_nodes[core.get_node({ x = p.x, y = floor + dy, z = p.z }).name]
+				roof = roof or (def and def.walkable and (def.groups.leaves or 0) == 0)
+			end
+			T.check(roof, ("硝土 (%d,%d) 頭上沒有東西遮著"):format(p.x, p.z))
+		end
+	end
+	T.eq(niter, 6, "一個岩洞六格硝土")
+	-- 人站在洞口看得到洞裡的硝土，走得進去挖
+	local st = T.actor({ x = cave.mouth.x, y = floor + 1, z = cave.mouth.z }, {})
+	core.set_timeofday(0.5)
+	T.sleep(0.6)
+	local seen = seen_txt(st)
+	T.check(seen:find("岩洞地上的一層硝土（", 1, true), "看到欄寫出洞裡的硝土：" .. seen)
+	local got = T.intent(st, { action = "dig", target = "硝土" }, secs(mine_of("niter_earth").mins) + 60)
+	T.eq(got, "挖了岩洞裡的硝土，得到硝土 4", "走進洞裡挖到硝土")
+	T.eq(T.count(st, "island_items:niter_earth"), 4, "硝土到手")
+	T.remove(st)
+end)
+
+case("溪裡的砂金：生成在溪床上、上面是流水；空手淘得到，淘過的那一格變回普通的溪床", function()
+	emerge({ x = 176, y = -20, z = 176 }, { x = 208, y = 80, z = 208 }, "東南溪的砂金")
+	local cells = {}
+	for _, p in ipairs(island_mapgen.ore_plan()) do
+		if p.ore == "gold_ore" and p.k == 0 then
+			local y = island_mapgen.ore_y(p)
+			T.eq(core.get_node({ x = p.x, y = y, z = p.z }).name, "island_nodes:ore_gold_ore", "含金砂的溪床")
+			T.eq(core.get_item_group(core.get_node({ x = p.x, y = y + 1, z = p.z }).name, "water"), 3, "上面是水")
+			cells[#cells + 1] = { x = p.x, y = y, z = p.z }
+		end
+	end
+	T.eq(#cells, 16, "一條溪十六格")
+	local st = T.actor(vector.offset(cells[1], 0, 1, 0), {})
+	core.set_timeofday(0.5)
+	T.sleep(0.6)
+	local seen = seen_txt(st)
+	T.check(seen:find("一段含金砂的溪床", 1, true), "看到欄寫出含金砂的溪床：" .. seen)
+	local m = mine_of("gold_ore")
+	T.eq(T.intent(st, { action = "dig", target = "砂金" }, secs(m.mins)), "挖了含金砂的溪床，得到金砂 1", "淘到金砂")
+	T.eq(T.count(st, "island_items:gold_ore"), 1, "金砂到手")
+	local left = #core.find_nodes_in_area(vector.offset(cells[1], -8, -4, -8), vector.offset(cells[1], 8, 4, 8),
+		{ "island_nodes:ore_gold_ore" })
+	T.eq(left, 15, "少了一格含金砂的溪床（沒有再生）")
+	T.remove(st)
+end)
+
+case("挖礦：硫磺空手挖得動；褐鐵礦沒有鎬敲不下來，有石鎬才行；挖過的那一格沒有了；石鎬照工時磨損", function()
+	local g = T.flat(-400, -200, 10)
+	T.set_day(1)
+	core.set_timeofday(0.5)
+	local sulfur_at, iron_at = vector.offset(g, 3, -1, 0), vector.offset(g, -3, -1, 0)
+	core.set_node(sulfur_at, { name = "island_nodes:ore_sulfur" })
+	core.set_node(iron_at, { name = "island_nodes:ore_iron_ore" })
+	local st = T.actor(g, {})
+	T.sleep(0.6)
+	local snap = island_actors.snapshot(st)
+	local seen = table.concat(snap["看到"], "｜")
+	T.check(seen:find("一片硫磺地（", 1, true), "看到欄寫出硫磺地：" .. seen)
+	T.check(seen:find("一處褐鐵礦露頭（", 1, true), "看到欄寫出褐鐵礦露頭：" .. seen)
+	local guide = table.concat(snap["通則"] or {}, "｜")
+	T.check(guide:find("褐鐵礦露頭：", 1, true) and guide:find("硫磺地：", 1, true), "通則欄各附一句：" .. guide)
+
+	local ms, mi = mine_of("sulfur"), mine_of("iron_ore")
+	T.eq(T.intent(st, { action = "dig", target = "硫磺" }, secs(ms.mins)), "挖了硫磺地，得到硫磺 3", "空手挖硫磺")
+	T.eq(T.count(st, "island_items:sulfur"), 3, "硫磺到手")
+	T.eq(core.get_node(sulfur_at).name, "air", "挖過的那一格沒有了")
+	T.eq(T.intent(st, { action = "dig", target = "硫磺" }, 20), "附近沒看到硫磺", "挖完就沒有，不會再生")
+
+	local said = T.intent(st, { action = "dig", target = "褐鐵礦" }, 20)
+	T.check(said:find("褐鐵礦露頭", 1, true) and said:find("身上沒有鎬，空手敲不下來", 1, true), "沒有鎬：" .. tostring(said))
+	T.eq(core.get_node(iron_at).name, "island_nodes:ore_iron_ore", "沒有鎬，礦還在")
+
+	st.held[#st.held + 1] = { name = "island_items:stone_pick", count = 1 }
+	T.eq(T.intent(st, { action = "dig", target = "褐鐵礦" }, secs(mi.mins)), "挖了褐鐵礦露頭，得到鐵礦石 4", "石鎬挖褐鐵礦")
+	T.eq(T.count(st, "island_items:iron_ore"), 4, "鐵礦石到手")
+	T.eq(core.get_node(iron_at).name, "air", "挖過的那一格沒有了")
+	local pick = island_actors.entry_by_name(st, "island_items:stone_pick")
+	T.check(pick and math.abs((pick.used or 0) - mi.mins) < 0.01, "石鎬用掉的工時＝挖一格的分鐘數：" .. tostring(pick and pick.used))
+	T.remove(st)
+end)
+
+case("挖礦：石鎬用到底就壞，這一格照樣挖到；寫方位挖到礦也照礦的挖法", function()
+	local g = T.flat(-400, -240, 10)
+	T.set_day(1)
+	local W = island_items.WEAR["island_items:stone_pick"]
+	local m = mine_of("copper_ore")
+	local ore_at = vector.offset(g, 1, -1, 0) -- 東邊腳邊那一格
+	core.set_node(ore_at, { name = "island_nodes:ore_copper_ore" })
+	local st = T.actor(g, { { name = "island_items:stone_pick", count = 1, used = W.life - 1 } })
+	local said = T.intent(st, { action = "dig", target = "東邊" }, secs(m.mins))
+	T.check(said:find("挖了銅礦露頭，得到銅礦石 4", 1, true), "寫方位也挖到礦：" .. tostring(said))
+	T.eq(T.count(st, "island_items:stone_pick"), 0, "石鎬用壞了，少一件")
+	T.check(island_actors.snapshot(st)["剛剛"]:find(W.broken, 1, true), "照實講石鎬壞了")
+	T.eq(core.get_node(ore_at).name, "air", "這一格照樣挖到")
+	T.remove(st)
+end)
+
+case("石頭地：有鎬敲得下石塊、那一格留下一個坑；沒有鎬敲不動；埋在土底下的石頭不算", function()
+	local g = T.flat(-400, -280, 10)
+	T.set_day(1)
+	local st = T.actor(g, {})
+	-- 平台底下是土，附近沒有露出來的石頭
+	T.eq(T.intent(st, { action = "dig", target = "石頭" }, 20), "附近沒看到石頭", "沒有露出來的石頭")
+	local rock_at = vector.offset(g, 2, -1, 0)
+	core.set_node(rock_at, { name = "island_nodes:stone" })
+	local said = T.intent(st, { action = "dig", target = "石頭" }, 20)
+	T.check(said:find("石頭地", 1, true) and said:find("身上沒有鎬", 1, true), "沒有鎬：" .. tostring(said))
+	st.held[#st.held + 1] = { name = "island_items:stone_pick", count = 1 }
+	local m = core.registered_nodes["island_nodes:stone"]._mine
+	T.eq(T.intent(st, { action = "dig", target = "石頭" }, secs(m.mins)), "挖了石頭地，得到石塊 4", "敲石頭地")
+	T.eq(T.count(st, "island_items:stone"), 4, "石塊到手")
+	T.eq(core.get_node(rock_at).name, "air", "那一格留下一個坑")
+	-- 原本的挖土不受影響
+	T.eq(T.intent(st, { action = "dig", target = "北邊" }, 40), "挖起了一堆土", "挖土照舊")
+	T.remove(st)
+end)
+
+case("噴氣孔：看得到、叫得出名字、挖不動；走得到它旁邊", function()
+	local g = T.flat(-400, -320, 10)
+	core.set_timeofday(0.5)
+	local vent = vector.offset(g, 5, -1, 0)
+	core.set_node(vent, { name = island_nodes.FUMAROLE.node })
+	local st = T.actor(g, { { name = "island_items:stone_pick", count = 1 } })
+	T.sleep(0.6)
+	local seen = seen_txt(st)
+	T.check(seen:find("一個噴氣孔（", 1, true) and seen:find("冒著白氣", 1, true), "看到欄寫出噴氣孔：" .. seen)
+	local said = T.intent(st, { action = "dig", target = "噴氣孔" }, 20)
+	T.check(said:find("噴氣孔", 1, true) and said:find("挖不動", 1, true), "挖不動：" .. tostring(said))
+	T.eq(core.get_node(vent).name, island_nodes.FUMAROLE.node, "噴氣孔還在")
+	T.intent(st, { action = "walk", target = "噴氣孔" }, 30)
+	T.check(vector.distance(st.obj:get_pos(), vent) < 3, "走到噴氣孔旁邊")
+	T.remove(st)
+end)
+
+case("通則：每一種礦、石頭地、噴氣孔各有一條；礦石各有一條", function()
+	for _, m in ipairs(island_nodes.MINABLE) do
+		local full = island_guide.lookup(m.zh)
+		T.check(full and full:find("【" .. m.zh .. "】", 1, true), m.zh .. " 查得到：" .. tostring(full))
+		T.check(full:find("dig", 1, true), m.zh .. " 的條目講得出怎麼挖")
+		T.check(island_guide.brief("ore:" .. m.key), m.zh .. " 有一句話")
+	end
+	for _, o in ipairs(island_nodes.ORES) do
+		T.check(island_guide.brief(o.item), o.item_zh .. " 有一句話")
+	end
+	T.check(island_guide.lookup("噴氣孔"):find("挖不動", 1, true), "噴氣孔")
+	T.check(island_guide.lookup("石鎬"):find("dig", 1, true), "石鎬的用法")
+end)

@@ -29,8 +29,12 @@ local function bare(name)
 	return (item_zh(name):gsub("（.*）", ""))
 end
 
+local QIAN_PER_JIN = 160 -- 一斤十六兩、一兩十錢
 local function jin(kg)
 	local j = kg / JIN_KG
+	if j < 0.05 then -- 輕到寫成斤會變 0 的（金砂）：用錢講
+		return (string.format("%.1f", j * QIAN_PER_JIN):gsub("%.0$", "")) .. " 錢"
+	end
 	return (j >= 10 and string.format("%d", j + 0.5) or string.format("%.1f", j):gsub("%.0$", "")) .. " 斤"
 end
 
@@ -482,6 +486,44 @@ local function build()
 			"悶燒時碰上大雨、坑上沒有遮，蓋的土會被沖開，裡面大半燒成灰",
 			"石頭地挖不了",
 		}, { "炭窯", "土窯", "燒炭坑" })
+
+	-- 礦點、石頭地、噴氣孔（SPEC §3.5.4）：全部從礦表與方塊的挖法印
+	local function tool_zh(m)
+		if m.level == 0 then
+			return "空手就挖得動"
+		end
+		local s = "要用鎬（" .. island_nodes.PICK_ZH[m.level] .. "就行）"
+		local faster = {}
+		for level = m.level + 1, #island_nodes.PICK_TIME do
+			-- 只講世界裡做得出來的鎬
+			for name, def in pairs(core.registered_items) do
+				if def.groups and def.groups.pick == level then
+					faster[#faster + 1] = ("用%s只要 %d 分鐘"):format(island_nodes.PICK_ZH[level],
+						math.floor(island_nodes.mine_mins(m, level) + 0.5))
+					break
+				end
+			end
+		end
+		return s .. (#faster > 0 and ("；" .. table.concat(faster, "、")) or "")
+	end
+	for _, m in ipairs(island_nodes.MINABLE) do
+		local src = m.ore or m.rock
+		local got = item_zh(m.item):gsub("（.*）", "") .. "×" .. m.n
+		local aliases = {}
+		for i = 2, #m.names do
+			-- 挖下來的東西自己有一條（物品），那個名字不搶
+			if m.names[i] ~= item_zh(m.item):gsub("（.*）", "") then
+				aliases[#aliases + 1] = m.names[i]
+			end
+		end
+		add("ore:" .. m.key, "地方與東西", m.zh,
+			("%s；在%s；%s，挖一格約要 %d 分鐘、得到%s（dig，對象寫「%s」）"):format(
+				src.look, src.where_zh, tool_zh(m), m.mins, got, m.names[2] or m.zh)
+				.. (m.ore and "；挖完的那一格就沒有了，不會再長" or "；挖掉的那一格留下一個坑"),
+			{}, aliases)
+	end
+	local F = island_nodes.FUMAROLE
+	add("ore:" .. F.id, "地方與東西", F.zh, F.look .. "；" .. F.where_zh .. "；挖不動", {}, {})
 
 	table.sort(entries, function(a, b)
 		if a.cat ~= b.cat then

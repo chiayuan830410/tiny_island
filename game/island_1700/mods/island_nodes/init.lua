@@ -248,6 +248,9 @@ end
 -- 樹、竹、灌叢：每一種有自己的方塊、貼圖與樹形（SPEC §3.5.3），定義在 plants.lua
 dofile(core.get_modpath("island_nodes") .. "/plants.lua")
 
+-- 礦點、噴氣孔、石頭地的挖法（SPEC §3.5.4），定義在 ores.lua
+dofile(core.get_modpath("island_nodes") .. "/ores.lua")
+
 core.register_node("island_nodes:water_source", {
 	description = "水",
 	drawtype = "liquid",

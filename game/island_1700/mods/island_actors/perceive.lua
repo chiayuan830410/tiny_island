@@ -1032,6 +1032,14 @@ function island_actors.snapshot(st)
 		end
 	end
 
+	-- 礦點、噴氣孔（SPEC §3.5.4）：每一種講看得到的最近那一處；看多遠跟看樹一樣
+	for _, o in ipairs(island_actors.ores_seen(pos, sight_r("tree", cond))) do
+		gkeys[#gkeys + 1] = o.key
+		sight[o.key] = o.zh
+		saw(o.d, o.seen .. "（" .. dir_word(o.pos.x - pos.x, o.pos.z - pos.z) .. "，" .. sight_dist(o.d) .. "）"
+			.. (o.tail or ""), o.pos, { o.zh }, o.zh)
+	end
+
 	-- 動物與地上的東西（引擎的實體；只有載著的區塊裡才有）
 	for _, o in ipairs(core.get_objects_inside_radius(pos, SIGHT.objects_m)) do
 		local le = o:get_luaentity()

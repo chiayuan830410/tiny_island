@@ -48,6 +48,10 @@ island_items.WEAR = {
 	-- 用到底是石頭沒了；綁繩割斷，柄還在（Hardy & Sillitoe 2003：柄和綁紮是另外重做的）
 	["island_items:stone_axe"] = { per = "min", life = STONE_AXE_LIFE, hit_min = STONE_AXE_LIFE / STONE_EDGE_HITS,
 		broken = "石斧的石刃碎了，不能用了", left = { { HANDLE, 1 } } },
+	-- 石鎬：敲礦、敲石頭地照做了多久耗（SPEC §3.5.4）。用得了多久查無【假設：跟石斧一樣】
+	-- 拿來打：揮中一下算多少工時查無【假設：跟石斧一樣】
+	["island_items:stone_pick"] = { per = "min", life = STONE_AXE_LIFE, hit_min = STONE_AXE_LIFE / STONE_EDGE_HITS,
+		broken = "石鎬的石尖碎了，不能用了", left = { { HANDLE, 1 } } },
 	["island_items:stone_sword"] = { per = "use", life = STONE_EDGE_HITS,
 		broken = "石劍的石刃碎了，不能用了", left = { { HANDLE, 1 } } },
 	-- 薄壁生鐵鍋「很容易裂」，用幾年查無【假設：天天煮兩鍋、用五年】。生鐵打不得，裂了的鍋另成一樣（補鍋、回爐的接點）

@@ -31,6 +31,11 @@ island_items.STRIKE = {
 	[P .. "mortar"] = { len = 0.4 },
 	[P .. "rammer"] = { len = 1.2 },
 	[P .. "stone"] = { len = 0.12 },
+	-- 礦石一塊（SPEC §3.5.4）：拳頭大的石頭，長度沒有量過【假設】
+	[P .. "iron_ore"] = { len = 0.15 },
+	[P .. "copper_ore"] = { len = 0.15 },
+	[P .. "quartz"] = { len = 0.06 },
+	[P .. "jade"] = { len = 0.12 },
 	[P .. "coconut"] = { len = 0.2 },
 	-- 工具壞了留下的東西（SPEC §4.6）：沒有柄的鐵頭握在手裡，比裝了柄的短；利度照原本那把【假設】
 	[P .. "axe_head"] = { len = 0.15, edge = true, sharp = 0.6 },
@@ -46,7 +51,7 @@ island_items.STRIKE = {
 }
 island_items.SOFT = {}
 for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "fruit", "salt", "cloth", "rope",
-	"dirt_pile", "charcoal", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
+	"dirt_pile", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true
 end
 -- 吃的東西都是軟的（椰子例外，已經在上面）

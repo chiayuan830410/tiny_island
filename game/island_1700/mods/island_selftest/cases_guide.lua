@@ -160,8 +160,8 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	local chicken = island_guide.full(e["animal:chicken"])
 	T.check(not chicken:find("懷", 1, true) and chicken:find("孵 21 天", 1, true), "雞講孵不講懷：" .. chicken)
 	T.check(island_guide.full(e["animal:deer"]):find("9 月到 11 月是交配季", 1, true), "鹿的交配季：" .. island_guide.full(e["animal:deer"]))
-	-- 石鎬：沒有任何動作用到它（SPEC §4.6），照實講；做法只一行
-	T.eq(e["island_items:stone_pick"].brief, "目前沒有派得上用場的地方", "石鎬的一句話")
+	-- 石鎬：敲礦、敲石頭地用（SPEC §3.5.4）；做法只一行
+	T.eq(e["island_items:stone_pick"].brief, island_items.USE["island_items:stone_pick"], "石鎬的一句話")
 	-- 世界只有打野獸（attack 先只獵動物）：沒有「傷人」
 	local text = island_guide.text()
 	T.check(not text:find("傷人", 1, true), "通則沒寫世界沒做的「傷人」")

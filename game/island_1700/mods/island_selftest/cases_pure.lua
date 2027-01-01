@@ -1183,7 +1183,7 @@ case("勞動強度：每個動作都寫了強度；歇著、張望、等大腦�
 	-- 原始碼裡每一個「做一段時間」的動作（busy、work）都要寫強度：漏寫的會被照站著算，
 	-- 以前就是這樣把歇著、等大腦回覆全算成勞動
 	local files = { "island_actors/actions.lua", "island_actors/perceive.lua", "island_actors/gather.lua",
-		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_brain/init.lua" }
+		"island_actors/init.lua", "island_actors/aid.lua", "island_actors/fight.lua", "island_actors/mine.lua", "island_brain/init.lua" }
 	local found, marks = 0, {}
 	for _, f in ipairs(files) do
 		local mod, rel = f:match("^([^/]+)/(.+)$")
@@ -2436,4 +2436,176 @@ case("每種樹結自己的果：椰子樹、欖仁樹、林投、苦楝各有�
 	local def = core.registered_nodes["island_nodes:bush_rubus"]
 	T.check(def and def.groups.bush == 1 and def._species == "rubus", "刺莓叢有自己的方塊")
 	T.check(core.registered_nodes[def._look.fruit].groups.fruit == 1, "結著果的樣子是另一個方塊")
+end)
+
+-- ------------------------------------------------------------------
+-- 礦點（SPEC §3.1、§3.5.4）：位置是純幾何，不必生成地形就能核對
+-- ------------------------------------------------------------------
+-- 每一種礦全島幾格、總共挖得出幾份（SPEC §3.5.4 的儲量表；改了數量這裡要跟著改）
+local ORE_GOLDEN = {
+	iron_ore = { nodes = 36, units = 144 },
+	copper_ore = { nodes = 16, units = 64 },
+	quartz = { nodes = 16, units = 80 },
+	jade = { nodes = 16, units = 16 },
+	sulfur = { nodes = 32, units = 96 },
+	niter_earth = { nodes = 24, units = 96 },
+	gold_ore = { nodes = 64, units = 64 },
+}
+local IRON_TARGET_KG = { 150, 165 } -- 全島的褐鐵礦照礦表的比例煉得出的鐵料（公斤）：至少、至多
+local LANDINGS = { { 450, 0 }, { 0, 450 }, { -450, 0 }, { 0, -450 } } -- 四個登陸點（island_opening 的 SHIPS）
+
+case("礦點：每種礦的格數與儲量跟規格一樣；四個方向一模一樣；褐鐵礦夠煉出約 150 公斤鐵料", function()
+	local res = island_mapgen.ore_reserves()
+	for id, want in pairs(ORE_GOLDEN) do
+		local r = T.check(res[id], "島上沒有 " .. id) and res[id]
+		T.eq(r.nodes, want.nodes, id .. " 格數")
+		T.eq(r.units, want.units, id .. " 總份數")
+		for k = 0, 3 do
+			T.eq(r.by_k[k], want.nodes / 4, id .. " 第 " .. k .. " 個方向的格數")
+		end
+	end
+	for id in pairs(res) do
+		T.check(ORE_GOLDEN[id], "多出一種沒釘住的礦：" .. id)
+	end
+	for _, o in ipairs(island_nodes.ORES) do
+		T.check(res[o.id], o.zh .. "在島上一格都沒有")
+	end
+	local iron = island_nodes.ORE_BY_ID.iron_ore
+	local kg = res.iron_ore.kg * iron.metal_frac
+	core.log("action", ("[selftest] 　褐鐵礦 %d 公斤 × %.2f ＝ 鐵料 %.1f 公斤"):format(res.iron_ore.kg, iron.metal_frac, kg))
+	T.check(kg >= IRON_TARGET_KG[1] and kg <= IRON_TARGET_KG[2], "鐵料 " .. kg .. " 公斤")
+end)
+
+case("礦點：整張圖轉 90 度跟自己重合；每個登陸點到各種礦的距離一模一樣", function()
+	local plan = island_mapgen.ore_plan()
+	local at = {}
+	for _, p in ipairs(plan) do
+		T.check(not at[p.x .. "," .. p.z], "同一格放了兩次：" .. p.x .. "," .. p.z)
+		at[p.x .. "," .. p.z] = p.node
+		T.check(p.x * p.x + p.z * p.z < island_mapgen.R ^ 2, "在島外：" .. p.x .. "," .. p.z)
+		T.check(core.registered_nodes[p.node], "沒有這種方塊：" .. p.node)
+	end
+	for _, p in ipairs(plan) do
+		T.eq(at[(-p.z) .. "," .. p.x], p.node, ("(%d,%d) 轉 90 度的那一格"):format(p.x, p.z))
+	end
+	-- 每個登陸點：到每一種方塊每一格的距離（排序後）四個點完全相同
+	local function dists(lx, lz)
+		local by = {}
+		for _, p in ipairs(plan) do
+			by[p.node] = by[p.node] or {}
+			table.insert(by[p.node], (p.x - lx) ^ 2 + (p.z - lz) ^ 2)
+		end
+		local keys = {}
+		for node, list in pairs(by) do
+			table.sort(list)
+			keys[#keys + 1] = node .. "=" .. table.concat(list, ",")
+		end
+		table.sort(keys)
+		return table.concat(keys, ";")
+	end
+	local first = dists(LANDINGS[1][1], LANDINGS[1][2])
+	for i = 2, 4 do
+		T.check(dists(LANDINGS[i][1], LANDINGS[i][2]) == first, "第 " .. i .. " 個登陸點到各礦的距離跟第一個不一樣")
+	end
+	-- 四個噴氣孔
+	local vents = 0
+	for _, p in ipairs(plan) do
+		vents = vents + (p.node == island_nodes.FUMAROLE.node and 1 or 0)
+	end
+	T.eq(vents, 4, "噴氣孔")
+end)
+
+case("礦點：砂金都在溪道裡、玉在溪道外；軸線上的礦點整個在軸線同一側（不跨地形雜訊的接縫）", function()
+	local S = island_mapgen.ORE
+	local HALF_CHANNEL = 2.5 -- 溪道半寬（公尺；island_mapgen 的 height：離對角線不到這麼遠是溪道）
+	for _, L in ipairs(S.LAYOUT) do
+		for _, c in ipairs(L.cells) do
+			local off_diag = math.abs(c[1] - c[2]) / math.sqrt(2)
+			if L.ore == "gold_ore" then
+				T.check(off_diag < HALF_CHANNEL, ("砂金 (%d,%d) 不在溪道裡"):format(c[1], c[2]))
+			elseif L.at == "diag" then
+				T.check(off_diag >= HALF_CHANNEL, ("%s (%d,%d) 泡在溪道裡"):format(L.ore, c[1], c[2]))
+			else
+				T.check(c[1] > 0 and c[2] ~= 0 and (L.mirror or c[2] > 0),
+					("%s (%d,%d) 壓在軸線上"):format(tostring(L.ore or L.node), c[1], c[2]))
+			end
+		end
+	end
+	-- 岩洞：硝土都在洞裡最深的地方；洞裡、洞口那幾格不長樹
+	local in_cave = {}
+	for _, cave in ipairs(S.caves()) do
+		for _, c in ipairs(cave.cells) do
+			in_cave[c.x .. "," .. c.z] = true
+			T.check(S.footprint(c.x, c.z), "岩洞那一格不該長東西")
+		end
+		T.check(S.footprint(cave.mouth.x, cave.mouth.z), "洞口那一格不該長東西")
+	end
+	for _, p in ipairs(S.plan()) do
+		T.check(S.footprint(p.x, p.z), "礦那一格不該長東西")
+		if p.in_cave then
+			T.check(in_cave[p.x .. "," .. p.z], ("硝土 (%d,%d) 不在岩洞裡"):format(p.x, p.z))
+		end
+	end
+	T.check(not S.footprint(300, 7), "離礦點很遠的地方照常長")
+end)
+
+case("挖法：每一種礦挖得到的東西有名字有重量；石鎬是鎬、會用壞；鎬越好越快；空手挖得動的不看鎬", function()
+	for _, m in ipairs(island_nodes.MINABLE) do
+		T.check(core.registered_items[m.item], m.zh .. " 挖下來的東西沒有註冊：" .. m.item)
+		T.check(island_items.KG[m.item], m.zh .. " 挖下來的東西沒有重量")
+		T.check(core.registered_nodes[m.node]._mine == m, m.zh .. " 的挖法寫在方塊上")
+		T.check(m.mins > 0 and m.n >= 1 and (m.level == 0 or m.level == 1), m.zh .. " 的數字")
+		T.check(not m.spent or core.registered_nodes[m.spent], m.zh .. " 挖完變成的方塊")
+	end
+	T.eq(core.registered_items["island_items:stone_pick"].groups.pick, 1, "石鎬的等級")
+	T.check(island_items.WEAR["island_items:stone_pick"], "石鎬會用壞")
+	local iron = core.registered_nodes["island_nodes:ore_iron_ore"]._mine
+	T.eq(island_nodes.mine_mins(iron, 1), iron.mins, "石鎬照表上的工時")
+	T.check(island_nodes.mine_mins(iron, 3) < island_nodes.mine_mins(iron, 2)
+		and island_nodes.mine_mins(iron, 2) < iron.mins, "銅鎬、鐵鎬依序更快")
+	local sulfur = core.registered_nodes["island_nodes:ore_sulfur"]._mine
+	T.eq(sulfur.level, 0, "硫磺空手挖得動")
+	T.eq(island_nodes.mine_mins(sulfur, 0), island_nodes.mine_mins(sulfur, 3), "空手挖得動的，有沒有鎬一樣久")
+	-- 石頭地也走同一套
+	T.eq(core.registered_nodes["island_nodes:stone"]._mine.item, "island_items:stone", "石頭地敲下來是石塊")
+end)
+
+case("挖礦的對象：寫出完整叫法才算指名（「土」不算硝土、人名裡的字不算）", function()
+	local entries = {}
+	for _, m in ipairs(island_nodes.MINABLE) do
+		entries[#entries + 1] = { key = m.key, names = m.names }
+	end
+	local function named(text)
+		local keys = {}
+		for i, e in ipairs(entries) do
+			keys[i] = e.key
+		end
+		local i = island_actors.pick_named(text, entries, keys, { strict = true, extra = island_actors.item_vocab() })
+		return i and keys[i]
+	end
+	T.eq(named("褐鐵礦"), "iron_ore", "褐鐵礦")
+	T.eq(named("挖鐵礦石"), "iron_ore", "鐵礦石")
+	T.eq(named("硫磺 北邊"), "sulfur", "硫磺")
+	T.eq(named("砂金"), "gold_ore", "砂金")
+	T.eq(named("石英"), "quartz", "石英")
+	T.eq(named("玉礦"), "jade", "玉礦")
+	T.eq(named("硝土"), "niter_earth", "硝土")
+	T.eq(named("銅礦"), "copper_ore", "銅礦")
+	T.eq(named("石頭"), "rock", "石頭")
+	T.eq(named("土"), nil, "土")
+	T.eq(named("北邊"), nil, "只有方位")
+	T.eq(named("阿玉旁邊的土"), nil, "人名裡的玉")
+	T.eq(named("石塊"), nil, "石塊是物品，不是石頭地")
+end)
+
+case("取火：石英進了礦表之後，石英配鐵器那一列用得上（火鐮、刀都算鐵器；光有石英不行）", function()
+	local Q, TINDER = "island_items:quartz", { name = "island_items:fiber", count = 1 }
+	T.check(core.registered_items[Q], "石英是礦表註冊的物品，跟取火表寫的是同一個 id")
+	local K = island_items.can_kindle
+	local ig = K({ { name = Q, count = 1 }, { name = "island_items:fire_steel", count = 1 }, TINDER }, false)
+	T.check(ig and ig.item == Q, "石英配火鐮加火絨：點得了")
+	ig = K({ { name = Q, count = 1 }, { name = "island_items:knife", count = 1 }, TINDER }, false)
+	T.check(ig and ig.item == Q, "石英配刀加火絨：點得了")
+	local none, why = K({ { name = Q, count = 1 }, TINDER }, false)
+	T.check(not none and why:find("沒有鐵器可敲", 1, true), "只有石英：" .. tostring(why))
 end)

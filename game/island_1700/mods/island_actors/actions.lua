@@ -2129,6 +2129,10 @@ function island_actors.do_dig(st, target_text, reason_text)
 			return island_actors.do_dig_pit(st, target_text, reason_text)
 		end
 	end
+	-- 對象寫了礦或石頭地的叫法：挖看得到的最近那一格（SPEC §3.5.4；mine.lua）
+	if island_actors.mine_named(st, target_text) then
+		return
+	end
 	local pos = vector.round(st.obj:get_pos())
 	local cand = {}
 	local v = pick(target_text, reason_text, island_actors.dir_of)
@@ -2138,6 +2142,12 @@ function island_actors.do_dig(st, target_text, reason_text)
 	end
 	cand[#cand + 1] = vector.offset(pos, 0, -1, 0) -- 腳邊
 	for _, tp in ipairs(cand) do
+		-- 那一格是礦或石頭地：照它自己的挖法（要不要鎬、挖多久、得到什麼）
+		local m = island_actors.minable_at(tp)
+		if m then
+			island_actors.mine_cell(st, m, tp)
+			return
+		end
 		if DIGGABLE[core.get_node(tp).name] then
 			st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = DIG_S, done = function(st2)
 				local got = DIGGABLE[core.get_node(tp).name]
