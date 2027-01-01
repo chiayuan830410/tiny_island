@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # 大腦服務的自動測試：把 claude 換成假的指令，零 token。
 # 跑法（不動主機）：tools/braintest.sh
-import importlib, json, os, stat, sys, tempfile, threading, unittest, urllib.error, urllib.request
+import importlib, json, os, re, stat, sys, tempfile, threading, unittest, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -275,9 +275,23 @@ class BrainServerTest(unittest.TestCase):
             text = open(os.path.join(HERE, name), encoding='utf-8').read()
             for word in ('consult', '查到的通則', '查通則'):
                 self.assertNotIn(word, text, name)
-        # 提示詞列的動作和清單是同一組
-        line = [l for l in open(os.path.join(HERE, 'character_system.txt'), encoding='utf-8') if l.startswith('- action')][0]
-        self.assertEqual(sorted(line.split('：', 1)[1].strip().split('／')), sorted(enum))
+
+    def test_prompt_and_schema_name_the_same_actions_and_fields(self):
+        # 提示詞和 schema 是同一組動作、同一組欄位：schema 有的動作提示詞都有一行說明，
+        # 提示詞裡出現的每個英文名（動作、欄位）schema 裡都有——拿掉的動作不會殘留，新加的不會漏寫
+        schema = json.load(open(os.path.join(HERE, 'action_schema.json'), encoding='utf-8'))
+        enum, fields = schema['properties']['action']['enum'], set(schema['properties'])
+        self.assertEqual(len(enum), len(set(enum)), '動作清單有重複')
+        text = open(os.path.join(HERE, 'character_system.txt'), encoding='utf-8').read()
+        field_part, action_part = text.split('每次回覆只能是一個 JSON', 1)[1].split('\n動作。', 1)
+        listed = re.findall(r'^- ([a-z_]+)', field_part, re.M)
+        self.assertEqual(sorted(listed), sorted(fields), '提示詞列的欄位和 schema 不是同一組')
+        described = []
+        for head in re.findall(r'^- ([a-z_／]+)：', action_part, re.M):
+            described += head.split('／')
+        self.assertEqual(sorted(described), sorted(enum), '提示詞有說明的動作和 schema 的清單不是同一組')
+        mentioned = set(re.findall(r'[a-z_]+', text)) - fields
+        self.assertEqual(mentioned - set(enum), set(), '提示詞提到了 schema 裡沒有的動作名')
 
     def test_missing_claude_is_503(self):
         self.srv_mod.CLAUDE = os.path.join(self.dir, 'no-such-binary')
