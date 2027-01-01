@@ -233,3 +233,167 @@ case("看過的動物走出視線後還記得在哪；竹竿能當柴生火", fu
 	T.eq(T.count(st, "island_items:bamboo_pole"), 1, "燒掉一根竹竿")
 	T.remove(st)
 end)
+
+-- ------------------------------------------------------------------
+-- 遺體（SPEC §4.1 死後、§4.2 遺體）
+-- ------------------------------------------------------------------
+local function has(list, s)
+	return txt(list):find(s, 1, true) ~= nil
+end
+
+case("遺體：人死了原地留下遺體和身上的東西；認識的人認得出、記住、不再當活人指路；不認識的只看得出性別年紀；東西拿得走；讀檔後還在", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(340, -120, 70)
+	clear_animals(g)
+	local a = T.actor(vector.offset(g, -3, 0, 0), {}, { name = "甲某" })
+	local b = T.actor(vector.offset(g, 3, 0, 0), {
+		{ name = "island_items:axe", count = 1 }, { name = "island_items:waterskin_empty", count = 2 } },
+		{ name = "乙某" })
+	local c = T.actor(vector.offset(g, 0, 0, -5), {}, { name = "丙某" })
+	a.known[b.id] = b.name
+	b.sex, b.age = "男", 32
+	b.body.water_deficit = b.body.weight * 0.02 * 1.5 -- 渴到外表看得出來
+	T.sleep(1)
+	T.check(has(island_actors.snapshot(a)["看到"], "乙某（東"), "活著的時候看得到他")
+	T.check(a.seen[b.id], "記了最後看到他的位置")
+	local died_at = b.obj:get_pos()
+	island_actors.die(b, "脫水")
+	T.sleep(1)
+
+	local rs = island_remains.near(g, 12)
+	T.eq(#rs, 1, "原地有一具遺體")
+	T.eq(rs[1].rec.id, b.id, "是他的")
+	T.check(vector.distance(rs[1].pos, died_at) < 2, "就在他死的地方")
+	local rpos = rs[1].pos
+
+	-- 認識的人
+	local snap = island_actors.snapshot(a)
+	T.check(has(snap["看到"], "乙某的遺體（東，幾步外），嘴唇乾裂、眼窩凹陷"), "認得出是誰：" .. txt(snap["看到"]))
+	T.check(has(snap["看到"], "地上有" .. island_actors.item_zh("island_items:axe")), "身上的東西在地上：" .. txt(snap["看到"]))
+	T.check(has(snap["記得"], "看到了乙某的遺體"), "記住了：" .. txt(snap["記得"]))
+	T.check(not has(snap["方位"], "最後看到乙某"), "不再當活人指路：" .. txt(snap["方位"]))
+	T.eq(a.seen[b.id], nil, "最後看到的位置拿掉了")
+	T.check(not core.write_json(snap):find("脫水", 1, true), "內部的死因字串不給角色")
+	T.check(not has(snap["看到"], "乙某（"), "他不再是看得到的活人")
+
+	-- 不認識的人
+	snap = island_actors.snapshot(c)
+	T.check(has(snap["看到"], "一具男人的遺體（"), "陌生人只看得出是什麼樣的人：" .. txt(snap["看到"]))
+	T.check(has(snap["看到"], "年約 30 歲，嘴唇乾裂"), "看得出大概年紀與外觀：" .. txt(snap["看到"]))
+	T.check(not core.write_json(snap):find("乙某", 1, true), "看不出名字")
+	T.check(not has(c.memory, "遺體") and not c.dead_seen, "陌生人的遺體不進記得、方位")
+
+	-- 別人拿得走他的東西（照原本的拿取與負重）
+	local axe_zh = island_actors.item_zh("island_items:axe"):gsub("（.*）", "")
+	T.intent(a, { action = "pick_up", target = axe_zh }, 60)
+	T.eq(T.count(a, "island_items:axe"), 1, "斧頭拿走了")
+	T.check(not has(island_actors.snapshot(c)["看到"], "地上有" .. island_actors.item_zh("island_items:axe")), "地上沒有斧頭了")
+
+	-- 快照不含自己：編號跟自己一樣的遺體不列
+	island_remains.place(vector.offset(g, 0, -0.5, 4), a, "測試")
+	snap = island_actors.snapshot(a)
+	T.check(not has(snap["看到"], "一具") and not has(snap["看到"], "甲某"), "看不到自己的遺體：" .. txt(snap["看到"]))
+	core.remove_node(vector.offset(g, 0, 0, 4))
+
+	-- 走遠了：方位欄講遺體在哪；說要去就走得回去
+	a.obj:set_pos(vector.offset(g, -66, 0, 0))
+	T.sleep(1)
+	snap = island_actors.snapshot(a)
+	T.check(not has(snap["看到"], "遺體"), "太遠看不到：" .. txt(snap["看到"]))
+	T.check(has(snap["方位"], "乙某的遺體在東，幾十步外"), "方位欄：" .. txt(snap["方位"]))
+	-- 稱呼裡有「水」字、身邊又有流水：還是走回遺體，不是走去水邊
+	a.known[b.id] = "乙阿水"
+	core.set_node(vector.offset(g, -66, -1, 6), { name = "island_nodes:water_source" })
+	island_actors.apply_intent(a, { action = "walk", target = "乙阿水的遺體" })
+	T.wait(function()
+		return vector.distance(a.obj:get_pos(), rpos) < 3 and a.act.kind == "idle"
+	end, 90, "走回遺體那裡")
+
+	-- 讀檔接續：死者已經不在角色表裡，看的人照存檔放回來，看到的一樣
+	island_actors.forget(b.id)
+	local rec = core.deserialize(core.serialize(island_actors.record(a)))
+	island_actors.despawn(a)
+	local back = island_actors.restore(rec)
+	T.check(back, "放回來")
+	T.sleep(1)
+	snap = island_actors.snapshot(back)
+	T.check(has(snap["看到"], "乙阿水的遺體（"), "讀檔後還認得：" .. txt(snap["看到"]))
+	T.check(back.dead_seen[b.id], "記得遺體在哪")
+	local n = 0
+	for _, m in ipairs(back.memory) do
+		n = n + (m:find("遺體", 1, true) and 1 or 0)
+	end
+	T.eq(n, 1, "同一具遺體只記一次")
+	T.remove(back)
+	T.remove(c)
+end)
+
+case("遺體：隨時間從新鮮、腐爛到白骨；腐爛了熟人還認得、陌生人只分得出大人；成了白骨，沒看過的熟人認不出、看過的還知道是誰", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(320, -300, 12)
+	clear_animals(g)
+	local function viewer(dx, dz, name, knows)
+		local st = T.actor(vector.offset(g, dx, 0, dz), {}, { name = name })
+		return st
+	end
+	local b = T.actor(g, {}, { name = "乙某" })
+	b.sex, b.age = "女", 24
+	local a, c, d, e = viewer(-4, 0, "甲某"), viewer(4, 0, "丙某"), viewer(0, 4, "丁某"), viewer(0, -4, "戊某")
+	a.known[b.id], d.known[b.id], e.known[b.id] = b.name, b.name, b.name
+	T.sleep(1)
+	island_actors.die(b, "飢餓")
+	T.sleep(1)
+	local rpos = island_remains.near(g, 6)[1].pos
+	local function node()
+		return core.get_node(rpos).name
+	end
+	T.check(node():find("remains_fresh", 1, true), "一開始是新鮮的：" .. node())
+	T.check(has(island_actors.snapshot(a)["看到"], "乙某的遺體（"), "甲認出來了")
+	T.check(has(island_actors.snapshot(c)["看到"], "一具女人的遺體（"), "陌生人看得出是女人")
+
+	-- 第 3 天：腐爛
+	island_clock.advance(3 * 86400)
+	local snap = island_actors.snapshot(a)
+	T.check(has(snap["看到"], "乙某的遺體（東，幾步外），已經腐爛"), "看過的人：" .. txt(snap["看到"]))
+	T.check(not has(snap["看到"], "面目認不出來"), "認得的人不講認不出來")
+	snap = island_actors.snapshot(e)
+	T.check(has(snap["看到"], "乙某的遺體（"), "腐爛了，第一次看到的熟人還認得：" .. txt(snap["看到"]))
+	T.check(has(e.memory, "看到了乙某的遺體"), "也記住了")
+	snap = island_actors.snapshot(c)
+	T.check(has(snap["看到"], "一具大人的遺體（"), "陌生人只分得出大人：" .. txt(snap["看到"]))
+	T.check(has(snap["看到"], "已經腐爛，面目認不出來"), "外觀：" .. txt(snap["看到"]))
+	T.wait(function() return node():find("remains_decay", 1, true) end, 50, "畫面上的樣子換成腐爛")
+
+	-- 第 43 天：白骨
+	island_clock.advance(40 * 86400)
+	T.check(has(island_actors.snapshot(a)["看到"], "乙某的骨骸（"), "看過的人還知道是誰")
+	snap = island_actors.snapshot(d)
+	T.check(has(snap["看到"], "一具大人的骨骸（"), "沒看過的熟人認不出：" .. txt(snap["看到"]))
+	T.check(not has(snap["看到"], "乙某") and not has(d.memory, "乙某") and not d.dead_seen, "也就不會記成是她")
+	T.check(has(island_actors.snapshot(c)["看到"], "一具大人的骨骸（"), "陌生人")
+	T.wait(function() return node() == "island_actors:remains_bones" end, 50, "畫面上的樣子換成白骨")
+	T.eq(island_remains.read(rpos).cause, "飢餓", "死因還在遺體的資料裡（給觀察者）")
+	for _, st in ipairs({ a, c, d, e }) do
+		T.remove(st)
+	end
+end)
+
+case("遺體：掉進深水沉到水底，岸上看不到；淺水裡的看得到", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(380, -230, 12)
+	clear_animals(g)
+	local a = T.actor(g, {}, { name = "甲某" })
+	-- 東邊一個三格深的水坑、西邊一個一格深的
+	for dy = -3, -1 do
+		core.set_node(vector.offset(g, 4, dy, 0), { name = "island_nodes:water_source" })
+	end
+	core.set_node(vector.offset(g, -4, -1, 0), { name = "island_nodes:water_source" })
+	local deep = island_remains.place(vector.offset(g, 4, -0.5, 0), { id = 90001, name = "丙", skin = "blue" }, "溺水")
+	T.eq(deep.y, g.y - 3, "沉到水底")
+	T.check(not has(island_actors.snapshot(a)["看到"], "遺體"), "水面下的看不到")
+	local shallow = island_remains.place(vector.offset(g, -4, -0.5, 0), { id = 90002, name = "丁", skin = "blue" }, "溺水")
+	T.eq(shallow.y, g.y - 1, "淺水裡")
+	T.check(has(island_actors.snapshot(a)["看到"], "一具遺體（西，幾步外）"), "淺水裡的看得到："
+		.. txt(island_actors.snapshot(a)["看到"]))
+	T.remove(a)
+end)
