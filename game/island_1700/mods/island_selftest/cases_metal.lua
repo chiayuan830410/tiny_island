@@ -208,9 +208,13 @@ case("打鐵：要燒著的鍛爐、石砧、鎚、夾、風箱，少一樣做�
 		return
 	end
 	local C = I .. "charcoal"
-	local st, base = stand({ { name = I .. "flint_steel", count = 1 }, { name = C, count = island_items.metal_n_of(C, 60) }, -- 木炭 60 公斤（一個一斤）
+	-- 身上只帶鍛爐生火的炭；打鐵用的 60 公斤木炭（一個一斤）堆在腳邊——材料放在腳邊也算（SPEC §4.6.1），
+	-- 全揹在身上會超過拿得動的上限，後來拿到手的風箱就落在地上、不算在手上
+	local st, base = stand({ { name = I .. "flint_steel", count = 1 }, { name = C, count = island_items.forge_fuel()[C] },
 		{ name = I .. "iron_bloom", count = 6 }, { name = I .. "handle", count = 1 },
-		{ name = I .. "stone_hammer", count = 1 }, { name = I .. "iron_tongs", count = 1 } })
+		{ name = I .. "stone_hammer", count = 1 }, { name = I .. "iron_tongs", count = 1 },
+		{ name = I .. "knife", count = 1 } }) -- 裝柄要有刃的工具削柄頭（SPEC §4.6 換柄、§4.6.1 步驟 10）
+	island_items.drop(base, C, island_items.metal_n_of(C, 60))
 	local east, west = vector.offset(base, 1, 0, 0), vector.offset(base, -1, 0, 0)
 	core.set_node(east, { name = FORGE })
 	T.eq(T.intent(st, { action = "craft", target = "鐵料" }, 20), "沒有趁手的工具，做不了", "沒有風箱")
@@ -226,7 +230,8 @@ case("打鐵：要燒著的鍛爐、石砧、鎚、夾、風箱，少一樣做�
 	T.eq(T.count(st, I .. "iron_bar"), 15, "六塊粗鐵（3 公斤）得十五小塊鐵料（1.5 公斤）")
 	T.eq(T.intent(st, { action = "craft", target = "斧刃" }, 200), "做好了：斧刃", "十五小塊鐵料打一個斧刃")
 	T.eq(T.count(st, I .. "iron_bar"), 0, "鐵料用完")
-	T.eq(T.intent(st, { action = "craft", target = "斧頭" }, 60), "做好了：斧頭", "斧刃裝上木柄")
+	-- 對象寫「斧頭」對到的是換柄那一條配方，回報照配方名（跟 wear 組的換柄同一句）
+	T.eq(T.intent(st, { action = "craft", target = "斧頭" }, 60), "做好了：斧頭換柄", "斧刃裝上木柄")
 	T.eq(T.count(st, I .. "axe"), 1, "一把斧頭")
 	for _, name in ipairs({ "stone_hammer", "bellows", "iron_tongs" }) do
 		local e = island_actors.entry_by_name(st, I .. name)
