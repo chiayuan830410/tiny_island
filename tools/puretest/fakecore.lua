@@ -41,6 +41,9 @@ function M.load(mods_dir, mods, extra)
 	local function sealed(def)
 		return setmetatable(def, { __newindex = function() end })
 	end
+	-- 開機時所有 mod 都載完才跑的那一批（register_on_mods_loaded）：假引擎也要跑，
+	-- 不然只在那裡補上的資料（例如有陶碗才加的油燈配方）純計算測試看不到（2027-01-02：油燈第二條配方漏寫拆除工時，
+	-- 純計算測試沒抓到、真引擎才抓到）
 	local on_loaded = {}
 	local real = {
 		settings = {

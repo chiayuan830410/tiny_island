@@ -244,21 +244,36 @@ local function ground_y(x, z)
 	end
 end
 
--- 把一船人和貨放上沙灘。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）
-function island_opening.land(ship, plan, model)
+-- 一艘船在沙灘上的擺法：貨箱那一格、每個人站的那一格的 (x,z)（第 i 個人＝people[i]）。
+-- 上岸（land）和自動測試「登陸點都在乾地上」共用這一份
+function island_opening.layout(ship)
 	-- 沙灘上的座標系：inward＝往島內、along＝沿著海岸
 	local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
 	local inx, inz = -ship.x / len, -ship.z / len
 	local alx, alz = -inz, inx
-	local function spot(inward, along)
-		local x = math.floor(ship.x + inx * inward + alx * along + 0.5)
-		local z = math.floor(ship.z + inz * inward + alz * along + 0.5)
-		local y = ground_y(x, z)
-		return y and { x = x, y = y, z = z }
+	local function at(inward, along)
+		return { x = math.floor(ship.x + inx * inward + alx * along + 0.5),
+			z = math.floor(ship.z + inz * inward + alz * along + 0.5) }
+	end
+	local people = {}
+	for i = 1, PEOPLE do
+		-- 兩排、每排五個人，間隔兩公尺
+		people[i] = at(((i - 1) % 2) * 2, (math.floor((i - 1) / 2) - 2) * 2)
+	end
+	return at(CRATE_INWARD_M, 0), people
+end
+island_opening.ground_y = ground_y
+
+-- 把一船人和貨放上沙灘。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）
+function island_opening.land(ship, plan, model)
+	local crate_at, people_at = island_opening.layout(ship)
+	local function spot(c)
+		local y = c and ground_y(c.x, c.z)
+		return y and { x = c.x, y = y, z = c.z }
 	end
 
 	-- 貨箱：船上帶來的東西全部裝在裡面（SPEC §8.3）
-	local crate_pos = spot(CRATE_INWARD_M, 0)
+	local crate_pos = spot(crate_at)
 	if not crate_pos then
 		return nil, ship.zh .. " 的貨箱放不上沙灘"
 	end
@@ -283,8 +298,7 @@ function island_opening.land(ship, plan, model)
 
 	local landed = {}
 	for i, p in ipairs(plan.people) do
-		-- 兩排、每排五個人，間隔兩公尺
-		local pos = spot(((i - 1) % 2) * 2, (math.floor((i - 1) / 2) - 2) * 2)
+		local pos = spot(people_at[i])
 		local st = pos and island_actors.spawn(p.name, pos, ship.skin)
 		if not st then
 			return nil, ship.zh .. " 的 " .. p.name .. " 放不上沙灘"

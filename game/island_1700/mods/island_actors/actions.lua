@@ -300,8 +300,12 @@ island_clock.on_tick(function(dt)
 				end
 				-- 火燒到身邊（SPEC §4.1 燒傷）：手上的事停下來（被火燙到的人不會照樣把地鋤完），睡著的也醒；
 				-- 從「在旁邊」變成「燒到身上」再響一次
+				-- 正在撲火（put_out）的人本來就站在火邊（搆得到的火＝就在旁邊 3 m＝燙人的距離）：火在旁邊不打斷他，
+				-- 不然撲火做不做得完看身體這一拍輪到哪裡；火燒到身上照樣打斷（SPEC §4.1 燒傷）
 				local heat = st.body.heat
-				if heat and st.heat_alerted ~= heat then
+				if heat == "near" and st.act.fights_fire and st.heat_alerted ~= heat then
+					st.heat_alerted = heat
+				elseif heat and st.heat_alerted ~= heat then
 					st.heat_alerted = heat
 					st.wake = heat == "flame" and "火燒到身上了" or "火燒到身邊了，熱得皮膚發痛"
 					if k ~= "idle" then
@@ -1508,7 +1512,7 @@ function island_actors.do_put_out(st, target)
 		return
 	end
 	if island_actors.held_water(st, target) then
-		st.act = { kind = "busy", effort = island_actors.EFFORT.put_out, left = PUT_OUT.splash_s, done = function(st2)
+		st.act = { kind = "busy", effort = island_actors.EFFORT.put_out, fights_fire = true, left = PUT_OUT.splash_s, done = function(st2)
 			local c, name = island_actors.held_water(st2, target)
 			if not c then
 				st2.wake = "身上沒有水了"
@@ -1552,7 +1556,7 @@ function island_actors.do_put_out(st, target)
 		return
 	end
 	local rounds = math.min(PUT_OUT.beat_max, #flames)
-	st.act = { kind = "busy", effort = island_actors.EFFORT.put_out, left = PUT_OUT.beat_s * rounds, hand = tool.name, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.put_out, fights_fire = true, left = PUT_OUT.beat_s * rounds, hand = tool.name, done = function(st2)
 		local p2 = st2.obj:get_pos()
 		local F, ros_max = island_fire.model.FUELS, island_fire.model.CFG.beat_ros_max
 		local n, fierce, other = 0, 0, nil
@@ -1965,6 +1969,20 @@ function island_actors.do_craft(st, target, reason)
 			end
 		end
 	end
+	-- 燒炭要在挖好的空炭坑旁邊：先看身邊的坑，再看材料——坑已經蓋上土在悶燒，
+	-- 材料自然早就堆進去了，講「缺原木」「缺土堆」是答非所問（SPEC §3.5.3「燒炭」第 2 步）
+	local pit
+	if recipe.pit then
+		local pos = st.obj:get_pos()
+		local PIT = island_items.CHARCOAL
+		pit = core.find_node_near(pos, PIT.reach_m, { PIT.pit })
+		if not pit then
+			st.wake = core.find_node_near(pos, PIT.reach_m, { PIT.pit_lit }) and "身邊的炭坑已經蓋上土在悶燒了"
+				or "身邊沒有挖好的炭坑"
+			st.act = { kind = "idle" }
+			return
+		end
+	end
 	for iname, cnt in pairs(recipe.ingredients) do
 		if not has_material(st, iname, cnt, recipe.in_place or recipe.pit or recipe.ground) then
 			-- 材料是「裝著水的容器」時講清楚缺的是水，不然身上明明有空鍋卻說缺鐵鍋
@@ -2017,18 +2035,9 @@ function island_actors.do_craft(st, target, reason)
 			return
 		end
 	end
-	-- 燒炭：要在挖好的空炭坑旁邊，要點得著火（取火表的任何一種法子，SPEC §3.5.1「取火」）
+	-- 燒炭：要點得著火（取火表的任何一種法子，SPEC §3.5.1「取火」）；坑在上面材料之前就找好了
 	local C = island_items.CHARCOAL
-	local pit
-	if recipe.pit then
-		local pos = st.obj:get_pos()
-		pit = core.find_node_near(pos, C.reach_m, { C.pit })
-		if not pit then
-			st.wake = core.find_node_near(pos, C.reach_m, { C.pit_lit }) and "身邊的炭坑已經蓋上土在悶燒了"
-				or "身邊沒有挖好的炭坑"
-			st.act = { kind = "idle" }
-			return
-		end
+	if pit then
 		local _, no_fire = island_items.can_kindle(st.held, fire_beside(st))
 		if no_fire then
 			st.wake = "炭坑點不著：" .. no_fire

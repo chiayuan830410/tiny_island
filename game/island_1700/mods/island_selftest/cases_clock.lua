@@ -414,8 +414,12 @@ local function third_failure(st)
 	return (core.get_us_time() - t0) / 1e6, island_clock.now() - s0
 end
 
+-- 這兩個案例的場地：島上的陸地（離島心約 360 m），不跟這一組別的案例的場地重疊。
+-- （原本寫 (200, 610)：離島心 642 m，島半徑只有 500 m，是海；T.ground 往下找到 -10 m 就停，那裡海床在 -16 m）
+local RETRY_SITE = { 120, 340 }
+
 case("時鐘：擋模型亂試的等待是真實秒，1、5、1/20 倍都一樣；看一圈本身仍是模擬秒", function()
-	local g = T.flat(200, 610, 14)
+	local g = T.flat(RETRY_SITE[1], RETRY_SITE[2], 14)
 	for _, key in ipairs({ "1", "5", "1/20" }) do
 		T.speed(key)
 		local st = T.actor(g, {})
@@ -443,7 +447,7 @@ end)
 
 case("時鐘：世界暫停時，擋模型亂試的等待不倒數、世界不走；繼續後接著等完", function()
 	T.speed("1")
-	local g = T.flat(200, 610, 14)
+	local g = T.flat(RETRY_SITE[1], RETRY_SITE[2], 14)
 	local st = T.actor(g, {})
 	T.sleep(1)
 	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })

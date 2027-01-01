@@ -70,6 +70,52 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	T.remove(st)
 end)
 
+-- 四個登陸點（人站的每一格、貨箱那一格）都是乾的陸地，四個方向一模一樣（SPEC §8.3、§3.1 四向公平）。
+-- 東岸 x≈476–496 一帶有比海面低的窪地（海水灌進來成潟湖）；登陸點在它內側，這裡釘住不要落進水裡
+case("四個登陸點：人站的每一格、貨箱那一格都是乾地，四個方向的高度、地面一模一樣", function()
+	local function liquid(p)
+		local def = core.registered_nodes[core.get_node(p).name]
+		return def and def.liquidtype and def.liquidtype ~= "none"
+	end
+	local ref
+	for _, ship in ipairs(island_opening.SHIPS) do
+		local crate, people = island_opening.layout(ship)
+		local cells = { crate }
+		for _, c in ipairs(people) do
+			cells[#cells + 1] = c
+		end
+		local got = T.emerge({ x = ship.x - 24, y = -16, z = ship.z - 24 }, { x = ship.x + 24, y = 60, z = ship.z + 24 }, function()
+			local out = {}
+			for i, c in ipairs(cells) do
+				local y = island_opening.ground_y(c.x, c.z)
+				local what = ("%s的第 %d 格 (%d,%d)"):format(ship.zh, i, c.x, c.z)
+				T.check(y, what .. "找得到地面")
+				T.check(not liquid({ x = c.x, y = y, z = c.z }) and not liquid({ x = c.x, y = y + 1, z = c.z }),
+					what .. "是乾地（站的那一格沒有水）")
+				out[i] = y .. " " .. core.get_node({ x = c.x, y = y - 1, z = c.z }).name
+			end
+			return table.concat(out, "｜")
+		end)
+		core.log("action", "[selftest] 　" .. ship.zh .. "：" .. got)
+		ref = ref or got
+		T.eq(got, ref, ship.zh .. "跟" .. island_opening.SHIPS[1].zh .. "一樣（每一格的高度與地面）")
+		-- 登陸點往海那一段的地形（印出來看：岸邊有沒有比海面低、灌了海水的窪地）
+		local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
+		local ux, uz = ship.x / len, ship.z / len
+		local prof = T.emerge({ x = math.min(ship.x, ux * 515) - 2, y = -8, z = math.min(ship.z, uz * 515) - 2 },
+			{ x = math.max(ship.x, ux * 515) + 2, y = 8, z = math.max(ship.z, uz * 515) + 2 }, function()
+			local out = {}
+			for r = 450, 510, 2 do
+				local x, z = math.floor(ux * r + 0.5), math.floor(uz * r + 0.5)
+				local h = island_mapgen.height(x, z)
+				out[#out + 1] = r .. ":" .. h .. (liquid({ x = x, y = h + 1, z = z }) and "水" or "")
+			end
+			return table.concat(out, " ")
+		end)
+		core.log("action", "[selftest] 　" .. ship.zh .. "往海：" .. prof)
+	end
+end)
+
 case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是誰和同船的人、不認得別船的人", function()
 	local ship, other = island_opening.SHIPS[1], island_opening.SHIPS[4]
 	T.ground(ship.x, ship.z)
@@ -124,16 +170,29 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	local cargo_txt = self_txt:match("出發時船上帶的東西（都裝在貨箱裡）：([^｜]*)") or ""
 	T.check(not cargo_txt:find("雞", 1, true), "牲口不列在「裝在貨箱裡」那一句：" .. cargo_txt)
 	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
-	-- 貨箱在幾步外：方位欄跟「看到」欄講的遠近一樣（SPEC §4.2「就在旁邊」＝3 m）
-	local cw = island_actors.dist_word(vector.distance(me.obj:get_pos(), cpos))
-	local crate_seen
-	for _, s in ipairs(snap["看到"]) do
-		if s:find("一個貨箱（", 1, true) == 1 then
-			crate_seen = s
+	-- 貨箱在幾步外：方位欄跟「看到」欄講的遠近一樣（SPEC §4.2「就在旁邊」＝3 m）。
+	-- 每個人都比：登陸點在海邊的樹林帶裡（樹長到離島心 465 m，登陸點在 450 m），有的人跟貨箱之間隔著一棵樹的樹幹，
+	-- 他的「看到」欄就沒有貨箱（看不到是對的）；看得到的人，講的遠近都要跟方位欄一樣
+	local n_seen = 0
+	for _, who in ipairs(landed) do
+		local wsnap = island_actors.snapshot(who)
+		local cw = island_actors.dist_word(vector.distance(who.obj:get_pos(), cpos))
+		local crate_seen
+		for _, s in ipairs(wsnap["看到"]) do
+			if s:find("一個貨箱（", 1, true) == 1 then
+				crate_seen = s
+			end
 		end
+		if crate_seen then
+			n_seen = n_seen + 1
+			T.check(crate_seen:find(cw, 1, true), who.name .. " 看到欄講貨箱" .. cw .. "：" .. crate_seen)
+		else
+			T.eq(island_actors.crate_seen(who.obj:get_pos()), nil, who.name .. " 看到欄沒有貨箱，是因為真的看不到")
+		end
+		T.check(wsnap["方位"][1]:find(cw, 1, true), who.name .. " 方位欄也講" .. cw .. "：" .. wsnap["方位"][1])
 	end
-	T.check(crate_seen and crate_seen:find(cw, 1, true), "看到欄講貨箱" .. cw .. "：" .. tostring(crate_seen))
-	T.check(snap["方位"][1]:find(cw, 1, true), "方位欄也講" .. cw .. "：" .. snap["方位"][1])
+	core.log("action", ("[selftest] 　十個人裡 %d 個看得到貨箱"):format(n_seen))
+	T.check(n_seen >= 5, "大多數人看得到貨箱（" .. n_seen .. " 個）")
 	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
 	local seen = table.concat(snap["看到"], "｜")
 	T.check(seen:find("陳石（", 1, true), "認得同船的人：" .. seen)

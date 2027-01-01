@@ -324,11 +324,21 @@ island_actors.log_event = log_event
 -- 動作指派（之後由大腦橋呼叫；自測指令也走這裡）
 -- ------------------------------------------------------------------
 
+-- 從 from 直線走得到 target 嗎——照世界自己的走路規則（island_move：人跨得上 2.3 m、站在梯子那一格多爬幾格），
+-- 不碰水（碰到水就交給引擎尋路，跟原本一樣繞）
+local STRAIGHT_OPTS = setmetatable({ wade = 0 }, { __index = BODY })
+local function straight_ok(from, target)
+	local _, _, status = island_move.advance(from, target.x, target.z, math.huge, STRAIGHT_OPTS)
+	return status == "arrived"
+end
+
 -- 走到某點，之後接著做 then_act（可為 nil）
 function island_actors.walk_to(st, target, then_act)
 	local from = st.obj:get_pos()
-	-- find_path 需要可走表面；先直線退路：尋路失敗就直線走
-	local path = core.find_path(from, target, 48, 2, 2, "A*_noprefetch")
+	-- 直線走得到就直線走；走不到才請引擎尋路（SPEC §5「移動的做法」）。
+	-- 引擎的尋路不認梯子、也只跨兩格：全交給它，搭了梯子的牆一律繞過去，梯子等於沒用。
+	-- find_path 需要可走表面；尋路失敗就直線走
+	local path = not straight_ok(from, target) and core.find_path(from, target, 48, 2, 2, "A*_noprefetch")
 	st.path = path or { target }
 	st.path_i = 1
 	st.act = { kind = "walk", target = target }

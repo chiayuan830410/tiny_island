@@ -460,6 +460,18 @@ local SALVAGE = {
 	{ "island_nodes:bamboo_shelf", "竹架", { ["island_items:bamboo_pole"] = 4 }, "得回竹竿×4；繩子收不回來" },
 	{ "island_nodes:cabinet", "木櫃", { ["island_items:plank"] = 6 }, "得回木板×6；藤條收不回來" },
 	{ "island_nodes:sign", "木牌", { ["island_items:plank"] = 1 }, "得回木板×1" },
+	-- 陶、磚瓦、煉鐵打鐵、織布（SPEC §4.5「拆除得回」表的後半段）
+	{ "island_nodes:kiln", "窯", { ["island_items:stone"] = 8 }, "得回石塊×8；黏土收不回來" },
+	{ "island_nodes:kiln_lit", "窯", { ["island_items:stone"] = 8 }, "得回石塊×8；黏土收不回來" },
+	{ "island_nodes:brick_wall", "磚牆", { ["island_items:brick"] = 8 }, "得回磚×8；土堆收不回來" },
+	{ "island_nodes:tile_roof", "瓦頂", { ["island_items:bamboo_pole"] = 2, ["island_items:roof_tile"] = 8 }, "得回竹竿×2、瓦×8" },
+	{ "island_nodes:bloomery", "煉爐", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3；茅草收不回來；土堆只剩 3 個能用" },
+	{ "island_nodes:bloomery_lit", "煉爐", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3；茅草收不回來；土堆只剩 3 個能用" },
+	{ "island_nodes:bloomery_cold", "煉爐", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3；茅草收不回來；土堆只剩 3 個能用" },
+	{ "island_nodes:forge", "鍛爐", { ["island_items:stone"] = 4 }, "得回石塊×4；土堆收不回來" },
+	{ "island_nodes:forge_lit", "鍛爐", { ["island_items:stone"] = 4 }, "得回石塊×4；土堆收不回來" },
+	{ "island_nodes:stone_anvil", "石砧", { ["island_items:stone"] = 6 }, "得回石塊×6" },
+	{ "island_nodes:loom", "織布機", { ["island_items:bamboo_pole"] = 1 }, "得回竹竿×1；原木、繩子收不回來；竹竿只剩 1 個能用" },
 }
 -- 整個拿得起來的（_portable）不拆：拿回來的是它自己（cases_furnishing 另外測）；點著的火把、油燈拿不起來
 local WHOLE = {
@@ -476,7 +488,10 @@ case("拆除得回：每一種構件拆下來得回的是材料、有損耗；�
 	end
 	for name, def in pairs(core.registered_nodes) do
 		if def.groups and (def.groups.buildpart or 0) > 0 then
-			T.check(listed[name] or WHOLE[name], "構件 " .. name .. " 沒有拆除得回的測試")
+			-- 放著等的加工（釀酒、曬架）收下來的是材料或成品，不在「拆除得回」表裡（SPEC §3.5.1「放著等的加工」），
+			-- cases_production 另外測；認的是它的群組與欄位，不是名字
+			local process = (def.groups.waiting or 0) > 0 or def._made_from ~= nil
+			T.check(listed[name] or WHOLE[name] or process, "構件 " .. name .. " 沒有拆除得回的測試")
 			-- 兩張表要跟資料對得上：整個拿得起來的（或它點著的樣子）才能列在 WHOLE
 			local base = core.registered_nodes[def._same_part or name]
 			T.eq(WHOLE[name] == true, base._portable == true, name .. " 是不是整個拿得起來")

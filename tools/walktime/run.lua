@@ -15,7 +15,8 @@ dofile("/tools/puretest/fakecore.lua").load(MODS,
 
 -- 雜訊重做得對不對：引擎實際生成的兩處（伺服器日誌 2027-01-01 的 [streamprobe]、[shoreprobe]）
 assert(island_mapgen.height(106, 106) == 39, "雜訊跟引擎對不上（106,106）")
-assert(island_mapgen.height(495, 0) == -1 and island_mapgen.height(505, 0) == 0, "雜訊跟引擎對不上（東岸）")
+-- 東岸在軸線上：2027-01-02 軸線接縫接起來之後這兩柱的高度跟著變（原本 -1、0）
+assert(island_mapgen.height(495, 0) == 0 and island_mapgen.height(505, 0) == 0, "雜訊跟引擎對不上（東岸）")
 
 local BODY, P, C = island_actors.BODY, island_pace, island_pace.CFG
 local EXT = 560 -- 量到離島心多遠（公尺）；含岸外的淺海
