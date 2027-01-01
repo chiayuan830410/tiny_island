@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# tools/playreport 純邏輯的測試（小的假資料，零 token）。跑法：tools/braintest.sh
+import json, os, sys, tempfile, unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import playreport as P
+
+R = P.load_rules()
+UTC8 = P.tz_from_offset('+0800')
+
+
+def call(t, name, action, just='到了', ship='south', dur=2.0, body=('不渴',), target='', to='', kind='decide', cost=0.01):
+    snap = {'剛剛': just, '身體': list(body)}
+    intent = {'action': action, 'reason': 'x'}
+    if target:
+        intent['target'] = target
+    if to:
+        intent['to'] = to
+    return {'t': t, 'kind': kind, 'ship': ship, 'name': name, 'dur_ms': int(dur * 1000), 'cost': cost,
+            'intent': intent, 'input': json.dumps(snap, ensure_ascii=False)}
+
+
+def logline(epoch, text, level='ACTION'):
+    import datetime as dt
+    stamp = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+    return '%s: %s[Server]: %s\n' % (stamp, level, text)
+
+
+class Rules(unittest.TestCase):
+    def test_table_is_consistent(self):
+        cats = {c['id'] for c in R['categories']}
+        mss = {m['id'] for m in R['milestones']}
+        for o in R['outcomes']:
+            self.assertIn(o['category'], cats, o['pattern'])
+            for m in o.get('milestones', []):
+                self.assertIn(m, mss, o['pattern'])
+        for need in ('blocked', 'not_found', 'unheard', 'repeat', 'sleep_severe', 'other_fail'):
+            self.assertIn(need, cats)
+
+    def test_clauses(self):
+        self.assertEqual(P.clauses('話說完了；附近沒有人聽到'), ['話說完了', '附近沒有人聽到'])
+        self.assertEqual(P.clauses(['到了', '剛才那句話附近沒有人聽到']), ['到了', '剛才那句話附近沒有人聽到'])
+        self.assertEqual(P.clauses(''), [])
+
+    def test_classify(self):
+        cases = {
+            '被樹木草叢擋著，繞了幾次都擠不過去': ('blocked', []),
+            '往陳小安那邊是深水，沒有往前走': ('blocked', []),
+            '看不到那個地方，不知道往哪邊走，沒有動': ('not_found', []),
+            '走到最後看到陳阿福的地方，沒看到他，話沒說出口': ('not_found', []),
+            '附近沒有人聽到': ('unheard', []),
+            '林阿秀不在聽得到的地方': ('unheard', []),
+            '剛才那句話附近沒有人聽到': ('side_unheard', []),
+            '已經在貨箱旁邊了': ('already_there', []),
+            '材料不夠，缺纖維': ('other_fail', []),
+            '捧起溪水喝了，口不渴了': ('ok', ['drank']),
+            '水囊裝滿了': ('ok', ['filled']),
+            '做好了：竹牆片': ('ok', ['crafted']),
+            '山羌倒下了，東西散落在地上': ('ok', ['hunted']),
+            '樹倒了，東西散落在地上': ('ok', ['chopped']),
+            '把竹牆安好了': ('ok', ['built']),
+            '走了一段，看到了一隻雞，停下來了': ('progress', []),
+            '睡飽了，醒來，現在是深夜': ('ok', []),
+            '一句從沒見過的結果': (None, []),
+        }
+        for text, want in cases.items():
+            self.assertEqual(P.classify_clause(text, R), want, text)
+
+
+class Judge(unittest.TestCase):
+    def people(self, calls):
+        return P.build_people(calls, 0, 1e12)
+
+    def test_outcome_is_next_snapshot(self):
+        ds = self.people([call(10, '甲', 'walk', just='船靠了岸'), call(20, '甲', 'walk', just='被樹木草叢擋著'),
+                          call(30, '甲', 'observe', just='到了')])[('south', '甲')]
+        self.assertEqual([d['outcome'] for d in ds], ['被樹木草叢擋著', '到了', None])
+        P.judge(ds, R)
+        self.assertEqual([d['wasted'] for d in ds], [True, False, False])
+
+    def test_same_name_other_ship_is_another_person(self):
+        pp = self.people([call(10, '陳阿福', 'walk', ship='east'), call(11, '陳阿福', 'walk', ship='west')])
+        self.assertEqual(set(pp), {('east', '陳阿福'), ('west', '陳阿福')})
+
+    def test_repeat_needs_three_failed_in_a_row(self):
+        n = R['thresholds']['repeat_min_count']
+        fail = [call(10 * i, '甲', 'walk', target='貨箱', just='被樹木草叢擋著') for i in range(n + 2)]
+        ds = self.people(fail)[('south', '甲')]
+        P.judge(ds, R)
+        self.assertEqual(sum('repeat' in d['cats'] for d in ds), 2)  # 第 n、n+1 個（最後一個沒結果、不算）
+        self.assertNotIn('repeat', ds[n - 2]['cats'])
+
+    def test_repeat_successful_travel_is_not_repeat(self):
+        ds = self.people([call(10 * i, '甲', 'walk', target='東邊', just='到了') for i in range(6)])[('south', '甲')]
+        P.judge(ds, R)
+        self.assertFalse(any('repeat' in d['cats'] for d in ds))
+
+    def test_repeat_observe_counts_even_if_ok(self):
+        ds = self.people([call(10 * i, '甲', 'observe', just='四周看了一圈') for i in range(5)])[('south', '甲')]
+        P.judge(ds, R)
+        self.assertEqual(sum('repeat' in d['cats'] for d in ds), 2)
+
+    def test_repeat_exempt_speak(self):
+        ds = self.people([call(10 * i, '甲', 'speak', to='乙', just='話說完了；附近沒有人聽到')
+                          for i in range(5)])[('south', '甲')]
+        P.judge(ds, R)
+        self.assertFalse(any('repeat' in d['cats'] for d in ds))
+        self.assertTrue(all('unheard' in d['cats'] for d in ds[:-1]))
+
+    def test_sleep_when_severely_thirsty(self):
+        ds = self.people([call(10, '甲', 'sleep', body=['渴得頭昏']), call(20, '甲', 'sleep', body=['有點渴']),
+                          call(30, '甲', 'walk')])[('south', '甲')]
+        P.judge(ds, R)
+        self.assertEqual(['sleep_severe' in d['cats'] for d in ds], [True, False, False])
+
+    def test_side_unheard_is_not_wasted(self):
+        ds = self.people([call(10, '甲', 'observe'), call(20, '甲', 'walk', just='四周看了一圈；剛才那句話附近沒有人聽到')])[
+            ('south', '甲')]
+        unknown = P.judge(ds, R)
+        self.assertEqual(unknown, [])
+        self.assertIn('side_unheard', ds[0]['cats'])
+        self.assertFalse(ds[0]['wasted'])
+
+    def test_unknown_clause_is_reported(self):
+        ds = self.people([call(10, '甲', 'walk'), call(20, '甲', 'walk', just='到了；天上掉下一塊石頭')])[('south', '甲')]
+        self.assertEqual(P.judge(ds, R), ['天上掉下一塊石頭'])
+
+
+class TimeSplit(unittest.TestCase):
+    def test_wait_then_action(self):
+        # 0–5 等模型、5–15 走路、15–20 等、20–30 observe（站著）
+        ds = P.build_people([call(5, '甲', 'walk', dur=5), call(20, '甲', 'observe', dur=5)], 0, 1e9)[('south', '甲')]
+        s = P.time_split(ds, 0, 30, [], R)
+        self.assertEqual((s['wait'], s['walk'], s['stand'], s['work'], s['sleep']), (10, 10, 10, 0, 0))
+
+    def test_excluded_is_cut_out(self):
+        ds = P.build_people([call(5, '甲', 'chop_tree', dur=5)], 0, 1e9)[('south', '甲')]
+        s = P.time_split(ds, 0, 30, [(10, 14, '遊戲伺服器重啟')], R)
+        self.assertEqual((s['wait'], s['work'], s['excluded']), (5, 21, 4))
+
+    def test_before_first_call_is_standing(self):
+        ds = P.build_people([call(15, '甲', 'sleep', dur=5)], 0, 1e9)[('south', '甲')]
+        s = P.time_split(ds, 0, 20, [], R)
+        self.assertEqual((s['stand'], s['wait'], s['sleep']), (10, 5, 5))
+
+
+class LogFacts(unittest.TestCase):
+    def facts(self, lines, t_from=0, t_to=1e12):
+        return P.log_facts(P.parse_log(lines), R, t_from, t_to)
+
+    def test_landing_death_restart(self):
+        base = 1798772900
+        lines = [
+            'banner line without time\n',
+            logline(base - 100, 'Server for gameid="island_1700" listening on 0.0.0.0:30000.'),
+            logline(base, '[island_opening] 開局第一步：生成全島'),
+            logline(base + 30, '[island_opening] 南船 上岸：3 人、船貨 2161 公斤／31.02 兩'),
+            logline(base + 500, 'Server: Shutting down'),
+            logline(base + 501, 'Server for gameid="island_1700" listening on 0.0.0.0:30000.'),
+            logline(base + 507, '[island_actors] 讀檔：12 人放回原地'),
+            logline(base + 900, '[actor:陳阿福] 死了（脫水）'),
+            logline(base + 950, '[island_speed] 暫停：連不上大腦服務'),
+            logline(base + 990, '[island_speed] 繼續'),
+        ]
+        f = self.facts(lines)
+        self.assertEqual(f['openings'], [base])
+        self.assertEqual(f['landings'], {'south': base + 30})
+        self.assertEqual(f['deaths'], [{'t': base + 900, 'name': '陳阿福', 'cause': '脫水'}])
+        self.assertEqual([tuple(x) for x in f['excluded']],
+                         [(base + 500, base + 507, '遊戲伺服器重啟'), (base + 950, base + 990, '世界暫停')])
+
+    def test_first_boot_is_not_a_restart(self):
+        f = self.facts([logline(100, '[island_core] 載入'), logline(101, 'Server for gameid="x" listening'),
+                        logline(5000, '[island_actors] 讀檔：3 人放回原地')])
+        self.assertEqual(f['excluded'], [])
+
+    def test_default_start(self):
+        self.assertEqual(P.default_start([], [100, 900], R, 1000), 900)
+        self.assertEqual(P.default_start([], [100, 900], R, 500), 100)
+        preps = [call(10, 'a', 'x', kind='prepare', dur=2), call(5000, 'a', 'x', kind='prepare', dur=2),
+                 call(5010, 'b', 'x', kind='prepare', dur=3)]
+        self.assertEqual(P.default_start(preps, [], R, 9999), 4998)
+
+
+class Deaths(unittest.TestCase):
+    def test_same_name_goes_to_the_one_who_stopped(self):
+        pp = P.build_people([call(100, '陳阿福', 'walk', ship='east'), call(200, '陳阿福', 'walk', ship='east'),
+                             call(100, '陳阿福', 'walk', ship='west'), call(900, '陳阿福', 'walk', ship='west')],
+                            0, 1e9)
+        got = P.match_deaths([{'t': 210, 'name': '陳阿福', 'cause': '脫水'}], pp, R)
+        self.assertEqual(list(got), [('east', '陳阿福')])
+        self.assertFalse(got[('east', '陳阿福')]['guessed'])
+
+    def test_reply_after_death_or_during_restart_is_lost(self):
+        pp = P.build_people([call(100, '甲', 'walk'), call(300, '甲', 'walk', dur=3), call(50, '乙', 'walk'),
+                             call(505, '乙', 'walk')], 0, 1e9)
+        deaths = {('south', '甲'): {'t': 299, 'name': '甲', 'cause': '脫水'}}
+        self.assertEqual(P.mark_lost(pp, deaths, [(500, 507, '遊戲伺服器重啟')]), 2)
+        self.assertTrue(pp[('south', '甲')][1]['lost'])
+        self.assertTrue(pp[('south', '乙')][1]['lost'])
+
+
+class EndToEnd(unittest.TestCase):
+    def test_report_and_compare(self):
+        base = 1798772900
+        calls = [call(base - 10, 'south', 'x', kind='prepare', cost=0.02),
+                 call(base + 40, '甲', 'walk', target='流水', just='船靠了岸', body=['不渴']),
+                 call(base + 60, '甲', 'fill_waterskin', just='到了', body=['有點渴']),
+                 call(base + 80, '甲', 'drink', just='水囊裝滿了', body=['很渴']),
+                 call(base + 100, '甲', 'sleep', just='喝光了水囊裡的水，口不渴了；水囊空了', body=['不渴'])]
+        log = [logline(base - 20, '[island_opening] 開局第一步：生成全島'),
+               logline(base + 30, '[island_opening] 南船 上岸：3 人、船貨 1 公斤／1 兩')]
+        with tempfile.TemporaryDirectory() as d:
+            cp, lp, out = os.path.join(d, 'calls.jsonl'), os.path.join(d, 'l.log'), os.path.join(d, 'a.md')
+            P.write_text(cp, '\n'.join(json.dumps(c, ensure_ascii=False) for c in calls))
+            P.write_text(lp, ''.join(log))
+            P.main(['--calls', cp, '--log', lp, '--out', out, '--tz', '+0800', '--now', str(base + 200)])
+            data = json.loads(P.read_text(out[:-3] + '.json'))
+            s = data['summary']
+            self.assertEqual((s['開局人數'], s['迄時活著'], s['決定總數']), (1, 1, 4))
+            self.assertEqual(s['喝到水（人／次）'], '1／1')
+            self.assertEqual(s['裝了水囊（人／次）'], '1／1')
+            self.assertEqual(s['總花費（美元）'], 0.06)
+            md = P.read_text(out)
+            self.assertIn('## 總表', md)
+            self.assertIn('（沒有：每一句都有歸類）', md)
+            p = data['persons'][0]
+            self.assertEqual(p['thirst']['有點渴'], base + 58)
+            out2 = os.path.join(d, 'b.md')
+            P.main(['--calls', cp, '--log', lp, '--out', out2, '--compare', out[:-3] + '.json', '--tz', '+0800',
+                    '--now', str(base + 200)])
+            self.assertIn('| 指標 | 這一局 | 對照局 | 差 |', P.read_text(out2))
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=1)
