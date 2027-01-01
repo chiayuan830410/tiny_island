@@ -59,14 +59,19 @@ local function post(path, body, cb)
 	}, cb)
 end
 
--- 回應分三種（SPEC §9）：成了／那個人稍後再問／整個世界暫停
+-- 回應分四種（SPEC §9）：成了／那個人稍後再問／整個世界暫停／被拒絕（不能重試）。
+-- 400＝這個請求本身就不對（禁用的模型、缺欄位）：再問幾次都一樣，
+-- 當成「稍後再問」只會每 10 秒白打一次服務、原因也被埋掉，所以另成一種、帶著原因回去
 local function classify(res)
 	local resp = res.data and res.data ~= "" and core.parse_json(res.data) or nil
 	if res.succeeded and res.code == 200 and resp then
 		return "ok", resp
 	end
-	if res.code == 422 or res.code == 400 then
+	if res.code == 422 then
 		return "retry", resp
+	end
+	if res.code == 400 then
+		return "refused", type(resp) == "table" and resp.error or ("大腦服務回應 400：" .. tostring(res.data):sub(1, 200))
 	end
 	local why = resp and resp.error or (res.code == 0 and "連不上大腦服務" or ("大腦服務回應 " .. tostring(res.code)))
 	return "pause", why
@@ -117,10 +122,18 @@ local function ask(st)
 			island_speed.pause(resp, "brain")
 			return
 		end
+		if kind == "refused" then
+			-- 請求本身被拒（設定錯了）：一樣不是他的錯，世界停下來；但這種不會自己好，
+			-- 不交給探測自動恢復，原因講明白等人改設定後下指令繼續
+			st.wake = wake
+			core.log("error", "[island_brain] " .. st.name .. " 的呼叫被大腦服務拒絕：" .. tostring(resp))
+			island_speed.pause("大腦服務拒絕了 " .. st.name .. " 的呼叫，不會自己恢復：" .. tostring(resp), "brain_refused")
+			return
+		end
 		if kind == "retry" or not (resp.intent and resp.intent.action) then
 			core.log("warning", "[island_brain] " .. st.name .. " 這次沒有可用的回覆："
 				.. tostring(res.data):sub(1, 200))
-			st.act = { kind = "busy", left = RETRY_BAD_OUTPUT, done_wake = wake, real = true }
+			st.act = { kind = "busy", left = RETRY_BAD_OUTPUT, done_wake = wake, real = true, state = "stand" } -- 站著等再問
 			return
 		end
 		island_brain.calls = island_brain.calls + 1

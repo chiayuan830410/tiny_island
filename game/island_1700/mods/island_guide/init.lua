@@ -13,12 +13,15 @@ local MEAL_KCAL = 700    -- 一餐飯的熱量（用來把熱量講成「頂幾�
 local JIN_KG = 0.6       -- 一斤幾公斤
 local BRIEF_MAX = 14     -- 一份快照最多附幾句（多的要自己查）
 
+-- 田離水、離海幾步內（一步＝一格＝1 m）會怎樣：數字跟著作物那邊的常數走，不手寫
+local REACH_STEPS = island_farm.WATER_REACH .. " 步"
+
 -- 世界元素（不是物品也不是動物的）：key → { zh, 類別, 一句話, 其他叫法 }
 local WORLD = {
-	{ "sea", "大海", "鹹水，喝了更渴；近岸的淺水裡有魚；離海兩步內的作物會被鹽害死", { "海", "海水", "海邊" } },
+	{ "sea", "大海", "鹹水，喝了更渴；近岸的淺水裡有魚；離海" .. REACH_STEPS .. "內的作物會被鹽害死", { "海", "海水", "海邊" } },
 	{ "stream", "流水", "淡水，可以喝（drink）、可以把空的" .. island_items.water_container_names("、")
 		.. "裝滿（fill_waterskin）；沒燒開就喝，會喝進一點讓人鬧肚子的髒東西，人餓得虛弱時容易因此病倒，燒開過的就沒有；"
-		.. "溪裡有魚；旁邊兩步內的田土一直是濕的",
+		.. "溪裡有魚；旁邊" .. REACH_STEPS .. "內的田土一直是濕的",
 		{ "溪", "溪水", "淡水", "湖", "河" } },
 	{ "deep", "深水", "腳踩不到底；頭泡在水裡太久會溺死", {} },
 	{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹葉擋不了雨", { "樹木" } },
@@ -167,7 +170,7 @@ local function build()
 				("連續 %d 天沒水會枯死；熟了 %d 天不收也會枯"):format(c.wilt_days, c.overripe_days),
 				("一格（一步見方）收約 %s 斤%s，缺過水的收得少"):format(tostring(c.yield_per_m2), item_zh(c.product):gsub("（.*）", "")),
 				"長到哪了：" .. table.concat(c.stage_zh, " → "),
-				"田要先整好（till）；靠雨水或離淡水兩步內才夠濕；離海兩步內會被鹽害死",
+				"田要先整好（till）；靠雨水或離淡水" .. REACH_STEPS .. "內才夠濕；離海" .. REACH_STEPS .. "內會被鹽害死",
 			}, {})
 	end
 

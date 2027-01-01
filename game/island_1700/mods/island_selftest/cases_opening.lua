@@ -137,7 +137,11 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	stranger.obj:set_pos(vector.offset(pos, 3, 0.5, 0))
 	T.sleep(1)
 	seen = table.concat(island_actors.snapshot(me)["看到"], "｜")
-	T.check(seen:find("一個陌生人", 1, true) and not seen:find(stranger.name, 1, true), "別船的人是陌生人：" .. seen)
+	T.check(not seen:find(stranger.name, 1, true), "別船的人是陌生人：" .. seen)
+	-- 陌生人看得出性別與大概年紀（SPEC §4.2「一個陌生男人，年約三十」），跟遺體同一套講法
+	local kind, age_note = island_actors.looks_of(stranger.sex, stranger.age)
+	T.check(stranger.sex and stranger.age and age_note, "登岸的人有性別、年紀")
+	T.check(seen:find("一個陌生" .. kind .. "，" .. age_note .. "（", 1, true), "看得出是" .. kind .. "、" .. age_note .. "：" .. seen)
 
 	-- 第一年過完，年紀長一歲
 	island_clock.advance(365 * 86400)
@@ -199,13 +203,18 @@ case("世界暫停：時間、身體、動作全部停住；恢復後接著走",
 	T.remove(st)
 end)
 
-case("大腦回應的分類：成了／那個人稍後再問／整個世界暫停；禁用模型", function()
+case("大腦回應的分類：成了／那個人稍後再問／整個世界暫停／被拒絕不重試；禁用模型", function()
 	local c = island_brain.classify
 	local function kind(res)
 		return (c(res))
 	end
 	T.eq(kind({ succeeded = true, code = 200, data = '{"intent":{"action":"rest"}}' }), "ok", "200")
 	T.eq(kind({ succeeded = true, code = 422, data = '{"error":"x","kind":"bad_output"}' }), "retry", "格式不對只重問")
+	-- 400（禁用的模型、請求有問題）重問也一樣：不能重試，原因照服務說的帶回來
+	local k400, why400 = c({ succeeded = true, code = 400,
+		data = '{"error":"模擬角色不能用這個模型（D21）：claude-fable-5-2","kind":"forbidden_model"}' })
+	T.eq(k400, "refused", "400 不重問")
+	T.eq(why400, "模擬角色不能用這個模型（D21）：claude-fable-5-2", "400 的原因照服務說的")
 	T.eq(kind({ succeeded = true, code = 429, data = '{"error":"到每日上限","kind":"daily_cap"}' }), "pause", "上限")
 	T.eq(kind({ succeeded = true, code = 503, data = '{"error":"rate limit","kind":"model_error"}' }), "pause", "限流")
 	T.eq(kind({ succeeded = false, code = 0, data = "" }), "pause", "連不上")

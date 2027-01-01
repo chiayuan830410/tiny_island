@@ -1,7 +1,8 @@
 -- island_animals：動物屬於自然，用規則模擬，不呼叫模型（SPEC §3.6、附錄 C）。
 -- 物種屬性全部用資料定義（SPECIES 表）；行為只有三種介質（地面／空中／水中）的通用迴圈。
--- 先行版範圍：外觀、移動、警戒、活動時段、浮力。吃→生育→餓死的完整循環
--- 接在身體倍速統一後補【假設期】。
+-- 有一生的（SPECIES 裡帶 life 欄位：梅花鹿、山豬、山羌，船上帶來的雞、豬、山羊、水牛）跑
+-- life.lua 的「吃→長→生育→餓死／老死」；其餘（鳥、老鼠、蜥蜴、蛇、椰子蟹、狐蝠）是外觀級：移動、警戒、活動時段、浮力。
+-- 溪魚、近岸的魚以群為單位、帶著現存量（D33）；草在 grass.lua（D34）。
 
 island_animals = {}
 local MP = core.get_modpath("island_animals")
@@ -52,7 +53,7 @@ local SPECIES = {
 		mesh = "deer", tex = "muntjac", size = 0.45, medium = "ground", active = "night",
 		cbox = { -0.3, 0, -0.3, 0.3, 0.6, 0.3 },
 		wander = 1.2, flee_dist = 12, flee_speed = 4.0, hp = 2.5, sprint = 6,
-		drops = { ["island_items:muntjac_meat_raw"] = 10 }, -- 去內臟重 6.8 公斤 × 0.6 ÷ 0.45
+		drops = { ["island_items:muntjac_meat_raw"] = 9 }, -- 去內臟重 6.8 公斤 × 0.6 ÷ 0.45＝9.07（四捨五入）
 		life = {
 			adult_kg = { f = 8, m = 10 }, fawn_kg = 0.6, intake_frac = 0.035,
 			maturity_days = 150, gestation_days = 210, mating_doy = { 1, 365 }, litter = 1,
@@ -78,7 +79,7 @@ local SPECIES = {
 		mesh = "deer", tex = "pig", size = 0.75, medium = "ground", active = "day",
 		cbox = { -0.45, 0, -0.45, 0.45, 0.85, 0.45 },
 		wander = 0.7, flee_dist = 0, flee_speed = 0, hp = 6,
-		drops = { ["island_items:pork_raw"] = 105 }, -- 95 公斤 × 可食 50% ÷ 0.45
+		drops = { ["island_items:pork_raw"] = 106 }, -- 95 公斤 × 可食 50% ÷ 0.45＝105.6（四捨五入，跟其他物種同一種取整）
 		life = {
 			adult_kg = { f = 95, m = 110 }, fawn_kg = 0.9, intake_frac = 0.025,
 			maturity_days = 240, gestation_days = 116, mating_doy = { 1, 365 }, litter = 9,

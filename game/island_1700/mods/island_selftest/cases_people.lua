@@ -608,3 +608,85 @@ case("遺體：掉進深水沉到水底，岸上看不到；淺水裡的看得�
 		.. txt(island_actors.snapshot(a)["看到"]))
 	T.remove(a)
 end)
+
+case("日數全專案一致：登島當天＝第 0 天，全島面板、/weather、遺體視窗講的是同一個數（SPEC §5）", function()
+	T.set_day(0)
+	T.eq(island_clock.day(), 0, "登島當天")
+	local hud = island_observer.hud_text()
+	T.check(hud:find("登島第 0 天", 1, true), "常駐摘要：" .. hud)
+	local _, w = core.registered_chatcommands.weather.func("selftest", "")
+	T.check(w:find("登島第 0 天", 1, true), "/weather：" .. w)
+	local lines = island_remains.observer_lines({ id = 90010, name = "戊", t = island_clock.now(), cause = "飢餓" })
+	T.check(lines[3]:find("死於登島後第 0 天", 1, true), "遺體視窗：" .. lines[3])
+	T.set_day(3)
+	T.check(island_observer.hud_text():find("登島第 3 天", 1, true), "第 3 天：" .. island_observer.hud_text())
+end)
+
+case("對死了的人說話、給東西：看過他遺體的人得到「已經死了」，不是對活人的講法；沒看過的照舊去找", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(360, -160, 20)
+	clear_animals(g)
+	local a = T.actor(vector.offset(g, -3, 0, 0), { { name = "island_items:fruit", count = 1 } }, { name = "甲某" })
+	local b = T.actor(vector.offset(g, 3, 0, 0), {}, { name = "乙某" })
+	local c = T.actor(vector.offset(g, 0, 0, -15), { { name = "island_items:fruit", count = 1 } }, { name = "丙某" })
+	a.known[b.id], c.known[b.id] = "乙某", "乙某"
+	T.sleep(1)
+	island_actors.die(b, "測試")
+	T.sleep(1)
+	island_actors.snapshot(a) -- 看到遺體、認出來
+	T.check(a.dead_seen and a.dead_seen[b.id], "甲某認出了乙某的遺體")
+	island_actors.apply_intent(a, { action = "speak", say = "乙某，醒醒", to = "乙某" })
+	T.wait(function() return a.act.kind == "idle" end, 30, "話說完")
+	T.eq(a.wake, "話說完了；乙某已經死了", "說話的回報")
+	T.eq(T.intent(a, { action = "give", target = "野果", to = "乙某" }), "乙某已經死了，東西沒給出去", "給東西的回報")
+	T.eq(T.count(a, "island_items:fruit"), 1, "東西還在身上")
+	-- 重開機後死者不在角色表裡了：照看過的遺體認，講法一樣
+	island_actors.forget(b.id)
+	T.eq(T.intent(a, { action = "give", target = "野果", to = "乙某" }), "乙某已經死了，東西沒給出去", "重開機後也一樣")
+	-- 丙某沒看過遺體、不知道他死了：世界不替他揭曉
+	T.check(not (c.dead_seen and c.dead_seen[b.id]), "丙某沒看過遺體")
+	local w = T.intent(c, { action = "give", target = "野果", to = "乙某" }, 60)
+	T.check(not w:find("死", 1, true), "沒看過遺體的人不會從回報知道他死了：" .. w)
+	T.remove(a)
+	T.remove(c)
+end)
+
+case("觀察與休息各算各的連續次數：看了三次再歇，第一次歇還是 48 分鐘（SPEC §4.3）", function()
+	local g = T.flat(160, -330)
+	local st = T.actor(g, {})
+	for _ = 1, 3 do
+		island_actors.apply_intent(st, { action = "observe" })
+		st.act = { kind = "idle" } -- 不必真的等它看完：這裡要的是連續次數
+	end
+	island_actors.apply_intent(st, { action = "rest" })
+	T.eq(st.act.left, 48 * 60, "連續看過三次之後的第一次歇")
+	st.act = { kind = "idle" }
+	island_actors.apply_intent(st, { action = "rest" })
+	T.eq(st.act.left, 72 * 60, "連續歇第二次多 24 分鐘")
+	st.act = { kind = "idle" }
+	island_actors.apply_intent(st, { action = "observe" })
+	T.eq(st.act.left, 8, "歇過再看：第一次看一圈 8 秒")
+	T.remove(st)
+end)
+
+case("最後看到的人：順路經過那個地方、人不在，那一句就拿掉，不必是專程去找（SPEC §4.2）", function()
+	local g, a, b = pair(250, -200, 20)
+	island_actors.snapshot(a)
+	T.check(a.seen[b.id], "看到了乙某，記下位置")
+	local last = vector.new(a.seen[b.id])
+	-- 乙某走遠（看不到了）
+	b.obj:set_pos(vector.offset(g, 0, 0, 200))
+	T.sleep(1)
+	T.check(txt(island_actors.snapshot(a)["方位"]):find("最後看到乙某", 1, true), "看不到了，方位欄記得")
+	-- 甲某自己走到那附近（不是為了找乙某）：人不在那裡
+	a.obj:set_pos(vector.offset(last, -3, 0, 0))
+	T.sleep(1)
+	local snap = island_actors.snapshot(a)
+	T.check(not txt(snap["方位"]):find("最後看到乙某", 1, true), "到了那裡沒看到人，這句拿掉：" .. txt(snap["方位"]))
+	T.eq(a.seen[b.id], nil, "不再記得他在那裡")
+	-- 接著說要去找他：剛失去線索，回報的是走到了沒看到
+	T.eq(T.intent(a, { action = "walk", target = "乙某" }, 30), "走到最後看到乙某的地方，沒看到他", "去找他")
+	T.eq(T.intent(a, { action = "walk", target = "乙某" }, 30), "不知道乙某現在在哪裡，沒有動", "再找一次：不知道他在哪")
+	T.remove(a)
+	T.remove(b)
+end)

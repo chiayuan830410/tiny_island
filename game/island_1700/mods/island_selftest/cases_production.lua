@@ -94,6 +94,59 @@ case("作物：旱季沒水會枯死、靠著淡水的不會、靠海水的被�
 	core.remove_node(vector.offset(salty, 0, -1, 1))
 end)
 
+case("作物：4 月中登島就直接種稻、沒有引水，旱死（SPEC §3.5.2「自動測試實測」那一句）", function()
+	T.set_day(3) -- 登島是一年第 100 天（4 月 10 日），第 3 天＝4 月中
+	local p = T.flat(270, 60)
+	local field = vector.offset(p, 0, -1, 0)
+	core.set_node(field, { name = "island_nodes:dirt" })
+	T.check(island_farm.till(field), "整地")
+	T.check(island_farm.sow(field, "rice"), "播種")
+	T.check(not core.find_node_near(field, 2, { "island_nodes:water_source", "island_nodes:water_flowing" }), "旁邊沒有淡水")
+	island_clock.advance(60 * DAY)
+	local r = island_farm.inspect(p)
+	core.log("action", ("[selftest] 　4 月中種稻、不引水，60 天後：%s（%s；生長 %d、缺水 %d 天）")
+		:format(r.node, r.why, r.growth, r.stress))
+	T.eq(r.node, "island_farm:crop_dead", "旱死")
+	T.eq(r.why, "缺水", "死因")
+end)
+
+case("作物：熟過頭照日曆天算，缺水的日子也算（SPEC §3.5.2）", function()
+	-- 找旱季裡一個沒下雨的日子：那天作物渴著，舊寫法不會把它算進熟過頭的天數
+	local start
+	for d = 235, 330 do
+		if island_weather.day_info(d).rain == 0 then
+			start = d
+			break
+		end
+	end
+	T.check(start, "旱季找得到沒雨的一天")
+	T.set_day(start)
+	local p = T.flat(290, 60)
+	local field = vector.offset(p, 0, -1, 0)
+	core.set_node(field, { name = "island_nodes:dirt" })
+	T.check(island_farm.till(field), "整地")
+	T.check(island_farm.sow(field, "rice"), "播種")
+	-- 直接把它設成「已經熟了、再多一天就熟過頭」：last 沿用播種時記的今天
+	local rice = island_farm.CROPS.rice
+	local meta = core.get_meta(p)
+	meta:set_int("growth", rice.days)
+	meta:set_int("ripe_days", rice.overripe_days)
+	island_clock.advance(DAY)
+	local r = island_farm.inspect(p)
+	T.eq(r.stress, 1, "那一天是缺水的")
+	T.eq(r.node, "island_farm:crop_dead", "熟了 " .. (rice.overripe_days + 1) .. " 天，不管那天有沒有水都沒了")
+	T.eq(r.why, "熟過頭", "死因")
+end)
+
+case("通則講田離水、離海幾步，數字跟著作物的常數走（附錄 G）", function()
+	local steps = island_farm.WATER_REACH .. " 步內"
+	for _, name in ipairs({ "流水", "大海", "稻子" }) do
+		local e = island_guide.lookup(name)
+		T.check(e and e:find(steps, 1, true), name .. " 的條目講「" .. steps .. "」：" .. tostring(e))
+		T.check(not e:find("兩步", 1, true), name .. " 的條目沒有手寫的「兩步」")
+	end
+end)
+
 case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃指名的東西", function()
 	local p = T.flat(300, 120)
 	local st = T.actor(p, {

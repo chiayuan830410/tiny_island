@@ -26,6 +26,21 @@ local FALL_MAX = 64        -- 遺體最多往下沉／掉幾格（格）
 local REFRESH_S = 30       -- 每隔幾秒檢查外觀要不要換階段（真實秒）
 local SKINS = { "blue", "orange", "green", "purple" }
 
+-- 不認識的人看一眼看得出的：性別與大概年紀（SPEC §4.2 生人無名「一個陌生男人，年約三十」）。
+-- 活人與遺體共用這一份，講法才會一致。回傳：是什麼樣的人（「男人」「女孩」；不知道性別＝「大人」「孩子」）、
+-- 年紀那句（孩子不講歲數；不知道年紀＝nil）
+function island_actors.looks_of(sex, age)
+	local child = age and age < CHILD_BELOW
+	if sex then
+		return sex .. (child and "孩" or "人"),
+			(age and not child) and ("年約 " .. math.floor(age / AGE_ROUND + 0.5) * AGE_ROUND .. " 歲") or nil
+	end
+	if age then
+		return child and "孩子" or "大人", nil
+	end
+	return nil, nil
+end
+
 -- 死後過了 days 天是哪個階段
 function island_remains.stage_at(days)
 	local stage = island_remains.STAGES[1]
@@ -52,15 +67,10 @@ function island_remains.describe(rec, stage, known, identified)
 	if recognized then
 		name = known .. "的" .. stage.word
 	else
-		local child = rec.age and rec.age < CHILD_BELOW
-		local who
-		if stage.face and rec.sex then
-			who = rec.sex .. (child and "孩" or "人")
-			if not child then
-				notes[1] = "年約 " .. math.floor(rec.age / AGE_ROUND + 0.5) * AGE_ROUND .. " 歲"
-			end
-		elseif rec.age then
-			who = child and "孩子" or "大人"
+		-- 臉看不出來的階段：只分大人、孩子（不給性別）
+		local who, age_note = island_actors.looks_of(stage.face and rec.sex or nil, rec.age)
+		if stage.face then
+			notes[1] = age_note
 		end
 		name = "一具" .. (who and (who .. "的") or "") .. stage.word
 	end
@@ -93,6 +103,7 @@ end
 island_remains.read = read
 
 -- 觀察者看的資訊（角色看不到，SPEC §10）
+-- 日數照 SPEC §5：登島當天＝第 0 天（跟全島面板、/weather 同一套）
 local function observer_lines(rec)
 	local ship = rec.ship and island_actors.ship_label(rec.ship)
 	local days = (island_clock.now() - rec.t) / DAY_S
@@ -105,6 +116,8 @@ local function observer_lines(rec)
 		"現在的樣子：" .. stage_now(rec).zh,
 	}
 end
+
+island_remains.observer_lines = observer_lines -- 自動測試核對日數用
 
 local function show(pos, _, clicker)
 	local rec = read(pos)

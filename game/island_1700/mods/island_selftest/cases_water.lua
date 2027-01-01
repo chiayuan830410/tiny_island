@@ -52,6 +52,28 @@ case("水邊：說要去溪邊，停在岸上不走進水裡", function()
 	T.remove(st)
 end)
 
+case("喝水的回報照喝完當下的身體講：很渴的人捧一次溪水還是渴；喝海水講明喝了多少", function()
+	local g = pool(420, 80, "island_nodes:water_source")
+	local st = T.actor({ x = g.x + 5.5, y = g.y, z = g.z }, {})
+	T.intent(st, { action = "walk", target = "溪邊" }, 60)
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "在溪邊")
+	-- 缺水到體重的 4%（很渴）：捧一次 1.2 公升補不回「不渴」那條線
+	st.body.water_deficit = st.body.weight * 0.04
+	T.eq(T.intent(st, { action = "drink" }, 30), "捧起溪水喝了，還是渴", "很渴的人喝一次還是渴")
+	st.body.water_deficit = 0
+	T.eq(T.intent(st, { action = "drink" }, 30), "捧起溪水喝了，口不渴了", "本來就不太渴的人")
+	T.remove(st)
+
+	local s = pool(420, 120, "island_nodes:sea_water_source")
+	local sea = T.actor({ x = s.x + 5.5, y = s.y, z = s.z }, {})
+	T.intent(sea, { action = "walk", target = "海邊" }, 60)
+	local before = sea.body.water_deficit
+	local w = T.intent(sea, { action = "drink" }, 30)
+	T.eq(w, "捧起海水喝了約 1 公升，又鹹又苦，更渴了", "講明喝了多少")
+	T.check(math.abs(sea.body.water_deficit - before - 1.0) < 0.05, "身體算的也是 1 公升（缺水多了 " .. (sea.body.water_deficit - before) .. "）")
+	T.remove(sea)
+end)
+
 case("水邊：朝著深水的方向走，會停在水邊", function()
 	local g = pool(300, 120, "island_nodes:sea_water_source")
 	local st = T.actor({ x = g.x - 6, y = g.y, z = g.z }, {})

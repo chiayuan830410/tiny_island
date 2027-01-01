@@ -9,7 +9,7 @@ local SPEAK_MIN_S = 1.5     -- 再短的話也要這麼久（模擬秒）
 local FIRE_START_S = 864    -- 生火（模擬秒；14.4 分鐘）【假設】
 local COOK_S = 1800         -- 煮一鍋飯（模擬秒；30 分鐘）【假設】
 local CRAFT_FAIL_S = 1440   -- 對不上配方、白忙一場（模擬秒；24 分鐘）【假設】
-local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 每件數十分鐘）【假設】
+local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 安一件 18 分鐘）【假設】
 local DIG_S = 720           -- 挖一格土（模擬秒；12 分鐘）【假設】
 island_actors.DISMANTLE_S = 720 -- 拆一個構件（模擬秒；12 分鐘）【假設】
 island_actors.HANDOVER_S = 1.5  -- 遞東西、放進箱子（模擬秒）
@@ -22,7 +22,7 @@ function island_actors.attach_body(st, weight, age)
 	st.memory = st.memory or {}
 	st.heard = st.heard or {}
 	st.known = st.known or {}
-	st.idle_streak = 0
+	st.observe_streak, st.rest_streak = 0, 0
 	st.wake_after = 0
 end
 
@@ -103,6 +103,19 @@ function island_actors.despawn(st)
 	island_actors.forget(st.id)
 end
 
+-- 身體用力的程度：跟動作紀錄同一份「身體實際在做什麼」（island_actors.body_state）。
+-- 原本直接比動作種類的字串，可是休息、觀察、等模型回覆時種類都是 busy，
+-- 被當成在做事——歇著反而跟做工一樣累、一樣耗水耗熱量（SPEC §4.3 休息「恢復疲勞」）
+local HEAVY_KIND = { chop = true, hunt = true } -- 砍樹、追獵比一般做事累
+local STATE_ACTIVITY = { sleep = "sleep", stand = "rest", walk = "light", work = "work" }
+function island_actors.activity_of(st)
+	local state = island_actors.body_state(st)
+	if HEAVY_KIND[st.act.kind] or (state == "walk" and st.in_water) then -- 游泳比走路累得多
+		return "heavy"
+	end
+	return STATE_ACTIVITY[state] or "work"
+end
+
 -- 身體時鐘：世界每過 BODY_TICK_S 模擬秒結算一次
 local acc = 0
 island_clock.on_tick(function(dt)
@@ -114,12 +127,7 @@ island_clock.on_tick(function(dt)
 	acc = 0
 	for id, st in pairs(island_actors.all()) do
 		if st.body and not st.dead and st.obj:get_pos() then
-			local k = st.act.kind
-			local activity = (k == "sleep") and "sleep"
-				or (k == "idle" or k == "rest" or k == "observe") and "rest"
-				or (k == "chop" or k == "hunt") and "heavy"
-				or (k == "walk" and st.in_water) and "heavy" -- 游泳比走路累得多
-				or (k == "walk") and "light" or "work"
+			local activity = island_actors.activity_of(st)
 			local env
 			if island_weather then
 				env = island_weather.env_at(st.obj:get_pos())
@@ -467,6 +475,16 @@ end
 -- 把一個容器裡的東西換成另一樣（空的、第幾格、生的或燒開過的）：還是同一件，磨損跟著走（SPEC §4.6）
 local swap = swap_held
 
+local HAND_DRINK_L = 1.2 -- 蹲在溪邊、井邊捧水喝，一次喝多少（公升）
+local SEA_DRINK_L = 1.0  -- 捧海水喝，一次喝多少（公升）；回報照這個數講
+
+-- 喝完當下還渴不渴：感覺欄和喝水的回報用同一條線（island_body.NOT_THIRSTY）。
+-- 很渴的人捧一次溪水不夠，不能一律講「口不渴了」
+local function thirst_after(st)
+	return island_body.thirst_level(st.body) <= island_body.NOT_THIRSTY and "口不渴了" or "還是渴"
+end
+island_actors.thirst_after = thirst_after
+
 -- 喝掉一格：回報講明喝的是哪一樣、燒開過沒有、喝完還渴不渴、還剩多少（一筒竹筒不夠很渴的人喝）
 local function drink_container(st, c, name)
 	local w = island_items.WATER_ITEM[name]
@@ -474,9 +492,8 @@ local function drink_container(st, c, name)
 	swap(st, name, island_items.water_item(c, left, w.boiled))
 	local l = c.step_l or c.water_l
 	island_body.drink(st.body, l, false, w.boiled)
-	local quenched = island_body.thirst_level(st.body) <= island_body.NOT_THIRSTY
 	local kind = w.boiled and "燒開過的水" or "水"
-	local feel = quenched and "口不渴了" or "還是渴"
+	local feel = thirst_after(st)
 	if c.steps == 1 then
 		return ("喝光了%s裡%s，%s；%s空了"):format(c.zh, w.boiled and "燒開過的水" or "的水", feel, c.zh)
 	end
@@ -496,17 +513,17 @@ function island_actors.do_drink(st, target)
 	local sw = not only and at_hand(pos, SEAW)
 	local c, name = island_actors.held_water(st, target, only and function(x) return x == only end)
 	if fw then
-		island_body.drink(st.body, 1.2, false)
-		st.wake = "捧起溪水喝了，口不渴了"
+		island_body.drink(st.body, HAND_DRINK_L, false)
+		st.wake = "捧起溪水喝了，" .. thirst_after(st)
 	elseif well then
-		island_body.drink(st.body, 1.2, false)
-		st.wake = "打起井水喝了，口不渴了"
+		island_body.drink(st.body, HAND_DRINK_L, false)
+		st.wake = "打起井水喝了，" .. thirst_after(st)
 	elseif c then
 		-- 附近沒淡水：喝身上容器裡的水
 		st.wake = drink_container(st, c, name)
 	elseif sw then
-		island_body.drink(st.body, 1.0, true)
-		st.wake = "捧起海水喝了幾口，又鹹又苦，更渴了"
+		island_body.drink(st.body, SEA_DRINK_L, true)
+		st.wake = ("捧起海水喝了約 %s 公升，又鹹又苦，更渴了"):format(island_items.fmt_l(SEA_DRINK_L))
 		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
 	elseif only then
 		st.wake = island_actors.held_fillable(st, nil, function(x) return x == only end)
@@ -852,7 +869,7 @@ function island_actors.do_cook(st, target)
 	end }
 end
 
--- 加工（SPEC §4.3.1 試做制）：查封閉配方表；對不上＝試做，花時間、外觀級失敗。
+-- 加工（SPEC §4.3.1、D30）：查封閉配方表（做法全部公開在通則）；對不上配方＝白忙一場，花時間、什麼也沒做出來。
 -- 就地砌的東西（配方 in_place）：腳邊這麼近的地上的材料也算數（公尺）。
 -- 一擔土 20 公斤、人最多背體重的一半：兩擔以上的土不可能全拿在手上
 local CRAFT_REACH_M = 3

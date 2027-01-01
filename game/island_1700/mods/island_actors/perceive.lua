@@ -342,6 +342,7 @@ local PERSON_NEAR_M = 24  -- 這麼近的人一定看得到（公尺）
 local PERSON_SEE_M = 60   -- 再遠到這裡，中間沒東西擋著才看得到（公尺）【假設，跟貨箱同距離】
 local EYE_M = 1.5         -- 眼睛離腳多高（公尺）
 local SEEN_MAX = 6        -- 「方位」欄最多講幾個「最後看到的人」
+local SEEN_FORGET_M = 6 -- 人走到「最後看到他的地方」這麼近（公尺）卻沒看到他，就不再記得他在那裡（SPEC §4.2）
 local ANIMAL_SEEN_MAX = 4 -- 「方位」欄最多講幾種「最後看到的動物」
 local ANIMAL_SEEN_S = 86400 -- 看到動物之後多久就不再講牠在哪（模擬秒；一天）
 local function sees_person(pos, op, vf)
@@ -517,7 +518,13 @@ function island_actors.snapshot(st)
 		if op then
 			local d = vector.distance(pos, op)
 			if sees_person(pos, op, vf) then
-				local who = st.known[other.id] or "一個陌生人"
+				local who = st.known[other.id]
+				if not who then
+					-- 不認識的人只看得出性別與大概年紀（SPEC §4.2）
+					local kind, age_note = island_actors.looks_of(other.sex,
+						other.age and (other.age + island_clock.years_since_landing()) or nil)
+					who = "一個陌生" .. (kind or "人") .. (age_note and ("，" .. age_note) or "")
+				end
 				-- 走路的人看得出往哪邊走
 				local going = other.act.kind == "walk" and other.act.target
 					and vector.distance(op, other.act.target) > 2
@@ -527,6 +534,9 @@ function island_actors.snapshot(st)
 				if st.known[other.id] then
 					-- 親眼看到的最後位置（SPEC §4.2 最後看到的人）
 					st.seen = st.seen or {}
+					if st.lost_track then
+						st.lost_track[other.id] = nil -- 又看到了：不再是「剛失去線索」
+					end
 					st.seen[other.id] = { x = op.x, y = op.y, z = op.z, going = going, t = island_clock.now(),
 						looks = other.body and island_body.looks(other.body) }
 				end
@@ -782,7 +792,15 @@ function island_actors.snapshot(st)
 	local gone = {}
 	for id, rec in pairs(st.seen or {}) do
 		if not in_view[id] and st.known[id] and not (st.dead_seen and st.dead_seen[id]) then
-			gone[#gone + 1] = { id = id, rec = rec }
+			if vector.distance(pos, rec) < SEEN_FORGET_M then
+				-- 走到那裡了、人不在：不管是專程去找還是順路經過，他都不再知道那個人在哪。
+				-- 正在專程去找他的，下一段路要回報「走到了、沒看到他」，所以記一下是剛剛才失去線索的
+				st.seen[id] = nil
+				st.lost_track = st.lost_track or {}
+				st.lost_track[id] = true
+			else
+				gone[#gone + 1] = { id = id, rec = rec }
+			end
 		end
 	end
 	table.sort(gone, function(a, b)
@@ -792,7 +810,7 @@ function island_actors.snapshot(st)
 		local rec = gone[i].rec
 		local d = vector.distance(pos, rec)
 		places[#places + 1] = "最後看到" .. st.known[gone[i].id] .. "是在"
-			.. (d < 6 and "這附近" or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)))
+			.. dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)
 			.. (rec.going and ("，那時他正往" .. rec.going .. "走") or "")
 			.. (rec.looks and ("，那時他看起來" .. rec.looks) or "")
 	end
@@ -1052,6 +1070,28 @@ local function find_person(st, text)
 end
 island_actors.find_person = find_person
 
+-- 這個人已經死了、而且說話的人親眼認出過他的遺體（SPEC §4.3 說話、給）：
+-- 世界照他知道的事實講「已經死了」，不再用對活人的講法（「不在聽得到的地方」）。
+-- 還沒看過遺體的人不知道他死了，照舊去找、找不到（世界不替他揭曉）
+-- 回傳他的稱呼；不是這種情況＝nil。重開機後死者已不在角色表裡，所以照「看過的遺體」那張表認稱呼
+local function known_dead(st, text)
+	if not text or text == "" or not st.dead_seen then
+		return nil
+	end
+	local alive = find_person(st, text)
+	if alive and not alive.dead then
+		return nil -- 對象指的是活著的人（稱呼互相包住時，活人那個更貼）
+	end
+	local best
+	for id in pairs(st.dead_seen) do
+		local label = st.known[id]
+		if label and text:find(label, 1, true) and (not best or #label > #best) then
+			best = label
+		end
+	end
+	return best
+end
+
 -- 朝 (ux,uz) 走 maxd 公尺，碰到深水之前能走多遠（公尺）、是不是被水擋下來的
 local function dry_reach(st, pos, ux, uz, maxd, swim)
 	if (st.in_water and not st.on_bottom) or swim then
@@ -1082,6 +1122,10 @@ local function approach(st, pos, other, intent, reach)
 	else
 		local rec = st.seen and st.seen[other.id]
 		if not rec then
+			if st.lost_track and st.lost_track[other.id] then
+				st.lost_track[other.id] = nil -- 剛走到最後看到他的地方（快照那邊已經把線索拿掉了）
+				return "lost"
+			end
 			return "unknown"
 		end
 		if vector.distance(pos, rec) < 3 then
@@ -1184,11 +1228,14 @@ dispatch = function(st, intent)
 	local act = intent.action or ""
 	local target = intent.target or ""
 
-	-- 退避統計：連續無事（observe/rest/idle）就拉長下次喚醒
-	if act == "observe" or act == "rest" then
-		st.idle_streak = (st.idle_streak or 0) + 1
+	-- 退避統計：連續觀察、連續歇著各算各的（SPEC §4.3 兩條各自計數）——
+	-- 共用一個數的話，看了三次再歇，第一次歇就被當成連續歇了好幾次
+	if act == "observe" then
+		st.observe_streak, st.rest_streak = (st.observe_streak or 0) + 1, 0
+	elseif act == "rest" then
+		st.observe_streak, st.rest_streak = 0, (st.rest_streak or 0) + 1
 	else
-		st.idle_streak = 0
+		st.observe_streak, st.rest_streak = 0, 0
 	end
 
 	-- 行動紀錄（觀察者面板用）：每個意圖落地都記一行（小腦接的下一段不重記）
@@ -1201,7 +1248,8 @@ dispatch = function(st, intent)
 	if (intent.say or "") ~= "" or act == "speak" then
 		-- 指名的人不在聽得到的地方：先走過去再開口（SPEC §4.3 說話）
 		-- 只有「專程說話」才走過去；手上另有別的事的人，話是順口說的
-		local listener = find_person(st, intent.to)
+		local gone = known_dead(st, intent.to)
+		local listener = not gone and find_person(st, intent.to) or nil
 		if listener and act == "speak" then
 			local how = approach(st, pos, listener, intent, island_actors.HEAR_M - 3)
 			if how == "going" then
@@ -1214,7 +1262,9 @@ dispatch = function(st, intent)
 		end
 		local n, heard_by = island_actors.do_speak(st, intent.say ~= "" and intent.say or "……",
 			intent.to, intent.introduce_as)
-		if listener and not heard_by[listener.id] then
+		if gone then
+			st.act.done_wake = "話說完了；" .. gone .. "已經死了"
+		elseif listener and not heard_by[listener.id] then
 			st.act.done_wake = "話說完了；" .. st.known[listener.id] .. "不在聽得到的地方"
 		elseif n == 0 then
 			st.act.done_wake = "話說完了；附近沒有人聽到"
@@ -1264,7 +1314,8 @@ dispatch = function(st, intent)
 			return
 		end
 		-- 不認識的人用「陌生人」指：看得到的裡面最近那位
-		if target:find("陌生人", 1, true) then
+		-- 「陌生男人」「陌生女孩」也是在叫陌生人（快照裡就是這樣講的）
+		if target:find("陌生", 1, true) then
 			local near, nd
 			for _, other in pairs(island_actors.all()) do
 				local op = other.id ~= st.id and not st.known[other.id] and island_actors.pos_of(other)
@@ -1724,6 +1775,12 @@ dispatch = function(st, intent)
 
 	if act == "give" then
 		-- 給誰寫在「說話的對象」欄；沒寫就看對象欄裡有沒有提到認得的人
+		local gone = known_dead(st, intent.to) or (not find_person(st, intent.to) and known_dead(st, target))
+		if gone then
+			st.wake = gone .. "已經死了，東西沒給出去"
+			st.act = { kind = "idle" }
+			return
+		end
 		local person = find_person(st, intent.to) or find_person(st, target)
 		if not person then
 			st.wake = "沒說清楚要給誰，東西沒給出去"
@@ -1927,14 +1984,14 @@ dispatch = function(st, intent)
 	end
 	if act == "observe" then
 		-- 停下來看一圈用不了多久；連續一直看才越看越久（擋呼叫風暴）
-		local extra = math.max(0, (st.idle_streak or 0) - OBSERVE_FREE) * OBSERVE_S
+		local extra = math.max(0, (st.observe_streak or 0) - OBSERVE_FREE) * OBSERVE_S
 		st.act = { kind = "busy", left = math.min(OBSERVE_MAX_S, OBSERVE_S + extra),
 			done_wake = "四周看了一圈", pose = act, state = "stand" }
 		return
 	end
 	if act == "rest" then
 		-- pose 讓別人看到的是「坐著休息」，不是籠統的「在忙」
-		st.act = { kind = "busy", left = REST_S * (1 + (st.idle_streak or 0)),
+		st.act = { kind = "busy", left = REST_S * (1 + (st.rest_streak or 0)),
 			done_wake = "歇了一會", pose = act, state = "stand" }
 		return
 	end

@@ -31,6 +31,17 @@ case("天氣產生器：決定性、年雨量與雨日數貼近恆春統計、�
 	T.check(typhoon_days / years > 2 and typhoon_days / years < 7, "颱風日數/年 " .. typhoon_days / years)
 end)
 
+case("颱風只落在 7–9 月：9 月底起的颱風不會拖進 10 月（SPEC §3.3）", function()
+	local outside = {}
+	for d = 0, 365 * 200 - 1 do
+		local info = island_weather.day_info(d + 800000)
+		if info.typhoon and (info.month < 7 or info.month > 9) then
+			outside[#outside + 1] = ("第 %d 天（%d 月）"):format(d + 800000, info.month)
+		end
+	end
+	T.eq(#outside, 0, "200 年裡落在 7–9 月以外的颱風日：" .. table.concat(outside, "、", 1, math.min(5, #outside)))
+end)
+
 case("氣溫：一月比七月冷、清晨比午後冷", function()
 	-- 登島日是一年第 100 天；往後 270 天約 1 月、90 天約 7 月
 	local jan = island_weather.day_info(275)
@@ -451,4 +462,51 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	b.fatigue = 0.9
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
+end)
+
+case("不認識的人看得出什麼：性別與大概年紀，孩子不講歲數；活人與遺體同一套（SPEC §4.2）", function()
+	local k, a = island_actors.looks_of("男", 31)
+	T.eq(k, "男人", "成年男的")
+	T.eq(a, "年約 30 歲", "年紀四捨五入到十歲")
+	k, a = island_actors.looks_of("女", 8)
+	T.eq(k, "女孩", "孩子")
+	T.eq(a, nil, "孩子不講歲數")
+	k, a = island_actors.looks_of(nil, 40)
+	T.eq(k, "大人", "臉看不出來：只分大人孩子")
+	T.eq(a, nil, "也看不出年紀")
+	local name, note = island_remains.describe({ sex = "女", age = 46 }, island_remains.STAGES[1], nil, false)
+	T.eq(name, "一具女人的遺體", "遺體用同一套叫法")
+	T.eq(note, "年約 50 歲", "遺體的年紀同一套算法")
+end)
+
+case("藤條的用法講的是真的做法：兩條做成一條繩子（原本寫「可以當繩子用」，配方卻不收藤條）", function()
+	local use = island_items.USE["island_items:rattan"]
+	T.check(use and not use:find("可以當繩子用", 1, true), "不說可以直接當繩子：" .. tostring(use))
+	local found
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.product == "island_items:rope" and r.ingredients["island_items:rattan"] then
+			found = r
+		end
+	end
+	T.check(found and found.ingredients["island_items:rattan"] == 2, "藤條兩條做一條繩子（SPEC §3.5.3）")
+end)
+
+case("身體用力的程度照身體實際在做什麼：歇著、張望、等模型回覆都算歇著，不算做工（SPEC §4.3 休息）", function()
+	local function act(a, extra)
+		local st = { act = a }
+		for k, v in pairs(extra or {}) do st[k] = v end
+		return island_actors.activity_of(st)
+	end
+	T.eq(act({ kind = "busy", pose = "rest", state = "stand", left = 60 }), "rest", "休息")
+	T.eq(act({ kind = "busy", pose = "observe", state = "stand", left = 8 }), "rest", "觀察")
+	T.eq(act({ kind = "busy", thinking = true, left = 999 }), "rest", "等模型回覆")
+	T.eq(act({ kind = "busy", real = true, state = "stand", left = 10 }), "rest", "格式不對、站著等再問")
+	T.eq(act({ kind = "idle" }), "rest", "閒著")
+	T.eq(act({ kind = "sleep" }), "sleep", "睡")
+	T.eq(act({ kind = "walk" }), "light", "走路")
+	T.eq(act({ kind = "walk" }, { in_water = true }), "heavy", "游水")
+	T.eq(act({ kind = "chop" }), "heavy", "砍樹")
+	T.eq(act({ kind = "hunt" }), "heavy", "追獵")
+	T.eq(act({ kind = "busy", hand = "island_items:fruit", left = 30 }), "work", "吃東西、做東西")
+	T.eq(act({ kind = "work", zh = "整地" }), "work", "做工")
 end)
