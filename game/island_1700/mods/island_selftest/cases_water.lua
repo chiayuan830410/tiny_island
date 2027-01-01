@@ -45,11 +45,33 @@ case("水邊：說要去溪邊，停在岸上不走進水裡", function()
 	local st = T.actor({ x = g.x + 5.5, y = g.y, z = g.z }, {})
 	T.intent(st, { action = "walk", target = "溪邊" }, 60)
 	T.check(not st.in_water, "人沒有泡進水裡（剛剛：" .. tostring(st.wake) .. "）")
-	T.check(island_actors.water_near(st.obj:get_pos(), 2.5, island_actors.FRESH), "伸手搆得到水")
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "伸手搆得到水")
 	T.check(st.obj:get_pos().x > g.x + 2.8, "整個人站在岸上、沒踩到水那一格（x 差 " .. (st.obj:get_pos().x - g.x) .. "）")
 	T.intent(st, { action = "drink" }, 60)
 	T.check(not st.in_water, "喝水也沒有掉進去")
 	T.remove(st)
+end)
+
+case("喝水的回報照喝完當下的身體講：很渴的人捧一次溪水還是渴；喝海水講明喝了多少", function()
+	local g = pool(420, 80, "island_nodes:water_source")
+	local st = T.actor({ x = g.x + 5.5, y = g.y, z = g.z }, {})
+	T.intent(st, { action = "walk", target = "溪邊" }, 60)
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "在溪邊")
+	-- 缺水到體重的 4%（很渴）：捧一次 1.2 公升補不回「不渴」那條線
+	st.body.water_deficit = st.body.weight * 0.04
+	T.eq(T.intent(st, { action = "drink" }, 30), "捧起溪水喝了，還是渴", "很渴的人喝一次還是渴")
+	st.body.water_deficit = 0
+	T.eq(T.intent(st, { action = "drink" }, 30), "捧起溪水喝了，口不渴了", "本來就不太渴的人")
+	T.remove(st)
+
+	local s = pool(420, 120, "island_nodes:sea_water_source")
+	local sea = T.actor({ x = s.x + 5.5, y = s.y, z = s.z }, {})
+	T.intent(sea, { action = "walk", target = "海邊" }, 60)
+	local before = sea.body.water_deficit
+	local w = T.intent(sea, { action = "drink" }, 30)
+	T.eq(w, "捧起海水喝了約 1 公升，又鹹又苦，更渴了", "講明喝了多少")
+	T.check(math.abs(sea.body.water_deficit - before - 1.0) < 0.05, "身體算的也是 1 公升（缺水多了 " .. (sea.body.water_deficit - before) .. "）")
+	T.remove(sea)
 end)
 
 case("水邊：朝著深水的方向走，會停在水邊", function()
@@ -104,6 +126,32 @@ case("觀察者：全島面板與常駐摘要組得出來", function()
 	T.remove(a)
 end)
 
+-- 不在這裡叫的指令（會真的改動世界）：指令名 → 為什麼
+local COMMANDS_NOT_CALLED = { slice = "會真的放兩個人上島" }
+
+case("觀察者：每個指令都叫得動，不會讓伺服器當掉", function()
+	local g = T.flat(300, 260)
+	local a = T.actor(g, {}, { name = "丁某" })
+	a.ship = "east"
+	local tier = island_speed.label()
+	local called = 0
+	for name, def in pairs(core.registered_chatcommands) do
+		if (def.mod_origin or ""):find("^island_") and not COMMANDS_NOT_CALLED[name] then
+			-- 沒帶參數、帶一個對不上的參數、指名這個角色：三種都不能炸（下指令的人不在線上也一樣）
+			for _, param in ipairs({ "", "沒有這個", "丁某", tostring(a.id) }) do
+				local ok, err = pcall(def.func, "不在線上的人", param)
+				T.check(ok, "/" .. name .. " " .. param .. " 炸了：" .. tostring(err))
+			end
+			called = called + 1
+		end
+	end
+	T.check(called >= 8, "叫到的指令數：" .. called)
+	island_speed.set(island_speed.tier(tier).mult) -- /speed 換過檔，換回來
+	local ok, list = core.registered_chatcommands["who"].func("不在線上的人", "")
+	T.check(ok and list:find("#" .. a.id .. "　丁某", 1, true) and list:find("站著", 1, true), "/who 列得出人和他在做什麼：" .. tostring(list))
+	T.remove(a)
+end)
+
 case("走路：被崖壁擋住，回報講的是地勢太陡不是樹", function()
 	local g = T.flat(300, 280)
 	for dz = -12, 12 do
@@ -143,7 +191,7 @@ local function channel(cx, cz, depth, tree)
 	end
 	if tree then -- 岸邊正前方長一棵樹
 		for y = g.y, g.y + 3 do
-			core.set_node({ x = g.x + 2, y = y, z = g.z }, { name = "island_nodes:tree" })
+			core.set_node({ x = g.x + 2, y = y, z = g.z }, { name = "island_nodes:trunk_camphor" })
 		end
 	end
 	return g
@@ -239,7 +287,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "在箱邊不給方向")
 
 	-- 拿得動多少拿多少：米一斤 0.6 公斤，背不動三百斤
-	T.intent(st, { action = "pick_up", target = "米" }, 60)
+	T.intent(st, { action = "pick_up", target = "米 300" }, 60)
 	local rice = T.count(st, "island_items:rice")
 	T.check(rice > 20 and rice < 60, "米只拿了背得動的（" .. rice .. " 斤）")
 	T.intent(st, { action = "put_down", target = "米 10 貨箱" }, 60)
@@ -256,7 +304,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 
 	-- 沒有鎖：不是這一船的人也拿得到
 	local other = T.actor(vector.offset(g, -8, 0, 0), {})
-	T.intent(other, { action = "pick_up", target = "水囊" }, 60)
+	T.intent(other, { action = "pick_up", target = "水囊 3" }, 60)
 	T.eq(T.count(other, "island_items:waterskin_full"), 3, "別人把剩下的水囊全拿走了")
 	wake = T.intent(st, { action = "pick_up", target = "水囊" }, 60)
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "箱裡沒有了就拿不到（剛剛：" .. tostring(wake) .. "）")
@@ -279,6 +327,41 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	T.eq(T.intent(st, { action = "pick_up", target = "神像" }, 30), "貨箱裡和附近的地上都沒有神像", "箱裡沒有那樣東西")
 	T.remove(st)
 	T.remove(other)
+end)
+
+case("貨箱：「看到」欄和「方位」欄對同一個貨箱講的遠近一樣（就在旁邊＝3 m）；就在旁邊說去貨箱不用走", function()
+	local g = T.flat(380, -230, 14)
+	core.set_timeofday(0.5) -- 正午：看得清楚
+	local cpos = vector.offset(g, 0, 0, 0)
+	island_crate.place(cpos, { { name = "island_items:rice", count = 1 } })
+	local st = T.actor(vector.offset(g, 9, 0, 0), {})
+	st.crate = cpos
+	-- 以前方位欄 10 m 內都講就在旁邊，「看到」欄 3 m 外就講幾步外：同一份快照兩種說法
+	for _, dx in ipairs({ 1.5, 2.6, 3.4, 5, 9 }) do
+		st.obj:set_pos(vector.offset(g, dx, 0.5, 0))
+		T.sleep(1)
+		local pos = st.obj:get_pos()
+		local d = vector.distance(pos, cpos)
+		local w = island_actors.dist_word(d)
+		local snap = island_actors.snapshot(st)
+		local entry
+		for _, s in ipairs(snap["看到"]) do
+			if s:find("一個貨箱（", 1, true) == 1 then
+				entry = s
+			end
+		end
+		local tag = ("（離貨箱 %.1f m）"):format(d)
+		T.eq(entry, "一個貨箱（西，" .. w .. "）", "看到欄" .. tag)
+		T.eq(snap["方位"][1], d < island_actors.NEAR_M and "我們的貨箱就在旁邊" or ("我們的貨箱在西，" .. w), "方位欄" .. tag)
+		T.eq(entry:find("就在旁邊", 1, true) ~= nil, snap["方位"][1]:find("就在旁邊", 1, true) ~= nil, "兩欄說法一致" .. tag)
+		if dx == 5 then
+			T.eq(snap["方位"][1], "我們的貨箱在西，幾步外", "5 m 是幾步外，不是就在旁邊")
+		end
+		if d < island_actors.NEAR_M then
+			T.eq(T.intent(st, { action = "walk", target = "貨箱" }, 20), "已經在貨箱旁邊了", "就在旁邊說去貨箱" .. tag)
+		end
+	end
+	T.remove(st)
 end)
 
 case("走路：方向帶遠近、指地上的東西、邊說邊走；拿不到時講清楚", function()
@@ -391,36 +474,92 @@ case("睡覺：越暗越好睡，不看時鐘；傍晚躺下不會被叫醒；�
 	T.remove(st)
 end)
 
-case("通則：拿著、看到的東西各附一句；查得到全文；查不到會講；目錄有分類", function()
+case("通則：身上的、眼前的物品附整條，附過的隔一陣子才再附；其餘的要查（consult），查不到、對到好幾條照實講；查過的留最近三條", function()
 	local g = T.flat(240, 360, 20)
 	T.set_day(1)
 	core.set_timeofday(0.5)
+	local C = island_guide.CFG
 	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
 	core.add_item(vector.offset(g, 3, 0.5, 0), "island_items:bamboo_pole 4")
 	T.sleep(1)
+	local function column(who)
+		return table.concat(island_actors.snapshot(who or st)["通則"] or {}, "｜")
+	end
 	local snap = island_actors.snapshot(st)
 	local txt = table.concat(snap["通則"], "｜")
-	T.check(txt:find("水囊（空）：站在淡水邊可以裝滿（fill_waterskin）", 1, true), "身上的東西有一句：" .. txt)
-	T.check(txt:find("竹竿：", 1, true), "看到的東西也有一句：" .. txt)
-	T.eq(snap["查到的通則"], nil, "沒查就沒有全文")
+	T.check(txt:find("水囊（空）：裝水（fill_waterskin）一次裝滿", 1, true) and txt:find("一個約 ", 1, true), "身上的物品附整條：" .. txt)
+	T.check(txt:find("竹竿：", 1, true) and txt:find("可以拿來做：", 1, true), "看到的物品也附整條：" .. txt)
+	T.check(txt:find("水囊（空）：", 1, true) < txt:find("竹竿：", 1, true), "身上的排在眼前的前面")
+	local wall = island_guide.entry("island_nodes:bamboo_wall")
+	T.check(not txt:find(wall.zh .. "：", 1, true), "竹牆片還要繩子，繩子不在場，不附：" .. txt)
+	T.eq(snap["查到的通則"], nil, "沒查就沒有「查到的通則」欄")
+	-- 拿快照不算送出去：再拿一次，附的一樣（觀察者、走路途中都會拿快照）
+	T.eq(column(), txt, "只拿快照不會讓條目變成附過了")
+	-- 這一份送到大腦了：接下來不再附；過了期限再附
+	island_actors.guide_delivered(st, st.guide_pending)
+	T.check(not column():find("水囊（空）：", 1, true) and not column():find("竹竿：", 1, true), "附過的下一份不再附：" .. column())
+	for _ = 1, C.resend_turns - 1 do
+		island_actors.guide_delivered(st, st.guide_pending)
+	end
+	T.check(not column():find("水囊（空）：", 1, true), "期限內都不附")
+	island_actors.guide_delivered(st, st.guide_pending)
+	T.check(column():find("水囊（空）：裝水（fill_waterskin）一次裝滿", 1, true), "過了期限再附：" .. column())
 
-	T.intent(st, { action = "consult", target = "竹牆" }, 20)
-	local full = island_actors.snapshot(st)["查到的通則"]
-	T.check(full and full:find("竹竿×4、繩子×1", 1, true), "查得到竹牆怎麼做：" .. tostring(full))
+	-- 查通則的一條：全文出現在「查到的通則」欄
+	local function consulted()
+		return table.concat(island_actors.snapshot(st)["查到的通則"] or {}, "｜")
+	end
+	T.eq(T.intent(st, { action = "consult", target = "竹牆" }, 20), "查了通則的「" .. wall.zh .. "」", "查竹牆")
+	T.check(consulted():find("【" .. wall.zh .. "】", 1, true) and consulted():find("竹竿×4、繩子×1", 1, true), "查得到竹牆怎麼做：" .. consulted())
+	-- 沒有這個名字、一個名字對到好幾條：照實回報，欄裡不多東西
 	T.eq(T.intent(st, { action = "consult", target = "飛機" }, 20), "通則裡沒有「飛機」這一條", "查不到會講")
-	T.eq(island_actors.snapshot(st)["查到的通則"], nil, "全文只留一輪")
+	local many = T.intent(st, { action = "consult", target = "燒開水" }, 20)
+	T.check(many:find("^通則裡叫「燒開水」的有 %d+ 條：") and many:find("沒寫是哪一條，什麼也沒查", 1, true), "對到好幾條不挑：" .. many)
+	T.eq(#island_actors.snapshot(st)["查到的通則"], 1, "沒查到的不佔位子")
+	T.check(consulted():find("【" .. wall.zh .. "】", 1, true), "查過的還在：" .. consulted())
+	-- 留最近三條；重查同一條不佔新位子
+	T.intent(st, { action = "consult", target = "火" }, 20)
+	T.check(consulted():find("【火】", 1, true), "物品以外的也查得到：" .. consulted())
+	T.intent(st, { action = "consult", target = "竹竿" }, 20)
+	T.intent(st, { action = "consult", target = "火" }, 20)
+	T.eq(#island_actors.snapshot(st)["查到的通則"], C.consult_keep, "重查同一條不佔新位子")
+	T.intent(st, { action = "consult", target = "枝柴" }, 20)
+	T.check(not consulted():find("【" .. wall.zh .. "】", 1, true) and #island_actors.snapshot(st)["查到的通則"] == C.consult_keep,
+		"只留最近三條：" .. consulted())
+	-- 沒有的動作：照實講沒有這個動作，不會出事
+	T.eq(T.intent(st, { action = "fly", target = "山頂" }, 20), "沒有「fly」這個動作，什麼也沒做", "清單以外的動作")
 
-	-- 每一條配方都查得到；每一種動物、作物都有條目
+	-- 每一條配方都找得到條目
 	for _, r in ipairs(island_items.RECIPES) do
 		T.check(island_guide.lookup(r.zh), "查得到：" .. r.zh)
 	end
-	local idx = island_guide.index()
-	T.check(idx:find("物品：", 1, true) and idx:find("動物：", 1, true) and idx:find("作物：", 1, true)
-		and idx:find("梅花鹿", 1, true) and idx:find("稻子", 1, true), "目錄有分類：" .. idx)
-	T.check(island_guide.export_md():find("### 梅花鹿", 1, true), "輸出的 md 有梅花鹿")
+	-- 接在角色提示詞最後的那一份：物品以外每一條都在，物品只有名字；沒有給開發者看的話；兩次產生一模一樣
+	local text, full = island_guide.text(), island_guide.full_text()
+	T.check(text:find("## 物品", 1, true) and text:find("## 動物", 1, true) and text:find("## 作物", 1, true)
+		and text:find("### 梅花鹿", 1, true) and text:find("### 稻子", 1, true), "固定的那一份有分類和條目")
+	for _, e in ipairs(island_guide.entries()) do
+		local sec = "### " .. (e.title or e.zh) .. "\n\n- " .. e.brief
+		T.check(full:find(sec, 1, true), "給人看的全文有這一條：" .. e.zh)
+		if e.cat == "物品" then
+			T.check(not text:find(sec, 1, true) and text:find(e.title or e.zh, 1, true), "固定的那一份只有它的名字：" .. e.zh)
+		else
+			T.check(text:find(sec, 1, true), "固定的那一份有這一條：" .. e.zh)
+		end
+	end
+	-- 裝著水的容器一種一條：不照水量各列一條
+	T.check(not full:find("### [^\n]*（裝著") and not full:find("### [^\n]*（滿") and not text:find("（裝著", 1, true),
+		"沒有照水量分開的條目、名字")
+	T.check(island_guide.entry("island_items:iron_pot_water_2").brief:find("裡面有 2 公升淡水", 1, true),
+		"手上那一樣的一句話還是講裡面有幾公升")
+	T.check(not text:find("selftest", 1, true) and not text:find("自動產生", 1, true), "固定的那一份沒有給開發者看的話")
+	T.check(text == island_guide.text(), "固定的那一份每次產生都一樣")
+	local md = island_guide.export_md()
+	T.check(md:sub(1, 8) == "# 通則" and md:sub(-#full) == full, "GUIDE.md＝給人看的說明＋每一條的全文")
 	-- 平常的叫法也做得出來（以前「竹牆」對不上配方名「竹牆片」）
 	local maker = T.actor(vector.offset(g, -4, 0, 0),
 		{ { name = "island_items:bamboo_pole", count = 4 }, { name = "island_items:rope", count = 1 } })
+	T.check(column(maker):find(wall.zh .. "：", 1, true) and column(maker):find("竹竿×4、繩子×1", 1, true),
+		"材料都在身上，成品的條目附上了：" .. column(maker))
 	T.intent(maker, { action = "craft", target = "竹牆" }, 120)
 	T.eq(T.count(maker, "island_nodes:bamboo_wall"), 1, "說「竹牆」做得出竹牆（剛剛：" .. tostring(maker.wake) .. "）")
 	T.remove(st)
@@ -445,6 +584,7 @@ end)
 
 case("看過流水的地方認得路：走遠了說去溪邊，一路走回去停在水邊", function()
 	-- 選一塊附近沒有天然溪流的地（東南那條溪在對角線上，離這裡很遠）
+	T.far_land(false) -- 這一條只管身邊挖的那段水：遠遠看得到的天然溪流另有案例（vision 組）
 	local g = T.flat(-330, -200, 8)
 	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
 	-- 挖一小段流水
@@ -486,7 +626,7 @@ case("貨箱在幾十步外：說要拿箱裡的東西，會先走回去再拿",
 	local st = T.actor(far, {})
 	st.crate = g
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "pick_up", target = "水囊（滿） 1" }, 120), "從貨箱拿出來了", "走回貨箱拿到了")
+	T.eq(T.intent(st, { action = "pick_up", target = "水囊（滿） 1" }, 120), "從貨箱拿了水囊（滿） 1 個", "走回貨箱拿到了")
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊在身上")
 	T.check(vector.distance(st.obj:get_pos(), g) < 4, "人在貨箱邊")
 	-- 箱裡沒有的東西：走回去看過之後照實回報，不來回走
@@ -496,4 +636,725 @@ case("貨箱在幾十步外：說要拿箱裡的東西，會先走回去再拿",
 	T.eq(said, "貨箱裡和附近的地上都沒有斧頭", "到了箱邊才知道沒有")
 	T.remove(st)
 	core.remove_node(g)
+end)
+
+case("竹筒：砍竹→做竹筒→溪邊裝滿→喝→變空→再裝；比水囊裝得少；缺工具、缺材料照實回報；快照和通則看得到", function()
+	local g = T.flat(-250, 120, 14)
+	T.set_day(1)
+	for dy = 0, 2 do -- 一叢三節高的竹子
+		core.set_node(vector.offset(g, -4, dy, 0), { name = "island_nodes:bamboo" })
+	end
+	local spring = vector.offset(g, 8, 0, 0) -- 站在這裡搆得到東邊兩步的流水
+	for dz = -1, 1 do
+		core.set_node(vector.offset(spring, 2, -1, dz), { name = "island_nodes:water_source" })
+	end
+	T.check(not island_actors.water_near(g, 3, island_actors.FRESH), "竹子這邊搆不到水")
+	T.check(island_actors.water_near(spring, 2.5, island_actors.FRESH), "溪邊搆得到水")
+
+	-- 砍竹（斧頭）→ 撿竹竿 → 做竹筒（斧頭也有刃，不必另外有刀）
+	local st = T.actor(g, { { name = "island_items:axe", count = 1 } })
+	T.eq(T.intent(st, { action = "chop_tree" }, 60), "樹倒了，東西散落在地上", "竹子砍倒了")
+	T.intent(st, { action = "pick_up", target = "竹竿" }, 60)
+	T.eq(T.count(st, "island_items:bamboo_pole"), 3, "三節竹得三根竹竿")
+	T.eq(T.intent(st, { action = "craft", target = "竹筒" }, 60), "做好了：竹筒", "用斧頭做得出竹筒")
+	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 3, "一根竹竿做出三個竹筒")
+	T.eq(T.count(st, "island_items:bamboo_pole"), 2, "用掉一根竹竿")
+	local txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("竹筒（空）：裝水（fill_waterskin）一次裝滿，裝得下 1 公升", 1, true), "身上的竹筒有一句：" .. txt)
+
+	-- 沒水的地方裝不了；到溪邊一次裝滿一個
+	-- 直接叫裝水那一步：下「裝水」的意圖、看得到流水時會先走到水邊再裝（SPEC §4.3 走到水邊），那條路另有案例
+	island_actors.do_fill_skin(st)
+	T.eq(st.wake, "身邊沒有水", "竹子這邊沒水")
+	st.wake = nil
+	st.obj:set_pos(spring)
+	T.sleep(1)
+	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("流水：", 1, true) and txt:find(island_items.water_container_names("、") .. "裝滿", 1, true), "流水那一句講得到竹筒：" .. txt)
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "竹筒" }, 20), "竹筒裝滿了", "裝滿了")
+	T.eq(T.count(st, "island_items:bamboo_tube_full"), 1, "一個滿的")
+	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 2, "兩個空的")
+	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("竹筒（滿）：裡面有 1 公升淡水，可以喝（drink）", 1, true), "滿的竹筒有一句：" .. txt)
+
+	-- 走開再喝：喝光一筒補 1 公升；很渴的人喝一筒還是渴（喝要 100 模擬秒，這段時間身體照樣失水，所以比對留一點餘裕）
+	st.obj:set_pos(g)
+	T.sleep(1)
+	st.body.water_deficit = 3
+	T.eq(T.intent(st, { action = "drink" }, 20), "喝光了竹筒裡的水，還是渴；竹筒空了", "喝竹筒")
+	T.check(math.abs(st.body.water_deficit - 2) < 0.05, "補了 1 公升（剩 " .. st.body.water_deficit .. "）")
+	T.eq(T.count(st, "island_items:bamboo_tube_full"), 0, "竹筒喝空了")
+	T.eq(T.count(st, "island_items:bamboo_tube_empty"), 3, "變回空的")
+	-- 身上沒有滿的了：走去附近的水邊喝
+	-- 渴不渴照喝完當下的身體講（SPEC §4.3 喝水）：還缺約 2 公升的人捧一次 1.2 公升不夠，再捧一次才不渴
+	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，還是渴", "喝空了就走去溪邊喝")
+	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，口不渴了", "再捧一次就不渴了")
+
+	-- 再裝一次
+	st.obj:set_pos(spring)
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "竹筒裝滿了", "再裝滿")
+	T.eq(T.count(st, "island_items:bamboo_tube_full"), 1, "又有一個滿的")
+
+	-- 跟水囊比：水囊一次補 1.8 公升；兩樣都有時，對象寫哪一樣就喝哪一樣，沒寫水囊先
+	st.obj:set_pos(g)
+	T.sleep(1)
+	st.held[#st.held + 1] = { name = "island_items:waterskin_full", count = 2 }
+	st.body.water_deficit = 3
+	T.eq(T.intent(st, { action = "drink" }, 20), "喝光了水囊裡的水，還是渴；水囊空了", "沒寫就先喝水囊")
+	T.check(math.abs(st.body.water_deficit - 1.2) < 0.05, "水囊補 1.8 公升（剩 " .. st.body.water_deficit .. "）")
+	st.body.water_deficit = 0.9
+	T.eq(T.intent(st, { action = "drink", target = "竹筒" }, 20), "喝光了竹筒裡的水，口不渴了；竹筒空了", "寫了竹筒就喝竹筒")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊沒動")
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		T.check(math.abs(island_items.kg(c.full) - island_items.kg(c.empty) - c.water_l) < 1e-9, "滿的＝空的＋水：" .. c.zh)
+	end
+	T.check(math.abs(island_items.kg("island_items:waterskin_full") - 2.1) < 1e-9, "水囊滿的還是 2.1 公斤")
+	-- 沒東西吃時，吃不會改成喝身上的水（2027-01-01 Ken 裁示）：水囊還是滿的
+	st.body.water_deficit = 0
+	T.eq(T.intent(st, { action = "eat" }, 20), "身上沒有能直接吃的東西", "沒得吃照實講，不替他喝水囊")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊沒動（吃）")
+	T.eq(T.intent(st, { action = "eat", target = "水囊" }, 20), "水囊（滿）在身上，可是它不是能直接吃的東西，沒吃",
+		"寫了水囊也不替他喝")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊沒動（吃 水囊）")
+
+	-- 缺材料、缺工具、沒有空容器
+	local a = T.actor(vector.offset(g, 0, 0, 4), { { name = "island_items:knife", count = 1 } })
+	T.eq(T.intent(a, { action = "craft", target = "竹筒" }, 20), "材料不夠，缺竹竿", "沒有竹竿")
+	a.held[#a.held + 1] = { name = "island_items:bamboo_pole", count = 1 }
+	T.eq(T.intent(a, { action = "craft", target = "竹筒" }, 60), "做好了：竹筒", "用刀也做得出來")
+	local b = T.actor(vector.offset(g, 0, 0, -4), { { name = "island_items:bamboo_pole", count = 1 } })
+	T.eq(T.intent(b, { action = "craft", target = "竹筒" }, 20), "沒有趁手的工具，做不了", "沒有刀斧做不了")
+	b.obj:set_pos(spring)
+	T.sleep(1)
+	T.eq(T.intent(b, { action = "fill_waterskin" }, 20), "身上沒有空的" .. island_items.water_container_names("、"), "沒有空容器")
+
+	-- 通則查得到做法；竹竿那一條寫得出能做竹筒
+	local full = island_guide.lookup("竹筒") or ""
+	T.check(full:find("做法（craft，對象寫「竹筒」）：竹竿×1；工具：斧頭、刀、石斧（哪一樣都行）", 1, true)
+		and full:find("一次做出 3 個", 1, true), "查竹筒查得到做法：" .. full)
+	T.check((island_guide.lookup("竹竿") or ""):find("竹筒", 1, true), "竹竿那一條寫得出能做竹筒")
+	T.remove(st)
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("喝水要花時間：捧溪水喝 2 分鐘，喝到一半被打斷，喝下去的算數；裝水還是立刻好", function()
+	local g = T.flat(-250, 220, 10)
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 2, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
+	T.sleep(1)
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "伸手搆得到溪水")
+	-- 裝水：照 Ken 的決定簡化，瞬間完成
+	island_actors.apply_intent(st, { action = "fill_waterskin" })
+	T.eq(st.act.kind, "idle", "裝水當場就好")
+	T.eq(st.wake, "水囊裝滿了", "裝滿了")
+	st.held = {}
+
+	-- 慢檔看得清楚一小步一小步：1/5 倍一步才 1 模擬秒多
+	T.speed("1/5")
+	st.body.water_deficit = 3
+	local t0 = island_clock.now()
+	island_actors.apply_intent(st, { action = "drink" })
+	T.eq(st.act.kind, "busy", "開始喝，不是立刻好")
+	T.eq(st.wake, nil, "還沒喝完，沒有回報")
+	T.pass(60, 30)
+	local e = island_clock.now() - t0
+	T.eq(st.act.kind, "busy", "過了 " .. e .. " 模擬秒還在喝（1.2 L 要 120 秒）")
+	T.eq(island_actors.body_state(st), "work", "動作紀錄的 state 是 work（跟吃一樣）")
+	-- 水一口一口進身體：喝下去的量跟過了幾秒成比例（身體這段時間照樣失水，留一點餘裕）
+	T.check(math.abs(st.body.water_deficit - (3 - island_actors.DRINK_L_PER_S * e)) < 0.05,
+		("%.1f 秒喝下 %.2f L（缺水剩 %.3f）"):format(e, island_actors.DRINK_L_PER_S * e, st.body.water_deficit))
+	-- 被打斷：跟「頭浸在水裡」那條一樣，手上的動作被換掉
+	st.act = { kind = "idle" }
+	local after = st.body.water_deficit
+	T.pass(120, 30)
+	T.check(st.body.water_deficit >= after - 1e-9, "打斷後沒有再多喝（缺水 " .. after .. " → " .. st.body.water_deficit .. "）")
+	T.check(after < 3 - 0.3, "打斷前喝下去的算數（缺水剩 " .. after .. "）")
+
+	-- 完整喝完：2 模擬分鐘，回報在喝完才給
+	T.speed()
+	st.body.water_deficit = 1
+	T.eq(T.intent(st, { action = "drink" }, 20), "捧起溪水喝了，口不渴了", "喝完了")
+	T.check(st.last_act and math.abs(st.last_act.sim_s - 120) <= 1.5,
+		"捧溪水 1.2 L 花了 " .. tostring(st.last_act and st.last_act.sim_s) .. " 模擬秒（應為 120）")
+	T.remove(st)
+end)
+
+case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝開水不帶病原→倒進水囊、竹筒還是開水；鍋裡不夠、沒有空容器、沒火、鍋裡有水煮飯都照實講", function()
+	local g = T.flat(-250, 170, 14)
+	T.set_day(1)
+	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天
+	local spring = vector.offset(g, 6, 0, 0) -- 站在這裡搆得到東邊兩步的流水
+	for dz = -1, 1 do
+		core.set_node(vector.offset(spring, 2, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local dry = vector.offset(g, -6, 0, 0)
+	T.check(not island_actors.water_near(dry, 3, island_actors.FRESH), "這一邊搆不到水")
+	local st = T.actor(spring, { { name = "island_items:iron_pot", count = 1 }, { name = "island_items:rice", count = 1 } })
+	local function teleport(p)
+		st.obj:set_pos(p)
+		T.sleep(1)
+	end
+	T.sleep(1)
+
+	-- 裝：溪邊把空鍋裝滿 4 公升
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "鐵鍋" }, 20), "鐵鍋裝滿了", "鍋也裝得了水")
+	T.eq(T.count(st, "island_items:iron_pot_water_4"), 1, "鍋裡 4 公升生水")
+	T.eq(T.count(st, "island_items:iron_pot"), 0, "空鍋換成裝水的鍋")
+	local txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("鐵鍋（裝著 4 公升水）：裡面有 4 公升淡水", 1, true) and txt:find("兩手端著慢慢走，水不會灑", 1, true),
+		"身上的鍋有一句：" .. txt)
+
+	-- 帶著走：端著慢慢走，水不會灑（原本「離開 1 m 就全灑」的規則拿掉了）
+	T.intent(st, { action = "walk", target = "西邊幾步" }, 60)
+	T.eq(st.note, "端著裝了水的鍋，走得慢", "回報帶一句為什麼慢")
+	T.eq(T.count(st, "island_items:iron_pot_water_4"), 1, "水還在")
+	teleport(spring)
+	T.eq(T.intent(st, { action = "craft", target = "燒開水" }, 20), "這裡做不了——附近要有燒著的火", "沒火燒不開")
+	local fire = vector.offset(spring, 0, 0, 2)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	T.eq(T.intent(st, { action = "craft", target = "把水燒開" }, 60), "做好了：燒開水", "火邊燒開了")
+	T.eq(T.count(st, "island_items:iron_pot_boiled_4"), 1, "鍋裡 4 公升燒開過的水")
+	T.eq(T.intent(st, { action = "craft", target = "燒開水" }, 20), "鐵鍋裡的水已經燒開過了", "燒開過的不必再燒")
+
+	-- 喝：離開水邊（搬過去），一次喝 1 公升燒開過的水，不帶病原
+	teleport(dry)
+	st.body.water_deficit, st.body.pathogen, st.body.draws = 3, 0, 0
+	T.eq(T.intent(st, { action = "drink", target = "鍋" }, 20), "喝了鍋裡 1 公升燒開過的水，還是渴；鍋裡還有 3 公升", "從鍋裡喝")
+	T.check(math.abs(st.body.water_deficit - 2) < 0.05, "補了 1 公升（剩 " .. st.body.water_deficit .. "）")
+	T.eq(st.body.pathogen, 0, "燒開過的水不帶病原")
+	T.eq(st.body.draws, 0, "燒開過的水連骰都不必擲（機率 0，SPEC §4.1）")
+	T.eq(T.count(st, "island_items:iron_pot_boiled_3"), 1, "鍋裡剩 3 公升")
+
+	-- 倒：身邊沒淡水，裝水＝從鍋裡倒；倒滿水囊用 2 公升（灑一點）、竹筒 1 公升；倒出來還是燒開過的
+	st.held[#st.held + 1] = { name = "island_items:waterskin_empty", count = 1 }
+	st.held[#st.held + 1] = { name = "island_items:bamboo_tube_empty", count = 1 }
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "水囊" }, 20),
+		"把鍋裡的燒開過的水倒進水囊，水囊裝滿了，倒的時候灑了一點；鍋裡還有 1 公升", "倒進水囊")
+	T.eq(T.count(st, "island_items:waterskin_boiled"), 1, "水囊裡是燒開過的水")
+	T.eq(T.count(st, "island_items:iron_pot_boiled_1"), 1, "鍋裡剩 1 公升")
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "竹筒" }, 20),
+		"把鍋裡的燒開過的水倒進竹筒，竹筒裝滿了；鍋空了", "倒進竹筒")
+	T.eq(T.count(st, "island_items:bamboo_tube_boiled"), 1, "竹筒裡是燒開過的水")
+	T.eq(T.count(st, "island_items:iron_pot"), 1, "鍋空了")
+	txt = table.concat(island_actors.snapshot(st)["通則"], "｜")
+	T.check(txt:find("水囊（滿，燒開過的水）：裡面有 1.8 公升燒開過的淡水", 1, true), "燒開過的水囊有一句：" .. txt)
+	st.body.water_deficit = 3
+	T.eq(T.intent(st, { action = "drink", target = "水囊" }, 20), "喝光了水囊裡燒開過的水，還是渴；水囊空了", "喝燒開過的水囊")
+	T.eq(st.body.pathogen, 0, "倒出來的燒開過的水也不帶病原")
+	T.eq(st.body.draws, 0, "倒出來的燒開過的水也不必擲骰")
+	T.check(not st.note or not st.note:find("灑", 1, true), "閉口的水囊、竹筒不會灑")
+
+	-- 生水：鍋裡的生水喝了要擲一次骰（發病機率照水源，SPEC §4.1）；鍋裡不夠倒滿一個水囊；沒有空的能倒
+	st.held = { { name = "island_items:iron_pot_water_1", count = 1 }, { name = "island_items:waterskin_empty", count = 1 } }
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "鍋裡的水不夠倒滿一個水囊", "鍋裡只剩 1 公升")
+	-- 缺水量重設：前面喝水囊後只剩 1.2 公升，再喝 1 公升就不渴了，測不到「還是渴」這條路
+	st.body.water_deficit, st.body.pathogen, st.body.draws = 3, 0, 0
+	T.eq(T.intent(st, { action = "drink", target = "鐵鍋" }, 20), "喝了鍋裡 1 公升水，還是渴；鍋空了", "喝鍋裡的生水")
+	T.check(math.abs(st.body.water_deficit - 2) < 0.05, "生水也補 1 公升（剩 " .. st.body.water_deficit .. "）")
+	T.eq(st.body.draws, 1, "一公升生水擲一次骰（大多數時候沒事，偶爾染上）")
+	st.held = { { name = "island_items:iron_pot_water_2", count = 1 } }
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container), "沒有空容器可以倒")
+	st.held = { { name = "island_items:iron_pot", count = 1 } }
+	teleport(spring)
+	T.eq(T.intent(st, { action = "craft", target = "燒開水" }, 20), "材料不夠，缺裝著水的鐵鍋", "空鍋燒不了開水")
+
+	-- 鍋裡剩一點燒開過的水，在溪邊加滿＝整鍋算生水
+	st.held = { { name = "island_items:iron_pot_boiled_1", count = 1 } }
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "鐵鍋" }, 20), "鐵鍋裝滿了", "剩一點的鍋加得滿")
+	T.eq(T.count(st, "island_items:iron_pot_water_4"), 1, "加的是生水，整鍋算生水")
+
+	-- 通則查得到燒開水的做法；流水那一條講得到生水的後果
+	local full = island_guide.lookup("燒開水") or ""
+	T.check(full:find("做法（craft，對象寫「燒開水」）：附近要有燒著的火；裡面的水有 1 公升約要 6 分鐘、2 公升約要 12 分鐘", 1, true),
+		"查燒開水查得到做法（在鍋那一條、工時照實）：" .. full)
+	T.check((island_guide.lookup("溪水") or ""):find("燒開過的水不會", 1, true), "流水那一條講到燒開")
+	island_weather.force = nil
+	core.remove_node(fire)
+	T.remove(st)
+end)
+-- 以下三個案例重現 2027-01-01 實局：看得到流水在幾步外的人下「裝水」只得到「身邊沒有水」（3 次）、
+-- 站在海裡說去溪邊連得六次「已經在水邊了」（溪在不遠處）、快照說「幾步外」卻伸手就裝得到（2 次）
+local function seen_text(st)
+	return table.concat(island_actors.snapshot(st)["看到"], "｜")
+end
+
+case("裝水、喝水：看得到流水在幾步外，會先走過去再做", function()
+	-- 跟「看過流水的地方」同一塊地：那個案例查過 45 m 內沒有天然的溪（它挖的那段水這裡會被鋪平）
+	local g = T.flat(-330, -200, 12)
+	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 6, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
+	T.sleep(1)
+	T.check(seen_text(st):find("東幾步外有流水", 1, true), "快照說流水在幾步外：" .. seen_text(st))
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 60), "水囊裝滿了", "走過去裝滿了")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "身上有滿水囊")
+	T.check(not st.in_water, "沒有踩進水裡")
+	T.check(seen_text(st):find("就在旁邊有流水", 1, true), "裝得到的地方，快照也說就在旁邊：" .. seen_text(st))
+	-- 喝水一樣：回到原地、身上沒水
+	st.obj:set_pos(g)
+	st.held = {}
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "drink" }, 60), "捧起溪水喝了，口不渴了", "喝水也先走過去")
+	-- 看不到水：照實講
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 6, -1, dz), { name = "island_nodes:grass" })
+	end
+	st.held = { { name = "island_items:waterskin_empty", count = 1 } }
+	-- 他剛在那裡裝過水、記得那裡有溪：就站在那裡（6 m 內）卻沒看到水＝不再記得，照實講（SPEC §4.2「記得的水」）
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "看過流水的地方現在沒看到水", "記得的溪不在了就照實說")
+	T.check(not st.stream, "不再記得那裡有水")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "附近沒看到淡水，也不記得哪裡有淡水", "看不到也不記得")
+	T.remove(st)
+end)
+
+case("快照說流水就在旁邊，裝水就不用走；說幾步外，裝水會先走過去——兩邊同一把尺", function()
+	local g = T.flat(-330, -260, 10) -- 同上，查過 45 m 內沒有天然的溪
+	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
+	-- 一格水放在不同的位置（東西、南北、上下）；(2,-1,2) 是斜角：以前快照說幾步外、裝水卻伸手就搆得到
+	for _, o in ipairs({ { 1, -1, 0 }, { 2, -1, 0 }, { 2, -1, 2 }, { 1, -3, 1 }, { 3, -1, 0 }, { 0, -1, 4 } }) do
+		local w = vector.offset(g, o[1], o[2], o[3])
+		core.set_node(w, { name = "island_nodes:water_source" })
+		local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } })
+		T.sleep(1)
+		local p0 = st.obj:get_pos()
+		local near = seen_text(st):find("就在旁邊有流水", 1, true) ~= nil
+		local tag = core.pos_to_string(vector.subtract(w, g)) .. "：" .. seen_text(st)
+		T.eq(island_actors.at_hand(p0, island_actors.FRESH) ~= nil, near, "快照的就在旁邊＝伸手搆得到 " .. tag)
+		T.eq(T.intent(st, { action = "fill_waterskin" }, 60), "水囊裝滿了", "裝得到 " .. tag)
+		local moved = vector.distance(p0, st.obj:get_pos()) > 0.5
+		T.eq(moved, not near, (near and "就在旁邊不用走 " or "不在旁邊先走過去 ") .. tag)
+		T.remove(st)
+		core.set_node(w, { name = w.y < g.y - 1 and "island_nodes:dirt" or "island_nodes:grass" })
+	end
+end)
+
+case("站在海裡說去溪邊：走到溪邊，不是回「已經在水邊了」", function()
+	local g = T.flat(-250, -230, 18)
+	-- 平台鋪平了 18 m：十二步外挖的那段溪一定是最近的淡水
+	T.check(not island_actors.water_near(g, 16, island_actors.FRESH), "平台上本來沒有流水")
+	-- 腳下一片一格深的海水（站得到底）；東邊十幾步外一段溪
+	for dx = -3, 3 do
+		for dz = -3, 3 do
+			core.set_node(vector.offset(g, dx, -1, dz), { name = "island_nodes:sea_water_source" })
+		end
+	end
+	for dz = -1, 1 do
+		core.set_node(vector.offset(g, 12, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local st = T.actor(g, {})
+	T.wait(function() return st.in_water end, 10, "人站在海裡")
+	T.check(seen_text(st):find("有流水", 1, true) and not seen_text(st):find("就在旁邊有流水", 1, true),
+		"看得到溪、不在旁邊：" .. seen_text(st))
+	local said = T.intent(st, { action = "walk", target = "溪邊" }, 60)
+	T.check(said ~= "已經在水邊了", "泡在海裡不算已經在溪邊：" .. tostring(said))
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FRESH), "走到了溪邊（剛剛：" .. tostring(said) .. "）")
+	T.eq(T.intent(st, { action = "drink" }, 30), "捧起溪水喝了，口不渴了", "喝到的是溪水")
+	-- 已經在溪邊再說一次：原地回報
+	T.eq(T.intent(st, { action = "walk", target = "溪邊" }, 30), "已經在水邊了", "搆得到水就是已經在水邊")
+	T.remove(st)
+end)
+
+case("走到水邊卻搆不到（岸比水面高太多）：照實講差在哪，不說成沒有水", function()
+	local g = T.flat(-250, -300, 10)
+	-- 一格水埋在東邊六步、地面下四格深的地方（伸手搆不到）
+	local w = vector.offset(g, 6, -5, 0)
+	core.set_node(w, { name = "island_nodes:water_source" })
+	local st = T.actor(g, {})
+	T.sleep(1)
+	island_actors.go_beside(st, st.obj:get_pos(), w, island_actors.FRESH, "水", nil)
+	T.wait(function() return st.act.kind == "idle" end, 30, "走完")
+	-- 停的地方離那一格水平一步上下：落在一步以內講「在下面」，再遠一點講方向和遠近，兩種都是照實講
+	local said = tostring(st.wake)
+	T.check(said == "走到了，可是水在下面，太低了，搆不到" or said == "走到了，可是水在東幾步外，還搆不到",
+		"到了照實講：" .. said)
+	T.remove(st)
+	core.set_node(w, { name = "island_nodes:dirt" })
+end)
+
+-- ---------- 端著水走、什麼時候灑、容器之間倒水、煮飯要水（SPEC §3.5.1、§4.3） ----------
+local POT = "island_items:iron_pot"
+local function pot_water(n, boiled)
+	return ("island_items:iron_pot_%s_%d"):format(boiled and "boiled" or "water", n)
+end
+local function sunny()
+	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天
+end
+
+case("端水：溪邊裝鍋→自己走到十公尺外的火邊→水還在→燒開；端著走得慢，回報和身體欄照實講", function()
+	local g = T.flat(-200, 20, 14)
+	T.set_day(1)
+	sunny()
+	local spring = vector.offset(g, -6, 0, 0)
+	for dz = -1, 1 do
+		core.set_node(vector.offset(spring, -2, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local fire = vector.offset(g, 5, 0, 0)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	local st = T.actor(spring, { { name = POT, count = 1 } })
+	T.sleep(1)
+	T.check(vector.distance(st.obj:get_pos(), fire) >= 10, "火在十公尺外")
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "鐵鍋" }, 20), "鐵鍋裝滿了", "溪邊裝鍋")
+	local feel = table.concat(island_actors.snapshot(st)["身體"], "｜")
+	T.check(feel:find("兩手端著裝了水的鍋，走不快", 1, true), "身體欄講到端著水：" .. feel)
+	-- 一個意圖：燒開水。世界自己走到火邊（端著走）、到了燒
+	T.eq(T.intent(st, { action = "craft", target = "燒開水" }, 240), "做好了：燒開水", "走到火邊燒開了")
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FIRE), "人在火邊")
+	T.eq(T.count(st, pot_water(4, true)), 1, "4 公升一滴沒少，燒開了")
+	T.eq(st.note, "端著裝了水的鍋，走得慢", "回報帶一句為什麼慢、沒有灑")
+
+	-- 同一模擬秒走多遠：端著水是空鍋的五成（island_items.CARRY.walk_factor）。
+	-- 直接推一步來量（不靠時鐘取樣：伺服器忙的時候一步就走完整段路）
+	local function walk_1s(held)
+		st.held = held
+		local from = vector.offset(spring, 0, 0, 4) -- 往東的路上沒有東西擋（火在三公尺外）
+		st.obj:set_pos(from)
+		T.sleep(1)
+		island_actors.walk_to(st, vector.offset(from, 12, 0, 0), nil)
+		local p0 = st.obj:get_pos()
+		island_actors.step(st, 1, 0.2, false)
+		local d = st.last_pos.x - p0.x
+		st.act, st.queue = { kind = "idle" }, nil
+		return d
+	end
+	-- 走多快照 §3.1 的速度函式（平的草地空手約 0.84 m/s，不是以前的 2.6）；鍋裡的 2 公升水本身也是負重，
+	-- 所以兩者的比＝端水的五成 × 負重那一項的比（同一個函式算），不是剛好五成
+	local function load_f(held)
+		st.held = held
+		return island_pace.load_factor(island_actors.carried_kg(st) / st.body.weight)
+	end
+	local wet, dry = { { name = pot_water(2), count = 1 } }, { { name = POT, count = 1 } }
+	local want = island_items.CARRY.walk_factor * load_f(wet) / load_f(dry)
+	local slow, fast = walk_1s(wet), walk_1s(dry)
+	T.check(fast > 0.3 and math.abs(slow / fast - want) < 0.01,
+		("一模擬秒：端著水走 %.3f 公尺、空鍋 %.3f 公尺（%.3f 倍，應為 %.3f）"):format(slow, fast, slow / fast, want))
+	st.note = nil
+	feel = table.concat(island_actors.snapshot(st)["身體"], "｜")
+	T.check(not feel:find("端著", 1, true), "空鍋身體欄沒有那一句：" .. feel)
+	island_weather.force = nil
+	core.remove_node(fire)
+	T.remove(st)
+end)
+
+case("端水：灑不灑查表——表上每一筆照表走；等重試、等大腦、走過去的那一段不算在做那個動作", function()
+	local g = T.flat(-200, 70)
+	local st = T.actor(g, {})
+	T.sleep(1)
+	for _, list in ipairs({ island_items.CARRY.moves, island_items.CARRY.actions }) do
+		for _, e in ipairs(list) do
+			st.held = { { name = pot_water(3), count = 1 }, { name = "island_items:waterskin_full", count = 1 },
+				{ name = "island_items:bamboo_tube_full", count = 1 } }
+			st.note = nil
+			T.eq(island_actors.carry_check(st, e.id), e.spill, "表上寫的：" .. e.id)
+			T.eq(T.count(st, POT), e.spill and 1 or 0, e.id .. "：鍋" .. (e.spill and "空了" or "沒事"))
+			T.eq(T.count(st, "island_items:waterskin_full") + T.count(st, "island_items:bamboo_tube_full"), 2,
+				e.id .. "：閉口的水囊、竹筒不會灑")
+			if e.spill then
+				T.eq(st.note, e.zh .. "，鍋裡的水灑光了", "照實回報為什麼灑")
+			end
+		end
+	end
+	-- 這一刻算哪一筆
+	st.doing = "chop_tree"
+	T.eq(island_actors.carry_mode(st, { kind = "walk" }), "walk", "走向樹的那一段算走路")
+	T.eq(island_actors.carry_mode(st, { kind = "chop" }), "chop_tree", "砍起來才算砍樹")
+	T.eq(island_actors.carry_mode(st, { kind = "busy", left = 30, wait = true }), nil, "等重試不算")
+	T.eq(island_actors.carry_mode(st, { kind = "busy", left = 30, thinking = true }), nil, "等大腦不算")
+	T.eq(island_actors.carry_mode(st, { kind = "busy", left = 0 }), nil, "不花時間的銜接不算")
+	T.eq(island_actors.carry_mode(st, { kind = "busy", left = 30, carry = "dismantle" }), "dismantle", "拆構件另外一筆")
+	T.eq(island_actors.carry_mode(st, { kind = "sleep" }), "sleep", "睡著")
+	T.eq(island_actors.carry_mode(st, { kind = "hunt" }), "attack", "追獵")
+	T.remove(st)
+end)
+
+case("端水：整地、睡覺會灑，照實回報；撿東西、放下、遞給人不灑，放下的鍋水還在", function()
+	local g = T.flat(-200, 120)
+	T.set_day(1)
+	local st = T.actor(g, { { name = pot_water(4), count = 1 }, { name = "island_items:hoe", count = 1 } })
+	T.sleep(1)
+	-- 整地：兩手揮鋤
+	local wake = T.intent(st, { action = "till" }, 120)
+	T.eq(T.count(st, POT), 1, "整地：鍋空了")
+	T.check(island_actors.snapshot(st)["剛剛"] == wake .. "；翻土整地，鍋裡的水灑光了",
+		"剛剛那句講到灑了：" .. tostring(island_actors.snapshot(st)["剛剛"]))
+	-- 睡覺：躺下時鍋還在身上
+	st.held = { { name = pot_water(2, true), count = 1 } }
+	st.body.fatigue = 0.9
+	island_actors.apply_intent(st, { action = "sleep" })
+	T.wait(function() return T.count(st, POT) == 1 end, 20, "睡著後鍋空了")
+	T.check((st.note or ""):find("躺下睡著，鍋裡的水灑光了", 1, true), "回報：" .. tostring(st.note))
+	st.act = { kind = "idle" }
+	T.sleep(1)
+	-- 不夠睏沒睡成：沒躺下，水還在
+	st.held = { { name = pot_water(2), count = 1 } }
+	st.body.fatigue = 0
+	T.intent(st, { action = "sleep" }, 20)
+	T.eq(T.count(st, pot_water(2)), 1, "沒睡成，水還在")
+	-- 撿東西不灑
+	core.add_item(vector.offset(st.obj:get_pos(), 1, 0.5, 0), "island_items:branches 1")
+	T.sleep(1)
+	T.intent(st, { action = "pick_up", target = "枝柴" }, 30)
+	T.eq(T.count(st, "island_items:branches"), 1, "撿到了")
+	T.eq(T.count(st, pot_water(2)), 1, "撿東西：水還在")
+	-- 遞給身邊的人不灑
+	local other = T.actor(vector.offset(st.obj:get_pos(), 1, 0, 1), {}, { name = "接鍋的" })
+	st.known[other.id] = "接鍋的"
+	T.intent(st, { action = "give", target = "鐵鍋", to = "接鍋的" }, 30)
+	T.eq(T.count(other, pot_water(2)), 1, "遞過去水還在（剛剛：" .. tostring(st.wake) .. "）")
+	-- 放在地上不灑
+	T.intent(other, { action = "put_down", target = "鐵鍋" }, 30)
+	T.sleep(1)
+	T.intent(st, { action = "pick_up", target = "鐵鍋" }, 30)
+	T.eq(T.count(st, pot_water(2)), 1, "放下再拿起來水還在（剛剛：" .. tostring(st.wake) .. "）")
+	T.remove(st)
+	T.remove(other)
+end)
+
+case("端水：涉過踩得到底的水不灑；下到踩不到底的水裡灑光", function()
+	-- 岸邊一格就下得去、水淹到腰的淺溪（寬 3 格）：踩得到底
+	local g = T.flat(-200, 170)
+	for dx = -1, 1 do
+		for dz = -8, 8 do
+			core.set_node({ x = g.x + dx, y = g.y - 1, z = g.z + dz }, { name = "island_nodes:water_source" })
+		end
+	end
+	-- 從西岸走下水，走到溪心
+	local st = T.actor(vector.offset(g, -4, 0, 0), { { name = pot_water(4), count = 1 } })
+	T.sleep(1)
+	island_actors.walk_to(st, vector.offset(g, 0, -1, 0), nil)
+	T.wait(function() return st.act.kind == "idle" end, 120, "走到溪心")
+	T.wait(function() return st.in_water and st.on_bottom end, 10, "站在水裡、踩得到底")
+	T.eq(island_actors.carry_mode(st, { kind = "walk" }), "wade", "這樣走算涉水")
+	T.eq(T.count(st, pot_water(4)), 1, "走下水，水還在")
+	-- 再走上東岸
+	island_actors.walk_to(st, vector.offset(g, 4, 0, 0), nil)
+	T.wait(function() return st.act.kind == "idle" end, 120, "上東岸")
+	T.check(st.obj:get_pos().x > g.x + 2 and not st.in_water, "過了溪（剛剛：" .. tostring(st.wake) .. "）")
+	T.eq(T.count(st, pot_water(4)), 1, "涉水過溪，水還在")
+	T.remove(st)
+	-- 深水池：踩不到底
+	local pg = pool(-140, 170, "island_nodes:water_source")
+	local sw = T.actor({ x = pg.x, y = pg.y - 3, z = pg.z }, { { name = pot_water(4), count = 1 } })
+	T.wait(function() return T.count(sw, POT) == 1 end, 20, "泡進深水，鍋空了")
+	T.check((sw.note or ""):find("下到踩不到底的水裡，鍋裡的水灑光了", 1, true), "回報：" .. tostring(sw.note))
+	T.remove(sw)
+end)
+
+case("端水：一格的坡照走不灑；兩格高的坎手腳並用爬上去、跳下來都會灑", function()
+	local g = T.flat(-140, 120)
+	-- 東邊：一格高的台階；再往東兩格高的坎
+	for dz = -3, 3 do
+		for dx = 3, 9 do
+			core.set_node({ x = g.x + dx, y = g.y, z = g.z + dz }, { name = "island_nodes:dirt" })
+			if dx >= 6 then
+				core.set_node({ x = g.x + dx, y = g.y + 1, z = g.z + dz }, { name = "island_nodes:dirt" })
+				core.set_node({ x = g.x + dx, y = g.y + 2, z = g.z + dz }, { name = "island_nodes:dirt" })
+			end
+		end
+	end
+	local st = T.actor(g, { { name = pot_water(4), count = 1 } })
+	T.sleep(1)
+	island_actors.walk_to(st, vector.offset(g, 4, 1, 0), nil)
+	T.wait(function() return st.act.kind == "idle" end, 60, "走上一格的台階")
+	T.check(st.obj:get_pos().y > g.y + 0.4, "上了台階")
+	T.eq(T.count(st, pot_water(4)), 1, "一格的坡：水還在")
+	island_actors.walk_to(st, vector.offset(g, 7, 3, 0), nil)
+	T.wait(function() return st.act.kind == "idle" end, 60, "爬上兩格高的坎")
+	T.check(st.obj:get_pos().y > g.y + 2.4, "爬上去了（y 差 " .. (st.obj:get_pos().y - g.y) .. "）")
+	T.eq(T.count(st, POT), 1, "爬高：鍋空了")
+	T.check((st.note or ""):find("手腳並用往上爬，鍋裡的水灑光了", 1, true), "回報：" .. tostring(st.note))
+	-- 從坎上跳回台階（落差兩格）
+	st.held = { { name = pot_water(1, true), count = 1 } }
+	st.note = nil
+	island_actors.walk_to(st, vector.offset(g, 4, 1, 0), nil)
+	T.wait(function() return st.act.kind == "idle" end, 60, "跳下來")
+	T.check(st.obj:get_pos().y < g.y + 1, "下來了")
+	T.eq(T.count(st, POT), 1, "落下：鍋空了")
+	T.check((st.note or ""):find("從高處落下，鍋裡的水灑光了", 1, true), "回報：" .. tostring(st.note))
+	T.remove(st)
+end)
+
+case("倒水：水囊、竹筒的水倒進鍋；兩筒竹筒倒滿一個水囊、一個水囊倒滿兩個竹筒；生水混開水算生水；裝不下、不夠、空的都照實講", function()
+	local g = T.flat(-140, 70)
+	local st = T.actor(g, {})
+	T.sleep(1)
+	local SKIN, SKIN_B, SKIN_E = "island_items:waterskin_full", "island_items:waterskin_boiled", "island_items:waterskin_empty"
+	local TUBE, TUBE_B, TUBE_E = "island_items:bamboo_tube_full", "island_items:bamboo_tube_boiled", "island_items:bamboo_tube_empty"
+	local function pour(held, target)
+		st.held = held
+		return T.intent(st, { action = "fill_waterskin", target = target }, 20)
+	end
+	-- 水囊 → 鍋：1.8 公升記 2 公升
+	T.eq(pour({ { name = SKIN, count = 1 }, { name = POT, count = 1 } }, "水囊的水倒進鍋"),
+		"把水囊裡的水倒進鍋，鍋裡現在有 2 公升水；水囊空了", "水囊倒進空鍋")
+	T.eq(T.count(st, pot_water(2)), 1, "鍋裡 2 公升生水")
+	T.eq(T.count(st, SKIN_E), 1, "水囊空了")
+	-- 竹筒 → 鍋：1 公升；寫法反過來（倒進去的先寫）一樣認得
+	T.eq(pour({ { name = TUBE_B, count = 2 }, { name = POT, count = 1 } }, "倒進鐵鍋，用竹筒的水"),
+		"把竹筒裡的燒開過的水倒進鍋，鍋裡現在有 1 公升燒開過的水；竹筒空了", "竹筒倒進空鍋，還是燒開過的")
+	T.eq(T.count(st, pot_water(1, true)), 1, "鍋裡 1 公升燒開過的水")
+	T.eq(T.count(st, TUBE_B), 1, "一次倒一筒")
+	-- 混：燒開過的倒進生水、生水倒進燒開過的，都算生水
+	T.eq(pour({ { name = TUBE_B, count = 1 }, { name = pot_water(1), count = 1 } }, "竹筒 倒進 鍋"),
+		"把竹筒裡的燒開過的水倒進鍋，鍋裡現在有 2 公升水（生水和燒開過的水混在一起，算生水）；竹筒空了", "開水倒進生水")
+	T.eq(T.count(st, pot_water(2)), 1, "整鍋算生水")
+	pour({ { name = SKIN, count = 1 }, { name = pot_water(1, true), count = 1 } }, "水囊倒進鍋")
+	T.eq(T.count(st, pot_water(3)), 1, "生水倒進開水：整鍋算生水")
+	pour({ { name = SKIN_B, count = 1 }, { name = pot_water(2, true), count = 1 } }, "水囊倒進鍋")
+	T.eq(T.count(st, pot_water(4, true)), 1, "開水倒進開水：還是開水")
+	-- 鍋裡裝不下一整個水囊：不倒
+	T.eq(pour({ { name = SKIN, count = 1 }, { name = pot_water(3), count = 1 } }, "水囊的水倒進鍋"),
+		"鍋裡只裝得下 1 公升，一個水囊的水倒不完，沒倒", "裝不下")
+	T.eq(T.count(st, SKIN), 1, "水囊沒動")
+	T.eq(pour({ { name = SKIN, count = 1 }, { name = pot_water(4), count = 1 } }, "水囊的水倒進鍋"),
+		"鐵鍋已經是滿的，倒不進去", "鍋滿了")
+	T.eq(pour({ { name = SKIN_E, count = 1 }, { name = POT, count = 1 } }, "水囊的水倒進鍋"),
+		"水囊是空的，沒有水可以倒", "空的水囊")
+	T.eq(pour({ { name = SKIN, count = 1 } }, "水囊的水倒進鍋"), "身上沒有鐵鍋", "沒有鍋")
+	-- 鍋 → 水囊、竹筒（原本就有）：指名兩樣一樣認
+	T.eq(pour({ { name = pot_water(3, true), count = 1 }, { name = SKIN_E, count = 1 } }, "鍋裡的水倒進水囊"),
+		"把鍋裡的燒開過的水倒進水囊，水囊裝滿了，倒的時候灑了一點；鍋裡還有 1 公升", "鍋倒進水囊")
+	-- 竹筒 ↔ 水囊：湊整數個
+	T.eq(pour({ { name = TUBE, count = 2 }, { name = SKIN_E, count = 1 } }, "竹筒的水倒進水囊"),
+		"把竹筒裡的水倒進水囊，水囊裝滿了，倒的時候灑了一點；2 個竹筒都空了", "兩筒倒滿一個水囊")
+	T.eq(T.count(st, SKIN), 1, "水囊滿了")
+	T.eq(T.count(st, TUBE_E), 2, "兩個竹筒空了")
+	T.eq(pour({ { name = TUBE, count = 1 }, { name = SKIN_E, count = 1 } }, "竹筒的水倒進水囊"),
+		"一個竹筒的水倒不滿水囊，要 2 個裝著水的竹筒", "一筒不夠")
+	T.eq(pour({ { name = SKIN_B, count = 1 }, { name = TUBE_E, count = 2 } }, "水囊的水倒進竹筒"),
+		"把水囊裡的燒開過的水倒進竹筒，2 個竹筒都裝滿了；水囊空了", "一個水囊倒滿兩個竹筒")
+	T.eq(T.count(st, TUBE_B), 2, "兩筒燒開過的水")
+	T.eq(pour({ { name = SKIN, count = 1 }, { name = TUBE_E, count = 1 } }, "水囊的水倒進竹筒"),
+		"一個水囊的水要 2 個空的竹筒才裝得完，身上空的不夠，沒倒", "只有一個空竹筒")
+	-- 沒寫對象、身邊沒水、身上有裝著水的鍋：照舊從鍋裡倒滿一個空的
+	T.eq(pour({ { name = pot_water(3), count = 1 }, { name = "island_items:bamboo_tube_empty", count = 1 } }, ""),
+		"把鍋裡的水倒進竹筒，竹筒裝滿了；鍋裡還有 2 公升", "沒寫對象、身邊沒水：照舊從鍋裡倒")
+	T.remove(st)
+end)
+
+case("倒水：站在淡水邊寫兩樣容器，有寫「倒」才是倒水；沒寫照舊在水邊裝", function()
+	local g = T.flat(-140, 20)
+	local spring = vector.offset(g, 0, 0, 0)
+	for dz = -1, 1 do
+		core.set_node(vector.offset(spring, 2, -1, dz), { name = "island_nodes:water_source" })
+	end
+	local st = T.actor(spring, { { name = "island_items:waterskin_full", count = 1 }, { name = POT, count = 1 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "水囊的水倒進鍋" }, 20),
+		"把水囊裡的水倒進鍋，鍋裡現在有 2 公升水；水囊空了", "水邊講明要倒")
+	T.eq(T.intent(st, { action = "fill_waterskin", target = "水囊和鐵鍋" }, 20), "水囊裝滿了", "沒寫倒：在水邊裝")
+	T.remove(st)
+end)
+
+case("煮飯要水：鍋裡沒水照實講（不白走到火邊）；1–2 公升煮成飯、3 公升稠粥、4 公升粥，煮完鍋空了；粥補得到水、不帶生水的病原", function()
+	local g = T.flat(-80, 70)
+	sunny()
+	local fire = vector.offset(g, 6, 0, 0)
+	core.set_node(fire, { name = "island_nodes:campfire" })
+	local st = T.actor(g, { { name = POT, count = 1 }, { name = "island_items:rice", count = 3 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "cook_rice" }, 20), "鍋裡沒有水，沒煮", "空鍋")
+	T.check(vector.distance(st.obj:get_pos(), g) < 1, "沒有白走到火邊")
+	T.eq(T.count(st, "island_items:rice"), 3, "米沒動")
+	T.eq(island_items.COOK_WATER_L, 1, "一斤米要 1 公升水")
+	-- 鍋裡 2 公升生水：端著走到火邊煮，煮完鍋空了
+	st.held = { { name = pot_water(2), count = 1 }, { name = "island_items:rice", count = 3 } }
+	T.eq(T.intent(st, { action = "cook_rice" }, 240), "飯煮好了，鍋裡的水煮乾了", "有水煮得成")
+	T.check(island_actors.at_hand(st.obj:get_pos(), island_actors.FIRE), "人在火邊")
+	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
+	T.eq(T.count(st, "island_items:rice"), 2, "用掉一斤米")
+	T.eq(T.count(st, POT), 1, "鍋空了")
+	T.eq(T.intent(st, { action = "cook_rice" }, 20), "鍋裡沒有水，沒煮", "煮完沒水不能接著煮")
+	-- 燒開過的水一樣能煮
+	st.held = { { name = pot_water(1, true), count = 1 }, { name = "island_items:rice", count = 1 } }
+	T.eq(T.intent(st, { action = "cook_rice" }, 240), "飯煮好了，鍋裡的水煮乾了", "燒開過的水也能煮")
+	-- 2 公升還是飯；3 公升是稠粥 6 碗、4 公升是粥 8 碗：米一樣多，總熱量不變
+	local function cook(n_l, boiled)
+		st.held = { { name = pot_water(n_l, boiled), count = 1 }, { name = "island_items:rice", count = 1 } }
+		return T.intent(st, { action = "cook_rice" }, 240)
+	end
+	T.eq(cook(3), "鍋裡的水多，煮出來是稠粥：6 碗；鍋空了", "3 公升：稠粥")
+	T.eq(T.count(st, "island_items:congee_thick"), 6, "六碗")
+	T.eq(T.count(st, POT), 1, "鍋空了")
+	T.eq(cook(4, true), "鍋裡的水多，煮出來是粥：8 碗；鍋空了", "4 公升：粥")
+	T.eq(T.count(st, "island_items:congee"), 8, "八碗")
+	-- 喝一碗粥：有熱量、補到水、不帶生水的病原（用生水煮的也一樣，煮開了）
+	cook(4)
+	st.body.water_deficit, st.body.pathogen, st.body.draws, st.body.raw_l = 2, 0, 0, 0
+	local before = st.body.reserve
+	T.eq(T.intent(st, { action = "eat", target = "粥" }, 60), "喝了一碗粥", "吃粥")
+	T.check(st.body.reserve > before, "有熱量")
+	T.check(math.abs(st.body.water_deficit - (2 - 0.375)) < 0.05, "一碗補 0.375 公升水（剩 " .. st.body.water_deficit .. "）")
+	-- 發病是機率模型（SPEC §4.1）：熟食一份擲一次骰；粥裡的水煮開過，不擲、也不算進「喝了多少生水」
+	T.eq(st.body.draws, 1, "只有熟食那一次骰，粥裡的水不擲")
+	T.eq(st.body.raw_l, 0, "粥裡的水不算生水")
+	-- 沒鍋、沒米照舊先講
+	st.held = { { name = "island_items:rice", count = 1 } }
+	T.eq(T.intent(st, { action = "cook_rice" }, 20), "沒有鍋", "沒鍋")
+	st.held = { { name = pot_water(4), count = 1 } }
+	T.eq(T.intent(st, { action = "cook_rice" }, 20), "沒有米", "沒米")
+	-- 通則講得到
+	T.check(island_items.USE[POT]:find("鍋裡要有水", 1, true), "空鍋那一條講到要水")
+	T.check(island_items.USE["island_items:rice"]:find("加 1 公升水", 1, true)
+		and island_items.USE["island_items:rice"]:find("4 公升煮成八碗粥", 1, true), "米那一條講到水量、水多是粥")
+	island_weather.force = nil
+	core.remove_node(fire)
+end)
+
+-- 自動走過去只走向看得到、記得的水（SPEC §4.3「自動走過去」、§4.2「記得的水」）。
+-- 起因：原本喝水、裝水會自己走到 40 m 內的溪，不管看不看得到，等於憑空知道水在哪。
+-- 看不看得到照視角函式（SPEC §4.2）：一格水白天、沒有月亮的半夜都看得到約 20 m（身邊的水只掃到這麼遠），
+-- 所以「看不到」用距離做（23 m），不是用天黑做——這一條原本假設半夜只看得到 6 m，那是改成視角函式之前的數
+case("自動走過去：看不到的溪不會自己走過去（白天、半夜都一樣）；看過的記得、半夜也走得回去；走到了沒有水就不再記得", function()
+	T.far_land(false) -- 只管身邊挖的那段水（同「看過流水的地方」）
+	local g = T.flat(-330, -200, 14) -- 同「看過流水的地方」：查過 45 m 內沒有天然的溪
+	T.check(not island_actors.water_near(g, 45, island_actors.FRESH), "這一帶本來沒有流水")
+	local w = vector.offset(g, 10, -1, 0)
+	for dz = -1, 1 do
+		core.set_node(vector.offset(w, 0, 0, dz), { name = "island_nodes:water_source" })
+	end
+	local out = vector.offset(g, -13, 0, 0) -- 離水 23 m：比身邊的水掃得到的範圍遠一點
+	local st = T.actor(out, { { name = "island_items:waterskin_empty", count = 1 } })
+	for _, tod in ipairs({ 0.5, 0 }) do
+		core.set_timeofday(tod)
+		T.sleep(1)
+		local tag = tod == 0 and "半夜" or "白天"
+		T.check(vector.distance(st.obj:get_pos(), w) > island_actors.sight_r("water"), tag .. "：水在看得到的範圍外")
+		T.check(not seen_text(st):find("流水", 1, true), tag .. "看不到二十幾公尺外的流水：" .. seen_text(st))
+	end
+	-- 動作只在半夜試一輪（同一句碰壁的回報連著來會被記成「試過了」、越試越久，那是另一條規則）
+	T.eq(T.intent(st, { action = "drink" }, 20), "附近沒看到水，也不記得哪裡有水，身上也沒有水", "喝水：看不到也不記得就照實講")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "附近沒看到淡水，也不記得哪裡有淡水", "裝水也是")
+	T.eq(T.intent(st, { action = "walk", target = "溪邊" }, 20), "看不到那個地方，不知道往哪邊走，沒有動", "走路也不替他找")
+	T.check(vector.distance(st.obj:get_pos(), out) < 1, "人沒有動")
+	-- 走近看過一次（半夜十步外也看得到）：記得在哪
+	st.obj:set_pos(g)
+	T.sleep(1)
+	T.check(seen_text(st):find("東不遠處有流水", 1, true) or seen_text(st):find("東幾步外有流水", 1, true),
+		"走近了看得到：" .. seen_text(st))
+	st.obj:set_pos(out)
+	T.sleep(1)
+	T.check(not seen_text(st):find("流水", 1, true), "走遠了又看不到：" .. seen_text(st))
+	local where = table.concat(island_actors.snapshot(st)["方位"] or {}, "｜")
+	T.check(where:find("看過流水的地方在東", 1, true), "看不到了、方位欄記得：" .. where)
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 120), "水囊裝滿了", "記得的溪：半夜自己走回去裝")
+	T.check(not st.in_water, "沒有踩進水裡")
+	-- 溪沒了：記得的人走回去才知道，之後不再記得
+	st.obj:set_pos(g)
+	st.held = {}
+	for dz = -1, 1 do
+		core.set_node(vector.offset(w, 0, 0, dz), { name = "island_nodes:grass" })
+	end
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "drink" }, 60), "看過流水的地方現在沒看到水，身上也沒有水", "走到記得的地方沒有水：照實講")
+	T.check(vector.distance(st.obj:get_pos(), w) < 6, "是走到那裡才知道的")
+	T.check(not st.stream, "不再記得那裡有水")
+	T.eq(T.intent(st, { action = "drink" }, 20), "附近沒看到水，也不記得哪裡有水，身上也沒有水", "之後就不記得了")
+	core.set_timeofday(0.5)
+	T.remove(st)
 end)

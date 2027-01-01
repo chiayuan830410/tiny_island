@@ -1,0 +1,54 @@
+{
+  "_說明": "植物貼圖的顏色與花紋參數（16×16）。kind＝用哪一種畫法（plantgen.py 裡的函式），其餘是那種畫法的參數。顏色的依據見 SPEC 附錄 C「植物的外觀」；標【假設】的是文獻沒寫顏色、照常見的樣子取的。",
+  "textures": {
+    "island_trunk_camphor": {"kind": "bark_fissure", "base": ["#5e4a3a", "#6b5544", "#54412f"], "crack": "#2b2018", "ridge": "#7d6652", "cracks": 5, "run": [6, 14], "_依據": "樟：樹皮暗褐、縱裂溝紋深"},
+    "island_trunk_melia": {"kind": "bark_fissure", "base": ["#7c6c5c", "#877666", "#716152"], "crack": "#4d4035", "ridge": "#94836f", "cracks": 3, "run": [3, 7], "_依據": "苦楝：樹皮灰褐、縱裂（比樟淺、色淡）"},
+    "island_trunk_acacia": {"kind": "bark_fissure", "base": ["#6e6459", "#776d62", "#655b51"], "crack": "#4b4239", "ridge": "#82786c", "cracks": 2, "run": [2, 4], "_依據": "相思樹：主幹灰褐、較平滑"},
+    "island_trunk_jiuqiong": {"kind": "bark_mottle", "base": ["#a8704a", "#b47c55", "#9d6642"], "patch": ["#ddd6c8", "#cbc3b3"], "patches": 6, "size": [2, 4], "_依據": "九芎：樹皮光滑、每年剝落，茶褐／紅褐與灰白相間"},
+    "island_trunk_terminalia": {"kind": "bark_fissure", "base": ["#7d7a72", "#88857c", "#726f67"], "crack": "#57544d", "ridge": "#94918a", "cracks": 3, "run": [2, 5], "_依據": "欖仁：樹皮灰色、略縱裂"},
+    "island_trunk_coconut": {"kind": "bark_rings", "base": ["#8f8a7e", "#9a9588", "#858074"], "ring": "#5f5a50", "every": 4, "_依據": "椰子：幹灰色、有環狀葉痕"},
+    "island_trunk_coconut_nuts": {"kind": "bark_rings", "base": ["#8f8a7e", "#9a9588", "#858074"], "ring": "#5f5a50", "every": 4, "nuts": {"rows": [3, 7], "cols": [[1, 4], [6, 9], [11, 14]], "fill": ["#6f8f3a", "#85a043", "#a89a45"], "shade": "#4f6a2a"}, "_依據": "椰子：果由綠轉黃再轉褐，掛在葉叢下"},
+    "island_trunk_pandanus": {"kind": "bark_rings", "base": ["#8a7a62", "#958569", "#7f6f58"], "ring": "#5e5140", "every": 3, "dots": "#b5a585", "_依據": "林投：幹上多刺；顏色查無【假設：灰褐】"},
+
+    "island_trunk_camphor_top": {"kind": "wood_top", "bark": "#54412f", "wood": ["#c9a878", "#b08f60"]},
+    "island_trunk_melia_top": {"kind": "wood_top", "bark": "#716152", "wood": ["#c79a78", "#ad8060"]},
+    "island_trunk_acacia_top": {"kind": "wood_top", "bark": "#655b51", "wood": ["#a8744a", "#8a5a36"]},
+    "island_trunk_jiuqiong_top": {"kind": "wood_top", "bark": "#9d6642", "wood": ["#d8c09a", "#c0a680"]},
+    "island_trunk_terminalia_top": {"kind": "wood_top", "bark": "#726f67", "wood": ["#b88a68", "#9d7252"]},
+    "island_trunk_coconut_top": {"kind": "wood_top", "bark": "#858074", "wood": ["#b9a384", "#a38d6e"]},
+    "island_trunk_coconut_nuts_top": {"kind": "wood_top", "bark": "#6f8f3a", "wood": ["#85a043", "#6f8f3a"], "core": ["#b9a384", 5, 10]},
+    "island_trunk_pandanus_top": {"kind": "wood_top", "bark": "#7f6f58", "wood": ["#c8b890", "#b0a078"]},
+
+    "island_leaves_camphor": {"kind": "leaves", "pattern": "blob", "colors": ["#1f4d22", "#2f6b2c", "#4f8f3a"], "holes": 0.05, "_依據": "樟：常綠、樹冠濃密；葉面深綠"},
+    "island_leaves_camphor_fruit": {"like": "island_leaves_camphor", "fruit": {"color": "#2a1a33", "shine": "#5a4a6a", "n": 8, "size": 1}, "_依據": "樟：球形核果約 0.5 公分，紫黑有光澤"},
+    "island_leaves_melia": {"kind": "leaves", "pattern": "pinnate", "colors": ["#2c5a2a", "#3f7d35", "#6aa84c"], "holes": 0.45, "_依據": "苦楝：二至三回羽狀複葉，小葉 2–8 公分，枝葉疏"},
+    "island_leaves_melia_fruit": {"like": "island_leaves_melia", "fruit": {"color": "#dcbc4a", "shine": "#f0dc8a", "n": 9, "size": 1}, "_依據": "苦楝：核果約 1.2 公分，淡黃到橙黃"},
+    "island_leaves_acacia": {"kind": "leaves", "pattern": "sickle", "colors": ["#2f4a28", "#4a6b34", "#6e8e48"], "holes": 0.30, "_依據": "相思樹：葉狀柄 8–10 公分、略呈鐮刀狀；葉色查無【假設：暗橄欖綠】"},
+    "island_leaves_acacia_fruit": {"like": "island_leaves_acacia", "fruit": {"color": "#3a2a1c", "shine": "#5a4630", "n": 5, "size": "pod"}, "_依據": "相思樹：莢果扁帶狀 5–10 公分，黑褐"},
+    "island_leaves_jiuqiong": {"kind": "leaves", "pattern": "dots", "colors": ["#3a6a2a", "#5a9438", "#8cbc52"], "holes": 0.32, "_依據": "九芎：葉小（1.5–4.8 公分）、對生；葉色查無【假設：黃綠】"},
+    "island_leaves_jiuqiong_fruit": {"like": "island_leaves_jiuqiong", "fruit": {"color": "#6b4a2a", "shine": "#8a6a42", "n": 8, "size": 1}, "_依據": "九芎：長橢圓蒴果 6–8 公釐；顏色查無【假設：褐】"},
+    "island_leaves_terminalia": {"kind": "leaves", "pattern": "broad", "colors": ["#1d4a26", "#2e7034", "#5aa24c"], "holes": 0.10, "_依據": "欖仁：大葉倒卵形 12–22 公分，面深綠，聚生枝端"},
+    "island_leaves_terminalia_fruit": {"like": "island_leaves_terminalia", "fruit": {"color": "#b8a040", "shine": "#d8c868", "n": 5, "size": 2}, "_依據": "欖仁：核果扁橢圓 3–4.5 公分，綠轉黃褐"},
+    "island_leaves_coconut": {"kind": "leaves", "pattern": "frond", "colors": ["#3d6a24", "#5d8f2c", "#9ab83c"], "holes": 0.92, "_依據": "椰子：羽狀複葉，小葉線形，黃綠到深綠"},
+    "island_leaves_coconut_fruit": {"like": "island_leaves_coconut", "fruit": {"color": "#8a7a3a", "shine": "#aa9a52", "n": 3, "size": 2}},
+    "island_leaves_pandanus": {"kind": "leaves", "pattern": "sword", "colors": ["#24503a", "#3a7a48", "#86b466"], "holes": 0.90, "_依據": "林投：劍形葉 90–150 公分、螺旋排列簇生枝頂；葉色查無【假設：深綠、葉緣淺】"},
+    "island_leaves_pandanus_fruit": {"like": "island_leaves_pandanus", "fruit": {"color": "#e0702a", "shine": "#f0a040", "dark": "#a8481a", "n": 1, "size": "aggregate"}, "_依據": "林投：聚合果球形 12–18 公分，成熟橘紅"},
+
+    "island_bamboo_top": {"kind": "bamboo_top", "culm_from": "island_bamboo", "culm_cols": [5, 10], "colors": ["#3f6a2a", "#5d8f38", "#86b050"], "sprays": 7, "_依據": "刺竹：葉線狀披針形 10–25 公分，每枝 5–9 片"},
+
+    "island_bush_rubus": {"kind": "leaves", "pattern": "pinnate", "colors": ["#2e5e26", "#4c8a34", "#7cb24a"], "holes": 0.22, "_依據": "刺莓：有刺的小灌木，羽狀複葉"},
+    "island_bush_rubus_fruit": {"like": "island_bush_rubus", "fruit": {"color": "#c8202a", "shine": "#f06a5a", "n": 9, "size": 1}, "_依據": "刺莓：聚合果紅色"},
+    "island_bush_alpinia": {"kind": "herb_blades", "stems": 5, "height": [9, 15], "stem": "#6a8a3a", "colors": ["#3a7a30", "#56a040", "#8cc860"], "blade": [4, 2], "_依據": "月桃：高 2–4.5 公尺的叢生草本，葉長圓披針形 50–80×10–15 公分（花序 5–7 月才有，世界還沒有開花的規則，不畫）"},
+    "island_bush_rattan": {"kind": "herb_fronds", "stems": 3, "height": [10, 15], "stem": "#5a4630", "spine": "#1c1712", "colors": ["#2f6a2c", "#4a8c38", "#78b04a"], "_依據": "黃藤：葉鞘暗褐、上有成輪的黑色扁刺；羽狀複葉，小葉線形 31–38 對"},
+
+    "island_taro_1": {"kind": "taro", "leaves": [[8, 11, 2]], "colors": ["#2f6a34", "#4a9448", "#8cc47a"], "petiole": "#6a7a4a"},
+    "island_taro_2": {"kind": "taro", "leaves": [[5, 9, 3], [11, 7, 3]], "colors": ["#2f6a34", "#4a9448", "#8cc47a"], "petiole": "#6a7a4a"},
+    "island_taro_3": {"kind": "taro", "leaves": [[4, 7, 4], [12, 5, 4], [8, 2, 3]], "colors": ["#2f6a34", "#4a9448", "#8cc47a"], "petiole": "#6a7a4a"},
+    "island_taro_4": {"kind": "taro", "leaves": [[4, 9, 4], [12, 8, 4], [8, 4, 3]], "colors": ["#7a7a2a", "#a8a03a", "#d0c45a"], "petiole": "#7a7a4a", "_依據": "芋：葉寬卵形、基部心形、盾狀著生，長 20–45 公分；葉柄粗長。第四階段照作物說明「葉子開始垂下轉黃」"},
+
+    "island_peanut_1": {"kind": "peanut", "clumps": [[5, 1], [11, 1]], "colors": ["#3a7a2c", "#5aa03c", "#8cc45a"]},
+    "island_peanut_2": {"kind": "peanut", "clumps": [[4, 2], [8, 2], [12, 2]], "colors": ["#3a7a2c", "#5aa03c", "#8cc45a"]},
+    "island_peanut_3": {"kind": "peanut", "clumps": [[3, 3], [8, 4], [13, 3]], "colors": ["#3a7a2c", "#5aa03c", "#8cc45a"]},
+    "island_peanut_4": {"kind": "peanut", "clumps": [[3, 3], [8, 4], [13, 3]], "colors": ["#8a8a2c", "#b0a83c", "#d4c85a"], "_依據": "落花生：株高 25–60 公分，小葉兩對、長圓到倒卵形 2.5–5 公分；第四階段照作物說明「葉子轉黃」"}
+  }
+}

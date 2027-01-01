@@ -6,7 +6,7 @@ if not core.settings:get_bool("island_selftest_run", false) then
 	return
 end
 
-island_selftest = { cases = {} }
+island_selftest = { cases = {}, TIER = island_speed.tier("5") }
 local T = {}
 island_selftest.T = T
 
@@ -17,6 +17,12 @@ local current
 function island_selftest.case(name, fn)
 	island_selftest.cases[#island_selftest.cases + 1] = { name = name, fn = fn }
 end
+
+-- 每個案例都從早上開始（下面跑案例的地方撥）。引擎的時辰照真實時間一直往前走（四分鐘一天；island_clock 撥的
+-- 模擬時鐘不會動到它），不撥的話輪到一個案例時是白天還是夜裡，要看前面的案例花了多久——看得到多遠、
+-- 動物醒不醒著都跟著變，同一份程式這次過、下次不過。要夜裡的案例自己撥 core.set_timeofday；
+-- 做得久、做到天黑的案例，中途要靠眼睛找東西之前自己再撥回白天
+local MORNING = 0.3 -- 早上七點多：離傍晚（視覺的 dusk_h）還有一百秒真實時間
 
 function T.check(cond, what)
 	if cond then
@@ -64,6 +70,27 @@ function T.pass_days(n)
 	end
 end
 
+-- 換倍速檔（key＝/speed 後面打的字）；不給＝回到測試的預設檔
+function T.speed(key)
+	island_speed.set((key and island_speed.tier(key) or island_selftest.TIER).mult)
+end
+
+-- 讓世界過 sim_s 個模擬秒（等真的跑到，不是撥時鐘）
+function T.pass(sim_s, timeout)
+	local t1 = island_clock.now() + sim_s
+	T.wait(function()
+		return island_clock.now() >= t1
+	end, timeout or 60, "過 " .. sim_s .. " 模擬秒")
+end
+
+-- 遠處的地形大目標（山、海、溪…，SPEC §4.2）關掉／打開。只管身邊挖出來的水、只管走路停不停的案例
+-- 用這個把天然的溪和海拿掉，結果才不會跟著選的座標變；每個案例開始時自動打開
+local real_landmarks
+function T.far_land(on)
+	real_landmarks = real_landmarks or island_mapgen.landmarks
+	island_mapgen.landmarks = on and real_landmarks or function() return {} end
+end
+
 function T.sleep(secs)
 	local t0 = core.get_us_time()
 	T.wait(function()
@@ -71,25 +98,46 @@ function T.sleep(secs)
 	end, secs + 5, "sleep")
 end
 
+-- 等一塊地生成完、讀進記憶體，在同一步裡叫 fn（要讀地圖就在 fn 裡讀），回傳 fn 的結果。
+-- 不直接用 core.emerge_area：它回報「全部完成」時，先回報的區塊可能已經被卸掉、
+-- 被別的要求搶先生成的區塊可能還是空的（island_core.emerge 開頭的說明，SPEC §7）
+function T.emerge(minp, maxp, fn)
+	local done, res = false, nil
+	island_core.emerge(minp, maxp, function()
+		res = fn and fn()
+		done = true
+	end)
+	T.wait(function() return done end, 120, "地形生成")
+	return res
+end
+
 -- 載入一塊地（半徑 r，預設 24）並回傳 (x,z) 的地表上方座標
+local GROUND_SCAN_Y = { 168, -10 } -- 從多高往下找到多低（公尺）
 function T.ground(x, z, r)
 	r = r or 24
-	local done = false
-	core.emerge_area({ x = x - r, y = -20, z = z - r }, { x = x + r, y = 170, z = z + r },
-		function(_, _, remaining)
-			if remaining == 0 then
-				done = true
+	local top, bottom = GROUND_SCAN_Y[1], GROUND_SCAN_Y[2]
+	local seen = {}
+	local ground = T.emerge({ x = x - r, y = bottom - 10, z = z - r }, { x = x + r, y = top + 2, z = z + r },
+		function()
+			for y = top, bottom, -1 do
+				local n = core.get_node({ x = x, y = y, z = z }).name
+				local def = core.registered_nodes[n]
+				if def and def.walkable and not (def.groups.leaves or def.groups.tree) then
+					return { x = x, y = y + 1, z = z }
+				end
+				seen[n] = (seen[n] or 0) + 1
 			end
 		end)
-	T.wait(function() return done end, 60, "emerge")
-	for y = 168, -10, -1 do
-		local n = core.get_node({ x = x, y = y, z = z }).name
-		local def = core.registered_nodes[n]
-		if def and def.walkable and not (def.groups.leaves or def.groups.tree) then
-			return { x = x, y = y + 1, z = z }
-		end
+	if ground then
+		return ground
 	end
-	error("找不到地面 " .. x .. "," .. z)
+	-- 把這一柱實際是什麼寫進錯誤訊息（全是 ignore＝地形沒讀到，不是這裡真的沒有地面）
+	local parts = {}
+	for n, c in pairs(seen) do
+		parts[#parts + 1] = n .. "×" .. c
+	end
+	table.sort(parts)
+	error("找不到地面 " .. x .. "," .. z .. "（這一柱：" .. table.concat(parts, "、") .. "）")
 end
 
 -- 測試用的平台：以 (cx,cz) 為中心鋪一塊半徑 r 的草地，上面清空、下面填土，回傳中心的站立座標。
@@ -98,7 +146,9 @@ local FLAT_R = 12        -- 預設半徑（公尺）
 local FLAT_CLEAR_UP = 24 -- 往上清多高（把樹連樹冠一起清掉）
 local FLAT_FILL_DOWN = 4 -- 往下填多厚的土
 function T.flat(cx, cz, r)
-	r = r or FLAT_R
+	-- 半徑取整數：帶小數的半徑會讓下面算方塊位置的索引不是整數，整塊地一格都沒鋪，也不會報錯
+	--（vision 組「夜裡」那一案曾經因此站在天然的坡上：兩個人差九公尺高，火光照不到）
+	r = math.ceil(r or FLAT_R)
 	local g = T.ground(cx, cz, r + 16)
 	local minp = { x = cx - r, y = g.y - 1 - FLAT_FILL_DOWN, z = cz - r }
 	local maxp = { x = cx + r, y = g.y + FLAT_CLEAR_UP, z = cz + r }
@@ -139,25 +189,39 @@ function T.actor(pos, held, opts)
 	T.check(st, "spawn 角色")
 	island_actors.attach_body(st, opts.weight or 60, opts.age or 30)
 	st.held = held or {}
+	-- 引擎每 2 秒才把新鎖住的區塊算進「啟用中」；在那之前剛放下去的實體偶爾會被收走
+	-- （island_actors.body 會當場接回）。等區塊啟用、身體確定在，案例才往下走，
+	-- 不然緊接著讀位置會讀到 nil（土牆案例曾經這樣失敗一次）
+	T.wait(function()
+		return core.compare_block_status(pos, "active") and island_actors.body(st)
+	end, 20, "角色站穩")
 	return st
 end
 
--- 下一個意圖並等它做完（回到 idle）；回傳做完後的「剛剛」
+-- 角色的身體要在世界裡。實體被引擎收走時世界會當場接回去（SPEC §7），接不回去才會到這裡：
+-- 直接講明是身體不在，不要讓後面的檢查拿著 nil 報出看不懂的錯
+function T.body(st, when)
+	if not st.dead and not island_actors.body(st) then
+		error(("角色 %s 的身體不在世界裡，而且放不回去（%s）"):format(st.name, when), 2)
+	end
+end
+
+-- 下一個意圖並等它做完（回到 idle）；回傳做完後的「剛剛」。
+-- 身體不在的人 act 也可能是 idle，不能當成事情做完了
 function T.intent(st, intent, timeout)
+	local what = "動作 " .. tostring(intent.action)
+	T.body(st, what .. " 之前")
 	island_actors.apply_intent(st, intent)
 	T.wait(function()
+		T.body(st, what .. " 做到一半")
 		return st.dead or st.act.kind == "idle"
-	end, timeout or 60, "動作 " .. intent.action .. " 做完")
+	end, timeout or 60, what .. " 做完")
 	return st.wake
 end
 
+-- 身上某一種東西共幾個（用過的工具一件一筆，要加總）
 function T.count(st, itemname)
-	for _, it in ipairs(st.held) do
-		if it.name == itemname then
-			return it.count or 1
-		end
-	end
-	return 0
+	return island_actors.held_count(st, itemname)
 end
 
 function T.remove(st)
@@ -173,13 +237,17 @@ local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "weather", "production", "ecology", "opening", "water" }) do
+for _, f in ipairs({ "pure", "building", "furnishing", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "fight", "guide", "vision", "fire", "plants", "mining", "pottery", "family", "metal", "cart" }) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
 end
 
 local function finish()
+	if island_actors.lost > 0 then
+		core.log("action", ("[selftest] 角色的實體不見了又當場接回：%d 次（不算失敗，SPEC §7）")
+			:format(island_actors.lost))
+	end
 	core.log("action", ("[selftest] 結果：%d 通過／%d 失敗"):format(results.pass, results.fail))
 	for _, n in ipairs(results.failed) do
 		core.log("action", "[selftest] 失敗清單：" .. n)
@@ -188,6 +256,7 @@ local function finish()
 end
 
 local queue, co
+local lost_before = 0 -- 這個案例開始時 island_actors.lost 是多少
 
 -- 全新的世界剛開機時，全島的動物同時要引擎生成牠們身邊的地形，載入佇列是塞住的；
 -- 這時候測試剛用過的區塊被卸載了會排不回來（讀到 ignore）。等動物身邊都載好再開始。
@@ -219,7 +288,12 @@ local function begin(waited)
 		end
 	end
 	core.log("action", ("[selftest] 開始：%d 個案例（等地形載好 %d 秒）"):format(#queue, waited))
-	island_speed.set(5) -- 動作時長、身體時鐘都跑 5 倍，測試快一點
+	-- 測試一律在 5 倍這一檔跑（世界的上限，最快）；要看「做到一半」的案例自己用 T.speed 換慢速檔
+	island_speed.set(island_selftest.TIER.mult)
+	-- 營火的火星關掉（island_fire.sparks 的說明）；延燒本身照常，火的案例自己點
+	if island_fire then
+		island_fire.sparks = false
+	end
 end
 
 local function wait_settled(waited)
@@ -244,13 +318,25 @@ core.register_globalstep(function()
 			finish()
 			return
 		end
+		T.speed() -- 上一個案例換過檔的話，換回來
+		core.set_timeofday(MORNING)
+		T.far_land(true)
 		co = coroutine.create(current.fn)
+		lost_before = island_actors.lost
 	end
 	local ok, err = coroutine.resume(co, T)
 	if not ok then
 		results.fail = results.fail + 1
 		results.failed[#results.failed + 1] = current.name
 		core.log("action", "[selftest] ✗ " .. current.name .. "：" .. tostring(err))
+		-- 出錯的協程堆疊還留著：一行一行記下來（「　」開頭的行 tools/selftest.sh 會一起印出來）
+		for line in debug.traceback(co):gmatch("[^\n]+") do
+			core.log("action", "[selftest] 　" .. line)
+		end
+		if island_actors.lost > lost_before then
+			core.log("action", ("[selftest] 　這個案例期間角色的實體不見了又接回 %d 次")
+				:format(island_actors.lost - lost_before))
+		end
 		co = nil
 	elseif coroutine.status(co) == "dead" then
 		results.pass = results.pass + 1

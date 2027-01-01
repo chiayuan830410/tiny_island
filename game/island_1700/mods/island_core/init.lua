@@ -3,9 +3,17 @@
 
 island_core = {}
 local MP = core.get_modpath("island_core")
+dofile(MP .. "/scale.lua")
 dofile(MP .. "/clock.lua")
 dofile(MP .. "/events.lua")
+dofile(MP .. "/repro.lua")
 dofile(MP .. "/loaded.lua")
+dofile(MP .. "/move.lua")
+dofile(MP .. "/pace.lua")
+dofile(MP .. "/fires.lua")
+dofile(MP .. "/structures.lua")
+dofile(MP .. "/sight.lua")
+dofile(MP .. "/corpse.lua")
 
 
 local http = core.request_http_api()

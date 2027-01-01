@@ -1,0 +1,595 @@
+-- 打與受傷（SPEC §4.3 攻擊、§4.1 受傷與失血、§4.2 旁人看得出來的樣子；D43）。
+-- 傷害怎麼算、失血的時間線是純計算（cases_pure.lua）；這裡測的是在世界裡：指名、追打、被打的人、
+-- 旁邊的人、倒下與醒來、死因與遺體、磨損、存檔。
+local T = island_selftest.T
+local case = island_selftest.case
+
+local KNIFE, AXE = "island_items:knife", "island_items:axe"
+
+local function txt(list)
+	return table.concat(list or {}, "｜")
+end
+
+local function clear_animals(g)
+	for _, o in ipairs(core.get_objects_inside_radius(g, 120)) do
+		local le = o:get_luaentity()
+		if le and le._sp then
+			island_animals.remove(le)
+		end
+	end
+end
+
+-- 兩個互相認識的人，隔 gap 公尺站在一塊大平地上（正午、附近沒有野生動物）
+local function pair(cx, cz, gap, a_held, b_held)
+	core.set_timeofday(0.5)
+	local g = T.flat(cx, cz, 30)
+	clear_animals(g)
+	local a = T.actor(vector.offset(g, -gap / 2, 0, 0), a_held or {}, { name = "甲某" })
+	local b = T.actor(vector.offset(g, gap / 2, 0, 0), b_held or {}, { name = "乙某" })
+	a.known[b.id], b.known[a.id] = b.name, a.name
+	T.sleep(1)
+	return g, a, b
+end
+
+local function idle(st)
+	return function()
+		return st.dead or st.act.kind == "idle"
+	end
+end
+
+local function wounds(st)
+	return st.body.wounds or {}
+end
+
+case("打人：指名稱呼就追上去打；被打的人知道是誰、用什麼、打中哪裡，手上的事停下來；寫了打到倒下就打到倒下，過一陣子醒來", function()
+	local g, a, b = pair(230, -120, 8)
+	-- 用最慢的檔：要看得到「挨了第一下」的那一刻
+	T.speed("1/20")
+	island_actors.apply_intent(b, { action = "rest" })
+	island_actors.apply_intent(a, { action = "attack", target = "乙某", times = "打到倒下" })
+	T.eq(a.act.kind, "hunt", "追上去了")
+	T.wait(function() return #wounds(b) > 0 end, 60, "打中第一下")
+	T.eq(b.act.kind, "idle", "被打的人手上的事停了")
+	local part = island_body.PART_ZH[wounds(b)[1].part]
+	T.eq(b.wake, "被甲某徒手打中" .. part, "剛剛：誰、用什麼、打中哪裡")
+	T.check(txt(b.memory):find("被甲某徒手打中" .. part, 1, true), "也記住了：" .. txt(b.memory))
+	T.eq(wounds(b)[1].kind, "blunt", "徒手是鈍傷")
+	local snap = island_actors.snapshot(b)
+	T.check(txt(snap["看到"]):find("甲某（", 1, true) and txt(snap["看到"]):find("正在追打我", 1, true),
+		"被打的人看得到對方正在打他：" .. txt(snap["看到"]))
+	T.check(txt(snap["身體"]):find("痛（", 1, true), "身體感覺有痛：" .. txt(snap["身體"]))
+	T.check(not txt(snap["看到"]):find("乙某", 1, true), "快照不含自己")
+	T.speed()
+	T.wait(idle(a), 120, "打到對方倒下")
+	T.check(a.wake:find("^徒手打了乙某 %d+ 下，打中.+，他倒在地上不動了$"), "打的人的回報：" .. tostring(a.wake))
+	T.eq(b.act.kind, "down", "被打的人倒在地上")
+	T.check(not b.dead, "還沒死")
+	-- 倒下的人什麼都做不了
+	island_actors.apply_intent(b, { action = "walk", target = "東邊" })
+	T.eq(b.act.kind, "down", "倒著的人下不了動作")
+	snap = island_actors.snapshot(a)
+	T.check(txt(snap["看到"]):find("乙某（", 1, true) and txt(snap["看到"]):find("倒在地上不動，看起來受了傷", 1, true),
+		"旁人看得出他倒地、受傷：" .. txt(snap["看到"]))
+	-- 十分鐘後醒來（傷還在，走得慢）
+	T.wait(function() return b.act.kind == "idle" end, 120, "醒過來")
+	T.eq(b.wake, "醒過來了，人倒在地上", "醒來的剛剛")
+	T.check(island_body.stamina_factor(b.body) < 0.7, "傷得重，做事走路都慢")
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("打：對象沒寫就不動手；動物的統稱只會落到動物身上；認不出、不在場、陌生人各有各的回報", function()
+	local g, a, b = pair(230, -200, 4)
+	local hen = island_animals.spawn_at("chicken", vector.offset(g, 0, 0.5, 8), 1)
+	T.check(hen, "雞放得上去")
+	T.sleep(1)
+	T.eq(T.intent(a, { action = "attack", target = "" }, 30), "沒寫要打誰、打什麼，沒動手", "沒寫對象")
+	T.eq(T.intent(a, { action = "attack", target = "", with = "徒手" }, 30), "沒寫要打誰、打什麼，沒動手", "只寫用什麼")
+	T.eq(#wounds(b), 0, "旁邊的人沒事")
+	T.check(hen.object:get_pos(), "旁邊的雞沒事")
+	T.eq(T.intent(a, { action = "attack", target = "林阿水" }, 30), "認不出要打的是誰、是什麼，沒動手", "不認得的名字")
+	T.eq(T.intent(a, { action = "attack", target = "梅花鹿" }, 30), "附近沒看到梅花鹿", "指名的動物不在")
+	T.eq(T.intent(a, { action = "attack", target = "陌生人" }, 30), "附近沒看到陌生人，沒動手", "在場的都是認識的人")
+	-- 統稱「獵物」：人比雞近，打的還是雞
+	-- 「打到倒下」打到牠倒了就停：倒了可能還沒死（「牠倒在地上不動了」），死了才是「屍體留在原地」（SPEC §4.3 攻擊）；
+	-- 哪一下死由受傷模型算，這裡接著打到死
+	local said
+	for _ = 1, 20 do
+		said = T.intent(a, { action = "attack", target = "獵物", times = "打到倒下" }, 90)
+		if not said:find("^徒手打了雞 %d+ 下，打中.+，牠倒在地上不動了$") then
+			break
+		end
+		T.check(hen.object:get_pos(), "倒著的雞還在原地，沒有變成屍體")
+	end
+	T.check(said:find("^徒手打了雞 %d+ 下，打中.+，牠倒下了，屍體留在原地$"), "打死了雞：" .. tostring(said))
+	T.eq(#wounds(b), 0, "寫獵物不會打到人")
+	T.check(not hen.object:get_pos(), "雞倒了")
+	T.eq(T.intent(a, { action = "attack", target = "獵物" }, 30), "附近沒看到能下手的獵物", "沒有動物了，也不會改打人")
+	T.eq(#wounds(b), 0, "還是沒打到人")
+	-- 認識、但從來沒看過他在哪
+	local c = T.actor(T.ground(g.x + 100, g.z), {}, { name = "丙某" })
+	a.known[c.id] = c.name
+	T.eq(T.intent(a, { action = "attack", target = "丙某" }, 30), "不知道丙某現在在哪裡，沒動手", "不知道人在哪")
+	T.remove(c)
+	-- 陌生人：不認識的人裡看得到的最近那位；被打的人不知道對方叫什麼
+	a.known[b.id], b.known[a.id] = nil, nil
+	T.speed("1/20")
+	island_actors.apply_intent(a, { action = "attack", target = "陌生人", times = "打到倒下" })
+	T.wait(function() return #wounds(b) > 0 end, 60, "打中陌生人")
+	T.check(b.wake:find("^被一個陌生人徒手打中"), "被陌生人打：" .. tostring(b.wake))
+	T.speed()
+	T.wait(idle(a), 120, "打完")
+	T.check(a.wake:find("^徒手打了那個陌生人 %d+ 下，"), "打陌生人的回報：" .. tostring(a.wake))
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("用什麼打：with 指名身上的一樣；不在身上照實講；刀是砍或刺、會流血、刀會磨損；軟的東西跟徒手一樣、不磨損", function()
+	local g, a, b = pair(300, -120, 3, { { name = KNIFE, count = 1 }, { name = "island_items:cloth", count = 1 } })
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "斧頭" }, 30), "身上沒有斧頭，沒動手", "指名的東西不在身上")
+	core.add_item(vector.offset(g, 0, 0.3, 4), AXE)
+	T.sleep(1)
+	local said = T.intent(a, { action = "attack", target = "乙某", with = "斧頭" }, 30)
+	T.check(said:find("^身上沒有斧頭；斧頭在") and said:find("的地上", 1, true), "在地上：講它在哪：" .. tostring(said))
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "寶劍" }, 30), "身上沒有那樣東西，沒動手", "認不出的東西")
+	T.eq(#wounds(b), 0, "都沒動手")
+	-- 布：軟的，打中的是手
+	T.speed("1/20")
+	island_actors.apply_intent(a, { action = "attack", target = "乙某", with = "布" })
+	T.wait(function() return #wounds(b) > 0 end, 60, "用布打中")
+	T.eq(wounds(b)[1].kind, "blunt", "布打出來的是鈍傷")
+	T.check(b.wake:find("^被甲某用布打中"), "被打的人知道是用布：" .. tostring(b.wake))
+	local bare = island_body.strike_of(nil)
+	local mult = { head = 2, torso = 1, arm = 0.5, leg = 0.5, foot = 0.5 }
+	T.check(math.abs(wounds(b)[1].dmg0 - bare * mult[wounds(b)[1].part]) < 1e-6, "力道跟徒手一樣")
+	a.act = { kind = "idle" }
+	b.body.wounds, b.body.out_until = {}, nil
+	-- 刀
+	island_actors.apply_intent(a, { action = "attack", target = "乙某", with = "刀", times = "打到倒下" })
+	T.wait(function() return #wounds(b) > 0 end, 60, "用刀打中")
+	local w = wounds(b)[1]
+	T.check(w.kind == "cut" or w.kind == "stab", "刀是砍或刺：" .. w.kind)
+	T.check(w.bleed and w.bleed > 0, "在流血")
+	T.eq(w.with, "刀", "傷口上記著是刀")
+	local verb = island_body.WOUND_VERB[w.kind]
+	T.check(b.wake:find("被甲某用刀" .. verb .. "中", 1, true), "被打的人知道是刀：" .. tostring(b.wake))
+	T.check(txt(island_actors.snapshot(b)["身體"]):find("流血", 1, true) or w.major, "身體感覺有流血")
+	T.speed()
+	T.wait(idle(a), 120, "打完")
+	local hits = tonumber(a.wake:match("^用刀打了乙某 (%d+) 下"))
+	T.check(hits, "回報講了用刀、幾下：" .. tostring(a.wake))
+	local used = 0
+	for _, it in ipairs(a.held) do
+		if it.name == KNIFE then
+			used = it.used or 0
+		end
+	end
+	T.check(math.abs(used - hits * island_items.WEAR[KNIFE].hit_min) < 1e-6, "刀每揮中一下磨一次：" .. used)
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("旁邊的人：看得到的知道誰用什麼打誰、看得出誰受傷流血倒地；看不到但聽得到的聽到打鬥聲；睡著的人被打醒", function()
+	local g, a, b = pair(300, -200, 3, { { name = KNIFE, count = 1 } })
+	local c = T.actor(vector.offset(g, 0, 0, 8), {}, { name = "丙某" })
+	c.known[a.id], c.known[b.id] = a.name, b.name
+	-- 丁在一道高土牆後面：看不到，十五公尺內聽得到
+	for x = -4, 4 do
+		for y = 0, 3 do
+			core.set_node(vector.offset(g, x, y, -6), { name = "island_nodes:dirt" })
+		end
+	end
+	local d = T.actor(vector.offset(g, 0, 0, -9), {}, { name = "丁某" })
+	T.sleep(1)
+	-- 乙睡著了
+	b.body.fatigue = 1
+	b.act = { kind = "sleep" }
+	island_actors.pose(b, true)
+	T.speed("1/20")
+	island_actors.apply_intent(a, { action = "attack", target = "乙某", with = "刀", times = "打到倒下" })
+	T.wait(function() return #wounds(b) > 0 end, 60, "打中睡著的人")
+	T.eq(b.act.kind, "idle", "被打醒了")
+	T.check(b.wake:find("^睡到一半被打醒了，") and b.wake:find("很痛", 1, true), "醒來的剛剛：" .. tostring(b.wake))
+	T.check(txt(b.memory):find("睡著的時候被人打了", 1, true), "記得睡著時被打：" .. txt(b.memory))
+	T.check(not b.wake:find("甲某", 1, true), "睡著時挨的那一下不知道是誰打的")
+	T.check(txt(c.memory):find("看到甲某用刀打乙某", 1, true), "看得到的人記住了：" .. txt(c.memory))
+	local snap = island_actors.snapshot(c)
+	T.check(txt(snap["看到"]):find("正在追打乙某，手上拿著刀", 1, true) or a.act.kind ~= "hunt",
+		"看得出誰在打誰、拿著什麼：" .. txt(snap["看到"]))
+	T.check(txt(d.heard):find("傳來打鬥的聲音", 1, true), "牆後面的人聽到了：" .. txt(d.heard))
+	T.check(not txt(d.memory):find("看到", 1, true), "牆後面的人沒看到")
+	T.speed()
+	T.wait(idle(a), 120, "打完")
+	local n = 0
+	for _ in txt(d.heard):gmatch("打鬥") do
+		n = n + 1
+	end
+	T.eq(n, 1, "一場只聽到一次")
+	snap = island_actors.snapshot(c)
+	T.check(txt(snap["看到"]):find("受了傷", 1, true), "看得出乙受了傷：" .. txt(snap["看到"]))
+	for x = -4, 4 do
+		for y = 0, 3 do
+			core.remove_node(vector.offset(g, x, y, -6))
+		end
+	end
+	T.remove(a)
+	T.remove(b)
+	T.remove(c)
+	T.remove(d)
+end)
+
+case("打死人：死因記被誰用什麼打死；留下遺體與遺物，遺體看得出是利器傷；對倒地的人一次只補一下", function()
+	local g, a, b = pair(230, 60, 3, { { name = AXE, count = 1 } }, { { name = "island_items:rice", count = 2 } })
+	local said
+	for round = 1, 40 do
+		said = T.intent(a, { action = "attack", target = "乙某", with = "斧頭", times = "打到倒下" }, 120)
+		if b.dead then
+			break
+		end
+		T.check(said:find("他倒在地上不動了", 1, true), "還沒死就是倒著：" .. tostring(said))
+		T.check(round == 1 or said:find("^用斧頭打了乙某 1 下，"), "對倒地的人一次一下：" .. tostring(said))
+	end
+	T.check(b.dead, "打死了")
+	T.eq(b.dead, ("被甲某#%d用斧頭打死"):format(a.id), "死因")
+	T.check(said:find("他倒下，死了", 1, true), "打的人的回報：" .. tostring(said))
+	T.sleep(1)
+	local snap = island_actors.snapshot(a)
+	local seen = txt(snap["看到"])
+	T.check(seen:find("乙某的遺體（", 1, true) and seen:find("身上有利器砍的傷口", 1, true), "遺體看得出外傷：" .. seen)
+	T.check(seen:find("地上有米", 1, true), "遺物在地上：" .. seen)
+	T.eq(T.intent(a, { action = "attack", target = "乙某" }, 30), "乙某已經死了，沒動手", "看過遺體的人再指名他")
+	T.remove(a)
+end)
+
+case("失血而死：傷到大血管的人先頭暈、昏倒、再死；死因記是誰用什麼打傷的", function()
+	local g, a, b = pair(230, 140, 3)
+	local w = island_body.hit(b.body, island_items.strike_props(KNIFE), 0.3, 0.9, 0, { id = a.id, name = a.name, with = "刀" })
+	T.check(w.major, "傷到大血管")
+	T.check(txt(island_actors.snapshot(b)["身體"]):find("血一直湧出來，止不住", 1, true), "感覺得到血止不住")
+	T.wait(function() return b.act.kind == "down" or b.dead end, 120, "失血到昏倒")
+	T.check(b.dead or island_body.blood_frac(b.body) >= island_body.INJURY.faint_frac, "昏倒時失血四成以上")
+	T.wait(function() return b.dead end, 120, "失血而死")
+	T.eq(b.dead, ("被甲某#%d用刀打傷，失血而死"):format(a.id), "死因")
+	T.sleep(1)
+	local seen = txt(island_actors.snapshot(a)["看到"])
+	T.check(seen:find("流了很多血", 1, true), "遺體看得出流了很多血：" .. seen)
+	T.remove(a)
+end)
+
+case("傷跟著存檔走：人讀檔回來傷還在；受傷的動物的紀錄帶著傷，失血過多會死", function()
+	local g, a, b = pair(300, 60, 3)
+	island_body.hit(b.body, island_items.strike_props(KNIFE), 0.7, 0.9, 0.99, { id = a.id, name = a.name, with = "刀" })
+	b.body.blood_lost = 1.0
+	local rec = core.deserialize(core.serialize(island_actors.record(b)))
+	local id = b.id
+	island_actors.despawn(b)
+	local back = island_actors.restore(rec)
+	T.check(back and back.id == id, "讀檔放回來")
+	T.eq(#wounds(back), 1, "傷還在")
+	T.eq(wounds(back)[1].by_name, "甲某", "還記著是誰打的")
+	T.check(math.abs(back.body.blood_lost - 1.0) < 0.05, "失血的量還在")
+	T.check(txt(island_body.feelings(back.body)):find("手臂", 1, true), "感覺還在：" .. txt(island_body.feelings(back.body)))
+	T.check(#island_body.injury_lines(back.body) >= 2, "觀察者看得到傷勢")
+	-- 動物
+	local goat = island_animals.spawn_at("goat", vector.offset(g, 0, 0.5, 6), 1)
+	T.check(goat, "山羊放得上去")
+	local dead = island_animals.hurt(goat.object, island_items.strike_props(KNIFE), 0.3, 0.9, 0, { id = a.id, name = a.name, with = "刀" })
+	T.check(not dead, "一刀沒當場死")
+	local arec = island_animals.record_of(goat)
+	T.check(arec.inj and #arec.inj.wounds == 1 and arec.inj.wounds[1].major, "紀錄帶著傷")
+	T.wait(function() return not goat.object:get_pos() end, 120, "山羊失血而死")
+	T.sleep(1)
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("一具山羊的屍體", 1, true), "留下了屍體：" .. txt(island_actors.snapshot(a)["看到"]))
+	T.remove(a)
+	T.remove(back)
+end)
+
+case("打幾下由他決定：沒寫＝一下就停、回報打中哪裡與對方看起來怎樣；寫幾下打幾下；看不出幾下不動手；打獵同一套", function()
+	local g, a, b = pair(300, 140, 3)
+	T.eq(T.intent(a, { action = "attack", target = "乙某", times = "用力" }, 30), "看不出要打幾下，沒動手", "times 看不懂")
+	T.eq(#wounds(b), 0, "沒動手")
+	-- 沒寫：一下
+	local said = T.intent(a, { action = "attack", target = "乙某" }, 60)
+	T.eq(#wounds(b), 1, "只打了一下")
+	local part = island_body.PART_ZH[wounds(b)[1].part]
+	T.eq(said, "徒手打了乙某 1 下，打中" .. part .. "，他還站著", "回報：打中哪裡、對方看起來怎樣")
+	T.eq(a.act.kind, "idle", "打完就停，等他決定")
+	T.eq(b.act.kind, "idle", "被打的人手上的事停了")
+	-- 寫三下：打三下（對方沒倒的話）
+	b.body.wounds = {}
+	said = T.intent(a, { action = "attack", target = "乙某", times = "3" }, 60)
+	T.check(#wounds(b) <= 3 and #wounds(b) >= 1, "最多三下：" .. #wounds(b))
+	T.check(said:find("^徒手打了乙某 " .. #wounds(b) .. " 下，打中"), "回報幾下：" .. tostring(said))
+	T.check(#wounds(b) < 3 or said:find("他還站著$") or said:find("他搖搖晃晃$") or said:find("他倒在地上不動了$"),
+		"打完三下講對方的樣子：" .. tostring(said))
+	-- 傷得重、還站著：搖搖晃晃
+	b.body.wounds, b.body.out_until = {}, nil
+	b.body.blood_lost = island_body.INJURY.weak_frac * island_body.INJURY.blood_l_per_kg * b.body.weight
+	T.check(island_body.staggering(b.body) and island_body.conscious(b.body), "失血三成：站著但搖搖晃晃")
+	said = T.intent(a, { action = "attack", target = "乙某" }, 60)
+	T.check(said:find("，他搖搖晃晃$") or said:find("他倒在地上不動了$"), "看得出搖搖晃晃：" .. tostring(said))
+	b.body.blood_lost = 0
+	-- 兩邊互打：正在打人的人挨了一下也停下來，「剛剛」接上挨的那一下
+	b.body.wounds, b.body.out_until, a.body.wounds = {}, nil, {}
+	T.speed("1/20")
+	-- 兩個人站在互相打得到的距離、同一刻動手：誰先揮到是世界那一步先輪到誰，規則不保證，案例也不假設。
+	-- 不管誰先：先挨打的那個還沒出手就停了，所以兩個人裡只有一個人身上有傷
+	island_actors.apply_intent(b, { action = "attack", target = "甲某", times = "3" })
+	island_actors.apply_intent(a, { action = "attack", target = "乙某", times = "3" })
+	T.wait(function() return a.act.kind == "idle" and b.act.kind == "idle" end, 60, "兩邊都停手")
+	local first, hurt = a, b -- first＝先揮到的；hurt＝先挨打的
+	if #wounds(a) > 0 then
+		first, hurt = b, a
+	end
+	T.check(#wounds(hurt) >= 1 and #wounds(hurt) <= 3, "先挨打的挨了對方寫的那幾下以內：" .. #wounds(hurt))
+	T.eq(#wounds(first), 0, "正在打人的人挨了一下就停了，一下也沒打出去")
+	T.check(hurt.wake:find("被" .. first.name .. "徒手打中", 1, true), "他的剛剛有挨的那一下：" .. tostring(hurt.wake))
+	T.check(not hurt.wake:find("^徒手打了"), "他自己一下都沒打中，剛剛不講打了幾下：" .. tostring(hurt.wake))
+	a.body.wounds, b.body.wounds, a.body.out_until, b.body.out_until = {}, {}, nil, nil
+	T.speed()
+	-- 想到一半挨打：挨打之前問的那一問作廢；挨打之後才問的不再作廢
+	b.act = { kind = "busy", left = 999, thinking = true }
+	T.intent(a, { action = "attack", target = "乙某" }, 60)
+	T.check(not b.act.thinking, "挨打之前問的：作廢")
+	T.check(b.hit_fresh, "下一問會帶著「挨過打」")
+	b.act = { kind = "busy", left = 999, thinking = true, knows_hit = true }
+	b.hit_fresh = nil
+	local before = #b.memory
+	T.intent(a, { action = "attack", target = "乙某" }, 60)
+	T.check(b.act.thinking, "挨打之後才問的：不作廢")
+	T.check(#b.memory > before or txt(b.memory):find("被甲某徒手打中", 1, true), "這一下還是記住了")
+	b.act = { kind = "idle" }
+	-- 打獵同一套：一下就停，雞還活著
+	local hen = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 6), 1)
+	T.sleep(1)
+	said = T.intent(a, { action = "attack", target = "水牛" }, 90)
+	T.check(said:find("^徒手打了水牛 1 下，打中.+，牠還站著$"), "打獵一下就停：" .. tostring(said))
+	T.check(hen.object:get_pos(), "水牛還活著")
+	island_animals.remove(hen)
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("止血：按住自己或別人的傷口一陣子；用布包用掉一塊、看得出包著布；沒在流血、東西不對、手鬆開各有各的回報", function()
+	local CLOTH = "island_items:cloth"
+	local g, a, b = pair(300, 220, 3, { { name = CLOTH, count = 2 }, { name = KNIFE, count = 1 } })
+	local props = island_items.strike_props(KNIFE)
+	T.eq(T.intent(a, { action = "stop_bleeding" }, 30), "身上沒有在流血的傷口，沒做什麼", "自己沒傷")
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "乙某" }, 30), "乙某身上沒有在流血的傷口，沒做什麼", "對方沒傷")
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "林阿水" }, 30), "認不出要替誰止血，沒做什麼", "不認得的人")
+	-- 自己手臂上一刀（沒傷到大血管）：徒手按十分鐘，血止了
+	island_body.hit(a.body, props, 0.7, 0.9, 0.99)
+	island_actors.apply_intent(a, { action = "stop_bleeding", target = "自己" })
+	T.eq(a.act.kind, "busy", "按著")
+	T.check(a.body.press and a.body.press.by == a.id, "傷口有人按著")
+	T.check(txt(island_actors.snapshot(b)["看到"]):find("正按著自己的傷口", 1, true), "旁人看得出他按著自己的傷口")
+	T.wait(idle(a), 120, "按完")
+	T.eq(a.wake, "按著自己的傷口按了一陣子，血止住了", "回報")
+	T.eq(island_body.bleeding(a.body), 0, "不流了")
+	T.eq(T.count(a, CLOTH), 2, "徒手按不用布")
+	-- 替別人：with 寫錯東西、寫不在身上的東西，都不改成徒手按
+	island_body.hit(b.body, props, 0.7, 0.9, 0.99)
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "乙某", with = "刀" }, 30), "刀不是能拿來包傷口的東西，沒包", "刀不能包")
+	T.check(T.intent(a, { action = "stop_bleeding", target = "乙某", with = "繩子" }, 30):find("沒包$"), "身上沒有的東西")
+	T.check(island_body.bleeding(b.body) > 0, "還在流")
+	-- 用布包：用掉一塊、看得出包著布、被包的人知道
+	island_actors.apply_intent(a, { action = "stop_bleeding", target = "乙某", with = "布" })
+	T.check(txt(island_actors.snapshot(b)["看到"]):find("正按著我的傷口", 1, true), "被按的人看得出來")
+	T.wait(idle(a), 120, "包完")
+	T.eq(a.wake, "用布把乙某的傷口包起來了，血止住了", "回報")
+	T.eq(T.count(a, CLOTH), 1, "用掉一塊布")
+	T.check(txt(b.memory):find("甲某用布把我的傷口包起來了，血止住了", 1, true), "被包的人記得：" .. txt(b.memory))
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("傷口包著布", 1, true), "看得出包著布")
+	-- 身上的大血管：壓不住
+	b.body.wounds = {}
+	T.check(island_body.hit(b.body, props, 0.3, 0.9, 0).major, "傷到身上的大血管")
+	T.eq(T.intent(a, { action = "stop_bleeding", target = "乙某", with = "布" }, 120),
+		"用布把乙某的傷口包起來了，血還是一直湧出來，止不住", "壓不住")
+	T.eq(T.count(a, CLOTH), 0, "布還是用掉了")
+	-- 按到一半去做別的事：手鬆開，這次不算
+	b.body.wounds, b.body.blood_lost = {}, 0
+	island_body.hit(b.body, props, 0.7, 0.9, 0.99)
+	island_actors.apply_intent(a, { action = "stop_bleeding", target = "乙某" })
+	T.sleep(1)
+	island_actors.apply_intent(a, { action = "observe" })
+	T.wait(function() return not b.body.press end, 30, "手鬆開了")
+	T.check(island_body.bleeding(b.body) > 0, "沒按完，還在流")
+	T.remove(a)
+	T.remove(b)
+end)
+
+-- ------------------------------------------------------------------
+-- 弓箭、護甲（SPEC §3.5.1「射的東西」「護甲」、§4.3 攻擊「射」）
+-- ------------------------------------------------------------------
+local BOW, ARROW = "island_items:bow", "island_items:arrow_iron"
+
+-- 附近地上某一種東西共幾個
+local function on_ground(g, itemname)
+	local n = 0
+	for _, o in ipairs(core.get_objects_inside_radius(g, 40)) do
+		local le = o:get_luaentity()
+		local stack = le and le.name == "__builtin:item" and ItemStack(le.itemstring)
+		if stack and stack:get_name() == itemname then
+			n = n + stack:get_count()
+		end
+	end
+	return n
+end
+
+case("射人：with 寫弓＝站在原地放箭、不追；沒有箭、太遠都不放；射中的是刺傷，被射的人知道是誰用弓射的；旁人看得到；箭折了或落在地上", function()
+	local g, a, b = pair(230, 140, 3, { { name = BOW, count = 1 } })
+	local c = T.actor(vector.offset(g, 0, 0, 6), {}, { name = "丙某" })
+	c.known[a.id], c.known[b.id] = a.name, b.name
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "竹弓" }, 30), "身上沒有箭，沒放箭", "有弓沒箭")
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "弓" }, 30), "身上沒有箭，沒放箭", "寫「弓」也認得")
+	a.held[#a.held + 1] = { name = ARROW, count = 5 }
+	-- 太遠：不放、也不走過去（把射程暫時改短來測，不用鋪一大片地）
+	local R = island_items.RANGED[BOW]
+	local keep = R.range_m
+	R.range_m = 2
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "竹弓" }, 30), "乙某離得太遠，射不到，沒放箭", "超過射程")
+	R.range_m = keep
+	T.eq(T.count(a, ARROW), 5, "沒放箭")
+	T.eq(#wounds(b), 0, "沒人受傷")
+	-- 三公尺外放兩箭（這麼近幾乎必中）
+	local p0 = island_actors.pos_of(a)
+	local t0 = island_clock.now()
+	local said = T.intent(a, { action = "attack", target = "乙某", with = "竹弓", times = "2" }, 90)
+	T.check(said:find("^用竹弓射了乙某 2 箭，射中.+，他"), "放箭的人的回報：" .. tostring(said))
+	T.check(vector.distance(p0, island_actors.pos_of(a)) < 0.5, "站在原地放，沒有追上去")
+	T.check(island_clock.now() - t0 >= R.draw_s * 2 - 1, "一箭要搭、拉、瞄、放的時間")
+	T.eq(T.count(a, ARROW), 3, "用掉兩支箭")
+	T.check(#wounds(b) >= 1, "射中了")
+	for _, w in ipairs(wounds(b)) do
+		T.eq(w.kind, "stab", "箭傷是刺傷")
+	end
+	T.check(txt(b.memory):find("被甲某用竹弓射中", 1, true), "被射的人知道是誰、用什麼：" .. txt(b.memory))
+	T.check(txt(c.memory):find("看到甲某用竹弓射乙某", 1, true), "旁人看到了：" .. txt(c.memory))
+	T.check(not c.heard or not txt(c.heard):find("打鬥", 1, true), "放箭沒有打鬥的聲音")
+	-- 射出去的兩支：折了的沒了，沒折的在地上，數得回來
+	local broken = tonumber(said:match("折了 (%d+) 支") or 0)
+	local fallen = tonumber(said:match("(%d+) 支落在他那邊的地上") or 0)
+	T.eq(broken + fallen, 2, "兩支都有下落：" .. said)
+	T.eq(on_ground(g, ARROW), fallen, "沒折的落在地上")
+	T.eq(island_actors.entry_by_name(a, BOW).used, 2, "弓用了兩次")
+	-- with 寫箭、沒寫弓＝拿箭在手上戳（追上去），不是射
+	b.body.wounds = {}
+	said = T.intent(a, { action = "attack", target = "乙某", with = "鐵鏃箭" }, 60)
+	T.check(said:find("^用鐵鏃箭打了乙某 1 下，打中"), "拿箭戳：" .. tostring(said))
+	T.eq(T.count(a, ARROW), 3, "戳的不耗箭")
+	T.remove(a)
+	T.remove(b)
+	T.remove(c)
+end)
+
+case("射獵物：動物走同一個受傷模型；射死了留下屍體；看不到的人不放箭", function()
+	local g, a, b = pair(300, 20, 40, { { name = BOW, count = 1 }, { name = ARROW, count = 15 } })
+	clear_animals(g)
+	local ox = island_animals.spawn_at("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3), 1)
+	T.sleep(1)
+	-- 放三箭（中不中是擲出來的；水牛個頭大、離得近，三箭全落空的機會微乎其微）。三箭射不倒一頭水牛
+	local said = T.intent(a, { action = "attack", target = "水牛", with = "竹弓", times = "3" }, 90)
+	T.check(said:find("^用竹弓射了水牛 3 箭，射中.+，牠還站著；") or said:find("^用竹弓射了水牛 3 箭，射中.+，牠搖搖晃晃；"),
+		"放完三箭就停、回報：" .. tostring(said))
+	T.eq(T.count(a, ARROW), 12, "用掉三支箭")
+	local body = island_animals.body_of(ox)
+	T.check(#body.wounds >= 1 and #body.wounds <= 3, "射中幾箭就幾個傷口：" .. #body.wounds)
+	for _, w in ipairs(body.wounds) do
+		T.eq(w.kind, "stab", "刺傷")
+	end
+	island_animals.remove(ox)
+	-- 只差一點就死的水牛：再中一箭就倒，屍體留在原地
+	ox = island_animals.spawn_at("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3), 1)
+	T.sleep(1)
+	body = island_animals.body_of(ox)
+	body.wounds = { { part = "torso", kind = "blunt", dmg = island_body.capacity(body) - 0.05, dmg0 = 1 } }
+	local at = ox.object:get_pos()
+	said = T.intent(a, { action = "attack", target = "水牛", with = "竹弓", times = "打到倒下" }, 120)
+	T.check(said:find("^用竹弓射了水牛 %d 箭，射中.+，牠倒下了，屍體留在原地"), "射死了：" .. tostring(said))
+	T.check(#island_carcass.near(at, 6) >= 1, "留下屍體（之後照既有的解體）")
+	-- 看不到的人：不放、不走過去
+	local p0 = island_actors.pos_of(a)
+	island_actors.apply_intent(b, { action = "rest" })
+	core.set_timeofday(0) -- 半夜，四十公尺外看不到
+	T.sleep(1)
+	said = T.intent(a, { action = "attack", target = "乙某", with = "竹弓" }, 30)
+	T.eq(said, "看不到乙某，沒放箭", "看不到就不放")
+	T.check(vector.distance(p0, island_actors.pos_of(a)) < 0.5, "沒有走過去")
+	core.set_timeofday(0.5)
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("護甲：穿上才擋（帶著沒穿不算）；護住的部位傷得輕、擋的那一件磨損一次；沒護到的部位照舊；被動物抓咬也擋；舉盾、收盾", function()
+	local I = "island_items:"
+	local armor = { { name = I .. "iron_helmet", count = 1 }, { name = I .. "iron_armor", count = 1 },
+		{ name = I .. "leather_trousers", count = 1 } }
+	local g, a, b = pair(230, 20, 3, { { name = KNIFE, count = 1 } }, armor)
+	local knife = island_body.strike_of(island_items.strike_props(KNIFE))
+	local mult = { head = 2, torso = 1, arm = 0.5, leg = 0.5, foot = 0.5 }
+	-- 帶在身上沒穿：不擋、旁人看不出來（SPEC §3.5.1「穿戴」）
+	T.eq(island_actors.guard_of(b), nil, "沒穿的護甲不算")
+	T.check(not txt(island_actors.snapshot(a)["看到"]):find("鐵盔", 1, true), "沒穿的旁人看不出來")
+	T.check(txt(island_actors.snapshot(b)["身上"]):find("鐵盔〔沒戴〕", 1, true), "身上欄：沒戴：" .. txt(island_actors.snapshot(b)["身上"]))
+	T.eq(T.intent(b, { action = "put_on" }, 30), "沒寫要穿戴哪一件，沒穿上", "沒寫哪一件：不替他挑")
+	T.eq(T.intent(b, { action = "put_on", target = "皮帽" }, 30), "身上沒有皮帽", "那一件不在身上")
+	T.eq(T.intent(b, { action = "put_on", target = "鐵盔" }, 300), "戴上了鐵盔", "戴上鐵盔")
+	T.eq(T.intent(b, { action = "put_on", target = "鐵甲" }, 300), "穿上了鐵甲", "穿上鐵甲")
+	T.eq(T.intent(b, { action = "put_on", target = "皮褲" }, 300), "穿上了皮褲", "穿上皮褲")
+	T.eq(T.intent(b, { action = "put_on", target = "鐵盔" }, 30), "已經戴著鐵盔了", "已經穿著")
+	T.check(txt(island_actors.snapshot(b)["身上"]):find("鐵盔〔戴著〕", 1, true), "身上欄：戴著：" .. txt(island_actors.snapshot(b)["身上"]))
+	T.eq(T.intent(b, { action = "put_down", target = "鐵盔" }, 30), "鐵盔戴著，沒有脫下，沒放下", "穿著的不會被順手放下")
+	local guard = island_actors.guard_of(b)
+	local blocked = 0
+	for _ = 1, 6 do
+		b.body.wounds, b.body.out_until, b.body.blood_lost = {}, nil, 0
+		T.intent(a, { action = "attack", target = "乙某", with = "刀" }, 60)
+		local w = wounds(b)[1]
+		T.check(w, "打中了")
+		local gd = guard[w.part] and guard[w.part][w.kind]
+		local want = knife * mult[w.part] * (1 - (gd and gd.frac or 0))
+		T.check(math.abs(w.dmg0 - want) < 1e-6, ("打中%s（%s）：傷 %.3f，應為 %.3f"):format(w.part, w.kind, w.dmg0, want))
+		T.eq(w.guard, nil, "傷口上不留傳話用的欄位")
+		blocked = blocked + (gd and 1 or 0)
+	end
+	local used = 0
+	for _, it in ipairs(b.held) do
+		used = used + (it.used or 0)
+	end
+	T.eq(used, blocked, "擋了幾下，護甲就磨損幾次")
+	-- 被動物抓咬：同一套
+	b.body.wounds, b.body.out_until, b.body.blood_lost = {}, nil, 0
+	local bite = { blood_l = 0.3 }
+	island_actors.struck_by_animal(b, "山豬", bite, true)
+	local w = wounds(b)[1]
+	local gd = guard[w.part] and guard[w.part].cut
+	local raw = island_body.cut_dmg_for_blood(bite.blood_l) * mult[w.part]
+	T.check(math.abs(w.dmg0 - raw * (1 - (gd and gd.frac or 0))) < 1e-6, "抓咬也照護甲減：" .. w.part)
+	-- 旁人看得出他穿戴著什麼（看得出是誰的距離內）
+	local snap = island_actors.snapshot(a)
+	T.check(txt(snap["看到"]):find("戴著鐵盔、穿著鐵甲、穿著皮褲", 1, true), "看到欄講得出穿戴：" .. txt(snap["看到"]))
+	T.check(not txt(island_actors.snapshot(b)["看到"]):find("戴著", 1, true), "沒穿護甲的人沒有這一段")
+	-- 脫下：不擋了，東西還在身上
+	T.eq(T.intent(b, { action = "take_off", target = "鐵甲" }, 300), "脫下了鐵甲", "脫下鐵甲")
+	T.eq(island_actors.guard_of(b).torso, nil, "脫下的鐵甲不擋")
+	T.eq(T.count(b, I .. "iron_armor"), 1, "脫下的還在身上")
+	-- 木盾：舉起來才擋，醒著才擋；舉著時兩手的弓放不了；存檔讀回來還舉著
+	b.held = { { name = I .. "wooden_shield", count = 1 }, { name = I .. "bow", count = 1 }, { name = I .. "arrow_bamboo", count = 3 } }
+	T.eq(island_actors.guard_of(b), nil, "帶著沒舉：木盾不算")
+	T.eq(T.intent(b, { action = "put_on", target = "木盾" }, 60), "舉起了木盾", "舉盾")
+	T.check(island_actors.guard_of(b).torso, "舉著、醒著：木盾擋")
+	T.check(txt(island_actors.snapshot(a)["看到"]):find("舉著木盾", 1, true), "旁人看得到舉著盾：" .. txt(island_actors.snapshot(a)["看到"]))
+	b.act = { kind = "sleep" }
+	T.eq(island_actors.guard_of(b), nil, "睡著：木盾不算")
+	b.act = { kind = "idle" }
+	T.eq(T.intent(b, { action = "attack", target = "甲某", with = "竹弓" }, 30), "舉著木盾，空不出兩手，沒放箭", "舉著盾拉不了弓")
+	T.eq(T.count(b, I .. "arrow_bamboo"), 3, "箭沒少")
+	local rec = core.deserialize(core.serialize(island_actors.record(b)))
+	T.eq(island_items.worn_zh(rec.held, true), "舉著木盾", "存檔寫出去再讀回來，還舉著")
+	T.eq(T.intent(b, { action = "take_off", target = "木盾" }, 60), "收起了木盾", "收盾")
+	T.eq(island_actors.guard_of(b), nil, "收起來就不擋")
+	-- 快照的「通則」查得到護甲怎麼用
+	T.check(island_guide.lookup("鐵盔"):find("頭", 1, true), "通則：鐵盔護頭")
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("鏢槍：with 寫鏢槍＝站在原地擲出去，擲一支少一支；擲中是刺傷；沒折的落在地上撿得回來；擲完了照實講", function()
+	local JAV = "island_items:javelin"
+	local g, a, b = pair(160, 20, 3, { { name = JAV, count = 2 } })
+	local p0 = island_actors.pos_of(a)
+	local said = T.intent(a, { action = "attack", target = "乙某", with = "鏢槍", times = "3" }, 90)
+	-- 只有兩支：擲完兩支就停，照實講沒有了
+	T.check(said:find("^用鏢槍擲了乙某 2 支，擲中.+，身上沒有鏢槍了，停手了") or said:find("^用鏢槍擲了乙某 %d 支，擲中.+，他倒"),
+		"擲的人的回報：" .. tostring(said))
+	T.check(vector.distance(p0, island_actors.pos_of(a)) < 0.5, "站在原地擲")
+	T.eq(T.count(a, JAV), 0, "擲一支少一支")
+	T.check(#wounds(b) >= 1 and wounds(b)[1].kind == "stab", "擲中是刺傷")
+	T.check(txt(b.memory):find("被甲某用鏢槍擲中", 1, true), "被擲的人知道是誰、用什麼：" .. txt(b.memory))
+	local broken = tonumber(said:match("折了 (%d+) 支") or 0)
+	T.eq(on_ground(g, JAV), 2 - broken, "沒折的落在地上")
+	said = T.intent(a, { action = "attack", target = "乙某", with = "鏢槍" }, 30)
+	T.check(said:find("^身上沒有鏢槍"), "沒有鏢槍了（落在地上的照實講在哪）：" .. tostring(said))
+	T.remove(a)
+	T.remove(b)
+end)

@@ -4,7 +4,7 @@ local case, T = island_selftest.case, island_selftest.T
 
 local WALL, ROOF = "island_nodes:bamboo_wall", "island_nodes:bamboo_roof"
 
-case("建造：方位以對象欄為準、往上疊、沒支撐擺不住、可拆回", function()
+case("建造：方位以對象欄為準、往上疊、沒支撐擺不住、拆下來得回材料", function()
 	local p = T.flat(330, 40)
 	local st = T.actor(p, { { name = WALL, count = 3 }, { name = ROOF, count = 1 } })
 	T.sleep(1)
@@ -36,9 +36,10 @@ case("建造：方位以對象欄為準、往上疊、沒支撐擺不住、可�
 	local txt = table.concat(snap["看到"], "｜")
 	T.check(txt:find("竹牆", 1, true) and txt:find("竹頂", 1, true), "快照看得到牆和頂：" .. txt)
 
-	-- 拆回
-	T.intent(st, { action = "pick_up", target = "竹頂" })
-	T.eq(T.count(st, ROOF), 1, "竹頂拆回手上")
+	-- 拆：得回的是竹竿，不是一整片竹頂；綁的繩收不回來
+	T.eq(T.intent(st, { action = "pick_up", target = "竹頂" }), "把竹頂拆了下來，得回竹竿×3；繩子收不回來", "拆竹頂")
+	T.eq(T.count(st, ROOF), 0, "拿回來的不是整片竹頂")
+	T.eq(T.count(st, "island_items:bamboo_pole"), 3, "得回三根竹竿")
 	T.eq(core.get_node(vector.offset(base, 0, 2, 0)).name, "air", "頭頂空了")
 	T.remove(st)
 end)
@@ -54,7 +55,7 @@ case("意圖：同一件立刻失敗的事連做第三次起要多花時間", fu
 	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
 	T.eq(st.act.kind, "busy", "第三次：要耗一段時間")
 	T.wait(function() return st.act.kind == "idle" end, 30, "耗完")
-	T.eq(st.wake, "手上沒有能擺出來的那樣東西", "耗完之後仍然知道為什麼做不成")
+	T.eq(st.wake, "手上沒有竹牆", "耗完之後仍然知道為什麼做不成")
 	-- 換一件事就不罰
 	island_actors.apply_intent(st, { action = "dig", target = "腳邊" })
 	T.eq(st.act.kind, "busy", "換成挖土：正常開始做")
@@ -118,15 +119,876 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 			end
 		end
 	end
+	core.set_timeofday(0.5) -- 豬和鹿白天才動
 	local pig = island_animals.spawn_at("pig", vector.offset(c, 0, 0.5, 0), 1)
-	T.sleep(25)
+	coroutine.yield()
+	-- 叫牠朝四個方向各硬闖一段（一段 20 模擬秒，夠牠走到籬笆邊好幾次）
+	for _, dir in ipairs({ { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = -1, y = 0, z = 0 }, { x = 0, y = 0, z = -1 } }) do
+		pig._dir, pig._bout, pig._timer = dir, 20, 1e9
+		T.wait(function() return pig._bout <= 0 end, 30, "豬走完一段")
+	end
 	local pp = pig.object:get_pos()
 	T.check(pp and math.abs(pp.x - c.x) < 2 and math.abs(pp.z - c.z) < 2,
 		"豬還在籬笆圈裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")
-	local props = pig.object:get_properties()
-	T.check(props.stepheight < 1.5, "豬跨不過一格半")
-	local deer = island_animals.spawn_at("deer", vector.offset(g2, -6, 0.5, 0), 1)
-	T.check(deer.object:get_properties().stepheight > 1.5, "鹿跳得過籬笆")
-	island_animals.die(pig, island_animals.SPECIES.pig, "測試結束")
-	island_animals.die(deer, island_animals.SPECIES.deer, "測試結束")
+	T.check(island_animals.climb_of("pig") < 1.5, "豬跨不過一格半")
+	-- 鹿放在同一個圈裡，朝東走：跳得出去
+	local deer = island_animals.spawn_at("deer", vector.offset(c, -1, 0.5, 0), 1)
+	T.check(island_animals.climb_of("deer") > 1.5, "鹿跨得過的高度比籬笆高")
+	coroutine.yield()
+	-- 只走 4 模擬秒（五公尺多）：再久會走到測試平台的邊上被擋住、掉頭走回來
+	deer._dir, deer._bout, deer._timer = { x = 1, y = 0, z = 0 }, 4, 1e9
+	local far_x = -math.huge
+	T.wait(function()
+		local dp = deer.object:get_pos()
+		far_x = math.max(far_x, dp and dp.x - c.x or far_x)
+		return deer._bout <= 0
+	end, 30, "鹿走完一段")
+	T.check(far_x > 2.5, "鹿跳過了籬笆（最遠到 x 差 " .. far_x .. "）")
+	island_animals.remove(pig) -- 收場用 remove：die 會在平台上留下屍體
+	island_animals.remove(deer)
+end)
+
+-- 地上某一種東西一共幾個（半徑 r 公尺內）
+local function on_ground(pos, itemname, r)
+	local n = 0
+	for _, o in ipairs(core.get_objects_inside_radius(pos, r or 3)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring:match("^(%S+)") == itemname then
+			n = n + (tonumber(le.itemstring:match("%s(%d+)$")) or 1)
+		end
+	end
+	return n
+end
+
+case("土牆：土背不動就放腳邊，就地砌在指定那一邊；拆掉得回土", function()
+	local DIRT, EARTH = "island_items:dirt_pile", "island_nodes:earth_wall"
+	local g = T.flat(-150, -280, 8)
+	local st = T.actor(g, { { name = "island_items:thatch", count = 2 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	-- 一擔土 20 公斤、60 公斤的人最多背 30：第二擔背不動，落在腳邊
+	T.eq(T.intent(st, { action = "dig", target = "南邊" }, 40), "挖起了一堆土", "挖第一擔")
+	T.intent(st, { action = "dig", target = "東邊" }, 40)
+	T.eq(T.count(st, DIRT), 1, "手上只背得動一擔")
+	T.eq(on_ground(base, DIRT), 1, "另一擔在腳邊")
+	-- 沒寫方位：不知道砌哪邊，材料不動
+	T.eq(T.intent(st, { action = "craft", target = "土牆" }, 40), "要說清楚擺哪邊（北、南、東、西，或上面）", "沒寫方位")
+	T.eq(T.count(st, DIRT), 1, "材料還在")
+	-- 寫了方位：手上一擔＋腳邊一擔＝兩擔，就地砌在北邊
+	T.eq(T.intent(st, { action = "craft", target = "土牆 北邊" }, 120), "做好了：土牆，就立在那裡", "砌土牆")
+	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, EARTH, "北邊那格是土牆")
+	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 0, "兩擔土都用掉了")
+	T.eq(T.count(st, "island_items:thatch"), 1, "茅草用掉一捆")
+	T.eq(T.count(st, EARTH), 0, "土牆不在手上")
+	-- 土不夠：講缺什麼
+	T.eq(T.intent(st, { action = "craft", target = "土牆 北邊" }, 40), "材料不夠，缺土堆", "沒有土了")
+	-- 拆掉：得回兩擔土（茅草收不回來）
+	T.eq(T.intent(st, { action = "pick_up", target = "土牆" }, 40), "把土牆拆了下來，得回土堆×2；茅草收不回來", "拆土牆")
+	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, "air", "北邊空了")
+	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 2, "得回兩擔土")
+	T.eq(T.count(st, "island_items:thatch") + on_ground(base, "island_items:thatch"), 1, "和進泥裡的茅草沒回來")
+	-- 通則查得到做法，而且講明是就地砌、要加方位
+	local guide = island_guide.lookup("土牆")
+	T.check(guide:find("加方位", 1, true) and guide:find("土堆×2", 1, true), "通則講得出土牆怎麼做：" .. guide)
+	T.check(guide:find("約要 4 個小時", 1, true), "通則講得出土牆要做多久：" .. guide)
+	T.remove(st)
+end)
+
+case("夯土牆、石砌牆：就地築起來；夯土要夯具；拆掉得回土和石", function()
+	local DIRT, STONE = "island_items:dirt_pile", "island_items:stone"
+	local g = T.flat(-150, -250, 8)
+	local st = T.actor(g, { { name = STONE, count = 8 }, { name = "island_items:log", count = 1 },
+		{ name = "island_items:axe", count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	core.add_item(base, DIRT .. " 3") -- 三擔土在腳邊
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "craft", target = "夯土牆 北邊" }, 60), "沒有趁手的工具，做不了", "沒有夯具")
+	T.eq(T.intent(st, { action = "craft", target = "夯具" }, 60), "做好了：夯具", "原木劈成夯具")
+	T.eq(T.intent(st, { action = "craft", target = "夯土牆 北邊" }, 90), "做好了：夯土牆，就立在那裡", "築夯土牆")
+	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, "island_nodes:rammed_earth_wall", "北邊是夯土牆")
+	T.eq(on_ground(base, DIRT), 0, "三擔土用掉了")
+	T.eq(T.count(st, "island_items:rammer"), 1, "夯具還在")
+	T.eq(T.intent(st, { action = "craft", target = "石牆 北邊" }, 120), "做好了：石砌牆，就立在那裡", "疊石砌牆")
+	T.eq(core.get_node(vector.offset(base, 0, 1, -1)).name, "island_nodes:stone_wall", "石砌牆疊在夯土牆上面")
+	T.eq(T.count(st, STONE), 0, "八塊石用掉了")
+	-- 兩種牆都擋風
+	island_weather.force = { rate = 0, temp = 20, wind = 8 }
+	T.eq(island_weather.env_at(base).wind, 6, "北面有牆：風剩四分之三")
+	island_weather.force = nil
+	-- 拆：先拆到的是上面的石砌牆還是下面的夯土牆都行，指名哪個拆哪個
+	T.eq(T.intent(st, { action = "pick_up", target = "石砌牆" }, 40), "把石砌牆拆了下來，得回石塊×8", "拆石砌牆")
+	T.eq(T.count(st, STONE), 8, "得回八塊石")
+	T.eq(T.intent(st, { action = "pick_up", target = "夯土牆" }, 40), "把夯土牆拆了下來，得回土堆×3", "拆夯土牆")
+	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 3, "得回三擔土")
+	for _, name in ipairs({ "夯土牆", "石砌牆", "夯具" }) do
+		T.check(island_guide.lookup(name):find("做法", 1, true), "通則查得到" .. name .. "怎麼做")
+	end
+	T.remove(st)
+end)
+
+case("牆的耐雨：露天的土牆捱不過三個大雨日、夯土牆捱三十個、三合土牆比夯土牆久、石砌牆不怕；有頂遮著就沒事", function()
+	local EARTH, RAMMED, STONEW = "island_nodes:earth_wall", "island_nodes:rammed_earth_wall", "island_nodes:stone_wall"
+	local LIMEW = "island_nodes:lime_earth_wall"
+	local g = T.flat(-150, -220, 8)
+	local t_saved = island_clock.now()
+	local day0 = island_clock.day()
+	local open_earth, roofed_earth = vector.offset(g, 2, 0, 0), vector.offset(g, -2, 0, 0)
+	local rammed, stone = vector.offset(g, 0, 0, 2), vector.offset(g, 0, 0, -2)
+	core.set_node(open_earth, { name = EARTH })
+	core.set_node(roofed_earth, { name = EARTH })
+	core.set_node(vector.offset(roofed_earth, 0, 2, 0), { name = "island_nodes:thatch_roof" })
+	core.set_node(rammed, { name = RAMMED })
+	core.set_node(stone, { name = STONEW })
+	local limew = vector.offset(g, 0, 0, 4)
+	core.set_node(limew, { name = LIMEW })
+	-- 從今天起第 n 個大雨日的隔天
+	local function after_heavy(n)
+		local d, seen = day0, 0
+		while seen < n do
+			if island_weather.heavy_days(d, d + 1) == 1 then
+				seen = seen + 1
+			end
+			d = d + 1
+			T.check(d - day0 < 365 * 40, "四十年內等不到 " .. n .. " 個大雨日")
+		end
+		return d
+	end
+	local function go(day)
+		island_clock.advance(day * 86400 + 6 * 3600 - island_clock.now())
+		for _, p in ipairs({ open_earth, roofed_earth, rammed, stone, limew }) do
+			island_weather.settle_wall(p)
+		end
+	end
+	-- 中途失敗也要把時鐘撥回去，不然同一組後面的案例全在幾年後
+	local ok, err = pcall(function()
+	local d2, d3, d30 = after_heavy(2), after_heavy(3), after_heavy(30)
+	core.log("action", ("[selftest] 　從第 %d 天起：第 3 個大雨日在 %d 天後、第 30 個在 %d 天後"):format(day0, d3 - day0, d30 - day0))
+	go(d2)
+	T.eq(core.get_node(open_earth).name, EARTH, "兩個大雨日：露天的土牆還在")
+	local st = T.actor(g, {})
+	T.sleep(1)
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("土牆（東就在旁邊，被雨沖得坑坑洞洞）", 1, true), "快照看得出土牆被雨沖過：" .. txt)
+	T.check(txt:find("土牆（西就在旁邊）", 1, true), "有頂的那面沒事：" .. txt)
+	T.remove(st)
+	go(d3)
+	T.eq(core.get_node(open_earth).name, "air", "三個大雨日：露天的土牆被沖垮")
+	T.eq(on_ground(open_earth, "island_items:dirt_pile", 2), 2, "土堆在牆腳（跟拆下來得回的一樣兩擔）")
+	T.eq(on_ground(open_earth, "island_items:thatch", 2), 0, "和在泥裡的茅草沒有留下來")
+	T.eq(core.get_node(roofed_earth).name, EARTH, "有頂遮著的土牆沒事")
+	T.eq(core.get_node(rammed).name, RAMMED, "夯土牆還在")
+	go(d30 - 1)
+	T.eq(core.get_node(rammed).name, RAMMED, "第三十個大雨日之前：夯土牆還在")
+	go(d30)
+	T.eq(core.get_node(rammed).name, "air", "三十個大雨日：露天的夯土牆也垮了")
+	T.eq(on_ground(rammed, "island_items:dirt_pile", 2), 3, "夯土牆的三擔土在牆腳（跟拆下來得回的一樣）")
+	T.eq(core.get_node(roofed_earth).name, EARTH, "有頂遮著的土牆還是沒事")
+	T.eq(core.get_node(stone).name, STONEW, "石砌牆不怕雨")
+	T.eq(core.get_node(limew).name, LIMEW, "三十個大雨日：露天的三合土牆還在（捱三百個）")
+	T.check(island_weather.wall_hits(limew) >= 30, "三合土牆也記著淋過幾個大雨日")
+	end)
+	island_clock.advance(t_saved - island_clock.now())
+	if not ok then
+		error(err, 0)
+	end
+end)
+
+case("竹門：關著擋風擋路、開著走得過；門口有人關不上；要兩格高的門口", function()
+	local DOOR, OPEN = "island_nodes:door", "island_nodes:door_open"
+	local g = T.flat(-100, -250, 20)
+	local st = T.actor(g, { { name = "island_items:bamboo_pole", count = 2 }, { name = "island_items:thatch", count = 2 },
+		{ name = "island_items:rope", count = 1 }, { name = WALL, count = 1 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local here = ("樹#%d,%d"):format(base.x, base.z) -- 走回原位用（走路認得這種座標代號）
+	local north = vector.offset(base, 0, 0, -1)
+	-- 一道東西向的長牆（五格高，人爬不過、繞不過），只在正北留一個兩格高的門口
+	for dx = -18, 18 do
+		for dy = 0, 4 do
+			if not (dx == 0 and dy < 2) then
+				core.set_node(vector.offset(north, dx, dy, 0), { name = WALL })
+			end
+		end
+	end
+	T.eq(T.intent(st, { action = "craft", target = "門" }, 60), "做好了：竹門", "竹竿、茅草、繩做一扇門")
+	T.eq(T.intent(st, { action = "place", target = "竹門 北邊" }, 40), "把竹門安好了", "門立在門口")
+	T.eq(core.get_node(north).name, DOOR, "門口那格是關著的門")
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一扇竹門（北就在旁邊，關著）", 1, true), "快照看得到門關著：" .. txt)
+	-- 門占兩格：再往北邊擺東西，會疊到牆頂上去，不會塞進門的上半截
+	T.eq(T.intent(st, { action = "place", target = "竹牆 北邊" }, 40), "把竹牆安好了", "再擺一片牆")
+	T.eq(core.get_node(vector.offset(north, 0, 1, 0)).name, "air", "門的上半截沒有被塞東西")
+	T.eq(core.get_node(vector.offset(north, 0, 5, 0)).name, WALL, "牆疊到最上面去了")
+	island_weather.force = { rate = 0, temp = 20, wind = 8 }
+	T.eq(island_weather.env_at(base).wind, 6, "關著的門擋風")
+	-- 關著：走不過去
+	local w = T.intent(st, { action = "walk", target = "北邊幾步" }, 180)
+	T.check(st.obj:get_pos().z > north.z + 0.4, "關著的門走不過去（停在 z=" .. st.obj:get_pos().z .. "）")
+	T.eq(w, "被搭起來的東西擋著，繞了幾次都過不去", "講得出是被什麼擋住")
+	T.intent(st, { action = "walk", target = here }, 60)
+	-- 打開：風吹得進來、人走得過
+	T.eq(T.intent(st, { action = "open" }, 20), "把門打開了", "開門")
+	T.eq(core.get_node(north).name, OPEN, "門開著")
+	T.eq(T.intent(st, { action = "open" }, 20), "門本來就開著", "再開一次")
+	T.eq(island_weather.env_at(base).wind, 8, "開著的門不擋風")
+	island_weather.force = nil
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一扇竹門（北就在旁邊，開著）", 1, true), "快照看得到門開著：" .. txt)
+	T.intent(st, { action = "walk", target = "北邊幾步" }, 60)
+	T.check(st.obj:get_pos().z < north.z - 1, "開著的門走得過去（到了 z=" .. st.obj:get_pos().z .. "）")
+	T.intent(st, { action = "walk", target = here }, 60)
+	-- 門口站著人：關不上
+	local other = T.actor(north, {})
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "close" }, 20), "門口有東西擋著，關不上", "門口有人")
+	T.eq(core.get_node(north).name, OPEN, "門還開著")
+	T.remove(other)
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "close" }, 20), "把門關上了", "關門")
+	T.eq(core.get_node(north).name, DOOR, "門關著")
+	T.eq(T.intent(st, { action = "close" }, 20), "門本來就關著", "再關一次")
+	-- 關著的門關得住牲口：三面兩格高的牆、一面關著的門，豬放在裡面，過一陣子還在
+	local pen = vector.offset(base, 8, 0, 8)
+	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 } }) do
+		for dy = 0, 1 do
+			core.set_node(vector.offset(pen, d[1], dy, d[2]), { name = WALL })
+		end
+	end
+	core.set_node(vector.offset(pen, 0, 0, -1), { name = DOOR })
+	local pig = island_animals.spawn_at("pig", vector.offset(pen, 0, 0.5, 0), 1)
+	T.sleep(20)
+	local pp = pig.object:get_pos()
+	T.check(pp and math.abs(pp.x - pen.x) < 0.8 and math.abs(pp.z - pen.z) < 0.8,
+		"豬還關在門裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")
+	island_animals.remove(pig)
+	-- 開著的時候拆下來：得回竹竿，編進去的茅草、綁的繩收不回來
+	T.intent(st, { action = "open" }, 20)
+	T.eq(T.intent(st, { action = "pick_up", target = "竹門" }, 40), "把竹門拆了下來，得回竹竿×2；繩子、茅草收不回來", "拆門")
+	T.eq(T.count(st, DOOR), 0, "拿回來的不是一扇門")
+	T.eq(T.count(st, "island_items:bamboo_pole"), 2, "得回兩根竹竿")
+	T.eq(core.get_node(north).name, "air", "門口空了")
+	T.eq(T.intent(st, { action = "open" }, 20), "身邊沒有門", "沒有門可開")
+	-- 上面只有一格高的地方立不起來（拆下來的是竹竿，另外給一扇做好的門）
+	island_actors.add_raw(st, DOOR, 1)
+	core.set_node(vector.offset(base, 1, 1, 0), { name = WALL })
+	T.eq(T.intent(st, { action = "place", target = "竹門 東邊" }, 40), "上面的空間不夠，立不起來", "門口不夠高")
+	T.check(island_guide.lookup("門"):find("做法", 1, true), "通則查得到門怎麼做")
+	T.remove(st)
+end)
+
+case("灶：就地砌、火生在灶裡燒得久一倍、能烤東西取暖；燒著時再生火另生一堆、指名灶照實講；露天照樣被雨澆熄，灶還在", function()
+	local STOVE, LIT, FIRE, STONE = "island_nodes:stove", "island_nodes:stove_lit", "island_nodes:campfire", "island_items:stone"
+	local g = T.flat(-100, -320, 8)
+	local st = T.actor(g, { { name = STONE, count = 3 }, { name = "island_items:dirt_pile", count = 1 },
+		{ name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 4 },
+		{ name = "island_items:sweet_potato", count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local north = vector.offset(base, 0, 0, -1)
+	T.eq(T.intent(st, { action = "craft", target = "灶 北邊" }, 60), "做好了：灶，就立在那裡", "三塊石一擔土砌一口灶")
+	T.eq(core.get_node(north).name, STOVE, "北邊是灶")
+	island_weather.force = { rate = 0, temp = 20, wind = 8 }
+	T.eq(island_weather.env_at(base).wind, 8, "灶矮，不擋風")
+	T.check(not island_weather.env_at(base).fire, "還沒生火：不算在火邊")
+	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 40), "這裡做不了——附近要有燒著的火", "沒火烤不了")
+	-- 身邊有灶：火生在灶裡
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "灶裡的火生起來了", "在灶裡生火")
+	T.eq(core.get_node(north).name, LIT, "灶燒著")
+	local stove_secs = core.get_meta(north):get_float("burn_s") -- 燒多久記在火上（模擬秒，世界時鐘）
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口灶（北就在旁邊，燒著火，燒得正旺）", 1, true), "快照看得到灶燒著火、火的樣子：" .. txt)
+	T.check(island_weather.env_at(base).fire, "灶邊算在火邊（取暖、烘乾）")
+	T.eq(T.intent(st, { action = "craft", target = "烤地瓜" }, 40), "做好了：烤地瓜", "灶上烤東西")
+	-- 灶已經燒著：指名在灶裡生火＝照實講已經燒著，不另生（SPEC §4.5 灶）
+	T.eq(T.intent(st, { action = "start_fire", target = "在灶裡生火" }, 40), "這口灶已經燒著火了", "指名灶：已經燒著")
+	T.eq(T.count(st, "island_items:branches"), 3, "柴沒用掉")
+	-- 沒指名：生火永遠是生一堆新的火——在旁邊地上另生一堆；同一根柴，灶裡燒得久一倍
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "另生一堆營火")
+	local camp = core.find_node_near(base, 2, { FIRE })
+	T.check(camp, "旁邊有一堆營火")
+	T.eq(stove_secs, 2 * core.get_meta(camp):get_float("burn_s"), "灶裡的火燒得比營火久一倍")
+	-- 露天下雨：兩個都熄，灶還在
+	island_weather.force = { rate = 10, temp = 20, wind = 3 }
+	T.wait(function() return core.get_node(north).name == STOVE end, 15, "露天的灶火被雨澆熄，灶還在")
+	T.wait(function() return core.get_node(camp).name ~= FIRE end, 15, "營火也熄了")
+	-- 有頂遮著：灶火不怕雨
+	core.set_node(vector.offset(north, 0, 3, 0), { name = "island_nodes:thatch_roof" })
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "灶裡的火生起來了", "熄了的灶可以再生火")
+	T.sleep(8)
+	T.eq(core.get_node(north).name, LIT, "有頂的灶火沒被澆熄")
+	island_weather.force = nil
+	-- 燒完：灶還在
+	core.get_meta(north):set_float("out_at", island_clock.now()) -- 快轉到燒完的時刻
+	T.wait(function() return core.get_node(north).name == STOVE end, 10, "柴燒完，灶還在")
+	-- 拆：得回石塊，糊縫的泥收不回來
+	T.eq(T.intent(st, { action = "pick_up", target = "灶" }, 40), "把灶拆了下來，得回石塊×3；土堆收不回來", "拆灶")
+	T.eq(T.count(st, STONE), 3, "得回三塊石")
+	T.eq(T.count(st, "island_items:dirt_pile"), 0, "沒有得回土")
+	T.check(island_guide.lookup("灶"):find("做法", 1, true), "通則查得到灶怎麼做")
+	T.remove(st)
+end)
+
+-- 拆除得回（SPEC §4.5「拆除得回」表）：每一種構件各拆一次，數得回來的材料。
+-- 期望值照規格的表抄，不從資料算——資料寫錯了這裡才抓得到
+local SALVAGE = {
+	{ "island_nodes:wooden_post", "木柱", { ["island_items:log"] = 1 }, "得回原木×1" },
+	{ "island_nodes:bamboo_wall", "竹牆", { ["island_items:bamboo_pole"] = 4 }, "得回竹竿×4；繩子收不回來" },
+	{ "island_nodes:bamboo_roof", "竹頂", { ["island_items:bamboo_pole"] = 3 }, "得回竹竿×3；繩子收不回來" },
+	{ "island_nodes:thatch_roof", "茅草頂", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子、茅草收不回來" },
+	{ "island_nodes:bamboo_fence", "竹籬", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2" },
+	{ "island_nodes:door", "竹門", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子、茅草收不回來" },
+	{ "island_nodes:door_open", "竹門", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子、茅草收不回來" },
+	{ "island_nodes:earth_wall", "土牆", { ["island_items:dirt_pile"] = 2 }, "得回土堆×2；茅草收不回來" },
+	{ "island_nodes:rammed_earth_wall", "夯土牆", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3" },
+	{ "island_nodes:stone_wall", "石砌牆", { ["island_items:stone"] = 8 }, "得回石塊×8" },
+	{ "island_nodes:lime_earth_wall", "三合土牆", { ["island_items:dirt_pile"] = 1 }, "得回土堆×1；石灰收不回來；土堆只剩 1 個能用" },
+	{ "island_nodes:stove", "灶", { ["island_items:stone"] = 3 }, "得回石塊×3；土堆收不回來" },
+	{ "island_nodes:stove_lit", "灶", { ["island_items:stone"] = 3 }, "得回石塊×3；土堆收不回來" },
+	-- 第三批（SPEC §4.5「拆除得回」表）
+	{ "island_nodes:plank_wall", "木板牆", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:ladder", "竹梯", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子收不回來；竹竿只剩 2 個能用" },
+	{ "island_nodes:scaffold", "竹鷹架", { ["island_items:bamboo_pole"] = 4 }, "得回竹竿×4；繩子收不回來" },
+	{ "island_nodes:fence_gate", "籬笆門", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子收不回來" },
+	{ "island_nodes:fence_gate_open", "籬笆門", { ["island_items:bamboo_pole"] = 2 }, "得回竹竿×2；繩子收不回來" },
+	{ "island_nodes:plank_door", "木門", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:plank_door_open", "木門", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:bamboo_bed", "竹床", { ["island_items:bamboo_pole"] = 6 }, "得回竹竿×6；繩子收不回來" },
+	{ "island_nodes:table", "木桌", { ["island_items:plank"] = 3 }, "得回木板×3；繩子收不回來" },
+	{ "island_nodes:stool", "木凳", { ["island_items:plank"] = 1 }, "得回木板×1；竹竿、繩子收不回來" },
+	{ "island_nodes:flag", "旗", { ["island_items:bamboo_pole"] = 1, ["island_items:cloth"] = 1 }, "得回竹竿×1、布×1" },
+	{ "island_nodes:bamboo_shelf", "竹架", { ["island_items:bamboo_pole"] = 4 }, "得回竹竿×4；繩子收不回來" },
+	{ "island_nodes:cabinet", "木櫃", { ["island_items:plank"] = 6 }, "得回木板×6；藤條收不回來" },
+	{ "island_nodes:sign", "木牌", { ["island_items:plank"] = 1 }, "得回木板×1" },
+	-- 陶、磚瓦、煉鐵打鐵、織布（SPEC §4.5「拆除得回」表的後半段）
+	{ "island_nodes:kiln", "窯", { ["island_items:stone"] = 8 }, "得回石塊×8；黏土收不回來" },
+	{ "island_nodes:kiln_lit", "窯", { ["island_items:stone"] = 8 }, "得回石塊×8；黏土收不回來" },
+	{ "island_nodes:brick_wall", "磚牆", { ["island_items:brick"] = 8 }, "得回磚×8；土堆收不回來" },
+	{ "island_nodes:tile_roof", "瓦頂", { ["island_items:bamboo_pole"] = 2, ["island_items:roof_tile"] = 8 }, "得回竹竿×2、瓦×8" },
+	{ "island_nodes:bloomery", "煉爐", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3；茅草收不回來；土堆只剩 3 個能用" },
+	{ "island_nodes:bloomery_lit", "煉爐", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3；茅草收不回來；土堆只剩 3 個能用" },
+	{ "island_nodes:bloomery_cold", "煉爐", { ["island_items:dirt_pile"] = 3 }, "得回土堆×3；茅草收不回來；土堆只剩 3 個能用" },
+	{ "island_nodes:forge", "鍛爐", { ["island_items:stone"] = 4 }, "得回石塊×4；土堆收不回來" },
+	{ "island_nodes:forge_lit", "鍛爐", { ["island_items:stone"] = 4 }, "得回石塊×4；土堆收不回來" },
+	{ "island_nodes:stone_anvil", "石砧", { ["island_items:stone"] = 6 }, "得回石塊×6" },
+	{ "island_nodes:loom", "織布機", { ["island_items:bamboo_pole"] = 1 }, "得回竹竿×1；原木、繩子收不回來；竹竿只剩 1 個能用" },
+}
+-- 整個拿得起來的（_portable）不拆：拿回來的是它自己（cases_furnishing 另外測）；點著的火把、油燈拿不起來
+local WHOLE = {
+	["island_nodes:straw_mat"] = true, ["island_nodes:wooden_chest"] = true, ["island_nodes:basket"] = true,
+	["island_nodes:cloth_sack"] = true, ["island_nodes:torch"] = true, ["island_nodes:oil_lamp"] = true,
+	["island_nodes:torch_lit"] = true, ["island_nodes:oil_lamp_lit"] = true,
+}
+
+case("拆除得回：每一種構件拆下來得回的是材料、有損耗；數量照規格的表", function()
+	-- 每一種構件都在表裡（新加構件忘了寫期望值，這裡就會抓到）
+	local listed = {}
+	for _, c in ipairs(SALVAGE) do
+		listed[c[1]] = true
+	end
+	for name, def in pairs(core.registered_nodes) do
+		if def.groups and (def.groups.buildpart or 0) > 0 then
+			-- 放著等的加工（釀酒、曬架）收下來的是材料或成品，不在「拆除得回」表裡（SPEC §3.5.1「放著等的加工」），
+			-- cases_production 另外測；認的是它的群組與欄位，不是名字
+			local process = (def.groups.waiting or 0) > 0 or def._made_from ~= nil
+			T.check(listed[name] or WHOLE[name] or process, "構件 " .. name .. " 沒有拆除得回的測試")
+			-- 兩張表要跟資料對得上：整個拿得起來的（或它點著的樣子）才能列在 WHOLE
+			local base = core.registered_nodes[def._same_part or name]
+			T.eq(WHOLE[name] == true, base._portable == true, name .. " 是不是整個拿得起來")
+		end
+	end
+	local g = T.flat(-50, -300, 8)
+	local st = T.actor(g, {}, { weight = 200 }) -- 背得動 100 公斤：得回的全在手上，不必數地上
+	T.sleep(1)
+	local north = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+	for _, c in ipairs(SALVAGE) do
+		local node, zh, want, said = c[1], c[2], c[3], c[4]
+		st.held = {}
+		core.set_node(north, { name = node })
+		local w = T.intent(st, { action = "pick_up", target = zh }, 40)
+		T.eq(w, "把" .. zh .. "拆了下來，" .. said, zh .. "（" .. node .. "）的回報")
+		T.eq(core.get_node(north).name, "air", zh .. "拆掉了")
+		local n_items = 0
+		for _, it in ipairs(st.held) do
+			n_items = n_items + 1
+			T.eq(it.count, want[it.name] or 0, zh .. "拆下來得回的 " .. it.name)
+		end
+		local n_want = 0
+		for _ in pairs(want) do
+			n_want = n_want + 1
+		end
+		T.eq(n_items, n_want, zh .. "得回的材料種數")
+		T.eq(T.count(st, node), 0, zh .. "拿回來的不是完好的構件")
+	end
+	-- 通則講得出拆一件多久、拆下來得回什麼（跟回報同一句）
+	local guide = island_guide.lookup("竹牆")
+	T.check(guide:find("拆掉（pick_up）約要 30 分鐘，得回竹竿×4；繩子收不回來", 1, true), "通則講得出竹牆拆多久、得回什麼：" .. guide)
+	T.remove(st)
+end)
+
+case("拆一件 30 模擬分鐘：工時是構件資料裡的數，每一種構件都一樣", function()
+	local g = T.flat(-50, -330, 8)
+	local st = T.actor(g, {}, { weight = 200 })
+	T.sleep(1)
+	local north = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+	for _, c in ipairs(SALVAGE) do
+		local node, zh = c[1], c[2]
+		T.eq(core.registered_nodes[node]._dismantle_s, 30 * 60, zh .. "（" .. node .. "）的資料：拆一件 30 模擬分鐘")
+		core.set_node(north, { name = node })
+		island_actors.apply_intent(st, { action = "pick_up", target = zh })
+		T.eq(st.act.kind == "busy" and st.act.left, 30 * 60, zh .. "：動手拆就是 30 模擬分鐘")
+		st.act = { kind = "idle" } -- 不等拆完，下一件
+		core.set_node(north, { name = "air" })
+	end
+	T.remove(st)
+end)
+
+case("就在旁邊同一把尺（構件）：快照說幾步外的門開不到、構件不指名不拆；指名的先走過去再拆", function()
+	local DOOR = "island_nodes:door"
+	local g = T.flat(-200, -330, 12)
+	local st = T.actor(g, {}, { weight = 200 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	-- 東北斜角、直線 3 m 多（以前是方方的一塊範圍，角落 4 m 多也開得到、拆得到）
+	local door = vector.offset(base, 3, 0, -2)
+	core.set_node(door, { name = DOOR })
+	local d0 = vector.distance(st.obj:get_pos(), door)
+	T.check(d0 >= island_actors.NEAR_M, "門不在伸手搆得到的距離（" .. d0 .. " m）")
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	local dw = island_actors.dir_word(door.x - st.obj:get_pos().x, door.z - st.obj:get_pos().z)
+	T.check(txt:find("一扇竹門（" .. dw .. "幾步外，關著）", 1, true), "快照說門在幾步外：" .. txt)
+	T.eq(T.intent(st, { action = "open" }, 20), "身邊沒有門", "幾步外的門開不到")
+	T.eq(core.get_node(door).name, DOOR, "門還關著")
+	-- 沒指名：只拆就在旁邊的，不會走過去拆
+	T.intent(st, { action = "pick_up" }, 20)
+	T.eq(core.get_node(door).name, DOOR, "沒指名不會走過去拆門（剛剛：" .. tostring(st.wake) .. "）")
+	-- 指名：看得到、不在旁邊＝先走過去再拆
+	island_actors.apply_intent(st, { action = "pick_up", target = "竹門" })
+	T.eq(st.act.kind, "walk", "先走過去")
+	T.wait(function() return st.act.kind == "idle" end, 60, "走過去拆完")
+	T.eq(st.wake, "把竹門拆了下來，得回竹竿×2；繩子、茅草收不回來", "走到門邊拆下來")
+	T.eq(core.get_node(door).name, "air", "門拆掉了")
+	-- 走到旁邊的門：快照說就在旁邊，開得到
+	local pos = st.obj:get_pos()
+	local near = vector.round(vector.offset(pos, 1, 0, 0))
+	core.set_node(near, { name = DOOR })
+	T.check(vector.distance(pos, near) < island_actors.NEAR_M, "這扇門伸手搆得到")
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一扇竹門（" .. island_actors.dir_word(near.x - pos.x, near.z - pos.z) .. "就在旁邊，關著）", 1, true),
+		"快照說門就在旁邊：" .. txt)
+	T.eq(T.intent(st, { action = "open" }, 20), "把門打開了", "就在旁邊的門開得到")
+	T.remove(st)
+end)
+
+case("井：一輪一輪往下挖，別人接著挖算同一口；挖到深度出淡水，喝得到、裝得滿水囊", function()
+	local PIT, WELLN, DIRT = "island_nodes:well_pit", "island_nodes:well", "island_items:dirt_pile"
+	local cfg = core.registered_nodes[PIT]._well
+	local g = T.flat(-100, -360, 8)
+	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local cell = vector.offset(base, 0, -1, -1)
+	T.eq(T.intent(st, { action = "dig", target = "井" }, 20), "要說清楚井挖在哪邊（北、南、東、西）", "沒講挖哪邊")
+	core.set_node(vector.offset(base, 1, -1, 0), { name = "island_nodes:stone" })
+	T.eq(T.intent(st, { action = "dig", target = "井 東邊" }, 20), "那裡不是好挖的土，挖不了井", "石頭地")
+	-- 挖一輪：地上多了一口挖到一半的井，進度記在那一格上
+	T.eq(T.intent(st, { action = "dig", target = "井 北邊" }, 120), "往下挖了一陣，還沒見到水", "挖一輪")
+	T.eq(core.get_node(cell).name, PIT, "北邊地上是挖到一半的井")
+	local meta = core.get_meta(cell)
+	T.eq(meta:get_float("dug_min"), cfg.round_min, "一輪的工都記上了")
+	T.eq(T.count(st, DIRT), 0, "還沒挖滿一公尺，沒有土")
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口挖到一半的井（北就在旁邊，才剛開挖）", 1, true), "快照看得到挖到一半的井：" .. txt)
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "附近沒看到淡水，也不記得哪裡有淡水", "還沒出水，裝不了")
+	-- 挖了三公尺多：快照講得出多深
+	local per_m = cfg.hours_per_m * 60
+	meta:set_float("dug_min", per_m * 3.4)
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口挖到一半的井（北就在旁邊，約2 個人深）", 1, true), "快照講得出挖多深了：" .. txt)
+	-- 只差半輪就見水；換一個人站在旁邊接著挖（不必再講方位）
+	meta:set_float("dug_min", cfg.depth_m * per_m - cfg.round_min / 2)
+	local st2 = T.actor(vector.offset(base, -1, 0, 0), {}, { weight = 120 })
+	T.sleep(1)
+	T.eq(T.intent(st2, { action = "dig", target = "井" }, 120), "挖到水了，井底滲出清水", "別人接著挖到見水")
+	T.eq(core.get_node(cell).name, WELLN, "成了一口井")
+	T.eq(T.count(st2, DIRT), 1, "挖完最後一公尺，得到一擔土")
+	T.remove(st2)
+	T.eq(T.intent(st, { action = "dig", target = "井 北邊" }, 20), "那裡已經是一口出水的井了", "出水的井不用再挖")
+	-- 井水是淡水
+	st.body.water_deficit = 1.6
+	T.eq(T.intent(st, { action = "drink" }, 20), "打起井水喝了，口不渴了", "喝井水")
+	T.check(st.body.water_deficit < 1.0, "喝了真的解渴")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "水囊裝滿了", "井邊裝水囊")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊滿了")
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口井（北就在旁邊）", 1, true), "快照看得到井：" .. txt)
+	T.check(not txt:find("流水", 1, true), "井不是流水：" .. txt)
+	-- 幾步外口渴的人：自己走到井邊喝
+	local far = T.actor(vector.offset(base, 0, 0, 6), {})
+	T.sleep(1)
+	far.body.water_deficit = 1.6
+	T.eq(T.intent(far, { action = "drink" }, 40), "打起井水喝了，口不渴了", "走到井邊喝")
+	T.remove(far)
+	local guide = island_guide.lookup("井")
+	T.check(guide:find("dig", 1, true) and guide:find(cfg.depth_m .. " 公尺", 1, true), "通則查得到井怎麼挖：" .. guide)
+	-- 井水比溪水乾淨（SPEC §4.1）：數字在身體模型的水源表，通則照它印
+	local W = island_body.WATER
+	T.check(W.well.ill_per_l > 0 and W.well.ill_per_l * 3 < W.stream.ill_per_l, "井水的發病機率遠低於溪水，但不是零")
+	T.check(guide:find(("約 1/%d"):format(math.floor(W.stream.ill_per_l / W.well.ill_per_l + 0.5)), 1, true),
+		"通則講得出井水比溪水乾淨多少：" .. guide)
+	T.remove(st)
+end)
+
+case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一久、燒完什麼都不剩；沒燒完就熄的照剩下的算", function()
+	local F = island_nodes.FIRE
+	local FIRE, BR, STUB = "island_nodes:campfire", F.whole_item, F.stub_item
+	local g = T.flat(-100, -400, 8)
+	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 }, { name = BR, count = 2 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local function fire_at()
+		local at = core.find_node_near(base, 2, { FIRE })
+		T.check(at, "旁邊有一堆火")
+		return at
+	end
+	-- 上一段留在地上的柴清掉，下一段才數得準
+	local function clear_ground()
+		for _, o in ipairs(core.get_objects_inside_radius(base, 4)) do
+			local le = o:get_luaentity()
+			if le and le.name == "__builtin:item" then
+				o:remove()
+			end
+		end
+	end
+	-- 把火快轉到燒完的時刻（熄滅的時刻記在世界時鐘上，不是引擎的計時器）
+	local function burn_out(at)
+		core.get_meta(at):set_float("out_at", island_clock.now())
+		T.wait(function() return core.get_node(at).name ~= FIRE end, 10, "火燒到熄")
+		T.sleep(1)
+	end
+	local function left_at(at, item)
+		return on_ground(at, item, 2)
+	end
+	-- 完好的一根：燒到熄，剩一截殘柴，不是一根完好的柴
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "用一根枝柴生火")
+	T.eq(T.count(st, BR), 1, "用掉一根")
+	local at = fire_at()
+	local full_secs = core.get_meta(at):get_float("burn_s")
+	burn_out(at)
+	T.eq(left_at(at, STUB), 1, "燒到熄剩一截殘柴")
+	T.eq(left_at(at, BR), 0, "沒有完好的柴留下")
+	-- 殘柴：撿得起來、通則講得出它是什麼、指名用它生火只燒十分之一久、燒完什麼都不剩
+	T.intent(st, { action = "pick_up", target = "殘柴" }, 40)
+	T.eq(T.count(st, STUB), 1, "撿起殘柴")
+	local briefs = table.concat(island_actors.snapshot(st)["通則"] or {}, "｜")
+	T.check(briefs:find("殘柴", 1, true) and briefs:find("燒完什麼都不剩", 1, true), "快照的通則欄講得出殘柴是什麼：" .. briefs)
+	T.eq(T.intent(st, { action = "start_fire", target = "殘柴" }, 40), "火生起來了", "用殘柴生火")
+	T.eq(T.count(st, STUB), 0, "殘柴用掉了")
+	T.eq(T.count(st, BR), 1, "完好的那根沒動")
+	at = fire_at()
+	T.check(math.abs(core.get_meta(at):get_float("burn_s") - full_secs * F.stub_frac) < 0.01,
+		"殘柴的火只燒 " .. F.stub_frac .. " 倍久（" .. core.get_meta(at):get_float("burn_s") .. " 對 " .. full_secs .. "）")
+	burn_out(at)
+	T.eq(left_at(at, STUB) + left_at(at, BR), 0, "殘柴燒完什麼都不剩")
+	-- 沒指名：先用完好的。燒到一半熄掉（雨澆熄走的是同一條路）：剩五成＝五截，加上本來會剩的一截
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆")
+	T.eq(T.count(st, BR), 0, "用的是完好的枝柴")
+	at = fire_at()
+	core.get_meta(at):set_float("out_at", island_clock.now() + full_secs * 0.5)
+	island_nodes.fire_out(at, true)
+	T.sleep(1)
+	T.eq(left_at(at, STUB), 6, "燒到一半熄掉：剩六截殘柴")
+	T.eq(left_at(at, BR), 0, "不是完好的柴")
+	-- 手上沒柴了
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "手邊沒有柴（枝柴、枯枝、竹竿、斷掉的木柄或木炭）", "沒有柴")
+	-- 剛生起來就熄：還是完好的一根
+	clear_ground()
+	island_actors.add_raw(st, BR, 1)
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "再生一堆")
+	at = fire_at()
+	core.get_meta(at):set_float("out_at", island_clock.now() + full_secs)
+	island_nodes.fire_out(at, true)
+	T.sleep(1)
+	T.eq(left_at(at, BR), 1, "還沒燒到：完好的一根")
+	T.eq(left_at(at, STUB), 0, "沒有變成殘柴")
+	clear_ground()
+	-- 灶：殘柴在灶裡一樣只燒十分之一，灶的倍率照舊
+	local stove = vector.offset(base, 0, 0, -1)
+	core.set_node(stove, { name = "island_nodes:stove" })
+	island_actors.add_raw(st, STUB, 1)
+	T.eq(T.intent(st, { action = "start_fire", target = "殘柴" }, 40), "灶裡的火生起來了", "殘柴生在灶裡")
+	local ratio = core.registered_nodes["island_nodes:stove_lit"]._burn_s / core.registered_nodes[FIRE]._burn_s
+	T.check(math.abs(core.get_meta(stove):get_float("burn_s") - full_secs * ratio * F.stub_frac) < 0.01, "灶裡的殘柴：灶的倍率 × 十分之一")
+	core.get_meta(stove):set_float("out_at", island_clock.now())
+	T.wait(function() return core.get_node(stove).name == "island_nodes:stove" end, 10, "灶裡的殘柴燒完")
+	T.sleep(1)
+	T.eq(on_ground(stove, STUB, 2) + on_ground(stove, BR, 2), 0, "灶裡的殘柴燒完也什麼都不剩")
+	T.check(island_guide.lookup("殘柴"):find("10 分之一", 1, true), "通則查得到殘柴：" .. island_guide.lookup("殘柴"))
+	T.remove(st)
+end)
+
+-- 添柴（SPEC §3.5.1 添柴）：燒著的火（營火、灶裡的火、餘燼）添柴不用火石；有上限；熄的時候照添進去的算剩多少
+case("添柴（add_fuel）：延長、不耗火石、生火永遠另生一堆、上限、原木要火旺、餘燼也添得起來、方位、走過去；下雨照堆著的柴留下；灶裡一樣", function()
+	local F = island_nodes.FIRE
+	local FIRE, BR, STUB, POLE, LOG, FLINT = "island_nodes:campfire", F.whole_item, F.stub_item,
+		"island_items:bamboo_pole", "island_items:log", "island_items:flint_steel"
+	local g = T.flat(-100, -480, 8)
+	local st = T.actor(g, { { name = FLINT, count = 1 }, { name = BR, count = 8 }, { name = POLE, count = 1 },
+		{ name = LOG, count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local per = core.registered_nodes[FIRE]._burn_s -- 一根完好的柴在營火裡燒多久（模擬秒）
+	local log_frac = island_items.KG[LOG] / island_items.KG[BR] -- 原木照重量算（SPEC §3.5.1 添柴）
+	local function flint_used()
+		local e = island_actors.entry_by_name(st, FLINT)
+		return e and (e.used or 0)
+	end
+	local function seen_txt()
+		return table.concat(island_actors.snapshot(st)["看到"], "｜")
+	end
+	local function set_left(at, units) -- 把火快轉到「還剩 units 根完好的柴沒燒」
+		core.get_meta(at):set_float("out_at", island_clock.now() + units * core.registered_nodes[core.get_node(at).name]._burn_s)
+	end
+	local function fires_near()
+		return core.find_nodes_in_area(vector.offset(base, -3, -2, -3), vector.offset(base, 3, 2, 3), { "group:fire" })
+	end
+	local function clear_ground()
+		for _, o in ipairs(core.get_objects_inside_radius(base, 5)) do
+			local le = o:get_luaentity()
+			if le and le.name == "__builtin:item" then o:remove() end
+		end
+	end
+	local function add(target, want, what)
+		T.eq(T.intent(st, { action = "add_fuel", target = target }, 60), want, what)
+	end
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "先生一堆火")
+	local at = core.find_node_near(base, 2, { FIRE })
+	T.check(at, "旁邊有一堆火")
+	T.eq(flint_used(), 1, "生火用了一次火石")
+	T.check(seen_txt():find("燒得正旺", 1, true), "剛生的火燒得正旺：" .. seen_txt())
+	-- 生火永遠是生一堆新的火：身邊有火也一樣（Ken：可能就是想生好幾堆火）；身邊有火＝拿它引火，不耗火石（SPEC §3.5.1 取火）
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "身邊有火，生火還是另生一堆")
+	T.eq(#fires_near(), 2, "兩堆火")
+	T.eq(flint_used(), 1, "引火不耗火石")
+	for _, p in ipairs(fires_near()) do
+		if not vector.equals(p, at) then core.remove_node(p) end
+	end
+	-- 添柴：火多燒一根柴的時間，不用火石，不另生一堆
+	local out0 = core.get_meta(at):get_float("out_at")
+	add("", "把枝柴添進了火裡，燒得正旺", "添一根枝柴")
+	T.check(math.abs(core.get_meta(at):get_float("out_at") - out0 - per) < 1, "燒完的時刻往後延一根柴的時間（模擬秒）")
+	T.eq(flint_used(), 1, "添柴不耗火石")
+	T.eq(T.count(st, BR), 5, "用掉一根枝柴")
+	T.eq(#fires_near(), 1, "還是只有一堆火")
+	-- 登記表照火記的時刻算燒完
+	local rec
+	for _, r in ipairs(island_core.fires.list()) do
+		if vector.equals(r, at) then rec = r end
+	end
+	T.check(rec and math.abs(rec.out - core.get_meta(at):get_float("out_at")) < 1, "火的登記表記的是延後的時刻")
+	-- 身上沒有火石也添得了；指名竹竿就添竹竿
+	island_actors.take_from_held(st, FLINT, 1)
+	add("竹竿", "把竹竿添進了火裡，燒得正旺", "沒火石也添得了柴")
+	T.eq(T.count(st, POLE), 0, "竹竿添進去了")
+	-- 上限：看的是添之前——還不到三根就添得進去（添完可以超過），已經三根以上＝放不下、柴還在身上
+	T.check(island_nodes.fuel_left(at) < F.max_fuel, "火上還不到三根：" .. island_nodes.fuel_left(at))
+	add("", "把枝柴添進了火裡，燒得正旺", "還不到上限：添得進去")
+	T.check(island_nodes.fuel_left(at) > F.max_fuel, "添完超過三根：" .. island_nodes.fuel_left(at))
+	add("", "火上的柴已經堆滿了，放不下這根枝柴", "堆滿了")
+	T.eq(T.count(st, BR), 4, "柴沒用掉")
+	-- 原木：火小了添不進去；燒得正旺才添得進去，照重量多燒
+	set_left(at, 0.3)
+	T.check(seen_txt():find("火小了", 1, true), "柴快燒完：火小了：" .. seen_txt())
+	add("原木", "火不夠大，整根原木燒不起來", "火小了，原木添不進去")
+	T.eq(T.count(st, LOG), 1, "原木還在身上")
+	set_left(at, 1)
+	add("原木", "把原木添進了火裡，燒得正旺", "火旺，原木添得進去")
+	T.eq(T.count(st, LOG), 0, "原木添進去了")
+	T.check(math.abs(island_nodes.fuel_left(at) - 1 - log_frac) < 0.02,
+		("原木燒得了 %.0f 根枝柴那麼久：火上 %.2f 根"):format(log_frac, island_nodes.fuel_left(at)))
+	-- 餘燼：快熄了，添柴就燒起來，不用火石（身上已經沒火石）
+	set_left(at, F.stub_frac * 0.5)
+	T.check(seen_txt():find("快熄了，只剩餘燼", 1, true), "只剩餘燼：" .. seen_txt())
+	add("", "把枝柴添進了火裡，燒得正旺", "餘燼添柴燒起來")
+	T.eq(core.get_node(at).name, FIRE, "火還在")
+	-- 方位：身邊兩堆火，寫哪一邊就添哪一堆
+	local opp = vector.subtract(vector.multiply(base, 2), at) -- 人的另一邊
+	core.set_node(opp, { name = FIRE })
+	island_nodes.light_fire(opp, per * 0.3, 1)
+	local dx, dz = opp.x - base.x, opp.z - base.z
+	local word = dz < 0 and "北" or dz > 0 and "南" or dx > 0 and "東" or "西"
+	local before = island_nodes.fuel_left(opp)
+	add("枝柴 " .. word .. "邊", "把枝柴添進了火裡，燒得正旺", "指了方位就添那一邊的火")
+	T.check(island_nodes.fuel_left(opp) > before + 0.9, "添進的是" .. word .. "邊那一堆")
+	core.remove_node(opp)
+	-- 下雨澆熄：照堆著還沒燒的柴留下。添過 6 根完好的柴（生火、枝柴×3、竹竿、原木各算一根），還剩 2.5 根沒燒：
+	-- 25 截＋每根本來會剩的 6 截＝31 截 → 湊滿 11 截還回完好的一根：兩根、剩 9 截殘柴
+	set_left(at, 2.5)
+	island_weather.force = { rate = 10, temp = 26, wind = 3 }
+	T.wait(function() return core.get_node(at).name ~= FIRE end, 15, "露天的火被雨澆熄")
+	island_weather.force = nil
+	T.sleep(1)
+	T.eq(on_ground(at, BR, 2), 2, "還回兩根完好的柴")
+	local stubs = on_ground(at, STUB, 2)
+	T.check(stubs >= 8 and stubs <= 9, "剩八、九截殘柴（等雨的那幾秒也在燒）：" .. stubs)
+	clear_ground()
+	-- 火熄了：添柴照實講、不替他生火；生火要取火的東西
+	add("", "附近沒有燒著的火", "沒有火，添柴不替他生火")
+	T.eq(T.count(st, BR), 2, "柴沒用掉")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "身上沒有取得了火的東西，生不了火", "火熄了、沒火石＝沒東西可點")
+	-- 灶：添柴延長的是灶的時間（一根 12 小時），燒完照添進去的根數剩殘柴
+	local stove = vector.offset(base, 0, 0, -1)
+	core.set_node(stove, { name = "island_nodes:stove" })
+	island_actors.add_raw(st, FLINT, 1)
+	island_actors.add_raw(st, BR, 1)
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "灶裡的火生起來了", "灶裡生火")
+	local sper = core.registered_nodes["island_nodes:stove_lit"]._burn_s
+	local sout = core.get_meta(stove):get_float("out_at")
+	add("", "把枝柴添進了灶裡的火，燒得正旺", "往灶裡添柴")
+	T.check(math.abs(core.get_meta(stove):get_float("out_at") - sout - sper) < 1, "灶裡添一根多燒 12 小時")
+	T.eq(flint_used(), 1, "灶裡添柴也不耗火石")
+	core.get_meta(stove):set_float("out_at", island_clock.now())
+	T.wait(function() return core.get_node(stove).name == "island_nodes:stove" end, 10, "灶裡的柴燒完，灶還在")
+	T.sleep(1)
+	T.eq(on_ground(stove, STUB, 2), 2, "兩根完好的柴燒完剩兩截殘柴")
+	-- 看得到火、不在身邊：先走過去再添（跟煮飯同一套）
+	local far = vector.offset(base, 8, 0, 0)
+	core.set_node(far, { name = FIRE })
+	island_nodes.light_fire(far, per * 0.3, 1)
+	add("", "把枝柴添進了火裡，燒得正旺", "走到火邊添柴")
+	T.check(vector.distance(st.obj:get_pos(), far) < island_actors.NEAR_M, "人走到了火邊")
+	core.remove_node(far)
+	T.check(island_guide.lookup("火"):find("add_fuel", 1, true), "通則講得出添柴：" .. island_guide.lookup("火"))
+	T.remove(st)
+end)
+
+case("炭坑燒炭：挖坑、堆原木點火蓋土、悶滿時數扒開取炭；太早扒開、被大雨沖開只剩燒成的部分；木炭當柴燒得久、燒成灰", function()
+	local C = island_items.CHARCOAL
+	local LOG, DIRT, FLINT, COAL = "island_items:log", C.cover, "island_items:flint_steel", C.item
+	local g = T.flat(-50, -420, 8)
+	local st = T.actor(g, { { name = FLINT, count = 1 } }, { weight = 300 }) -- 背得動 150 公斤：三坑的炭加一擔土都在手上，不必數地上
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local pit = vector.offset(base, 0, -1, -1)
+	local roof = vector.offset(pit, 0, 4, 0)
+	local t_saved = island_clock.now()
+	local function logs_at_feet()
+		core.add_item(base, LOG .. " 10")
+		core.add_item(base, LOG .. " 8")
+		T.sleep(1)
+	end
+	local function seen()
+		return table.concat(island_actors.snapshot(st)["看到"], "｜")
+	end
+	-- 把悶燒的起點往前撥 hours 小時（點火的時刻記在坑上、拿世界時鐘算，不必真的等）
+	local function burned_for(hours)
+		core.get_meta(pit):set_float("start_s", island_clock.now() - hours * 3600)
+	end
+	local ok, err = pcall(function()
+	-- 挖坑：要講方位；挖出來的一擔土到手上
+	T.eq(T.intent(st, { action = "dig", target = "炭坑" }, 20), "要說清楚炭坑挖在哪邊（北、南、東、西）", "沒講挖哪邊")
+	T.eq(T.intent(st, { action = "dig", target = "炭坑 北邊" }, 40), "挖好了一個炭坑", "挖炭坑")
+	T.eq(core.get_node(pit).name, C.pit, "北邊地上是一個空的炭坑")
+	T.eq(T.count(st, DIRT), 1, "挖出來的一擔土在手上")
+	T.check(seen():find("一個挖好的炭坑（北就在旁邊）", 1, true), "快照看得到空的炭坑：" .. seen())
+	T.eq(T.intent(st, { action = "dig", target = "炭坑" }, 20), "身邊已經有一個挖好的炭坑了", "已經有坑")
+	-- 木頭不夠：照實講缺什麼
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 20), "材料不夠，缺原木", "沒有原木")
+	-- 沒有火石、身邊也沒有火：點不著，材料不動
+	logs_at_feet()
+	st.held = { { name = DIRT, count = 1 } }
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 20), "炭坑點不著：身上沒有取得了火的東西，生不了火", "沒有火種")
+	T.eq(on_ground(base, LOG), 18, "原木還在腳邊")
+	island_actors.add_raw(st, FLINT, 1)
+	-- 有頂遮著（這一段不受天氣影響）：原木 18 根在腳邊＋手上一擔土，堆進坑、點火、蓋土
+	core.set_node(roof, { name = "island_nodes:thatch_roof" })
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 120), "木頭堆進炭坑、點著了火，蓋上了土", "燒炭")
+	T.eq(core.get_node(pit).name, C.pit_lit, "坑蓋上土在悶燒")
+	T.eq(on_ground(base, LOG), 0, "18 根原木都用掉了")
+	T.eq(T.count(st, DIRT), 0, "那擔土蓋在坑上")
+	T.check(seen():find("一個蓋著土的炭坑（北就在旁邊，冒著煙）", 1, true), "快照：悶燒的坑冒著煙：" .. seen())
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 20), "身邊的炭坑已經蓋上土在悶燒了", "悶燒的坑不能再裝")
+	-- 悶滿 48 小時：不冒煙了；扒開得整坑的炭（期望 100 斤、上下一成），土拿回來，坑還在
+	burned_for(C.burn_h + 1)
+	T.check(seen():find("一個蓋著土的炭坑（北就在旁邊，不冒煙了）", 1, true), "快照：燒透了不冒煙：" .. seen())
+	local want = C.yield_jin(C.load_by_id("log"), core.get_meta(pit):get_int("seed"), 1)
+	T.check(want >= 90 and want <= 110, "一坑原木出炭 " .. want .. " 斤")
+	T.eq(T.intent(st, { action = "dig", target = "炭坑" }, 60), "扒開了炭坑，取出了木炭 " .. want .. " 斤", "開坑取炭")
+	T.eq(T.count(st, COAL), want, "炭在手上")
+	T.eq(T.count(st, DIRT), 1, "蓋坑的土拿回來了")
+	T.eq(core.get_node(pit).name, C.pit, "坑還在，可以再燒")
+	-- 太早扒開：燒一天（一半）就扒開，一見風沒燒成的燒成灰，只剩一半左右
+	local coal_before = T.count(st, COAL)
+	logs_at_feet()
+	T.eq(T.intent(st, { action = "craft", target = "用原木燒炭" }, 120), "木頭堆進炭坑、點著了火，蓋上了土", "再燒一坑")
+	burned_for(C.burn_h / 2)
+	local w = T.intent(st, { action = "dig", target = "炭坑" }, 60)
+	T.check(w:find("扒開了炭坑，裡面還沒燒透", 1, true), "太早扒開：" .. w)
+	local early = T.count(st, COAL) - coal_before
+	T.check(early >= 40 and early <= 62, "燒一半只得約一半：" .. early .. " 斤")
+	-- 悶燒時碰上大雨日、頭上沒遮：蓋的土被沖開，只剩沖開之前燒成的
+	core.remove_node(roof)
+	T.set_day(400)
+	local heavy
+	for d = island_clock.day() - 3, 1, -1 do
+		if island_weather.heavy_days(d, d + 1) == 1 then
+			heavy = d
+			break
+		end
+	end
+	T.check(heavy, "四百天內找得到一個大雨日")
+	coal_before = T.count(st, COAL)
+	logs_at_feet()
+	T.eq(T.intent(st, { action = "craft", target = "燒炭" }, 120), "木頭堆進炭坑、點著了火，蓋上了土", "露天燒一坑")
+	-- 點火的時刻撥到那個大雨日的前一個小時：燒了一小時就被沖開
+	core.get_meta(pit):set_float("start_s", heavy * 86400 - 3600)
+	T.check(seen():find("一個炭坑（北就在旁邊，蓋的土被雨沖開了）", 1, true), "快照：被雨沖開：" .. seen())
+	w = T.intent(st, { action = "dig", target = "炭坑" }, 60)
+	T.check(w:find("蓋的土被雨沖開過", 1, true), "被雨沖開過：" .. w)
+	T.check(T.count(st, COAL) - coal_before <= 5, "只剩一點點炭：" .. (T.count(st, COAL) - coal_before))
+	-- 木炭當柴：指名木炭，一堆用 3 斤，燒得比一根枝柴久 1.8 倍；燒到熄只剩灰（撥過日子，天氣固定成不下雨）
+	island_weather.force = { rate = 0, temp = 20, wind = 2 }
+	coal_before = T.count(st, COAL)
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 40), "火生起來了", "用木炭生火")
+	T.eq(coal_before - T.count(st, COAL), 3, "一堆用掉 3 斤")
+	local fire = core.find_node_near(base, 2, { "island_nodes:campfire" })
+	T.check(fire, "旁邊有一堆火")
+	T.eq(island_nodes.fire_fuel(fire), COAL, "火上記著燒的是木炭")
+	T.check(math.abs(core.get_meta(fire):get_float("burn_s")
+		- core.registered_nodes["island_nodes:campfire"]._burn_s * 1.8) < 0.01, "炭火燒一根枝柴的 1.8 倍久")
+	-- 被澆熄在一半：還沒燒掉的一斤多變回木炭（3 斤 × 剩五成＝1 斤，捨去）
+	core.get_meta(fire):set_float("out_at", island_clock.now() + core.get_meta(fire):get_float("burn_s") * 0.5)
+	island_nodes.fire_out(fire, true)
+	T.sleep(1)
+	T.eq(on_ground(fire, COAL, 2), 1, "澆熄在一半：剩下的變回 1 斤木炭")
+	T.eq(on_ground(fire, island_nodes.FIRE.stub_item, 2), 0, "木炭不留殘柴")
+	T.intent(st, { action = "pick_up", target = "木炭" }, 20)
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 40), "火生起來了", "再生一堆炭火")
+	fire = core.find_node_near(base, 2, { "island_nodes:campfire" })
+	core.get_meta(fire):set_float("out_at", island_clock.now())
+	T.wait(function() return core.get_node(fire).name ~= "island_nodes:campfire" end, 10, "炭火燒到熄")
+	T.sleep(1)
+	T.eq(on_ground(fire, COAL, 2) + on_ground(fire, island_nodes.FIRE.stub_item, 2), 0, "炭火燒完什麼都不剩")
+	-- 不夠一堆：照實講
+	st.held = { { name = FLINT, count = 1 }, { name = COAL, count = 2 } }
+	T.eq(T.intent(st, { action = "start_fire", target = "木炭" }, 20), "身上的木炭不夠生一堆火（一堆要 3 個）", "兩斤不夠")
+	-- 沒指名：枝柴先，木炭留著
+	island_actors.add_raw(st, "island_items:branches", 1)
+	island_actors.add_raw(st, COAL, 5)
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "火生起來了", "沒指名")
+	T.eq(T.count(st, "island_items:branches"), 0, "用的是枝柴")
+	T.eq(T.count(st, COAL), 7, "木炭沒動")
+	-- 通則
+	local guide = island_guide.lookup("炭坑")
+	T.check(guide:find("dig", 1, true) and guide:find(C.burn_h .. " 個小時", 1, true), "通則查得到炭坑：" .. guide)
+	guide = island_guide.lookup("木炭")
+	T.check(guide:find("燒炭", 1, true) and guide:find("原木×18", 1, true) and guide:find("約得木炭 100 斤", 1, true),
+		"通則查得到木炭怎麼燒：" .. guide)
+	end)
+	island_weather.force = nil
+	island_clock.advance(t_saved - island_clock.now())
+	T.remove(st)
+	if not ok then
+		error(err, 0)
+	end
 end)

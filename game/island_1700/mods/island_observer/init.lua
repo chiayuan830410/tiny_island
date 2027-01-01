@@ -1,6 +1,13 @@
 -- island_observer：觀察者（D29）專用工具。只影響觀察者，不影響世界。
 -- 注意：目前不設權限（整台 server 只有 Ken）；對外開放前必須加管制。
 
+-- 動作的中文叫法（/who、檢視面板、全島面板共用）。要放在所有用到它的指令前面：
+-- 寫在 /who 後面時，/who 裡讀到的是不存在的全域變數，一執行整台伺服器就當掉（2027-01-01 11:48）
+local ACT_ZH = {
+	idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
+	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追打", down = "倒地", work = "幹活",
+}
+
 core.register_chatcommand("who", {
 	description = "列出所有活著的角色（#編號 給 /goto 用；角色自己看不到編號）",
 	func = function()
@@ -8,9 +15,13 @@ core.register_chatcommand("who", {
 		for _, st in pairs(island_actors.all()) do
 			if not st.dead and st.obj:get_pos() then
 				local p = st.obj:get_pos()
-				lines[#lines + 1] = ("#%d　%s　%s(%d, %d, %d)　%s"):format(
+				local inj = st.body and island_body.injury_lines(st.body) or {}
+				local fam = island_family.status(st) -- 懷孕、抱著誰、誰生的、血統（角色看不到）
+				lines[#lines + 1] = ("#%d　%s　%s%s(%d, %d, %d)　%s%s%s"):format(
 					st.id, st.name, st.ship and ((island_actors.ship_label(st.ship) or st.ship) .. "　") or "",
-					p.x, p.y, p.z, ACT_ZH[st.act.kind] or st.act.kind)
+					st.sex and (st.sex .. " " .. island_actors.age_text(st) .. "　") or "",
+					p.x, p.y, p.z, ACT_ZH[st.act.kind] or st.act.kind, inj[1] and ("　" .. inj[#inj]) or "",
+					fam and ("　" .. fam) or "")
 			end
 		end
 		if #lines == 0 then
@@ -20,20 +31,15 @@ core.register_chatcommand("who", {
 	end,
 })
 
-local ACT_ZH = {
-	idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
-	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追獵", work = "幹活",
-}
-
 -- 右鍵點角色 → 狀態面板（名字、身體、身上、在想什麼、記憶、行動紀錄）
 function island_observer_show(player, st)
 	local function join(list, sep)
 		return (list and #list > 0) and table.concat(list, sep or "、") or "（無）"
 	end
+	-- 工具的新舊跟角色快照同一個寫法（十分制，SPEC §4.6）
 	local held = {}
 	for _, it in ipairs(st.held or {}) do
-		held[#held + 1] = island_actors.item_zh(it.name)
-			.. ((it.count or 1) > 1 and ("×" .. it.count) or "")
+		held[#held + 1] = island_items.label(it.name, it.used, it.hw) .. ((it.count or 1) > 1 and ("×" .. it.count) or "")
 	end
 	local feel = st.body and island_body.feelings(st.body) or {}
 	if st.head_under then
@@ -45,12 +51,14 @@ function island_observer_show(player, st)
 	local lines = {
 		"【" .. st.name .. "】　現在：" .. (ACT_ZH[st.act and st.act.kind] or "？")
 			.. (st.act and st.act.thinking and "（想事情）" or ""),
-		st.sex and ("　" .. st.sex .. "，" .. (st.age + island_clock.years_since_landing()) .. " 歲，"
+		st.sex and ("　" .. st.sex .. "，" .. island_actors.age_text(st) .. "，"
 			.. "#" .. st.id .. "｜"
 			.. (island_actors.ship_label(st.ship or "") or "沒有船") .. "｜模型 "
 			.. (st.brain or "（沒接）")
 			.. ((st.relation or "") ~= "" and ("｜" .. st.relation) or "")) or "",
 		"■ 身體：" .. join(feel),
+		"■ 傷勢：" .. join(st.body and island_body.injury_lines(st.body) or {}),
+		"■ 生育（角色看不到）：" .. (island_family.status(st) or "（無）"),
 		"■ 身上：" .. join(held) .. ("（約 %.0f 公斤）"):format(island_actors.carried_kg(st)),
 		"",
 		"■ 最後的打算：" .. (li.action or "（還沒想過）")
@@ -85,7 +93,7 @@ function island_observer_show(player, st)
 		slots = slots
 			.. ("item_image[%g,%g;1,1;%s]"):format(x, y, it.name)
 			.. ("label[%g,%g;%s]"):format(x, y + 1.25,
-				core.formspec_escape(island_actors.item_zh(it.name)
+				core.formspec_escape(island_items.label(it.name, it.used, it.hw)
 					.. ((it.count or 1) > 1 and (" ×" .. it.count) or "")))
 	end
 	local rows = math.max(1, math.ceil(#(st.held or {}) / 6))
@@ -98,20 +106,52 @@ function island_observer_show(player, st)
 		.. "button_exit[5.5," .. (10.6 + grid_h) .. ";3,0.6;close;關閉]")
 end
 
+-- 檔位表在 island_speed.TIERS（island_core/clock.lua）；這裡只把它列給人看、照打的字去找
+local function speed_keys()
+	local keys = {}
+	for i, t in ipairs(island_speed.TIERS) do
+		keys[i] = t.key
+	end
+	return table.concat(keys, "|")
+end
 core.register_chatcommand("speed", {
-	params = "1|2|5|10|20",
-	description = "調模擬倍速（1=一天 20 分鐘；人與動物的世界上限 5 倍，10/20 只加速日夜）",
+	params = speed_keys(),
+	description = "調模擬倍速（1＝一天 20 分鐘；1/20、1/10、1/5 是慢速；最快 "
+		.. island_speed.TIERS[#island_speed.TIERS].key .. " 倍）",
 	func = function(_, param)
-		local n = tonumber(param)
-		local allowed = { [1] = true, [2] = true, [5] = true, [10] = true, [20] = true }
-		if not n or not allowed[n] then
-			return false, "用法：/speed 1|2|5|10|20（目前 " .. island_speed.mult .. " 倍）"
+		local tier = island_speed.tier((param or ""):gsub("%s", ""))
+		if not tier then
+			return false, "用法：/speed " .. speed_keys() .. "（目前 " .. island_speed.label() .. " 倍）"
 		end
-		island_speed.set(n)
-		local note = n > island_speed.sim_cap
-			and "（人與動物上限 " .. island_speed.sim_cap .. " 倍，10/20 只加速日夜）" or ""
-		core.chat_send_all("※ 模擬倍速切到 " .. n .. " 倍" .. note)
+		island_speed.set(tier.mult)
+		core.chat_send_all("※ 模擬倍速切到 " .. tier.key .. " 倍")
 		return true
+	end,
+})
+
+-- 生育的全島現況（SPEC §4.7、§10）：誰懷孕、島上出生的孩子、每個模型還有幾個人在用／血統裡還有它
+core.register_chatcommand("family", {
+	description = "生育現況：懷孕的人、島上出生的孩子、各模型的使用人數與血統",
+	func = function()
+		local lines = {}
+		for _, st in pairs(island_actors.all()) do
+			if not st.dead and st.preg then
+				local f = island_actors.get(st.preg.father)
+				lines[#lines + 1] = ("#%d　%s　%s %s　%s｜孩子的父親 %s#%d"):format(st.id, st.name, st.sex or "？",
+					island_actors.age_text(st) or "？", island_family.status(st) or "",
+					f and f.name or (island_family.people[st.preg.father] or {}).name or "？", st.preg.father)
+			end
+		end
+		table.sort(lines)
+		lines[#lines + 1] = "【島上出生】（死了的也列）"
+		for _, l in ipairs(island_family.parent_lines()) do
+			lines[#lines + 1] = "　" .. l
+		end
+		lines[#lines + 1] = "【模型】使用中＝由它扮演的活人；帶著＝血統成分裡有它的活人（含還沒接模型的孩子）"
+		for _, r in ipairs(island_family.census()) do
+			lines[#lines + 1] = ("　%s　使用中 %d 人｜帶著 %d 人｜佔全島血統 %.1f%%"):format(r.model, r.users, r.carriers, r.share * 100)
+		end
+		return true, table.concat(lines, "\n")
 	end,
 })
 
@@ -155,7 +195,10 @@ core.register_chatcommand("goto", {
 		if not target then
 			return false, "找不到角色「" .. param .. "」，用 /who 看名單"
 		end
-		local p = target.obj:get_pos()
+		local p = island_actors.pos_of(target)
+		if not p then
+			return false, target.name .. " 已經不在世界裡了"
+		end
 		-- 站到角色側後方兩格、高一點，落地看得到他
 		player:set_pos({ x = p.x + 2, y = p.y + 1, z = p.z + 2 })
 		return true, "到了 " .. target.name .. " 旁邊"
@@ -179,9 +222,10 @@ local function groups()
 		list[#list + 1] = by[ship.id]
 	end
 	local other = { zh = "沒有船的", alive = {}, dead = {} }
+	local born = { zh = "島上出生", alive = {}, dead = {} }
 	for _, st in pairs(island_actors.all()) do
 		if not st.dead and st.obj:get_pos() then
-			local g = by[st.ship or ""] or other
+			local g = st.born_day and born or by[st.ship or ""] or other
 			g.alive[#g.alive + 1] = st
 		end
 	end
@@ -190,6 +234,9 @@ local function groups()
 		if g then
 			g.dead[#g.dead + 1] = d
 		end
+	end
+	if #born.alive > 0 then
+		list[#list + 1] = born
 	end
 	if #other.alive > 0 then
 		list[#list + 1] = other
@@ -201,7 +248,8 @@ local function groups()
 end
 
 local function clock_line()
-	local line = ("登島第 %d 天 %d 時｜%d 倍速"):format(island_clock.day() + 1, island_clock.hour(), island_speed.mult)
+	-- 日數跟全專案同一套：登島當天＝第 0 天（SPEC §5），不加一
+	local line = ("登島第 %d 天 %d 時｜%s 倍速"):format(island_clock.day(), island_clock.hour(), island_speed.label())
 	if island_speed.paused then
 		line = line .. "｜暫停中（" .. island_speed.paused .. "）"
 	end
@@ -251,6 +299,11 @@ local function feel_line(st)
 	elseif st.in_water then
 		table.insert(feel, 1, "泡在水裡")
 	end
+	-- 傷勢給觀察者看數字（最後一句：傷幾成、失血幾成）
+	local inj = st.body and island_body.injury_lines(st.body) or {}
+	if #inj > 0 then
+		feel[#feel + 1] = inj[#inj]
+	end
 	return table.concat(feel, "、")
 end
 
@@ -284,8 +337,7 @@ local function overview_formspec()
 		for _, st in ipairs(g.alive) do
 			fs[#fs + 1] = ("button[%g,%g;2.3,0.5;goto_%d;%s]"):format(x, y, st.id, esc(island_actors.label(st)))
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 2.45, y + 0.12, esc(
-				(st.sex and (st.sex .. (st.age + island_clock.years_since_landing()) .. " "
-					.. "") or "")
+				(st.sex and (st.sex .. island_actors.age_text(st):gsub(" ", "") .. " ") or "")
 				.. (ACT_ZH[st.act.kind] or "？")))
 			-- 身體狀況另起一行、從欄的最左邊開始：接在名字右邊會壓到隔壁那一欄
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.78, esc(feel_line(st)))
@@ -293,7 +345,7 @@ local function overview_formspec()
 		end
 		for _, d in ipairs(g.dead) do
 			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.1, esc(
-				("✝ %s #%d　第 %d 天　%s"):format(d.name, d.id, d.day + 1, d.cause)))
+				("✝ %s #%d　第 %d 天　%s"):format(d.name, d.id, d.day, d.cause)))
 			y = y + ROW_H / 2
 		end
 	end

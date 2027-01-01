@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # 主機側大腦服務：包 claude -p。為什麼跑主機：訂閱憑證在 macOS Keychain，
 # 容器拿不到（SPEC §12）。隔離參數照 SPEC §11；每次呼叫記 calls.jsonl。
+# /decide 的系統提示詞＝角色提示詞＋遊戲帶來的通則固定的那一份（物品以外各類的全文＋物品的名字，SPEC 附錄 G）。
+# 跟著情況變的通則條目在快照（輸入）裡，不進系統提示詞：系統提示詞每一輪一字不變才吃得到快取。
 #
 # 入口：
 #   POST /decide     一個角色的一次決定（感知快照 → 意圖）
@@ -11,9 +13,9 @@
 #   POST /config     改每日上限（儀表板上的表單）
 #
 # 回應碼（世界端靠這個分辨要不要暫停世界，SPEC §9）：
-#   200 成功｜400 請求有問題（含禁用的模型）｜422 模型回的東西格式不對（那個人稍後再問）
+#   200 成功｜400 請求有問題（含禁用的模型；不能重試，世界停下來等人改設定）｜422 模型回的東西格式不對（那個人稍後再問）
 #   429 今天的上限到了｜503 叫不到模型（限流、逾時、claude 指令失敗）
-import datetime, json, os, subprocess, threading, time
+import datetime, json, os, subprocess, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +28,8 @@ PORT = int(os.environ.get('ISLAND_BRAIN_PORT', '17777'))
 BIND = os.environ.get('ISLAND_BRAIN_BIND', '127.0.0.1')
 EMPTY = os.environ.get('ISLAND_EMPTY_DIR', '/tmp/island-empty')
 LOG = os.path.join(DATA, 'calls.jsonl')
+SESSIONS = os.path.join(DATA, 'sessions.json')  # 角色的鍵 → 對話代號與累計金額（SPEC D36、§11）
+AUTOCOMPACT_TOKENS = 100000  # 對話多長時讓 claude 自己把前面換成摘要（token；它允許的最小值）
 CONFIG = os.path.join(DATA, 'config.json')
 os.makedirs(EMPTY, exist_ok=True)
 
@@ -37,14 +41,30 @@ def read(name):
 
 SCHEMA = {'decide': read('action_schema.json'), 'prepare': read('prepare_schema.json')}
 SYSTEM = {'decide': read('character_system.txt'), 'prepare': read('prepare_system.txt')}
+# 角色提示詞的第一段：坐船來的人、島上出生的人各一份（SPEC §11）
+ORIGIN = {False: read('character_origin_ship.txt').strip(), True: read('character_origin_born.txt').strip()}
 DASHBOARD = read('dashboard.html')
 
-# 預設上限（SPEC §11）：先保守，Ken 看過第一次試跑再調
-DEFAULTS = {'daily_call_cap': 5000, 'daily_cost_cap_usd': 10.0}
+# 預設上限（SPEC §11，2027-01-01 Ken 調）：實際生效的是 config.json，這裡只是沒有設定檔時的值
+DEFAULTS = {'daily_call_cap': 20000, 'daily_cost_cap_usd': 20.0}
+# claude 自己會加給模型的東西，能關的都關（SPEC §11、附錄 F）
+ISOLATION_ENV = {
+    'CLAUDE_CODE_DISABLE_AUTO_MEMORY': '1',
+    'CLAUDE_CODE_DISABLE_CLAUDE_MDS': '1',
+    'CLAUDE_CODE_DISABLE_ADVISOR_TOOL': '1',  # 不關的話 --tools '' 之下還有一個能問別的模型的 advisor 工具
+    'CLAUDE_CODE_DISABLE_ATTACHMENTS': '1',   # 剩餘 token 數的提示；快照裡的 @路徑 不當成檔案展開
+}
+# 認證優先序 ANTHROPIC_API_KEY > ANTHROPIC_AUTH_TOKEN > apiKeyHelper > 訂閱（附錄 F）：
+# 前兩個只要有一個在環境裡，就不會走訂閱額度
+SUBSCRIPTION_BLOCKERS = ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN')
 # D21：模擬角色絕不用這些系列的模型
 FORBIDDEN_MODELS = ('fable', 'mythos')
 DEFAULT_MODEL = 'claude-haiku-5-5'
 CALL_TIMEOUT_S = 180
+# 叫不到模型（限流、逾時、claude 指令失敗，回 503）之後，/status 要說「還不行」多久（秒）【假設】。
+# 世界暫停後每 30 秒探一次 /status（SPEC §9）；/status 只看每日上限的話，被限流時它說沒事 →
+# 世界接續 → 下一個人又撞到 → 又停，每 30 秒反覆一次
+UNAVAILABLE_HOLD_S = 300
 RECENT_KEEP = 40  # 儀表板上列最近幾筆
 
 lock = threading.Lock()
@@ -117,16 +137,36 @@ def slim(r):
 
 config = load_config()
 ledger = Ledger()
+# 已經放行、還在等 claude 回覆的呼叫數。次數上限要把它們算進去：只看「已經回來的」的話，
+# 同時在想的好幾個人都會通過檢查，一起回來後就超過上限（SPEC §11：到了就拒絕新的呼叫）
+inflight = 0
+unavailable = None  # 最近一次叫不到模型：{'t': 時間, 'why': 原因}
+
+
+def hold_reason():
+    """剛剛叫不到模型、還在等它恢復的期間就回原因，不然 None。呼叫前要先拿 lock。"""
+    if unavailable and time.time() - unavailable['t'] < UNAVAILABLE_HOLD_S:
+        return '剛剛叫不到模型（%s），%d 秒後再試' % (
+            unavailable['why'][:120], UNAVAILABLE_HOLD_S - (time.time() - unavailable['t']))
+    return None
 
 
 def cap_reason():
     """到上限了就回原因（字串），還沒就回 None。呼叫前要先拿 lock。"""
     n, cost = ledger.totals()
-    if n >= config['daily_call_cap']:
-        return '今天已經呼叫 %d 次，到每日上限 %d 次' % (n, config['daily_call_cap'])
+    if n + inflight >= config['daily_call_cap']:
+        return '今天已經呼叫 %d 次（另有 %d 次還在等回覆），到每日上限 %d 次' % (n, inflight, config['daily_call_cap']) \
+            if inflight else '今天已經呼叫 %d 次，到每日上限 %d 次' % (n, config['daily_call_cap'])
     if cost >= config['daily_cost_cap_usd']:
         return '今天等值 %.2f 美元，到每日上限 %.2f 美元' % (cost, config['daily_cost_cap_usd'])
     return None
+
+
+def note_unavailable(why):
+    """記下叫不到模型（why）或又叫得到了（None）。"""
+    global unavailable
+    with lock:
+        unavailable = why and {'t': time.time(), 'why': why}
 
 
 def note_error(kind, message, name):
@@ -136,37 +176,126 @@ def note_error(kind, message, name):
         del ledger.errors[:-RECENT_KEEP]
 
 
-def call_model(kind, name, text, model, ship=None, system_extra=None, guide_index=None):
+def logged_totals():
+    """紀錄裡每個對話最後一次回報的累計金額。舊版的紀錄沒有 cost_total，
+    它的 cost 記的就是 claude 回報的累計值。"""
+    totals = {}
+    try:
+        with open(LOG, encoding='utf-8') as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get('session'):
+                    totals[r['session']] = r.get('cost_total', r.get('cost')) or 0
+    except FileNotFoundError:
+        pass
+    return totals
+
+
+def load_sessions():
+    """鍵 → {'id': 對話代號, 'cost_total': claude 上一次回報的累計金額}。"""
+    try:
+        with open(SESSIONS, encoding='utf-8') as f:
+            table = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if any(isinstance(v, str) for v in table.values()):
+        # 舊版的表只存對話代號：累計金額從紀錄撿回來，不然升級後第一輪會把整段對話再算一次
+        old = logged_totals()
+        table = {k: {'id': v, 'cost_total': old.get(v, 0)} if isinstance(v, str) else v
+                 for k, v in table.items()}
+    return table
+
+
+def save_sessions():
+    with open(SESSIONS, 'w', encoding='utf-8') as f:
+        json.dump(sessions, f, ensure_ascii=False)
+
+
+sessions = load_sessions()
+
+
+def session_args(key, fresh=False):
+    """這個角色的對話要怎麼接：表裡沒有（或指定重開）就開新的，有就接下去。"""
+    if not key:
+        return ['--no-session-persistence'], None
+    with lock:
+        entry = None if fresh else sessions.get(key)
+        if entry:
+            return ['--resume', entry['id'], '--autocompact', str(AUTOCOMPACT_TOKENS)], entry['id']
+        sid = str(uuid.uuid4())
+        sessions[key] = {'id': sid, 'cost_total': 0}
+        save_sessions()
+    return ['--session-id', sid, '--autocompact', str(AUTOCOMPACT_TOKENS)], sid
+
+
+def turn_cost(key, sid, total):
+    """這一輪的金額。延續的對話裡 claude 回報的是整段對話的累計（SPEC §11、附錄 F），
+    要減掉上一次的；沒接對話的呼叫，回報的就是這一輪。呼叫前要先拿 lock。"""
+    entry = sessions.get(key) if sid else None
+    if not entry or entry['id'] != sid:
+        return total
+    before = entry['cost_total']
+    entry['cost_total'] = total
+    save_sessions()
+    return total - before if total >= before else total
+
+
+def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None, session=None, born=False):
+    global inflight
     if any(bad in model.lower() for bad in FORBIDDEN_MODELS):
         raise Refused(400, 'forbidden_model', '模擬角色不能用這個模型（D21）：' + model)
+    # 檢查上限和佔一個名額要在同一次 lock 裡做完，不然兩個同時進來的都看得到最後一個空位
     with lock:
         why = cap_reason()
+        if not why:
+            inflight += 1
     if why:
         raise Refused(429, 'daily_cap', why)
+    try:
+        return run_model(kind, name, text, model, ship, system_extra, guide, session, born)
+    finally:
+        with lock:
+            inflight -= 1
 
+
+def run_model(kind, name, text, model, ship, system_extra, guide, session, born=False):
     env = dict(os.environ)
-    env.pop('ANTHROPIC_API_KEY', None)
-    env['CLAUDE_CODE_DISABLE_AUTO_MEMORY'] = '1'
-    env['CLAUDE_CODE_DISABLE_CLAUDE_MDS'] = '1'
-    system = SYSTEM[kind].replace('{NAME}', name)
-    if guide_index:  # 通則的目錄（SPEC 附錄 G）：由遊戲從資料產生後帶過來，這裡不存第二份
-        system += '\n\n通則目錄（要看全文用 consult，對象寫條目名稱）：\n' + guide_index
+    # 走訂閱額度（SPEC §11、附錄 F）：這兩個任一個在，claude 就改用它認證、走 API 計費
+    for k in SUBSCRIPTION_BLOCKERS:
+        env.pop(k, None)
+    env.update(ISOLATION_ENV)
+    system = SYSTEM[kind].replace('{ORIGIN}', ORIGIN[bool(born)]).replace('{NAME}', name)
+    if guide and kind == 'decide':
+        # 通則固定的那一份（SPEC 附錄 G）：由遊戲從資料產生、每次帶過來，這裡不存第二份——
+        # 服務重開不必等誰補送，遊戲資料改了也不會留著舊的。出發前的決定不帶通則
+        system += '\n\n通則：\n\n' + guide
     if system_extra:  # 測試場景用的附加提示（正式局不帶）
         system += '\n\n' + system_extra
     t0 = time.time()
-    try:
-        p = subprocess.run(
-            [CLAUDE, '-p', '--model', model,
-             '--system-prompt', system,
-             '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config',
-             '--setting-sources', '', '--disable-slash-commands',
-             '--no-session-persistence',
-             '--output-format', 'json', '--json-schema', SCHEMA[kind]],
-            input=text.encode(), capture_output=True, cwd=EMPTY, env=env, timeout=CALL_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        raise Refused(503, 'timeout', '模型 %d 秒沒有回覆' % CALL_TIMEOUT_S)
-    except OSError as e:
-        raise Refused(503, 'no_claude', '跑不了 claude 指令：%s' % e)
+
+    def run(sess):
+        try:
+            return subprocess.run(
+                [CLAUDE, '-p', '--model', model,
+                 '--system-prompt', system,
+                 '--tools', '', '--disallowedTools', 'mcp__*', '--strict-mcp-config',
+                 '--setting-sources', '', '--disable-slash-commands'] + sess +
+                ['--output-format', 'json', '--json-schema', SCHEMA[kind]],
+                input=text.encode(), capture_output=True, cwd=EMPTY, env=env, timeout=CALL_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise Refused(503, 'timeout', '模型 %d 秒沒有回覆' % CALL_TIMEOUT_S)
+        except OSError as e:
+            raise Refused(503, 'no_claude', '跑不了 claude 指令：%s' % e)
+
+    sess, sid = session_args(session if kind == 'decide' else None)
+    p = run(sess)
+    if sid and b'No conversation found' in p.stdout + p.stderr:
+        # 對話檔不見了（被清掉、換過機器）：當成新對話重開，世界不因此卡住
+        sess, sid = session_args(session, fresh=True)
+        p = run(sess)
     dur = int((time.time() - t0) * 1000)
     try:
         out = json.loads(p.stdout.decode() or '{}')
@@ -184,11 +313,15 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide_inde
     except ValueError:
         result = None
     usage = out.get('usage') or {}
+    total = out.get('total_cost_usd') or 0
+    with lock:
+        cost = turn_cost(session, sid, total)
     rec = {'t': time.time(), 'kind': kind, 'name': name, 'ship': ship, 'model': model, 'dur_ms': dur,
-           'cost': out.get('total_cost_usd', 0),
+           'cost': cost, 'cost_total': total,
            'tokens_in': usage.get('input_tokens'),
            'tokens_out': usage.get('output_tokens'),
            'cache_read': usage.get('cache_read_input_tokens'),
+           'cache_write': usage.get('cache_creation_input_tokens'), 'session': sid,
            'intent' if kind == 'decide' else 'plan': result, 'input': text}
     with lock:
         ledger.roll()
@@ -197,7 +330,7 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide_inde
             f.write(json.dumps(rec, ensure_ascii=False) + '\n')
     if not isinstance(result, dict):
         raise Refused(422, 'bad_output', '模型回的不是約定的格式：' + str(res)[:200])
-    return result, dur, out.get('total_cost_usd', 0)
+    return result, dur, cost
 
 
 def stats():
@@ -239,7 +372,7 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/status':
             with lock:
-                why = cap_reason()
+                why = cap_reason() or hold_reason()
                 n, cost = ledger.totals()
             self.send(200, {'ok': why is None, 'reason': why, 'calls_today': n, 'cost_today': cost})
         elif path == '/stats':
@@ -271,11 +404,14 @@ class H(BaseHTTPRequestHandler):
             name = req.get('name') or '？'
             result, dur, cost = call_model(kind, name, req['input'], req.get('model') or DEFAULT_MODEL,
                                            req.get('ship'), req.get('system_extra'),
-                                           req.get('guide_index'))
+                                           req.get('guide'), req.get('session'), req.get('born'))
             key = 'intent' if kind == 'decide' else 'plan'
+            note_unavailable(None)  # 叫得到了：之前的限流已經過去
             self.send(200, {key: result, 'duration_ms': dur, 'cost_usd': cost})
         except Refused as e:
             note_error(e.kind, str(e), name)
+            if e.code == 503:
+                note_unavailable(str(e))
             self.send(e.code, {'error': str(e), 'kind': e.kind})
         except Exception as e:  # 請求本身壞了（少欄位、不是 JSON）
             note_error('bad_request', repr(e), name)

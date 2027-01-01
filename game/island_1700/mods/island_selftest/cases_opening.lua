@@ -70,6 +70,52 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	T.remove(st)
 end)
 
+-- 四個登陸點（人站的每一格、貨箱那一格）都是乾的陸地，四個方向一模一樣（SPEC §8.3、§3.1 四向公平）。
+-- 東岸 x≈476–496 一帶有比海面低的窪地（海水灌進來成潟湖）；登陸點在它內側，這裡釘住不要落進水裡
+case("四個登陸點：人站的每一格、貨箱那一格都是乾地，四個方向的高度、地面一模一樣", function()
+	local function liquid(p)
+		local def = core.registered_nodes[core.get_node(p).name]
+		return def and def.liquidtype and def.liquidtype ~= "none"
+	end
+	local ref
+	for _, ship in ipairs(island_opening.SHIPS) do
+		local crate, people = island_opening.layout(ship)
+		local cells = { crate }
+		for _, c in ipairs(people) do
+			cells[#cells + 1] = c
+		end
+		local got = T.emerge({ x = ship.x - 24, y = -16, z = ship.z - 24 }, { x = ship.x + 24, y = 60, z = ship.z + 24 }, function()
+			local out = {}
+			for i, c in ipairs(cells) do
+				local y = island_opening.ground_y(c.x, c.z)
+				local what = ("%s的第 %d 格 (%d,%d)"):format(ship.zh, i, c.x, c.z)
+				T.check(y, what .. "找得到地面")
+				T.check(not liquid({ x = c.x, y = y, z = c.z }) and not liquid({ x = c.x, y = y + 1, z = c.z }),
+					what .. "是乾地（站的那一格沒有水）")
+				out[i] = y .. " " .. core.get_node({ x = c.x, y = y - 1, z = c.z }).name
+			end
+			return table.concat(out, "｜")
+		end)
+		core.log("action", "[selftest] 　" .. ship.zh .. "：" .. got)
+		ref = ref or got
+		T.eq(got, ref, ship.zh .. "跟" .. island_opening.SHIPS[1].zh .. "一樣（每一格的高度與地面）")
+		-- 登陸點往海那一段的地形（印出來看：岸邊有沒有比海面低、灌了海水的窪地）
+		local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
+		local ux, uz = ship.x / len, ship.z / len
+		local prof = T.emerge({ x = math.min(ship.x, ux * 515) - 2, y = -8, z = math.min(ship.z, uz * 515) - 2 },
+			{ x = math.max(ship.x, ux * 515) + 2, y = 8, z = math.max(ship.z, uz * 515) + 2 }, function()
+			local out = {}
+			for r = 450, 510, 2 do
+				local x, z = math.floor(ux * r + 0.5), math.floor(uz * r + 0.5)
+				local h = island_mapgen.height(x, z)
+				out[#out + 1] = r .. ":" .. h .. (liquid({ x = x, y = h + 1, z = z }) and "水" or "")
+			end
+			return table.concat(out, " ")
+		end)
+		core.log("action", "[selftest] 　" .. ship.zh .. "往海：" .. prof)
+	end
+end)
+
 case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是誰和同船的人、不認得別船的人", function()
 	local ship, other = island_opening.SHIPS[1], island_opening.SHIPS[4]
 	T.ground(ship.x, ship.z)
@@ -117,14 +163,36 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	T.check(self2:find("林阿水（男，" .. age .. " 歲；陳石的哥哥）", 1, true), "別人也知道他跟誰是什麼關係：" .. self2)
 	T.check(not core.write_json(snap):find("不相識", 1, true), "同船的人不會互不相識")
 	T.check(mates_txt:find("鄭火", 1, true) and not mates_txt:find("林阿水", 1, true), "名單不含自己：" .. mates_txt)
-	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡", "第一句剛剛")
+	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在沙灘上的貨箱裡", "第一句剛剛")
 	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
 	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
 		and self_txt:find(island_actors.item_zh(plan.cargo[1].good.item) .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
 	local cargo_txt = self_txt:match("出發時船上帶的東西（都裝在貨箱裡）：([^｜]*)") or ""
 	T.check(not cargo_txt:find("雞", 1, true), "牲口不列在「裝在貨箱裡」那一句：" .. cargo_txt)
 	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
-	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "人在貨箱旁邊，不給方向")
+	-- 貨箱在幾步外：方位欄跟「看到」欄講的遠近一樣（SPEC §4.2「就在旁邊」＝3 m）。
+	-- 每個人都比：登陸點在海邊的樹林帶裡（樹長到離島心 465 m，登陸點在 450 m），有的人跟貨箱之間隔著一棵樹的樹幹，
+	-- 他的「看到」欄就沒有貨箱（看不到是對的）；看得到的人，講的遠近都要跟方位欄一樣
+	local n_seen = 0
+	for _, who in ipairs(landed) do
+		local wsnap = island_actors.snapshot(who)
+		local cw = island_actors.dist_word(vector.distance(who.obj:get_pos(), cpos))
+		local crate_seen
+		for _, s in ipairs(wsnap["看到"]) do
+			if s:find("一個貨箱（", 1, true) == 1 then
+				crate_seen = s
+			end
+		end
+		if crate_seen then
+			n_seen = n_seen + 1
+			T.check(crate_seen:find(cw, 1, true), who.name .. " 看到欄講貨箱" .. cw .. "：" .. crate_seen)
+		else
+			T.eq(island_actors.crate_seen(who.obj:get_pos()), nil, who.name .. " 看到欄沒有貨箱，是因為真的看不到")
+		end
+		T.check(wsnap["方位"][1]:find(cw, 1, true), who.name .. " 方位欄也講" .. cw .. "：" .. wsnap["方位"][1])
+	end
+	core.log("action", ("[selftest] 　十個人裡 %d 個看得到貨箱"):format(n_seen))
+	T.check(n_seen >= 5, "大多數人看得到貨箱（" .. n_seen .. " 個）")
 	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
 	local seen = table.concat(snap["看到"], "｜")
 	T.check(seen:find("陳石（", 1, true), "認得同船的人：" .. seen)
@@ -137,7 +205,11 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	stranger.obj:set_pos(vector.offset(pos, 3, 0.5, 0))
 	T.sleep(1)
 	seen = table.concat(island_actors.snapshot(me)["看到"], "｜")
-	T.check(seen:find("一個陌生人", 1, true) and not seen:find(stranger.name, 1, true), "別船的人是陌生人：" .. seen)
+	T.check(not seen:find(stranger.name, 1, true), "別船的人是陌生人：" .. seen)
+	-- 陌生人看得出性別與大概年紀（SPEC §4.2「一個陌生男人，年約三十」），跟遺體同一套講法
+	local kind, age_note = island_actors.looks_of(stranger.sex, stranger.age)
+	T.check(stranger.sex and stranger.age and age_note, "登岸的人有性別、年紀")
+	T.check(seen:find("一個陌生" .. kind .. "，" .. age_note .. "（", 1, true), "看得出是" .. kind .. "、" .. age_note .. "：" .. seen)
 
 	-- 第一年過完，年紀長一歲
 	island_clock.advance(365 * 86400)
@@ -199,13 +271,18 @@ case("世界暫停：時間、身體、動作全部停住；恢復後接著走",
 	T.remove(st)
 end)
 
-case("大腦回應的分類：成了／那個人稍後再問／整個世界暫停；禁用模型", function()
+case("大腦回應的分類：成了／那個人稍後再問／整個世界暫停／被拒絕不重試；禁用模型", function()
 	local c = island_brain.classify
 	local function kind(res)
 		return (c(res))
 	end
 	T.eq(kind({ succeeded = true, code = 200, data = '{"intent":{"action":"rest"}}' }), "ok", "200")
 	T.eq(kind({ succeeded = true, code = 422, data = '{"error":"x","kind":"bad_output"}' }), "retry", "格式不對只重問")
+	-- 400（禁用的模型、請求有問題）重問也一樣：不能重試，原因照服務說的帶回來
+	local k400, why400 = c({ succeeded = true, code = 400,
+		data = '{"error":"模擬角色不能用這個模型（D21）：claude-fable-5-2","kind":"forbidden_model"}' })
+	T.eq(k400, "refused", "400 不重問")
+	T.eq(why400, "模擬角色不能用這個模型（D21）：claude-fable-5-2", "400 的原因照服務說的")
 	T.eq(kind({ succeeded = true, code = 429, data = '{"error":"到每日上限","kind":"daily_cap"}' }), "pause", "上限")
 	T.eq(kind({ succeeded = true, code = 503, data = '{"error":"rate limit","kind":"model_error"}' }), "pause", "限流")
 	T.eq(kind({ succeeded = false, code = 0, data = "" }), "pause", "連不上")

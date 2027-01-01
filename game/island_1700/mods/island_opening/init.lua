@@ -12,7 +12,7 @@ local LIMIT_KG = 3000      -- 船的載重（公斤）
 local LIMIT_SILVER = 40    -- 白銀（兩）
 local FULL_PEOPLE = 10      -- 正式局每船人數（D3）
 -- 試跑可以少放幾個人（island_opening_people，例如 3）。人數不是十個時，
--- 男女與本行的名額不核對（名額是照十個人訂的），其餘規則完全相同
+-- 男女名額不核對（名額是照十個人訂的；D4 廢除後沒有本行），其餘規則完全相同
 local PEOPLE, QUOTAS
 function island_opening.set_people(n)
 	PEOPLE = math.max(1, math.min(FULL_PEOPLE, math.floor(tonumber(n) or FULL_PEOPLE)))
@@ -30,6 +30,12 @@ local GOODS = {
 	{ zh = "地瓜", unit = "斤", item = "island_items:sweet_potato", price = 0.0024 },
 	{ zh = "芋頭", unit = "斤", item = "island_items:taro", price = 0.003 },   -- 價錢查無【假設】
 	{ zh = "花生", unit = "斤", item = "island_items:peanut", price = 0.01 },  -- 價錢查無【假設】
+	-- 2027-01-01 加：清單定案的作物種（價錢全部查無【假設】）
+	{ zh = "小麥", unit = "斤", item = "island_items:wheat", price = 0.008 },
+	{ zh = "蘿蔔子", unit = "把", item = "island_items:radish_seed", price = 0.005 },
+	{ zh = "西瓜", unit = "顆", item = "island_items:watermelon", price = 0.01 },
+	{ zh = "金瓜", unit = "顆", item = "island_items:pumpkin", price = 0.008 },
+	{ zh = "甘蔗", unit = "根", item = "island_items:sugarcane", price = 0.002 },
 	{ zh = "鹽", unit = "斤", item = "island_items:salt", price = 0.009 },
 	{ zh = "斧頭", unit = "把", item = "island_items:axe", price = 0.07 },
 	{ zh = "鋤頭", unit = "把", item = "island_items:hoe", price = 0.09 },
@@ -40,12 +46,17 @@ local GOODS = {
 	{ zh = "水囊", unit = "個", item = "island_items:waterskin_full", price = 0.03 },
 	{ zh = "繩子", unit = "捆", item = "island_items:rope", price = 0.1 },
 	{ zh = "布", unit = "匹", item = "island_items:cloth", price = 0.2 },
+	{ zh = "苧麻宿根", unit = "把", item = "island_items:ramie_root", price = 0.005 }, -- 種苧麻用（SPEC §3.5.2）；價錢查無【假設】
 	{ zh = "神像", unit = "尊", item = "island_items:god_statue", price = 1.0 },
 	-- 活的牲口（animal＝物種；上岸後放在貨箱旁，不進貨箱）。價錢、上船時的重量查無【假設】
 	{ zh = "雞", unit = "隻", animal = "chicken", price = 0.05, kg = 2 },
 	{ zh = "豬", unit = "頭", animal = "pig", price = 1.5, kg = 95 },
 	{ zh = "山羊", unit = "頭", animal = "goat", price = 0.8, kg = 28 },
-	{ zh = "水牛", unit = "頭", animal = "buffalo", price = 8, kg = 350 },
+	{ zh = "水牛", unit = "頭", animal = "buffalo", price = 8, kg = 512 },
+	{ zh = "黃牛", unit = "頭", animal = "cattle", price = 6, kg = 280 },
+	{ zh = "馬", unit = "匹", animal = "horse", price = 15, kg = 250 },
+	{ zh = "狗", unit = "隻", animal = "dog", price = 0.2, kg = 14 },
+	{ zh = "貓", unit = "隻", animal = "cat", price = 0.1, kg = 4 },
 }
 local GOODS_BY_ZH = {}
 for _, g in ipairs(GOODS) do
@@ -80,7 +91,8 @@ island_actors.ship_label = function(id)
 end
 local DEFAULT_MODEL = "claude-haiku-5-5"
 local LANDING_TIMEOFDAY = 0.24 -- 天剛亮
-local WAKE = "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在身邊沙灘上的貨箱裡"
+-- 貨箱離每個人 3–7 m（快照講「幾步外」），這句不說「身邊」，免得跟快照的遠近對不上（SPEC §8.3）
+local WAKE = "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在沙灘上的貨箱裡"
 local CRATE_INWARD_M = 5 -- 貨箱放在人往島內幾公尺的地方（浪打不到）
 local ISLAND_RADIUS = 560      -- 預先生成的範圍（公尺），含近岸淺水
 local ISLAND_Y = { -32, 176 }
@@ -232,21 +244,36 @@ local function ground_y(x, z)
 	end
 end
 
--- 把一船人和貨放上沙灘。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）
-function island_opening.land(ship, plan, model)
+-- 一艘船在沙灘上的擺法：貨箱那一格、每個人站的那一格的 (x,z)（第 i 個人＝people[i]）。
+-- 上岸（land）和自動測試「登陸點都在乾地上」共用這一份
+function island_opening.layout(ship)
 	-- 沙灘上的座標系：inward＝往島內、along＝沿著海岸
 	local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
 	local inx, inz = -ship.x / len, -ship.z / len
 	local alx, alz = -inz, inx
-	local function spot(inward, along)
-		local x = math.floor(ship.x + inx * inward + alx * along + 0.5)
-		local z = math.floor(ship.z + inz * inward + alz * along + 0.5)
-		local y = ground_y(x, z)
-		return y and { x = x, y = y, z = z }
+	local function at(inward, along)
+		return { x = math.floor(ship.x + inx * inward + alx * along + 0.5),
+			z = math.floor(ship.z + inz * inward + alz * along + 0.5) }
+	end
+	local people = {}
+	for i = 1, PEOPLE do
+		-- 兩排、每排五個人，間隔兩公尺
+		people[i] = at(((i - 1) % 2) * 2, (math.floor((i - 1) / 2) - 2) * 2)
+	end
+	return at(CRATE_INWARD_M, 0), people
+end
+island_opening.ground_y = ground_y
+
+-- 把一船人和貨放上沙灘。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）
+function island_opening.land(ship, plan, model)
+	local crate_at, people_at = island_opening.layout(ship)
+	local function spot(c)
+		local y = c and ground_y(c.x, c.z)
+		return y and { x = c.x, y = y, z = c.z }
 	end
 
 	-- 貨箱：船上帶來的東西全部裝在裡面（SPEC §8.3）
-	local crate_pos = spot(CRATE_INWARD_M, 0)
+	local crate_pos = spot(crate_at)
 	if not crate_pos then
 		return nil, ship.zh .. " 的貨箱放不上沙灘"
 	end
@@ -258,7 +285,7 @@ function island_opening.land(ship, plan, model)
 			for k = 1, c.count do
 				local ang = (i * 7 + k) * 2.399963
 				island_animals.spawn_at(c.good.animal,
-					vector.offset(crate_pos, math.cos(ang) * 3, 0.5, math.sin(ang) * 3), k)
+					vector.offset(crate_pos, math.cos(ang) * 3, 0.5, math.sin(ang) * 3), k, ship.id)
 			end
 			stock[#stock + 1] = c.good.zh .. "×" .. c.count
 		else
@@ -271,8 +298,7 @@ function island_opening.land(ship, plan, model)
 
 	local landed = {}
 	for i, p in ipairs(plan.people) do
-		-- 兩排、每排五個人，間隔兩公尺
-		local pos = spot(((i - 1) % 2) * 2, (math.floor((i - 1) / 2) - 2) * 2)
+		local pos = spot(people_at[i])
 		local st = pos and island_actors.spawn(p.name, pos, ship.skin)
 		if not st then
 			return nil, ship.zh .. " 的 " .. p.name .. " 放不上沙灘"

@@ -17,17 +17,30 @@ local CLIMATE = {
 	wind_ms = { 4.3, 3.9, 3.6, 3.1, 2.6, 2.4, 2.6, 2.4, 2.9, 4.2, 4.8, 5.0 }, -- 月均風速 m/s
 	-- 參考蒸發散量 mm/日【假設：恆春逐月 ET0 查無文獻，附錄 A】
 	et0_mm_day = { 3.0, 3.5, 4.5, 5.0, 5.5, 5.5, 6.0, 5.5, 5.0, 4.5, 3.5, 3.0 },
+	-- 盛行風向：風「從」哪個方位吹來（度；0＝北、90＝東，順時針）。10–4 月東北季風（恆春的落山風），
+	-- 6–8 月西南季風【假設：只照季風的盛行風向取值，逐月的測站風花圖沒有查；5、9 月是換季，取中間】
+	wind_from_deg = { 40, 40, 45, 60, 120, 200, 220, 220, 70, 40, 40, 40 },
 }
+local WIND_SWING_DEG = 30 -- 每天的風向在盛行風向左右擺多少（度）【假設】
+-- 燃料與草的乾濕（SPEC §3.3「乾濕」）：最近 MOIST_DAYS 天的雨量 ÷ 同一段的蒸發散量
+local MOIST_DAYS = 30
+local MOIST_MIN = 0.1      -- 再乾也算這麼多【假設】
+local WET_RAIN_MM = 1      -- 一天下這麼多才算「下過雨」（mm；dry_days 用的同一條線）
+local DRY_LOOKBACK_DAYS = 60 -- 往回找上一場雨最多找幾天
 local TYPHOON = {
 	per_year = 1.65,        -- 年均個數（侵台 3.3 × 影響本島比例 0.5【假設】）
-	doy = { 182, 273 },     -- 7–9 月
+	doy = { 182, 273 },     -- 7–9 月（一年的第幾天；颱風每一天都落在這段裡，含頭尾）
 	days = { 2, 3 },        -- 每個持續天數
 	rain_mm = { 120, 350 }, -- 每個的總雨量 mm【假設】
 	wind_ms = { 25, 45 },   -- 風速 m/s【假設】
 }
 local RAIN_MM_PER_HOUR = 8 -- 下雨時的平均強度；一天的雨集中成一個時段【假設】
 local HEAVY_MM_PER_HOUR = 12 -- 這以上叫「大雨」
+island_weather.STRONG_WIND_MS = 8 -- 這以上叫「風很大」（m/s）；遠處的煙也是這以上就被吹散看不到（§4.2）
 local SHELTER_SCAN = 12 -- 頭上幾格內有實心方塊算有遮蔽
+local HEAVY_DAY_MM = 80 -- 一天下這麼多算「大雨日」（mm；中央氣象署「大雨」：24 小時累積 80 mm 以上）
+island_weather.HEAVY_DAY_MM = HEAVY_DAY_MM -- 通則講牆捱得住幾個大雨天時印這個數
+local WALL_CHECK_SEC = 60 -- 多久結算一次露天的泥牆（真實秒）
 island_weather.CLIMATE = CLIMATE
 
 local rand = island_clock.rand
@@ -63,8 +76,10 @@ local function typhoons_of(year)
 	for i = 1, n do
 		local days = TYPHOON.days[1] + math.floor(rand(year * 16 + i, 9003) * (TYPHOON.days[2] - TYPHOON.days[1] + 1))
 		local total = TYPHOON.rain_mm[1] + rand(year * 16 + i, 9004) * (TYPHOON.rain_mm[2] - TYPHOON.rain_mm[1])
+		-- 起始日要讓最後一天也落在 7–9 月裡（SPEC §3.3），不然 9 月底起的颱風會拖進 10 月
+		local last_start = TYPHOON.doy[2] - days + 1
 		list[i] = {
-			start = TYPHOON.doy[1] + math.floor(rand(year * 16 + i, 9002) * (TYPHOON.doy[2] - TYPHOON.doy[1])),
+			start = TYPHOON.doy[1] + math.floor(rand(year * 16 + i, 9002) * (last_start - TYPHOON.doy[1] + 1)),
 			days = days,
 			rain = total / days,
 			wind = TYPHOON.wind_ms[1] + rand(year * 16 + i, 9005) * (TYPHOON.wind_ms[2] - TYPHOON.wind_ms[1]),
@@ -84,7 +99,8 @@ function island_weather.day_info(day)
 	local m = island_clock.month_of(day)
 	local doy = island_clock.doy_of(day)
 	local info = { month = m, rain = 0, wind = CLIMATE.wind_ms[m], typhoon = false,
-		temp = CLIMATE.temp_c[m], range = CLIMATE.range_c[m], et0 = CLIMATE.et0_mm_day[m] }
+		temp = CLIMATE.temp_c[m], range = CLIMATE.range_c[m], et0 = CLIMATE.et0_mm_day[m],
+		wind_from = (CLIMATE.wind_from_deg[m] + (rand(day, 5) * 2 - 1) * WIND_SWING_DEG) % 360 }
 	-- 一般降雨：雨日機率＝月雨日/月天數；雨量取指數分布，平均＝月雨量/月雨日
 	if rand(day, 1) < CLIMATE.rain_days[m] / island_clock.MONTH_DAYS[m] then
 		local mean = CLIMATE.rain_mm[m] / CLIMATE.rain_days[m]
@@ -96,6 +112,7 @@ function island_weather.day_info(day)
 			info.typhoon = true
 			info.rain = math.max(info.rain, ty.rain)
 			info.wind = ty.wind
+			info.wind_from = rand(day, 6) * 360 -- 颱風的風向看它從哪邊過，哪一邊都有可能
 		end
 	end
 	-- 一天的雨集中成一個時段
@@ -108,16 +125,25 @@ function island_weather.day_info(day)
 	return info
 end
 
--- 自動測試用的覆寫：{ rate=mm/h, temp=°C, wind=m/s }（nil＝照天氣產生器）
+-- 自動測試用的覆寫：{ rate=mm/h, temp=°C, wind=m/s, dry_days=連續幾天沒雨, wind_from=度, dry_h=上一場雨停了幾小時, moist=乾濕 0..1 }
+-- （nil＝照天氣產生器）
 island_weather.force = nil
 
--- 現在的降雨強度（mm/小時；0＝沒下雨）
-function island_weather.rain_rate()
+-- 某個時刻（世界時鐘的模擬秒；不給＝現在）是第幾天、幾點。
+-- 天氣是時刻的函數，所以「那時候有沒有下雨、吹什麼風」事後也算得出來——
+-- 延燒落後世界時鐘時，照火燒到那一格的時刻算，不照伺服器算到它的時刻（SPEC §3.5.4）
+local function day_hour(t)
+	t = t or island_clock.now()
+	return math.floor(t / 86400), (t % 86400) / 3600
+end
+
+-- 降雨強度（mm/小時；0＝沒下雨）
+function island_weather.rain_rate(t)
 	if island_weather.force and island_weather.force.rate then
 		return island_weather.force.rate
 	end
-	local info = island_weather.day_info(island_clock.day())
-	local h = island_clock.hour()
+	local day, h = day_hour(t)
+	local info = island_weather.day_info(day)
 	if info.rain > 0 and h >= info.start and h < info.start + info.dur then
 		return info.rate
 	end
@@ -133,31 +159,87 @@ function island_weather.temp()
 	return info.temp + info.range / 2 * math.cos((island_clock.hour() - 14) / 24 * 2 * math.pi)
 end
 
-function island_weather.wind()
+function island_weather.wind(t)
 	if island_weather.force and island_weather.force.wind then
 		return island_weather.force.wind
 	end
-	return island_weather.day_info(island_clock.day()).wind
+	return island_weather.day_info((day_hour(t))).wind
+end
+
+-- 風往哪邊吹：回傳水平單位向量 (x, z)（x＝東、z＝北）與「從哪個方位吹來」的度數
+function island_weather.wind_dir(t)
+	local from = island_weather.force and island_weather.force.wind_from
+		or island_weather.day_info((day_hour(t))).wind_from
+	local r = math.rad(from)
+	return -math.sin(r), -math.cos(r), from
+end
+
+-- 上一場雨停了幾小時（正在下＝0；很久沒下＝DRY_LOOKBACK_DAYS 天）
+function island_weather.hours_since_rain(t)
+	local f = island_weather.force
+	if f and f.dry_h then
+		return f.dry_h
+	end
+	if island_weather.rain_rate(t) > 0 then
+		return 0
+	end
+	local day, h = day_hour(t)
+	for back = 0, DRY_LOOKBACK_DAYS do
+		local info = island_weather.day_info(day - back)
+		if info.rain >= WET_RAIN_MM then
+			local since = back * 24 + h - (info.start + info.dur)
+			if since >= 0 then
+				return since
+			end
+		end
+	end
+	return DRY_LOOKBACK_DAYS * 24
+end
+
+-- 某一天的乾濕（MOIST_MIN–1）：最近 30 天的雨 ÷ 最近 30 天的蒸發散量。
+-- 草長得快不快（island_animals/grass.lua）、草枯黃了幾成、活的枝葉燒不燒得起來（island_fire）用同一個數
+local moist_cache = {}
+function island_weather.moist(day)
+	if island_weather.force and island_weather.force.moist then
+		return island_weather.force.moist
+	end
+	local m = moist_cache[day]
+	if m then
+		return m
+	end
+	local rain, et = 0, 0
+	for d = day - MOIST_DAYS + 1, day do
+		local info = island_weather.day_info(d)
+		rain = rain + info.rain
+		et = et + info.et0
+	end
+	m = math.max(MOIST_MIN, math.min(1, rain / et))
+	moist_cache[day] = m
+	return m
 end
 
 -- 已經連續幾天沒下雨（今天有雨＝0）
 function island_weather.dry_days()
+	if island_weather.force and island_weather.force.dry_days then
+		return island_weather.force.dry_days
+	end
 	local d = island_clock.day()
-	for back = 0, 60 do
-		if island_weather.day_info(d - back).rain >= 1 then
+	for back = 0, DRY_LOOKBACK_DAYS do
+		if island_weather.day_info(d - back).rain >= WET_RAIN_MM then
 			return back
 		end
 	end
-	return 60
+	return DRY_LOOKBACK_DAYS
 end
 
--- 頭上有沒有東西遮著（樹葉不算：久雨照樣淋透）
+-- 頭上有沒有東西遮著（樹葉不算：久雨照樣淋透；柱子、籬笆、架子這類有縫的構件也不算，
+-- 資料上是 rain_open 群組，SPEC §4.5「構件總表」的「遮雨」欄）
 function island_weather.sheltered(pos)
 	local p = vector.round(pos)
 	for dy = 1, SHELTER_SCAN do
 		local n = core.get_node({ x = p.x, y = p.y + dy, z = p.z }).name
 		local def = core.registered_nodes[n]
-		if def and def.walkable and (def.groups.leaves or 0) == 0 then
+		if def and def.walkable and (def.groups.leaves or 0) == 0 and (def.groups.rain_open or 0) == 0 then
 			return true
 		end
 	end
@@ -196,7 +278,7 @@ function island_weather.env_at(pos)
 		rain = (rate > 0 and not sheltered) and rate or 0,
 		wind = island_weather.wind() * island_weather.open_sides(pos),
 		sheltered = sheltered,
-		fire = core.find_node_near(pos, 3, { "island_nodes:campfire" }) ~= nil,
+		fire = core.find_node_near(pos, 3, { "group:fire" }) ~= nil,
 	}
 end
 
@@ -216,44 +298,106 @@ function island_weather.describe(pos)
 	local w = island_weather.wind()
 	if w >= 17 then
 		out[#out + 1] = "狂風大作，人都站不穩"
-	elseif w >= 8 then
+	elseif w >= island_weather.STRONG_WIND_MS then
 		out[#out + 1] = "風很大"
 	end
 	return out
 end
 
 -- ------------------------------------------------------------------
--- 火：露天的營火被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
+-- 火：露天的火（營火、灶裡的火）被雨澆熄（SPEC §3.5.1）。有頂遮著的火不受影響。
+-- 哪些方塊是火看 fire 群組，不看名字
 -- ------------------------------------------------------------------
-local fires = {}
-core.override_item("island_nodes:campfire", {
-	on_construct = function(pos)
-		fires[core.hash_node_position(pos)] = vector.new(pos)
-	end,
-	on_destruct = function(pos)
-		fires[core.hash_node_position(pos)] = nil
-	end,
-})
-core.register_lbm({
-	name = "island_weather:track_fires",
-	nodenames = { "island_nodes:campfire" },
-	run_at_every_load = true,
-	action = function(pos)
-		fires[core.hash_node_position(pos)] = vector.new(pos)
-	end,
-})
-
+-- 哪裡有火查登記表（island_core.fires）。沒人在附近的火所在的區塊不一定載著，
+-- 先把那一柱讀進來再看有沒有遮蔽：遠處的人看得到那堆火（§4.2），它不能因為沒人在旁邊就淋不熄
 local function douse_fires()
-	for h, pos in pairs(fires) do
-		if core.get_node(pos).name ~= "island_nodes:campfire" then
-			fires[h] = nil
-		elseif not island_weather.sheltered(pos) then
-			core.remove_node(pos)
-			core.add_item(pos, "island_items:branches 1") -- 沒燒完的濕柴
+	for _, rec in ipairs(island_core.fires.list()) do
+		local pos = vector.new(rec.x, rec.y, rec.z)
+		core.load_area(pos, vector.offset(pos, 0, SHELTER_SCAN, 0))
+		local name = core.get_node(pos).name
+		-- _rain_proof＝火包在裡面的（窯，SPEC §4.5）：雨澆不到
+		if island_core.fires.is_fire(name) and not core.registered_nodes[name]._rain_proof
+			and not island_weather.sheltered(pos) then
+			island_nodes.fire_out(pos, true) -- 沒燒完的柴留在原地；灶本身還在
 			island_core.event("fire_doused", { x = pos.x, y = pos.y, z = pos.z })
 		end
 	end
 end
+
+-- ------------------------------------------------------------------
+-- 牆：露天的泥牆被大雨沖壞（SPEC §4.5 牆的耐雨）。
+-- 跟田一樣是「經過的每一天」的函數：天氣可重算，所以有人在旁邊（區塊醒著）時才結算，
+-- 一口氣補算上次結算到今天之間過完的每一天。有沒有遮蔽以結算當下為準（近似）。
+-- ------------------------------------------------------------------
+-- 第 from 天到第 to 天之前（不含 to）有幾個大雨日
+function island_weather.heavy_days(from, to)
+	local n = 0
+	for d = from, to - 1 do
+		if island_weather.day_info(d).rain >= HEAVY_DAY_MM then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+-- 這面牆已經捱了幾個大雨日（快照用：看得出被雨沖過）
+function island_weather.wall_hits(pos)
+	return core.get_meta(pos):get_int("rain_hits")
+end
+
+-- 結算一面牆；被沖垮了回傳 true
+function island_weather.settle_wall(pos)
+	local def = core.registered_nodes[core.get_node(pos).name]
+	if not (def and def._rain_days) then
+		return false
+	end
+	local meta = core.get_meta(pos)
+	local today = island_clock.day()
+	local since = tonumber(meta:get_string("rain_since"))
+	meta:set_string("rain_since", tostring(today))
+	if not since or today <= since then
+		return false -- 剛砌好，或今天已經算過
+	end
+	local n = island_weather.heavy_days(since, today)
+	if n == 0 or island_weather.sheltered(pos) then
+		return false
+	end
+	local hits = meta:get_int("rain_hits") + n
+	if hits < def._rain_days then
+		meta:set_int("rain_hits", hits)
+		return false
+	end
+	core.remove_node(pos)
+	-- 沖垮落在牆腳的，跟拆下來得回的是同一份（SPEC §4.5「拆除得回」）：泥牆只有土，土不會被沖不見
+	for _, g in ipairs(def._salvage or {}) do
+		core.add_item(pos, g[1] .. " " .. g[2])
+	end
+	island_core.event("wall_washed", { x = pos.x, y = pos.y, z = pos.z, kind = def.description })
+	return true
+end
+
+local soft_walls = {} -- 先收集名字再改定義：邊走訪註冊表邊改它不保險
+for name, def in pairs(core.registered_nodes) do
+	if def.groups and (def.groups.rain_soft or 0) > 0 then
+		soft_walls[#soft_walls + 1] = name
+	end
+end
+for _, name in ipairs(soft_walls) do
+	core.override_item(name, {
+		on_construct = function(pos) -- 從砌好那天起算
+			core.get_meta(pos):set_string("rain_since", tostring(island_clock.day()))
+		end,
+	})
+end
+core.register_abm({
+	label = "island_weather:rain_on_walls",
+	nodenames = { "group:rain_soft" },
+	interval = WALL_CHECK_SEC,
+	chance = 1,
+	action = function(pos)
+		island_weather.settle_wall(pos)
+	end,
+})
 
 -- ------------------------------------------------------------------
 -- 畫面：觀察者看得到雨（只是畫面；世界後果不靠這個）

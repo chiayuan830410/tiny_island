@@ -12,23 +12,24 @@ local URL = core.settings:get("island_brain_url")
 	or "http://host.docker.internal:17777/decide"
 local BASE = URL:gsub("/decide$", "")
 
-local ASK_EVERY = 1.5     -- 每幾秒掃一次有誰閒著（秒）
-local PROBE_EVERY = 30    -- 世界暫停後每幾秒探一次大腦服務（秒）
-local RETRY_BAD_OUTPUT = 10 -- 模型回的格式不對，那個人幾秒後再問（模擬秒）
+local ASK_EVERY = 0.5     -- 每幾秒掃一次有誰閒著（真實秒）；越短，做完一件事到開始想下一件之間站得越短
+local PROBE_EVERY = 30    -- 世界暫停後每幾秒探一次大腦服務（真實秒）
+local RETRY_BAD_OUTPUT = 10 -- 模型回的格式不對，那個人幾秒後再問（真實秒：等的是大腦服務，不是世界）
 local CALL_TIMEOUT = 190  -- 比服務端的 180 秒略長
 
 island_brain = { calls = 0, cost = 0 }
 
--- D21：模擬角色絕不用這些系列的模型（大腦服務會再擋一次）
-local FORBIDDEN = { "fable", "mythos" }
-function island_brain.model_allowed(model)
-	for _, bad in ipairs(FORBIDDEN) do
-		if model:lower():find(bad, 1, true) then
-			return false
-		end
-	end
-	return true
+-- 這個世界的代號：角色的對話用「世界代號:角色編號」當鍵（SPEC D36）。
+-- 換一個新世界就是新的代號，不會接到上一個世界同編號角色的對話
+local storage = core.get_mod_storage()
+local WORLD_KEY = storage:get_string("world_key")
+if WORLD_KEY == "" then
+	WORLD_KEY = ("%d-%06d"):format(os.time(), math.random(0, 999999))
+	storage:set_string("world_key", WORLD_KEY)
 end
+
+-- D21：模擬角色絕不用這些系列的模型（名單在 island_lineage，世界端只有那一份；大腦服務會再擋一次）
+island_brain.model_allowed = island_lineage.model_allowed
 
 function island_brain.enable(st, model)
 	model = model or "claude-haiku-5-5"
@@ -37,8 +38,12 @@ function island_brain.enable(st, model)
 		return false
 	end
 	st.brain = model
+	-- 登島那一代的血統成分＝自己的模型 100%（SPEC §4.7 血統）；島上出生的人出生時就有成分，不動它
+	st.blood = st.blood or island_lineage.founder(model)
 	return true
 end
+-- 島上出生的孩子會說話了，由世界那邊（island_actors/family.lua）叫這個接上模型
+island_actors.brain_enable = island_brain.enable
 
 local function post(path, body, cb)
 	http.fetch({
@@ -50,14 +55,19 @@ local function post(path, body, cb)
 	}, cb)
 end
 
--- 回應分三種（SPEC §9）：成了／那個人稍後再問／整個世界暫停
+-- 回應分四種（SPEC §9）：成了／那個人稍後再問／整個世界暫停／被拒絕（不能重試）。
+-- 400＝這個請求本身就不對（禁用的模型、缺欄位）：再問幾次都一樣，
+-- 當成「稍後再問」只會每 10 秒白打一次服務、原因也被埋掉，所以另成一種、帶著原因回去
 local function classify(res)
 	local resp = res.data and res.data ~= "" and core.parse_json(res.data) or nil
 	if res.succeeded and res.code == 200 and resp then
 		return "ok", resp
 	end
-	if res.code == 422 or res.code == 400 then
+	if res.code == 422 then
 		return "retry", resp
+	end
+	if res.code == 400 then
+		return "refused", type(resp) == "table" and resp.error or ("大腦服務回應 400：" .. tostring(res.data):sub(1, 200))
 	end
 	local why = resp and resp.error or (res.code == 0 and "連不上大腦服務" or ("大腦服務回應 " .. tostring(res.code)))
 	return "pause", why
@@ -79,35 +89,62 @@ function island_brain.prepare(model, ship, input, cb)
 end
 
 local function ask(st)
+	-- 身體暫時不在而且放不回去（SPEC §7）：這一輪不問，下一輪再試
+	if not island_actors.body(st) then
+		return
+	end
 	st.awaiting = true
 	-- 站著想事情（D28：非同步等待）。thinking 標記讓別人看到的是「站著」，
 	-- 不是「在忙著做事」——視覺上他本來就只是站著。
 	local wake = st.wake
-	st.act = { kind = "busy", left = 999, done_wake = nil, thinking = true }
+	-- knows_hit：這一問是挨打之後才問的（「剛剛」已經寫著），再挨打不用作廢它（fight.lua struck）
+	st.act = { kind = "busy", effort = island_actors.EFFORT.think, left = 999, done_wake = nil, thinking = true, knows_hit = st.hit_fresh }
+	st.hit_fresh = nil
 	local snap = island_actors.snapshot(st)
-	post("/decide", { name = st.name, ship = st.ship, input = core.write_json(snap),
-		model = st.brain, system_extra = st.brain_extra,
-		guide_index = island_guide and island_guide.index() or nil }, function(res)
+	local guide_keys = st.guide_pending -- 這一份快照附了哪幾條通則；等回覆期間別處再拿快照會蓋掉，先抄下來
+	post("/decide", { name = island_actors.self_name(st), ship = st.ship, input = core.write_json(snap),
+		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
+		born = st.born_day and true or nil, -- 島上出生的人用另一份開場白（SPEC §11）
+		guide = island_guide and island_guide.text() or nil }, function(res)
 		st.awaiting = false
-		if st.dead or not st.obj:get_pos() then
-			-- 實體暫時不在：這次的決定作廢，但不能讓他卡在「想事情」（放回原地後要能再問）
+		local kind, resp = classify(res)
+		if kind == "ok" or kind == "retry" then
+			-- 模型收到這一份快照了（回的格式不對也算：快照已經在他的對話裡）：
+			-- 記下附了哪幾條通則，接下來一陣子不重複附（SPEC §4.2「通則」欄）
+			island_actors.guide_delivered(st, guide_keys)
+		end
+		if not island_actors.body(st) then
+			-- 死了，或身體放不回去：這次的決定作廢，但不能讓他卡在「想事情」（放回去之後要能再問）
 			if not st.dead then
 				st.act = { kind = "idle" }
 			end
 			return
 		end
+		-- 等回覆的這段時間裡他被打了（而這一問是挨打之前問的）、或倒下了（SPEC §4.1 受傷與失血）：
+		-- 這個決定是照舊的情況想的，作廢；被打的人「剛剛」已經寫著誰打了他，下一輪照新的情況重新想
+		if not st.act.thinking then
+			core.log("action", "[island_brain] " .. st.name .. " 想到一半被打斷，這次的決定作廢")
+			return
+		end
 		st.act = { kind = "idle" }
-		local kind, resp = classify(res)
 		if kind == "pause" then
 			-- 叫不到模型不是他的錯：世界停下來等，他醒來時面對的是同一個「剛剛」
 			st.wake = wake
 			island_speed.pause(resp, "brain")
 			return
 		end
+		if kind == "refused" then
+			-- 請求本身被拒（設定錯了）：一樣不是他的錯，世界停下來；但這種不會自己好，
+			-- 不交給探測自動恢復，原因講明白等人改設定後下指令繼續
+			st.wake = wake
+			core.log("error", "[island_brain] " .. st.name .. " 的呼叫被大腦服務拒絕：" .. tostring(resp))
+			island_speed.pause("大腦服務拒絕了 " .. st.name .. " 的呼叫，不會自己恢復：" .. tostring(resp), "brain_refused")
+			return
+		end
 		if kind == "retry" or not (resp.intent and resp.intent.action) then
 			core.log("warning", "[island_brain] " .. st.name .. " 這次沒有可用的回覆："
 				.. tostring(res.data):sub(1, 200))
-			st.act = { kind = "busy", left = RETRY_BAD_OUTPUT, done_wake = wake }
+			st.act = { kind = "busy", effort = island_actors.EFFORT.wait, left = RETRY_BAD_OUTPUT, done_wake = wake, real = true, state = "stand" } -- 站著等再問
 			return
 		end
 		island_brain.calls = island_brain.calls + 1
@@ -155,7 +192,7 @@ core.register_globalstep(function(dtime)
 	timer = 0
 	for _, st in pairs(island_actors.all()) do
 		if st.brain and not st.dead and st.act.kind == "idle" and not st.awaiting
-			and st.obj:get_pos() then
+			and island_actors.body(st) and island_actors.sight_ready(st) then
 			ask(st)
 		end
 	end

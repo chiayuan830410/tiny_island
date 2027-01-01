@@ -12,10 +12,16 @@
         "fill_waterskin",
         "eat",
         "start_fire",
+        "add_fuel",
         "cook_rice",
         "attack",
+        "stop_bleeding",
+        "butcher",
+        "lead",
         "dig",
         "place",
+        "open",
+        "close",
         "till",
         "sow",
         "harvest",
@@ -26,7 +32,14 @@
         "rest",
         "observe",
         "consult",
-        "gather"
+        "gather",
+        "give",
+        "put_out",
+        "put_on",
+        "take_off",
+        "lie_with",
+        "bellows",
+        "write"
       ]
     },
     "target": {
@@ -45,6 +58,15 @@
       "type": "string"
     },
     "introduce_as": {
+      "type": "string"
+    },
+    "with": {
+      "type": "string"
+    },
+    "times": {
+      "type": "string"
+    },
+    "name_child": {
       "type": "string"
     }
   },
