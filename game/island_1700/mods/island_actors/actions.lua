@@ -1005,21 +1005,13 @@ island_actors.refused = refused
 function island_actors.do_eat(st, target)
 	-- 吃是看得見的過程，手上拿著正在吃的東西。
 	-- 指名了就吃指名的；指名的身上沒有、或認不出是哪一樣，就照實說，不拿別的頂替。
-	-- 沒寫照食物表的順序拿，沒有吃的就喝身上容器裡的水
+	-- 沒寫照食物表的順序拿。身上沒有能直接吃的就照實說，不替他喝身上容器裡的水（「吃 水囊」也一樣）：
+	-- 吃和喝是兩個動作，要不要喝由他自己決定（SPEC §4.3「吃東西可以指名」，2027-01-01 Ken 裁示）
 	local food_of, can = {}, {}
 	for _, f in ipairs(island_items.FOOD) do
 		if island_actors.holds(st, f.name) then
 			food_of[f.name] = f
 			can[#can + 1] = f.name
-		end
-	end
-	-- 身上裝著水的容器（照容器表的順序：水囊先）
-	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		for _, it in ipairs(st.held) do
-			local w = island_items.WATER_ITEM[it.name]
-			if w and w.c == c then
-				can[#can + 1] = it.name
-			end
 		end
 	end
 	local pick = can[1]
@@ -1035,7 +1027,7 @@ function island_actors.do_eat(st, target)
 	elseif refused(st, "eat", target) then
 		return
 	end
-	local f = food_of[pick]
+	local f = pick and food_of[pick]
 	if f then
 		st.act = { kind = "busy", effort = island_actors.EFFORT.eat, left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
@@ -1050,10 +1042,6 @@ function island_actors.do_eat(st, target)
 				st2.wake = f.done
 			end
 		end }
-		return
-	end
-	if pick then -- 裝著水的容器：跟喝水一樣照量算時間
-		drink_container(st, island_items.WATER_ITEM[pick].c, pick)
 		return
 	end
 	st.wake = island_actors.report(st, "eat", target, "身上沒有能直接吃的東西")

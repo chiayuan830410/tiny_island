@@ -634,17 +634,32 @@ case("對象指名：指名吃刺莓、身上沒有，不會改成喝水囊", fu
 	island_actors.do_eat(st, "那叢上的刺莓")
 	T.eq(st.wake, "身上沒有刺莓", "照實回報沒有")
 	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
-	-- 沒指名：照舊，沒有吃的就喝水囊（喝要花時間，喝完才有回報）
+end)
+
+-- 2027-01-01 Ken 裁示：吃和喝是兩個動作。以前沒指名、身上沒吃的時，世界替他把水囊喝了
+case("沒指名、身上只有一筒水：吃不會改成喝，水量不變，照實回報沒有吃的", function()
+	local st = fake({ { name = "island_items:bamboo_tube_full", count = 1 } })
+	st.body.water_deficit = 2
 	island_actors.do_eat(st, "")
-	island_actors.busy_step(st, st.act.left)
-	T.eq(st.wake, "喝光了水囊裡的水，口不渴了；水囊空了", "沒指名的預設行為保留")
+	T.eq(st.act.kind, "idle", "沒有開始喝")
+	T.eq(st.wake, "身上沒有能直接吃的東西", "照實回報沒有吃的")
+	T.eq(st.held[1].name, "island_items:bamboo_tube_full", "竹筒還是滿的")
+	T.eq(st.held[1].count, 1, "竹筒還是一筒")
+	T.eq(st.body.water_deficit, 2, "身體的缺水沒變")
+	-- 指名裝著水的容器也一樣：它不是能直接吃的東西，不替他喝
+	island_actors.do_eat(st, "竹筒")
+	T.eq(st.act.kind, "idle", "寫了竹筒也沒有開始喝")
+	T.eq(st.held[1].name, "island_items:bamboo_tube_full", "竹筒還是滿的（指名）")
+	T.eq(st.body.water_deficit, 2, "身體的缺水沒變（指名）")
 end)
 
 -- 喝水照喝的量算時間（SPEC §4.3 喝水、附錄 B「喝水的速度」）：不開引擎，用 step 同一份 busy_step 推
 local function drink_fake(deficit)
 	local st = fake({ { name = "island_items:waterskin_full", count = 1 } })
 	st.body.water_deficit = deficit
-	island_actors.do_eat(st, "") -- 身上沒吃的：喝水囊，跟 drink 走同一條喝的路
+	-- 指名水囊就只喝身上的水囊，不去看身邊的溪水（不必開引擎）；位置只是 do_drink 要讀
+	st.obj = { get_pos = function() return { x = 0, y = 0, z = 0 } end }
+	island_actors.do_drink(st, "水囊")
 	return st
 end
 -- 照 dt 一小步一小步推到做完（或推滿 max 秒）

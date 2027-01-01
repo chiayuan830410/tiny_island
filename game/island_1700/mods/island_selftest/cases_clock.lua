@@ -269,10 +269,9 @@ case("時鐘：每一類動作的耗時是模擬秒，換檔位不變", function
 		{ { action = "rest" }, 2880 },
 		{ { action = "craft", target = "把石頭磨成鏡子" }, 1440 },
 		{ { action = "gather", target = "茅草" }, 1800 },
-		-- 喝水照喝的量算：每模擬秒 10 mL（水囊 1.8 L、鍋裡一格 1 L）；沒東西吃時 eat 喝水囊也一樣
+		-- 喝水照喝的量算：每模擬秒 10 mL（水囊 1.8 L、鍋裡一格 1 L）
 		{ { action = "drink", target = "水囊" }, 180, { { name = "island_items:waterskin_full", count = 1 } } },
 		{ { action = "drink", target = "鐵鍋" }, 100, { { name = "island_items:iron_pot_water_4", count = 1 } } },
-		{ { action = "eat" }, 180, { { name = "island_items:waterskin_full", count = 1 } } },
 	}
 	for _, key in ipairs({ "1", "5" }) do
 		T.speed(key)
