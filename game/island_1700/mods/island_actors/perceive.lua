@@ -240,6 +240,10 @@ local DIRS8 = { -- 跟 dir_word 同一套方位：北是 −z
 -- 四周的地勢（SPEC §4.2「地勢」欄）：只講地形，不講該怎麼辦
 -- range＝看得出地形的距離（公尺；白天＝走一段路的距離，暗的時候照 island_sight 縮短）
 local function terrain(pos, range)
+	-- 找地面往上、往下各看 SCAN_M，比鎖在人身邊的那一圈（上下至少 16 公尺）和 load_sight（上下 24 公尺）都遠：
+	-- 站在崖邊時崖下的地面不在記憶體，讀出來是 ignore，會被當成「找不到地面」而講成平地。先把要掃的範圍讀回來
+	local reach = SCAN_M + 3
+	core.load_area(vector.offset(pos, -range, -reach, -range), vector.offset(pos, range, reach, range))
 	local px, pz = math.floor(pos.x + 0.5), math.floor(pos.z + 0.5)
 	local h0 = ground_y(px, pz, math.floor(pos.y) - 2)
 	if not h0 then
