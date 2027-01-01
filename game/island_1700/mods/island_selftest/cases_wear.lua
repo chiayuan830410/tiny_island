@@ -160,7 +160,7 @@ case("生火磨火石、煮飯磨鐵鍋、裝水磨水囊：用一次算一次�
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "start_fire" }), "火生起來了", "最後一次還是生起來了")
 	T.check(just(st):find(W[flint].broken, 1, true), "剛剛講了火石沒了：" .. just(st))
-	T.eq(T.intent(st, { action = "start_fire" }), "沒有火石，生不了火", "沒火石了")
+	T.eq(T.intent(st, { action = "start_fire" }), "身上沒有取得了火的東西，生不了火", "沒火石了")
 	core.remove_node(core.find_node_near(p, 3, { "group:fire" }))
 	T.remove(st)
 

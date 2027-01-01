@@ -411,3 +411,114 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.eq(island_actors.report(st, "give", "布", "身上沒有那樣東西"), "身上沒有那樣東西", "指名的東西不在場：照原本的回報")
 	T.remove(st)
 end)
+
+-- SPEC §3.5.3「空手起步的鏈」：不靠船上的鐵器與火石，也有柴、有石器、有火
+case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削火鑽、鑽木取火、綁石斧、砍倒一棵樹", function()
+	local g = T.flat(380, -300, 12)
+	-- 兩棵樹（各三格高）、兩叢月桃、一格碎石地
+	local function tree(base)
+		for dy = 0, 2 do
+			core.set_node(vector.offset(base, 0, dy, 0), { name = "island_nodes:tree" })
+		end
+		core.set_node(vector.offset(base, 0, 3, 0), { name = "island_nodes:leaves" })
+		return base
+	end
+	local t1, t2 = tree(vector.offset(g, 3, 0, 0)), tree(vector.offset(g, 5, 0, 3))
+	local bushes = {}
+	for dx = -10, -2 do
+		for dz = -4, -2 do
+			local p = vector.offset(g, dx, 0, dz)
+			local _, id = island_items.bush_species(p)
+			if id == "alpinia" and #bushes < 2 then
+				bushes[#bushes + 1] = p
+				core.set_node(p, { name = "island_nodes:bush" })
+			end
+		end
+	end
+	T.eq(#bushes, 2, "附近有兩格算出來是月桃")
+	core.set_node(vector.offset(g, 0, 0, 6), { name = "island_nodes:gravel" })
+	island_weather.force = { rate = 0, temp = 25, wind = 2, dry_days = 5 } -- 連著幾天沒下雨
+
+	local st = T.actor(g, {})
+	T.sleep(1)
+	local DW, DRILL = island_items.DEADWOOD.item, "island_items:fire_drill"
+	T.eq(T.intent(st, { action = "start_fire" }), "身上沒有取得了火的東西，生不了火", "空手生不了火")
+	T.eq(T.intent(st, { action = "chop_tree" }), "手上沒有斧頭，砍不了樹", "空手砍不了樹")
+
+	-- 1 撿枯枝：不必有工具；同一棵樹撿過就沒有了
+	T.eq(T.intent(st, { action = "gather", target = "枯枝" }, 90), "在樹下撿了枯枝 4 把", "樹下撿枯枝")
+	T.eq(T.count(st, DW), 4, "枯枝在身上")
+	-- 2、3 撿石塊、敲出尖石
+	T.eq(T.intent(st, { action = "gather", target = "石塊" }, 90), "撿了石塊 2 塊", "撿石塊")
+	T.eq(T.intent(st, { action = "craft", target = "尖石" }, 150), "做好了：打石", "敲出尖石")
+	-- 4 用尖石削木柄：枯枝×2；尖石削要花刀的 WORK_X 倍
+	local x = island_items.work_x("island_items:sharp_stone")
+	T.check(x > 1, "尖石比刀慢")
+	island_actors.apply_intent(st, { action = "craft", target = "木柄" })
+	T.eq(st.act.kind, "busy", "沒有刀，尖石也削得了木柄：" .. tostring(st.wake))
+	T.check(math.abs(st.act.left - 30 * x * 60) < 30, "削木柄的時間＝刀的 " .. x .. " 倍（" .. st.act.left .. " 秒）")
+	T.wait(function() return st.act.kind == "idle" end, 200, "削木柄")
+	T.eq(st.wake, "做好了：木柄", "木柄削好了")
+	T.eq(T.count(st, DW), 2, "用掉兩把枯枝")
+	-- 5 削火鑽：枯枝×2
+	T.eq(T.intent(st, { action = "craft", target = "火鑽" }, 150), "做好了：火鑽", "火鑽削好了")
+	T.eq(T.count(st, DRILL), 1, "火鑽在身上")
+	T.eq(T.count(st, DW), 0, "枯枝用完了")
+
+	-- 沒有火絨、沒有柴：各自照實講
+	T.eq(T.intent(st, { action = "start_fire" }), "手邊沒有火絨（" .. island_items.tinder_names() .. "），生不了火", "沒有火絨")
+	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "採月桃")
+	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "另一叢月桃")
+	T.eq(T.intent(st, { action = "start_fire" }), "手邊沒有柴（" .. island_items.fuel_names("、", "或") .. "）", "沒有柴")
+	T.eq(T.intent(st, { action = "gather", target = "枯枝" }, 90), "在樹下撿了枯枝 4 把", "到另一棵樹下再撿")
+
+	-- 淋著雨：鑽不出火，火鑽照耗一次，柴和火絨還在
+	local ig
+	for _, i in ipairs(island_items.IGNITERS) do
+		ig = i.item == DRILL and i or ig
+	end
+	island_weather.force.rate = 10
+	T.eq(T.intent(st, { action = "start_fire" }, 90), ig.fail_rain, "淋著雨鑽不出火")
+	T.eq(T.count(st, DW), 4, "柴還在")
+	T.eq(T.count(st, "island_items:fiber"), 6, "火絨還在")
+	island_weather.force.rate = 0
+	-- 7 鑽木取火：天乾時不一定一次就成（固定種子的亂數），試到成為止
+	local tries, said = 1, nil
+	for _ = 1, 15 do
+		said = T.intent(st, { action = "start_fire" }, 90)
+		tries = tries + 1
+		if said == "火生起來了" then
+			break
+		end
+		T.eq(said, ig.fail, "沒鑽出火的回報")
+	end
+	T.eq(said, "火生起來了", "鑽木取火生起來了（試了 " .. (tries - 1) .. " 次）")
+	T.check(core.find_node_near(g, 4, { "group:fire" }), "身邊有一堆燒著的火")
+	T.eq(T.count(st, DW), 3, "用掉一把枯枝")
+	T.eq(T.count(st, "island_items:fiber"), 5, "用掉一份火絨")
+	for _, it in ipairs(st.held) do
+		if it.name == DRILL then
+			T.eq(it.used, tries, "火鑽試一次耗一次，沒鑽出火的也算")
+		end
+	end
+
+	-- 這條鏈做下來是大半天的工，中途沒吃沒喝；後面量的是工時，換一副不渴不累的身體，免得累了變慢
+	st.body = island_body.new(60, 30)
+	-- 8–10 搓繩、綁石斧
+	T.eq(T.intent(st, { action = "craft", target = "搓繩" }, 120), "做好了：搓繩", "搓繩")
+	T.eq(T.intent(st, { action = "craft", target = "石斧" }, 120), "做好了：石斧", "木柄、尖石、繩子綁成石斧")
+	-- 11 砍樹：石斧砍得倒，時間是鐵斧的 WORK_X 倍
+	local ax = island_items.work_x("island_items:stone_axe")
+	island_actors.apply_intent(st, { action = "chop_tree", target = ("樹#%d,%d"):format(t1.x, t1.z) })
+	T.wait(function() return st.act.kind == "chop" or st.act.kind == "idle" end, 30, "走到樹旁")
+	T.eq(st.act.kind, "chop", "開始砍：" .. tostring(st.wake))
+	T.check(math.abs(st.act.total - 3 * 864 * ax) < 1, "石斧砍三格高的樹＝鐵斧的 " .. ax .. " 倍時間（" .. st.act.total .. " 秒）")
+	T.wait(function() return st.act.kind == "idle" end, 400, "砍樹")
+	T.eq(st.wake, "樹倒了，東西散落在地上", "石斧把樹砍倒了")
+	T.eq(core.get_node(t1).name, "air", "樹不在了")
+	T.check(t2, "另一棵還在")
+	core.log("action", ("[selftest] 　空手起步：鑽木取火試了 %d 次（含淋雨那一次）"):format(tries))
+
+	island_weather.force = nil
+	T.remove(st)
+end)

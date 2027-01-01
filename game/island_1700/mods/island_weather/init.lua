@@ -111,7 +111,7 @@ function island_weather.day_info(day)
 	return info
 end
 
--- 自動測試用的覆寫：{ rate=mm/h, temp=°C, wind=m/s }（nil＝照天氣產生器）
+-- 自動測試用的覆寫：{ rate=mm/h, temp=°C, wind=m/s, dry_days=連續幾天沒雨 }（nil＝照天氣產生器）
 island_weather.force = nil
 
 -- 現在的降雨強度（mm/小時；0＝沒下雨）
@@ -145,6 +145,9 @@ end
 
 -- 已經連續幾天沒下雨（今天有雨＝0）
 function island_weather.dry_days()
+	if island_weather.force and island_weather.force.dry_days then
+		return island_weather.force.dry_days
+	end
 	local d = island_clock.day()
 	for back = 0, 60 do
 		if island_weather.day_info(d - back).rain >= 1 then

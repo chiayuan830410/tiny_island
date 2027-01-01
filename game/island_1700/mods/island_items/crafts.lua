@@ -15,8 +15,8 @@ island_items.RECIPES = {
 		zh = "削尖的竹竿",
 		product = "island_items:sharp_bamboo", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 1 },
-		tool = "island_items:knife",
-		mins = 36, -- 要做多久（模擬分鐘）
+		tool_group = "carve", -- 刀或尖石（尖石慢：island_items.WORK_X）
+		mins = 36, -- 要做多久（模擬分鐘；用鐵器做的時間，用石器要乘 WORK_X）
 		known = true,
 	},
 	{
@@ -36,8 +36,31 @@ island_items.RECIPES = {
 		zh = "木柄",
 		product = "island_items:handle", count = 1,
 		ingredients = { ["island_items:branches"] = 2 },
-		tool = "island_items:knife",
+		tool_group = "carve",
 		mins = 30,
+		known = true,
+	},
+	{
+		-- 同一樣東西的另一種用料：樹下撿的枯枝也削得成柄（沒有斧頭的人沒有枝柴；SPEC §3.5.3 空手起步的鏈）。
+		-- 同名的配方，do_craft 挑身上湊得齊材料的那一條
+		id = "handle_deadwood",
+		zh = "木柄",
+		product = "island_items:handle", count = 1,
+		ingredients = { ["island_items:deadwood"] = 2 },
+		tool_group = "carve",
+		mins = 30,
+		known = true,
+	},
+	{
+		-- 鑽木取火的器具（SPEC §3.5.1「取火」）：一根鑽桿、一塊刻了凹孔和缺口的底板，都要乾透的木頭（枯枝）。
+		-- 工時查無【假設：用刀 20 分鐘】
+		id = "fire_drill",
+		zh = "火鑽",
+		also = { "鑽木取火", "取火鑽", "鑽木" },
+		product = "island_items:fire_drill", count = 1,
+		ingredients = { ["island_items:deadwood"] = 2 },
+		tool_group = "carve",
+		mins = 20,
 		known = true,
 	},
 	{

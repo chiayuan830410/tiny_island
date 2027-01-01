@@ -21,14 +21,14 @@ local WORLD = {
 		.. "溪裡有魚；旁邊兩步內的田土一直是濕的",
 		{ "溪", "溪水", "淡水", "湖", "河" } },
 	{ "deep", "深水", "腳踩不到底；頭泡在水裡太久會溺死", {} },
-	{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹葉擋不了雨", { "樹木" } },
+	{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹下的地上撿得到枯枝（gather），不必有工具；樹葉擋不了雨", { "樹木" } },
 	{ "bamboo", "竹子", "用斧頭砍倒（chop_tree）得到竹竿", { "竹", "竹叢" } },
 	{ "grass", "草地", "可以整成田（till）；可以割茅草（gather），割多了草就少；鹿和牲口在這裡吃草", { "草", "深草地" } },
 	{ "gravel", "碎石地", "溪床和山上有；可以撿石塊（gather）", { "碎石", "溪床" } },
 	{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快", { "沙", "沙灘" } },
 	{ "field", "田", "整好的空田可以撒種（sow）；作物靠雨水或旁邊的淡水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯",
 		{ "空田", "作物", "田土" } },
-	{ "fire", "火", "生火（start_fire）要火石，每次用掉一根枝柴、一根竹竿或一截殘柴；火邊可以煮飯、烤東西、把鍋裡的水燒開，人不會冷、濕衣服會乾；一根完好的柴大約燒半天，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地；夜裡的火光很遠都看得到，中間有山、有樹幹、有牆擋著就看不到；白天遠處看到的是煙，下雨、風大時煙會散掉", { "營火", "火堆" } },
+	{ "fire", "火", "生火（start_fire）要身上有一樣取火的東西，每次用掉一份柴（" .. island_items.fuel_names("、") .. "或殘柴）；火邊可以煮飯、烤東西、把鍋裡的水燒開，人不會冷、濕衣服會乾；一根完好的柴大約燒半天，燒到熄剩下一截殘柴；露天的火會被雨澆熄，還沒燒掉的柴留在原地；夜裡的火光很遠都看得到，中間有山、有樹幹、有牆擋著就看不到；白天遠處看到的是煙，下雨、風大時煙會散掉", { "營火", "火堆" } },
 	{ "crate", "貨箱", "裝東西的大木箱，搬不動，誰都打得開；走近才看得到裡面；拿用 pick_up，放進去是 put_down 的對象加「貨箱」",
 		{ "箱子", "箱" } },
 	{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件",
@@ -62,7 +62,20 @@ local function add(key, cat, zh, brief, more, aliases)
 end
 
 -- 一條配方講成一句：「竹竿×4、繩子×1；要用斧頭一類的工具；附近要有燒著的火」
-local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）", mortar = "木臼", rammer = "夯具" }
+local TOOL_GROUP_ZH = { axe = "斧頭（鐵斧、石斧都行）", blade = "刀或斧頭（刀、鐵斧、石斧都行）",
+	carve = "刀或尖石", mortar = "木臼", rammer = "夯具" }
+-- 這一類工具裡有做得慢的（石器；island_items.WORK_X）：照資料補一句「用石斧要 3.6 倍的時間」
+local function slow_note(group)
+	local slow = {}
+	for name, x in pairs(island_items.WORK_X) do
+		local def = core.registered_items[name]
+		if x ~= 1 and def and def.groups and (def.groups[group] or 0) > 0 then
+			slow[#slow + 1] = "用" .. item_zh(name) .. "要 " .. x .. " 倍的時間"
+		end
+	end
+	table.sort(slow)
+	return #slow > 0 and ("；" .. table.concat(slow, "、")) or ""
+end
 local function recipe_line(r)
 	local parts = {}
 	for name, n in pairs(r.ingredients) do
@@ -73,7 +86,7 @@ local function recipe_line(r)
 	if r.tool then
 		s = s .. "；工具：" .. item_zh(r.tool)
 	elseif r.tool_group then
-		s = s .. "；工具：" .. (TOOL_GROUP_ZH[r.tool_group] or r.tool_group)
+		s = s .. "；工具：" .. (TOOL_GROUP_ZH[r.tool_group] or r.tool_group) .. slow_note(r.tool_group)
 	end
 	if r.near_zh then
 		s = s .. "；" .. r.near_zh
@@ -82,9 +95,10 @@ local function recipe_line(r)
 	-- 要做多久：從配方的秒數換成世界裡的時間，不另外寫一份
 	local mins = r.mins
 	if mins >= 90 then
-		s = s .. "；約要 " .. string.format("%.1f", mins / 60):gsub("%.0$", "") .. " 個小時"
+		s = s .. "；" .. ((r.tool_group and slow_note(r.tool_group) ~= "") and "用鐵器" or "") .. "約要 " .. string.format("%.1f", mins / 60):gsub("%.0$", "") .. " 個小時"
 	else
-		s = s .. "；約要 " .. math.floor(mins / 10 + 0.5) * 10 .. " 分鐘"
+		s = s .. "；" .. ((r.tool_group and slow_note(r.tool_group) ~= "") and "用鐵器" or "")
+			.. "約要 " .. math.floor(mins / 10 + 0.5) * 10 .. " 分鐘"
 	end
 	return s
 end
@@ -216,6 +230,9 @@ local function build()
 		if sp.fiber then
 			parts[#parts + 1] = "葉子撕得出纖維（gather）"
 		end
+		local dw = island_items.DEADWOOD
+		parts[#parts + 1] = ("樹下撿得到%s（gather），一次約 %d 把，撿過要等約 %d 天才再有"):format(
+			item_zh(dw.item):gsub("（.*）", ""), dw.n, dw.regrow_days)
 		add("tree:" .. id, "樹木與野生植物", sp.zh, table.concat(parts, "；"), {}, {})
 	end
 	for id, sp in pairs(island_items.BUSH_SPECIES) do
@@ -226,6 +243,11 @@ local function build()
 	for _, w in ipairs(WORLD) do
 		add(w[1], "地方與東西", w[2], w[3], {}, w[4])
 	end
+	-- 火：取火的法子一種一句，從取火表印（SPEC §3.5.1「取火」）
+	for _, line in ipairs(island_items.igniter_lines()) do
+		by_key.fire.more[#by_key.fire.more + 1] = "取火的法子——" .. line
+	end
+	by_key.fire.more[#by_key.fire.more + 1] = "身上有好幾種取火的東西時照上面的先後用；對象寫了哪一種就用那一種"
 	-- 井：數字從「挖到一半的井」的定義印
 	local well = core.registered_nodes["island_nodes:well_pit"]._well
 	add("well", "地方與東西", "井",

@@ -13,14 +13,16 @@ local function item(name, desc, tex, stackmax, groups)
 end
 
 -- 工具（不可疊）。groups.axe＝能當斧頭用（屬性用資料定義，不比名字）；
--- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）
-item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1 })
+-- groups.blade＝有刃、砍得斷一根竹（刀和斧都行，配方寫 tool_group = "blade"）；
+-- groups.carve＝削得動木頭和竹（刀、尖石；木柄、削尖的竹竿、火鑽）；
+-- groups.steel＝鐵器，敲石英迸得出點得著火絨的火星（取火表 IGNITERS 的 with_group）
+item("axe", "斧頭", "axe", 1, { axe = 1, blade = 1, steel = 1 })
 item("stone_axe", "石斧", "stone_axe", 1, { axe = 1, blade = 1 })
 item("stone_pick", "石鎬", "stone_pick", 1, { pick = 1 })
 item("stone_sword", "石劍", "stone_sword", 1, { weapon = 2 }) -- 群組值＝殺傷力
 item("hoe", "鋤頭", "hoe", 1, { hoe = 1 })
 item("iron_pot", "鐵鍋", "pot")
-item("knife", "刀", "knife", 1, { weapon = 1, blade = 1 }) -- 短刃：能傷人獸，不如石劍
+item("knife", "刀", "knife", 1, { weapon = 1, blade = 1, carve = 1, steel = 1 }) -- 短刃：能傷人獸，不如石劍
 item("flint_steel", "火石", "flint")
 item("waterskin_empty", "水囊（空）", "skin_empty")
 item("waterskin_full", "水囊（滿）", "skin_full")
@@ -36,8 +38,10 @@ item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
 -- 能當柴燒的東西（SPEC §3.5.1 火堆）。frac＝燒得了「一根完好枝柴燒到熄」的幾分之幾；
 -- 順序＝生火沒指名用哪一種時先拿哪一種。
 -- 竹竿：能燒（SPEC §3.5.1，2027-01-01 加）；燒多久沒有文獻，暫與枝柴相同【假設】
+-- 枯枝：樹下撿的一把細枝，重量是枝柴的一半，燒一半的時間【假設：細枝其實燒得更快，沒有數字】
 island_items.FUEL = {
 	{ name = island_nodes.FIRE.whole_item, frac = 1 },
+	{ name = "island_items:deadwood", frac = 0.5 },
 	{ name = "island_items:bamboo_pole", frac = 1 },
 	{ name = island_nodes.FIRE.stub_item, frac = island_nodes.FIRE.stub_frac },
 }
@@ -52,7 +56,7 @@ item("sharp_bamboo", "削尖的竹竿", "sharp_bamboo", 10, { spear = 1 }) -- �
 item("bamboo_tube_empty", "竹筒（空）", "bamboo", 10)
 item("bamboo_tube_full", "竹筒（滿）", "bamboo", 10)
 item("handle", "木柄", "handle", 10)
-item("sharp_stone", "尖石", "sharp_stone", 10)
+item("sharp_stone", "尖石", "sharp_stone", 10, { carve = 1 })
 item("venison_raw", "生鹿肉（一塊）", "venison_raw", 60)
 item("venison_cooked", "熟鹿肉（一塊）", "venison_cooked", 60)
 item("dirt_pile", "土堆", "dirt_pile", 30)
@@ -66,9 +70,49 @@ item("fish_cooked", "烤魚", "fish_cooked", 30)
 item("mortar", "木臼", "mortar", 1, { mortar = 1 }) -- 木臼和杵：舂米去殼用
 item("rammer", "夯具（杵和模板）", "handle", 1, { rammer = 1 }) -- 版築用：木板夾成模、杵把土夯實
 
+-- 空手起步（SPEC §3.5.3「空手起步的鏈」、§3.5.1「取火」）：不靠船貨也取得到的柴與取火的器具
+item("deadwood", "枯枝（一把）", "branches", 30)
+item("fire_drill", "火鑽（鑽桿和底板）", "handle")
+
 -- ------------------------------------------------------------------
 -- 物品屬性資料（集中一處；單位寫在欄位名上）
 -- ------------------------------------------------------------------
+-- 樹下的枯枝（SPEC §3.5.3）：一棵樹一次撿得到幾把、撿過幾天後再有【假設：枯枝落量這次查無，取一棵樹一年幾公斤的量級】
+island_items.DEADWOOD = { item = "island_items:deadwood", n = 4, regrow_days = 365 }
+
+-- 石器比鐵器慢多少（SPEC §4.6）：用這件工具做同一件事要幾倍的時間（沒寫＝1，鐵器）。砍樹、加工都乘這個數。
+-- 3.6＝石斧對鋼斧砍倒同樣的樹的時間比（Saraydar & Shimada 1971，轉引；綜述 2–4 倍）；
+-- 尖石削木對鐵刀的倍數查無，沿用同一個數【假設】
+local STONE_WORK_X = 3.6
+island_items.WORK_X = {
+	["island_items:stone_axe"] = STONE_WORK_X,
+	["island_items:sharp_stone"] = STONE_WORK_X,
+}
+function island_items.work_x(name)
+	return island_items.WORK_X[name] or 1
+end
+
+-- 取火的法子（SPEC §3.5.1「取火」）。一種一筆，順序＝身上有好幾種時先用哪一種：
+--   item       身上要有的那樣東西
+--   with_group 還要身上有這個群組的任何一件（石英要配鐵器）；alone＝只有 item、沒有配的那一件時照實講的話
+--   tinder     要不要火絨（生起來的那一次用掉一份 TINDER）
+--   mins       試一次多久（模擬分鐘）
+--   p          生得起來的機會（0～1）：dry＝乾、damp＝潮（當天有雨，或下著雨但頭上有遮蔽）、rain＝淋著雨
+--   fail／fail_rain  沒生起來時照實講的話
+-- 耗損在磨損表（wear.lua）。數字的出處與哪些是【假設】：SPEC §3.5.1「取火」表
+island_items.IGNITERS = {
+	{ item = "island_items:flint_steel", mins = 14.4, p = { dry = 1, damp = 1, rain = 1 } },
+	{ item = "island_items:quartz", with_group = "steel", tinder = true, mins = 14.4,
+		p = { dry = 1, damp = 1, rain = 1 },
+		alone = "可是沒有鐵器可敲；石英敲石英迸出來的光點不著火" },
+	{ item = "island_items:fire_drill", tinder = true, mins = 24,
+		p = { dry = 0.8, damp = 0.3, rain = 0 },
+		fail = "鑽了好一陣，木頭冒了煙，沒有鑽出火",
+		fail_rain = "鑽木和火絨都被雨打濕了，鑽不出火" },
+}
+-- 火絨：點得著的乾草、纖維（順序＝先用哪一種）。乾濕沒做【假設：拿在手上的都算乾的】
+island_items.TINDER = { "island_items:thatch", "island_items:fiber" }
+
 -- 能吃的東西。順序＝沒指名要吃什麼時先拿哪一樣（熟的先）。
 -- kcal：一份的熱量；pathogen：吃下去的病原量（生食高）。
 -- 熱量出處見 SPEC 附錄 E：糙米 354、甘藷 86、魚可食部 100 kcal/100g、魚可食率 55%
@@ -113,7 +157,8 @@ item("taro", "芋頭（一斤裝）", "sweet_potato", 99)
 item("taro_cooked", "烤芋頭", "sweet_potato_cooked", 30)
 item("peanut", "花生（一斤裝）", "paddy", 99)
 for name, kg in pairs({ fiber = 0.5, rattan = 1, thatch = 3, stone = 2, coconut = 1.5, terminalia_nut = 0.1,
-	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6 }) do
+	pandanus_fruit = 1, taro = 0.6, taro_cooked = 0.5, peanut = 0.6,
+	deadwood = 1, fire_drill = 0.5 }) do -- 枯枝一把、火鑽一副的重量【假設】
 	island_items.KG["island_items:" .. name] = kg
 end
 -- 裝得了淡水的容器（SPEC §3.5.1）。一種容器一筆，順序＝沒指名時先用哪一種：
@@ -278,12 +323,12 @@ table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, patho
 -- 做法（配方）、重量、能不能吃、構件拆下來得回什麼由 island_guide 從資料自動補，這裡不重寫。
 island_items.USE = {
 	["island_items:axe"] = "砍樹用（chop_tree）",
-	["island_items:stone_axe"] = "砍樹用（chop_tree），跟鐵斧一樣用",
+	["island_items:stone_axe"] = ("砍樹用（chop_tree）；砍同一棵樹要花鐵斧 %s 倍的時間"):format(STONE_WORK_X),
 	["island_items:stone_sword"] = "兵器，比刀更能傷人和野獸（attack）",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米",
-	["island_items:knife"] = "削竹竿、削木柄的工具；也能傷人和野獸（attack）",
-	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一根枝柴、一根竹竿或一截殘柴",
+	["island_items:knife"] = "削竹竿、削木柄、削火鑽的工具；也能傷人和野獸（attack）",
+	["island_items:flint_steel"] = "生火用（start_fire），每次用掉一份柴",
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
 	["island_items:rice"] = "要煮過才能吃（cook_rice）：一斤米煮成三餐飯",
@@ -291,6 +336,7 @@ island_items.USE = {
 	["island_items:sweet_potato"] = "能種在整好的田裡（sow）；生吃又硬又澀",
 	["island_items:log"] = "砍倒樹得到的木料",
 	["island_items:branches"] = "生火的柴（start_fire）；砍倒樹會有（砍竹子沒有枝柴，竹竿本身能當柴）；一根燒到火熄，剩下一截殘柴",
+	["island_items:deadwood"] = "樹下撿來的（gather），不必有工具；能當柴生火（start_fire）；也能削成木柄、火鑽",
 	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire，對象寫「殘柴」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
 		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
 	["island_items:bamboo_pole"] = "砍倒竹子得到；也能當柴生火",
@@ -300,11 +346,11 @@ island_items.USE = {
 	["island_items:dirt_pile"] = "挖地得到（dig）；放下去變成一格土（place）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
 	["island_items:venison_raw"] = "打倒梅花鹿得到",
-	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子",
+	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子；能當火絨",
 	["island_items:rattan"] = "從黃藤採來（gather）；可以當繩子用",
-	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆",
+	["island_items:thatch"] = "在草地上割來（gather）；蓋茅草頂、和土做牆；能當火絨",
 	["island_items:stone"] = "在碎石地、溪床撿來（gather）；敲成尖石",
-	["island_items:sharp_stone"] = "石塊敲出來的；綁上木柄就是石斧、石劍",
+	["island_items:sharp_stone"] = ("石塊敲出來的；能削木頭和竹，要花刀 %s 倍的時間；綁上木柄就是石斧、石劍"):format(STONE_WORK_X),
 	["island_items:coconut"] = "從椰子樹摘來（gather）；吃的時候連椰子水一起喝，解一點渴",
 	["island_items:terminalia_nut"] = "夏秋從欖仁樹摘來（gather）",
 	["island_items:pandanus_fruit"] = "五六月從林投摘來（gather）",
@@ -364,6 +410,87 @@ end
 
 function island_items.kg(name)
 	return island_items.KG[name] or 1
+end
+
+-- 取火表講成話（通則與用法共用；數字照表）
+local function zh_short(name)
+	local d = core.registered_items[name]
+	return ((d and d.description or name):gsub("（.*）", ""))
+end
+-- 有這個群組的東西的名字（「刀、斧頭」），照名字排序，結果固定
+local function group_names(group)
+	local out = {}
+	for name, d in pairs(core.registered_items) do
+		if name:find("^island_items:") and d.groups and (d.groups[group] or 0) > 0 then
+			out[#out + 1] = zh_short(name)
+		end
+	end
+	table.sort(out)
+	return table.concat(out, "、")
+end
+island_items.group_names = group_names
+function island_items.tinder_names()
+	local out = {}
+	for i, name in ipairs(island_items.TINDER) do
+		out[i] = zh_short(name)
+	end
+	return table.concat(out, "、")
+end
+function island_items.fuel_names(sep, last)
+	local out = {}
+	for _, f in ipairs(island_items.FUEL) do
+		if f.name ~= island_nodes.FIRE.stub_item then
+			out[#out + 1] = zh_short(f.name)
+		end
+	end
+	return table.concat(out, sep or "、", 1, #out - 1) .. (last or sep or "、") .. out[#out]
+end
+-- 十次大約成幾次（0.8 → 「十次大約成八次」）
+local TEN_ZH = { "一", "二", "三", "四", "五", "六", "七", "八", "九" }
+local function odds_zh(p)
+	if p >= 1 then
+		return "都生得起來"
+	elseif p <= 0 then
+		return "生不起來"
+	end
+	return "十次大約成" .. TEN_ZH[math.max(1, math.min(9, math.floor(p * 10 + 0.5)))] .. "次"
+end
+-- 一種取火的法子一句（還沒有那樣物品的不講：石英由別的任務加）
+function island_items.igniter_line(ig)
+	if not core.registered_items[ig.item] then
+		return nil
+	end
+	local s = zh_short(ig.item)
+	if ig.with_group then
+		s = s .. "配鐵器（" .. group_names(ig.with_group) .. "）敲"
+	end
+	s = s .. "：" .. (ig.tinder and ("要火絨（" .. island_items.tinder_names() .. "），生起來的那一次用掉一份；") or "")
+		.. "試一次約 " .. math.floor(ig.mins + 0.5) .. " 分鐘"
+	if ig.p.dry >= 1 and ig.p.damp >= 1 and ig.p.rain >= 1 then
+		return s
+	end
+	return s .. "；不一定生得起來：天乾的時候" .. odds_zh(ig.p.dry) .. "，當天下過雨或下著雨躲在遮蔽下"
+		.. odds_zh(ig.p.damp) .. "，淋著雨" .. odds_zh(ig.p.rain) .. "；沒生起來柴和火絨都還在"
+end
+function island_items.igniter_lines()
+	local out = {}
+	for _, ig in ipairs(island_items.IGNITERS) do
+		out[#out + 1] = island_items.igniter_line(ig)
+	end
+	return out
+end
+-- 柴：燒多久照柴表講（枝柴是一根完好的柴，其餘講成它的幾成）
+for _, f in ipairs(island_items.FUEL) do
+	if f.name == island_items.DEADWOOD.item then
+		island_items.USE[f.name] = island_items.USE[f.name]
+			.. ("；一把燒的時間大約是一根枝柴的 %d 成，燒到火熄一樣剩下一截殘柴"):format(f.frac * 10 + 0.5)
+	end
+end
+for _, ig in ipairs(island_items.IGNITERS) do
+	if ig.item == "island_items:fire_drill" then
+		island_items.USE[ig.item] = "鑽木取火的器具：兩手搓鑽桿，抵著底板的凹孔鑽出火種；生火用（start_fire），每次用掉一份柴；"
+			.. island_items.igniter_line(ig):gsub("^.-：", "")
+	end
 end
 
 -- ------------------------------------------------------------------

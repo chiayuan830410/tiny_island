@@ -238,7 +238,7 @@ island_actors.ACTS_ON = {
 		fits = function(t)
 			return ((t.kind == "water" or t.kind == "sea") and "ctx") or (item_of(t) and is_container(t.item) and t.item)
 		end },
-	start_fire = { on = "柴（枝柴或竹竿）", none = "沒生火",
+	start_fire = { on = "柴（" .. island_items.fuel_names("、", "或") .. "）", none = "沒生火",
 		fits = function(t) return item_of(t) and is_fuel(t.item) and t.item end },
 	cook_rice = { on = "米", none = "沒煮",
 		fits = function(t)

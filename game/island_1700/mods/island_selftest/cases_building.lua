@@ -593,7 +593,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	T.eq(left_at(at, STUB), 6, "燒到一半熄掉：剩六截殘柴")
 	T.eq(left_at(at, BR), 0, "不是完好的柴")
 	-- 手上沒柴了
-	T.eq(T.intent(st, { action = "start_fire" }, 40), "手邊沒有柴（枝柴或竹竿）", "沒有柴")
+	T.eq(T.intent(st, { action = "start_fire" }, 40), "手邊沒有柴（枝柴、枯枝或竹竿）", "沒有柴")
 	-- 剛生起來就熄：還是完好的一根
 	clear_ground()
 	island_actors.add_raw(st, BR, 1)

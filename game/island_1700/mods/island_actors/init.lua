@@ -326,14 +326,15 @@ function island_actors.chop(st, tree_base)
 		st.act = { kind = "idle" }
 		return
 	end
-	local has_axe = island_actors.holds_group(st, "axe")
-	if not has_axe then
+	local axe = island_actors.entry_by_group(st, "axe")
+	if not axe then
 		st.wake = "手上沒有斧頭，砍不了樹"
 		st.act = { kind = "idle" }
 		return
 	end
-	-- 揮斧總秒數 ~ 幹高（近似胸徑）；竹子快得多
-	local secs = tree.is_bamboo and CHOP_S_BAMBOO or (#tree.trunk * CHOP_S_PER_TRUNK)
+	-- 揮斧總秒數 ~ 幹高（近似胸徑）；竹子快得多。石斧要幾倍的時間（island_items.WORK_X；SPEC §4.6）
+	local secs = (tree.is_bamboo and CHOP_S_BAMBOO or (#tree.trunk * CHOP_S_PER_TRUNK))
+		* island_items.work_x(axe.name)
 	-- 站位：樹基四鄰裡挑「腳下有地、身位是空」的格子
 	local stand = vector.offset(tree.base, 1, 0, 0)
 	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do

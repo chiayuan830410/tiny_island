@@ -452,3 +452,110 @@ case("遺體：階段照死後天數；叫法照認不認識與階段；身體�
 	T.eq(island_body.looks(b), "很渴、餓得沒力、很疲倦", "活人")
 	T.eq(island_body.looks(b, true), "嘴唇乾裂、眼窩凹陷、瘦得皮包骨", "遺體")
 end)
+
+-- SPEC §3.5.3「空手起步的鏈」、§3.5.1「取火」：不靠船貨也走得通，資料上逐項核對
+case("空手起步：採集得到的東西出發，照配方表做得出石斧和火鑽；取火表、柴表、石器的倍數齊全", function()
+	-- 徒手採得到的：枯枝、石塊、纖維、藤條、茅草（gather.lua 的來源；都不需要工具）
+	local have = { [island_items.DEADWOOD.item] = true, ["island_items:stone"] = true, ["island_items:fiber"] = true,
+		["island_items:rattan"] = true, ["island_items:thatch"] = true }
+	local function tool_ok(r)
+		if r.tool then
+			return have[r.tool]
+		end
+		if not r.tool_group then
+			return true
+		end
+		for name in pairs(have) do
+			local def = core.registered_items[name] -- 構件是方塊，不是工具
+			if def and (def.groups or {})[r.tool_group] then
+				return true
+			end
+		end
+		return false
+	end
+	-- 一輪一輪把做得出來的加進去，直到不再增加（不要火的配方才算：火是這條鏈的成果，不是前提）
+	local grew = true
+	while grew do
+		grew = false
+		for _, r in ipairs(island_items.RECIPES) do
+			local ok = not have[r.product] and not r.near_node and tool_ok(r)
+			for iname in pairs(r.ingredients) do
+				ok = ok and have[iname]
+			end
+			if ok then
+				have[r.product], grew = true, true
+			end
+		end
+	end
+	for _, name in ipairs({ "island_items:sharp_stone", "island_items:rope", "island_items:handle",
+		"island_items:fire_drill", "island_items:stone_axe" }) do
+		T.check(have[name], "空手做得出來：" .. name)
+	end
+	T.check(not have["island_items:axe"] and not have["island_items:flint_steel"], "鐵斧、火石仍然只有船上有")
+
+	-- 取火表：每一筆欄位齊全；至少有一種是空手做得出來的；要配的群組真的有物品
+	local reachable = false
+	for _, ig in ipairs(island_items.IGNITERS) do
+		T.check(ig.mins > 0, "試一次多久：" .. ig.item)
+		for _, k in ipairs({ "dry", "damp", "rain" }) do
+			T.check(ig.p[k] >= 0 and ig.p[k] <= 1 and (k == "dry" or ig.p[k] <= ig.p.dry), "機會在 0～1、越濕越難：" .. ig.item)
+		end
+		if ig.p.dry < 1 then
+			T.check(ig.fail and ig.fail_rain, "不一定成的要寫沒成的回報：" .. ig.item)
+		end
+		if ig.with_group then
+			T.check(ig.alone and island_items.group_names(ig.with_group) ~= "", "要配的那一類有東西：" .. ig.item)
+		end
+		reachable = reachable or (have[ig.item] and not ig.with_group)
+	end
+	T.check(reachable, "有一種取火的法子空手做得出來")
+	for _, name in ipairs(island_items.TINDER) do
+		T.check(core.registered_items[name] and have[name], "火絨是徒手採得到的：" .. name)
+	end
+	T.check((core.registered_items["island_items:knife"].groups.steel or 0) > 0
+		and not (core.registered_items["island_items:sharp_stone"].groups or {}).steel, "鐵器才敲得出火星，石頭不算")
+
+	-- 柴表：枯枝是另一種柴，燒得比枝柴短；說得出名字
+	local frac = {}
+	for _, f in ipairs(island_items.FUEL) do
+		T.check(core.registered_items[f.name], "柴是真的物品：" .. f.name)
+		frac[f.name] = f.frac
+	end
+	T.check(frac[island_items.DEADWOOD.item] < frac["island_items:branches"], "一把枯枝燒得比一根枝柴短")
+	T.eq(island_items.fuel_names("、", "或"), "枝柴、枯枝或竹竿", "柴的名字照表的順序（殘柴不列）")
+
+	-- 石器比鐵器慢；鐵的和石的都在身上時拿鐵的
+	T.eq(island_items.work_x("island_items:axe"), 1, "鐵斧是基準")
+	T.check(island_items.work_x("island_items:stone_axe") > 1 and island_items.work_x("island_items:sharp_stone") > 1, "石斧、尖石比較慢")
+	local st = fake({ { name = "island_items:stone_axe", count = 1, used = 300 }, { name = "island_items:axe", count = 1 },
+		{ name = "island_items:sharp_stone", count = 1 } })
+	T.eq(island_actors.entry_by_group(st, "axe").name, "island_items:axe", "鐵斧、石斧都有：用鐵斧（石斧比較舊也一樣）")
+	T.eq(island_actors.entry_by_group(st, "carve").name, "island_items:sharp_stone", "沒有刀：尖石也算削得動的工具")
+	st.held[#st.held + 1] = { name = "island_items:knife", count = 1 }
+	T.eq(island_actors.entry_by_group(st, "carve").name, "island_items:knife", "刀和尖石都有：用刀")
+
+	-- 生火的回報：沒有取火的東西、沒有火絨、沒有柴各講各的；火石不必火絨（原本的規則）
+	local bare = fake({ { name = "island_items:branches", count = 1 } })
+	island_actors.do_start_fire(bare, "")
+	T.eq(bare.wake, "身上沒有取得了火的東西，生不了火", "沒有取火的東西")
+	local d = fake({ { name = "island_items:fire_drill", count = 1 }, { name = "island_items:deadwood", count = 1 } })
+	island_actors.do_start_fire(d, "")
+	T.eq(d.wake, "手邊沒有火絨（茅草、纖維），生不了火", "火鑽要火絨")
+	d.held[#d.held + 1] = { name = "island_items:fiber", count = 1 }
+	island_actors.do_start_fire(d, "")
+	T.check(d.act.kind == "busy" and d.act.left == 24 * 60, "火鑽、火絨、柴都有：開始鑽，試一次 24 分鐘")
+	local f = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:fire_drill", count = 1 },
+		{ name = "island_items:deadwood", count = 1 } })
+	island_actors.do_start_fire(f, "")
+	T.check(f.act.kind == "busy" and f.act.hand == "island_items:flint_steel", "火石、火鑽都有：照表的順序先用火石，不必火絨")
+	f.act = { kind = "idle" }
+	f.held[#f.held + 1] = { name = "island_items:thatch", count = 1 }
+	island_actors.do_start_fire(f, "用火鑽")
+	T.eq(f.act.hand, "island_items:fire_drill", "對象寫了火鑽就用火鑽")
+
+	-- 通則的用法與磨損表
+	T.check(island_items.USE["island_items:deadwood"] and island_items.USE["island_items:fire_drill"], "枯枝、火鑽有用法")
+	T.eq(island_items.WEAR["island_items:fire_drill"].per, "use", "火鑽照次數耗")
+	T.check(island_items.igniter_line(island_items.IGNITERS[#island_items.IGNITERS]):find("十次大約成八次", 1, true),
+		"取火表講得成話：" .. island_items.igniter_line(island_items.IGNITERS[#island_items.IGNITERS]))
+end)
