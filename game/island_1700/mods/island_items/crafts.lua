@@ -9,7 +9,7 @@ island_items.RECIPES = {
 		product = "island_items:sharp_bamboo", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 1 },
 		tool = "island_items:knife",
-		secs = 30, -- 真實秒（受倍速影響）；約半模擬小時
+		mins = 36, -- 要做多久（模擬分鐘）
 		known = true,
 	},
 	{
@@ -18,7 +18,7 @@ island_items.RECIPES = {
 		product = "island_items:handle", count = 1,
 		ingredients = { ["island_items:branches"] = 2 },
 		tool = "island_items:knife",
-		secs = 25,
+		mins = 30,
 		known = true,
 	},
 	{
@@ -28,7 +28,7 @@ island_items.RECIPES = {
 		-- 石斧＝尖石綁上木柄（繩綁紮，消耗）
 		ingredients = { ["island_items:handle"] = 1, ["island_items:sharp_stone"] = 1,
 			["island_items:rope"] = 1 },
-		secs = 40,
+		mins = 48,
 		known = true,
 	},
 	{
@@ -37,7 +37,7 @@ island_items.RECIPES = {
 		product = "island_items:stone_pick", count = 1,
 		ingredients = { ["island_items:handle"] = 1, ["island_items:sharp_stone"] = 1,
 			["island_items:rope"] = 1 },
-		secs = 40,
+		mins = 48,
 		known = true,
 	},
 	{
@@ -46,7 +46,7 @@ island_items.RECIPES = {
 		product = "island_items:stone_sword", count = 1,
 		ingredients = { ["island_items:handle"] = 1, ["island_items:sharp_stone"] = 2,
 			["island_items:rope"] = 1 },
-		secs = 45,
+		mins = 54,
 		known = true,
 	},
 	{
@@ -55,7 +55,7 @@ island_items.RECIPES = {
 		product = "island_nodes:wooden_post", count = 1,
 		ingredients = { ["island_items:log"] = 1 },
 		tool_group = "axe", -- 鐵斧、石斧都行
-		secs = 35,
+		mins = 42,
 		known = true,
 	},
 	{
@@ -64,7 +64,7 @@ island_items.RECIPES = {
 		also = { "竹牆" },
 		product = "island_nodes:bamboo_wall", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 4, ["island_items:rope"] = 1 },
-		secs = 45,
+		mins = 54,
 		known = true,
 	},
 	{
@@ -73,7 +73,7 @@ island_items.RECIPES = {
 		also = { "竹頂", "屋頂" },
 		product = "island_nodes:bamboo_roof", count = 1,
 		ingredients = { ["island_items:bamboo_pole"] = 3, ["island_items:rope"] = 1 },
-		secs = 40,
+		mins = 48,
 		known = true,
 	},
 	{
@@ -83,7 +83,7 @@ island_items.RECIPES = {
 		-- 一段原木鑿出凹槽，連同一根杵
 		ingredients = { ["island_items:log"] = 1 },
 		tool_group = "axe",
-		secs = 50,
+		mins = 60,
 		known = true,
 	},
 	{
@@ -94,7 +94,7 @@ island_items.RECIPES = {
 		-- 稻穀舂去殼得糙米，重量約剩八成【假設：碾糙率查無定值，附錄 E】
 		ingredients = { ["island_items:paddy"] = 5 },
 		tool_group = "mortar",
-		secs = 40,
+		mins = 48,
 		known = true,
 	},
 	{
@@ -102,7 +102,7 @@ island_items.RECIPES = {
 		zh = "烤地瓜",
 		product = "island_items:sweet_potato_cooked", count = 1,
 		ingredients = { ["island_items:sweet_potato"] = 1 },
-		secs = 25,
+		mins = 30,
 		known = true,
 		near_node = "island_nodes:campfire",
 		near_zh = "附近要有燒著的火",
@@ -112,7 +112,7 @@ island_items.RECIPES = {
 		zh = "烤魚",
 		product = "island_items:fish_cooked", count = 1,
 		ingredients = { ["island_items:fish_raw"] = 1 },
-		secs = 20,
+		mins = 24,
 		known = true,
 		near_node = "island_nodes:campfire",
 		near_zh = "附近要有燒著的火",
@@ -123,7 +123,7 @@ island_items.RECIPES = {
 		also = { "熟鹿肉" },
 		product = "island_items:venison_cooked", count = 1,
 		ingredients = { ["island_items:venison_raw"] = 1 },
-		secs = 20,
+		mins = 24,
 		known = true,
 		near_node = "island_nodes:campfire", -- 場所條件：要在火邊
 		near_zh = "附近要有燒著的火",
@@ -132,19 +132,19 @@ island_items.RECIPES = {
 
 for _, r in ipairs({
 	{ id = "twine_fiber", zh = "搓繩", also = { "繩子", "搓繩子" }, product = "island_items:rope", count = 1,
-		ingredients = { ["island_items:fiber"] = 3 }, secs = 60 }, -- 三束纖維搓一捆【假設：搓繩速度查無】
+		ingredients = { ["island_items:fiber"] = 3 }, mins = 72 }, -- 三束纖維搓一捆【假設：搓繩速度查無】
 	{ id = "twine_rattan", zh = "藤繩", product = "island_items:rope", count = 1,
-		ingredients = { ["island_items:rattan"] = 2 }, secs = 30 },
+		ingredients = { ["island_items:rattan"] = 2 }, mins = 36 },
 	{ id = "knap", zh = "打石", also = { "尖石", "敲石", "打製石器" }, product = "island_items:sharp_stone", count = 1,
-		ingredients = { ["island_items:stone"] = 2 }, secs = 90 }, -- 一塊當錘、一塊敲出刃【假設：1–2 小時/件】
+		ingredients = { ["island_items:stone"] = 2 }, mins = 108 }, -- 一塊當錘、一塊敲出刃【假設：1–2 小時/件】
 	{ id = "thatch_roof", zh = "茅草頂", product = "island_nodes:thatch_roof", count = 1,
-		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, secs = 45 },
+		ingredients = { ["island_items:bamboo_pole"] = 2, ["island_items:thatch"] = 4, ["island_items:rope"] = 1 }, mins = 54 },
 	{ id = "bamboo_fence", zh = "竹籬", also = { "籬笆", "圍籬", "竹籬笆" }, product = "island_nodes:bamboo_fence", count = 1,
-		ingredients = { ["island_items:bamboo_pole"] = 2 }, secs = 30 }, -- 【假設：工時查無】
+		ingredients = { ["island_items:bamboo_pole"] = 2 }, mins = 36 }, -- 【假設：工時查無】
 	{ id = "earth_wall", zh = "土牆", also = { "土埆", "夾泥牆" }, product = "island_nodes:earth_wall", count = 1,
-		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, secs = 60 },
+		ingredients = { ["island_items:dirt_pile"] = 2, ["island_items:thatch"] = 1 }, mins = 72 },
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
-		ingredients = { ["island_items:taro"] = 1 }, secs = 30,
+		ingredients = { ["island_items:taro"] = 1 }, mins = 36,
 		near_node = "island_nodes:campfire", near_zh = "附近要有燒著的火" },
 }) do
 	r.known = true
@@ -159,7 +159,7 @@ for _, m in ipairs(island_items.MEATS) do
 		also = { "熟" .. m.zh },
 		product = "island_items:" .. m.id .. "_cooked", count = 1,
 		ingredients = { ["island_items:" .. m.id .. "_raw"] = 1 },
-		secs = 20,
+		mins = 24,
 		known = true,
 		near_node = "island_nodes:campfire",
 		near_zh = "附近要有燒著的火",

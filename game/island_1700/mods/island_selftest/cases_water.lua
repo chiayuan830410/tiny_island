@@ -104,6 +104,32 @@ case("觀察者：全島面板與常駐摘要組得出來", function()
 	T.remove(a)
 end)
 
+-- 不在這裡叫的指令（會真的改動世界）：指令名 → 為什麼
+local COMMANDS_NOT_CALLED = { slice = "會真的放兩個人上島" }
+
+case("觀察者：每個指令都叫得動，不會讓伺服器當掉", function()
+	local g = T.flat(300, 260)
+	local a = T.actor(g, {}, { name = "丁某" })
+	a.ship = "east"
+	local tier = island_speed.label()
+	local called = 0
+	for name, def in pairs(core.registered_chatcommands) do
+		if (def.mod_origin or ""):find("^island_") and not COMMANDS_NOT_CALLED[name] then
+			-- 沒帶參數、帶一個對不上的參數、指名這個角色：三種都不能炸（下指令的人不在線上也一樣）
+			for _, param in ipairs({ "", "沒有這個", "丁某", tostring(a.id) }) do
+				local ok, err = pcall(def.func, "不在線上的人", param)
+				T.check(ok, "/" .. name .. " " .. param .. " 炸了：" .. tostring(err))
+			end
+			called = called + 1
+		end
+	end
+	T.check(called >= 8, "叫到的指令數：" .. called)
+	island_speed.set(island_speed.tier(tier).mult) -- /speed 換過檔，換回來
+	local ok, list = core.registered_chatcommands["who"].func("不在線上的人", "")
+	T.check(ok and list:find("#" .. a.id .. "　丁某", 1, true) and list:find("站著", 1, true), "/who 列得出人和他在做什麼：" .. tostring(list))
+	T.remove(a)
+end)
+
 case("走路：被崖壁擋住，回報講的是地勢太陡不是樹", function()
 	local g = T.flat(300, 280)
 	for dz = -12, 12 do
@@ -402,24 +428,11 @@ case("通則：拿著、看到的東西各附一句；查得到全文；查不�
 	local txt = table.concat(snap["通則"], "｜")
 	T.check(txt:find("水囊（空）：站在淡水邊可以裝滿（fill_waterskin）", 1, true), "身上的東西有一句：" .. txt)
 	T.check(txt:find("竹竿：", 1, true), "看到的東西也有一句：" .. txt)
-	T.eq(snap["查到的通則"], nil, "沒查就沒有全文")
-
-	T.intent(st, { action = "consult", target = "竹牆" }, 20)
-	local function consulted()
-		return table.concat(island_actors.snapshot(st)["查到的通則"] or {}, "｜")
-	end
-	T.check(consulted():find("竹竿×4、繩子×1", 1, true), "查得到竹牆怎麼做：" .. consulted())
-	T.eq(T.intent(st, { action = "consult", target = "飛機" }, 20), "通則裡沒有「飛機」這一條", "查不到會講")
-	-- 查過的留最近三條：下一輪不會忘了剛查過什麼
-	T.check(consulted():find("【竹牆", 1, true), "查過的還在：" .. consulted())
-	T.intent(st, { action = "consult", target = "火" }, 20)
-	T.check(consulted():find("枝柴或一根竹竿", 1, true), "火的條目講得出要什麼柴：" .. consulted())
-	T.intent(st, { action = "consult", target = "竹竿" }, 20)
-	T.intent(st, { action = "consult", target = "火" }, 20)
-	T.eq(#island_actors.snapshot(st)["查到的通則"], 3, "重查同一條不佔新位子")
-	T.intent(st, { action = "consult", target = "枝柴" }, 20)
-	T.check(not consulted():find("【竹牆", 1, true) and #island_actors.snapshot(st)["查到的通則"] == 3,
-		"只留最近三條：" .. consulted())
+	-- consult 拿掉了（全文每一輪都在提示詞最後）：舊對話的慣性回了它，照實講沒有這個動作，不會出事
+	local wake = T.intent(st, { action = "consult", target = "竹牆" }, 20)
+	T.eq(wake, "沒有「consult」這個動作，什麼也沒做", "回了 consult")
+	T.eq(island_actors.snapshot(st)["查到的通則"], nil, "快照沒有「查到的通則」欄")
+	T.check(island_actors.snapshot(st)["通則"], "「通則」欄還在")
 
 	-- 每一條配方都查得到；每一種動物、作物都有條目
 	for _, r in ipairs(island_items.RECIPES) do

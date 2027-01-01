@@ -18,37 +18,31 @@ end
 island_actors.death_hooks = {} -- fn(st, cause)：有人死了（給開局 mod 記名冊）
 local next_id = 0
 
-local WALK_SPEED = 2.6 -- m/s（約時速 9.4 km 的 60%，Tobler 無路近似【假設】）
-local CHOP_SEC_PER_CM = 1.0 -- 每公分胸徑揮斧秒數的占位值【假設，之後接品質/熟練】
+-- 時間的單位一律是模擬秒、速度是公尺／模擬秒（SPEC §5：世界只有一個時鐘）。
+-- 乘上 island_clock.scale() 才是畫面上的真實秒。
+local WALK_MPS = 2.6 -- 走路（公尺／模擬秒；約時速 9.4 km，Tobler 無路近似【假設】）
+local SWIM_FACTOR = 0.5 -- 在水裡前進的速度是走路的幾成【假設】
+local RUN_FACTOR = 1.5  -- 追獵用跑的，是走路的幾倍【假設】
+local CHOP_S_PER_TRUNK = 864 -- 樹幹每一格高要揮斧多久（模擬秒；14.4 分鐘）【假設，之後接品質/熟練】
+local CHOP_S_BAMBOO = 720    -- 砍一叢竹（模擬秒；12 分鐘）【假設】
+local PICKUP_S = 1.5         -- 彎腰撿、從箱裡拿要多久（模擬秒）
+island_actors.PICKUP_S = PICKUP_S
+local HUNT_GIVE_UP_S = 90    -- 追這麼久還追不上就放棄（模擬秒）
+local HUNT_LOST_M = 50       -- 獵物跑到這麼遠就追丟了（公尺）
+local STRIKE_REACH_M = 1.9   -- 這麼近才打得到（公尺）
+local STRIKE_EVERY_S = 1.2   -- 揮一下要多久（模擬秒）
+local BREATH_ALERT_S = 4     -- 頭在水裡這麼久，人會驚覺喘不過氣（模擬秒）
+local DROWN_S = 40           -- 頭在水裡這麼久就溺死（模擬秒）【假設】
+local WALK_CHAIN_MAX = 8     -- 一小步裡最多接著走幾段（小腦接的路；擋住無窮迴圈）
+local NEAR_ENOUGH_M = 1.5    -- 目的地那一格站不進去（樹、貨箱）時，走到這麼近就算到了（公尺）
 
-local CLIMB_M = 2.3 -- 人手腳並用爬得上去的落差（公尺）；實體的 stepheight 用同一個數
+local CLIMB_M = 2.3 -- 人手腳並用爬得上去的落差（公尺）
 island_actors.CLIMB_M = CLIMB_M
 local FOOT_REACH_M = 0.6     -- 人在水裡，腳下這麼近有地就算踩得到底（公尺）
-local BLOCK_SEC = 6          -- 這麼久沒有往前進，算被擋住（秒）
-local STEEP_CHECK_SEC = 1.5  -- 沒往前進這麼久就先看是不是地勢太陡（秒）
 local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（公尺），左右輪流
-
--- 往 target 的方向兩步之內，地面是不是一下子高出 CLIMB_M 以上（陡坡、崖壁）。
--- 走不過去的時候要老實講是被什麼擋住：以前一律說成「樹木草叢」
-local function steep_ahead(pos, target)
-	local dir = vector.direction(pos, { x = target.x, y = pos.y, z = target.z })
-	for d = 1, 2 do
-		local x, z = math.floor(pos.x + dir.x * d + 0.5), math.floor(pos.z + dir.z * d + 0.5)
-		for y = math.floor(pos.y) + 12, math.floor(pos.y) + 1, -1 do
-			local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
-			-- 竹叢、貨箱、搭起來的構件是擋路的東西，不是陡坡：交給繞路處理
-			-- （測試局：前面是竹叢，地勢欄寫緩坡，卻連續回報「太陡爬不上去」三十幾次）
-			if def and def.walkable and not (def.groups.tree or def.groups.leaves or def.groups.bamboo
-				or def.groups.crate or def.groups.buildpart) then
-				if y + 0.5 - pos.y > CLIMB_M then
-					return true
-				end
-				break
-			end
-		end
-	end
-	return false
-end
+-- 人怎麼走（island_move 的參數）：爬得上多高、身體多高、浮在水裡時腳在水面下多深（頭露在外面）
+local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0 }
+island_actors.BODY = BODY
 
 -- ------------------------------------------------------------------
 -- 實體
@@ -63,29 +57,16 @@ core.register_entity("island_actors:person", {
 		mesh = "island_person.obj", -- 方塊人（10 單位＝1 格，人高 18 單位）
 		visual_size = { x = 1, y = 1, z = 1 },
 		textures = { "island_person_blue.png" },
-		physical = true,
-		collide_with_objects = true,
+		-- 不交給引擎的碰撞與重力：位置全部由 island_move 算（SPEC §5「移動的做法」）
+		physical = false,
 		collisionbox = { -0.3, 0.0, -0.3, 0.3, 1.7, 0.3 },
 		selectionbox = SELECT_STANDING, -- 點選範圍＝整個身體（預設只有腳底半格）
 		pointable = true,
-		stepheight = CLIMB_M, -- 人能手腳並用爬上兩格落差（溪溝、矮坎），不然四條溪會把島切成四塊
 		static_save = false, -- 角色由 actors 表管理與重生，不靠引擎存實體
 		nametag = "",
 		nametag_color = "#FFFFFF",
 		nametag_bgcolor = "#00000066",
 	},
-
-	on_activate = function(self, staticdata)
-		self.object:set_acceleration({ x = 0, y = -9.8, z = 0 })
-	end,
-
-	on_step = function(self, dtime)
-		local st = self._st
-		if not st then
-			return
-		end
-		island_actors.step(st, self, dtime)
-	end,
 
 	-- 觀察者點人（左右鍵都行）→ 檢視面板（island_observer 提供；單向，不影響世界）
 	on_rightclick = function(self, clicker)
@@ -264,6 +245,49 @@ local function say_bubble(st, text)
 	end)
 end
 
+-- ------------------------------------------------------------------
+-- 動作紀錄（SPEC §7）：每個決定落地記一行「開始」、做完記一行「結束」，給事後分析用
+-- （身體有多少時間在走、在做事、站著、睡著）。名字會重複，所以每行都帶船與編號。
+-- ------------------------------------------------------------------
+-- 身體實際在做什麼：由動作種類決定；站著做的事（說話、張望、歇著）在動作上另外標 state
+local KIND_STATE = {
+	walk = "walk", hunt = "walk",
+	chop = "work", work = "work", pickup = "work", busy = "work",
+	sleep = "sleep", idle = "stand", drinkarrive = "stand",
+}
+function island_actors.body_state(st)
+	return st.act.state or KIND_STATE[st.act.kind] or "stand"
+end
+
+local function act_log(st, ev, fields)
+	fields.ev, fields.ship, fields.id, fields.name = ev, st.ship or "", st.id, st.name
+	fields.speed = island_speed.label() -- 當下的倍速檔
+	core.log("action", "[actor_act] " .. core.write_json(fields))
+end
+island_actors.act_log = act_log
+
+-- 手上這個決定結束了（做完、做不成、被打斷、人死了）
+function island_actors.act_end(st, result)
+	local cur = st.cur
+	if not cur then
+		return
+	end
+	st.cur = nil
+	st.last_act = { action = cur.action, target = cur.target, result = result or st.wake or "",
+		sim_s = math.floor((island_clock.now() - cur.t0) * 10 + 0.5) / 10, states = cur.by }
+	island_actors.act_log(st, "end", table.copy(st.last_act))
+end
+
+-- 一個新的決定落地了（小腦自己接的下一段不算新的決定）
+function island_actors.act_begin(st, intent)
+	island_actors.act_end(st, "被新的決定打斷")
+	st.cur = { action = intent.action or "", target = intent.target or "", t0 = island_clock.now(), by = {} }
+	island_actors.act_log(st, "start", { action = st.cur.action, target = st.cur.target, state = island_actors.body_state(st) })
+	if st.act.kind == "idle" then
+		island_actors.act_end(st) -- 立刻就有結果的事
+	end
+end
+
 local function log_event(st, text)
 	st.log[#st.log + 1] = text
 	if #st.log > 60 then
@@ -302,7 +326,7 @@ function island_actors.chop(st, tree_base)
 		return
 	end
 	-- 揮斧總秒數 ~ 幹高（近似胸徑）；竹子快得多
-	local secs = (tree.is_bamboo and 10 or (#tree.trunk * 12)) * CHOP_SEC_PER_CM
+	local secs = tree.is_bamboo and CHOP_S_BAMBOO or (#tree.trunk * CHOP_S_PER_TRUNK)
 	-- 站位：樹基四鄰裡挑「腳下有地、身位是空」的格子
 	local stand = vector.offset(tree.base, 1, 0, 0)
 	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
@@ -323,7 +347,7 @@ function island_actors.chop(st, tree_base)
 end
 
 function island_actors.pick_up_nearby(st)
-	st.act = { kind = "pickup", left = 1.5 }
+	st.act = { kind = "pickup", left = PICKUP_S }
 end
 
 function island_actors.holds(st, itemname)
@@ -395,23 +419,130 @@ function island_actors.holds_group(st, group)
 end
 
 -- ------------------------------------------------------------------
--- 逐步執行
+-- 逐步執行：由世界時鐘一小步一小步推（island_clock.on_tick）
 -- ------------------------------------------------------------------
-function island_actors.step(st, lua, dtime)
+local function stop_walk(st, wake)
+	st.queue = nil
+	st.act = { kind = "idle" }
+	st.wake = wake
+end
+
+-- 走不過去了（why＝"steep" 地勢太陡／"obstacle" 被東西擋住）。回傳 true＝換了一條路，接著走
+local function walk_blocked(st, a, pos, why)
+	-- 要去的那一格本身站不進去（樹、貨箱、搭起來的東西）：走到旁邊就算到了
+	if st.path_i >= #st.path
+		and vector.distance({ x = pos.x, y = 0, z = pos.z }, { x = a.target.x, y = 0, z = a.target.z }) <= NEAR_ENOUGH_M then
+		st.path, st.path_i = {}, 1
+		return true
+	end
+	-- 大障礙交還給人（SPEC §4.3）：前面是爬不上去的陡坡崖壁就立刻停，不左右亂試
+	if why == "steep" and not st.in_water then
+		stop_walk(st, "前面的地勢太陡，爬不上去")
+		return false
+	end
+	-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
+	if st.queue and st.queue.kind == "chop" and vector.distance(pos, st.queue.base) < 2.6 then
+		st.act = st.queue
+		st.queue = nil
+		return false
+	end
+	-- 小障礙世界自己繞：左右輪流、越繞越遠（人在林子裡本來就會繞樹）
+	a.detour = (a.detour or 0) + 1
+	if DETOUR_M[a.detour] then
+		local dir = vector.direction(pos, { x = a.target.x, y = pos.y, z = a.target.z })
+		local side = (a.detour % 2 == 1) and 1 or -1
+		local via = {
+			x = pos.x - dir.z * DETOUR_M[a.detour] * side,
+			y = pos.y,
+			z = pos.z + dir.x * DETOUR_M[a.detour] * side,
+		}
+		st.path = { via, a.target }
+		st.path_i = 1
+		return true
+	end
+	stop_walk(st, st.in_water and "在水裡撲騰了半天，沒能游到那邊"
+		or "被樹木草叢擋著，繞了幾次都擠不過去")
+	return false
+end
+
+-- 往前走 budget 個模擬秒。這一段走完、小腦又接了下一段，回傳沒用完的模擬秒（接著走，不會每段頓一下）
+local function walk_some(st, budget)
+	local a, obj = st.act, st.obj
+	local pos = obj:get_pos()
+	local stam = st.body and island_body.stamina_factor(st.body) or 1
+	local speed = WALK_MPS * (st.in_water and SWIM_FACTOR or 1) * stam
+	local dist = speed * budget
+	local leftover
+	for _ = 1, 64 do -- 一小步裡最多換幾次目標點（路徑點、繞路）
+		local wp = st.path and st.path[st.path_i]
+		if not wp then
+			-- 走完這一段馬上接下一段（小腦自己接的路）
+			if st.queue and st.queue.now then
+				local q = st.queue
+				st.queue = nil
+				st.act = { kind = "idle" }
+				obj:move_to(pos, true)
+				q.done(st)
+				leftover = dist / speed
+			else
+				st.act = st.queue or { kind = "idle" }
+				st.queue = nil
+				if st.act.kind == "idle" then
+					st.wake = "到了"
+				end
+			end
+			break
+		end
+		local np, moved, status = island_move.advance(pos, wp.x, wp.z, dist, BODY)
+		if moved > 0 then
+			obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = np.x, y = pos.y, z = np.z }))) -- 面向走的方向
+		end
+		pos, dist = np, dist - moved
+		if status == "arrived" then
+			st.path_i = st.path_i + 1
+		elseif status == "unloaded" then
+			-- 前面的地還沒載入：先叫引擎載，這一小步原地等（時間照過）
+			core.load_area(vector.offset(pos, -32, -24, -32), vector.offset(pos, 32, 24, 32))
+			break
+		elseif status then
+			obj:move_to(pos, true)
+			if not walk_blocked(st, a, pos, status) then
+				return nil
+			end
+		else
+			break -- 這一小步的路程用完了
+		end
+	end
+	obj:move_to(pos, true) -- 給畫面的是平順的位移，不是瞬間跳過去
+	st.last_pos = pos
+	return leftover
+end
+
+function island_actors.step(st, dt, real_dt, first)
 	local a = st.act
 	local obj = st.obj
+	local pos = obj:get_pos()
+	if not pos then
+		return
+	end
 	-- 不在睡就恢復站姿（睡覺時是躺平的）
 	if st.lying and a.kind ~= "sleep" then
 		island_actors.pose(st, false)
 	end
-	update_hand(st) -- 手上的東西跟著動作換
-	-- 跨 mapblock 就換一批鎖住的區塊
-	local pos = obj:get_pos()
-	keep_loaded(st, pos)
+	if first then
+		update_hand(st) -- 手上的東西跟著動作換
+		keep_loaded(st, pos) -- 跨 mapblock 就換一批鎖住的區塊；鎖定還沒生效就盯著（island_core/loaded.lua）
+		-- 重力與浮力：腳下沒東西就落到底，在水裡就浮著（頭露出水面）
+		local y = island_move.stand(pos.x, pos.z, pos.y, BODY)
+		if y and math.abs(y - pos.y) > 0.01 then
+			pos.y = y
+			obj:move_to(pos, true)
+		end
+	end
 	st.last_pos = pos -- 實體萬一被引擎收走，從這裡接回來（island_actors.body）
 	st.last_yaw = obj:get_yaw()
 
-	-- 水的物理（SPEC §4.1）：浮力、划水、憋氣與溺水
+	-- 人在水裡（SPEC §4.1）：泡到哪、踩不踩得到底、憋氣與溺水
 	local function is_liquid(dy)
 		local def = core.registered_nodes[core.get_node(vector.offset(pos, 0, dy, 0)).name]
 		return def and def.liquidtype and def.liquidtype ~= "none"
@@ -424,31 +555,15 @@ function island_actors.step(st, lua, dtime)
 	local under = core.registered_nodes[core.get_node(vector.offset(pos, 0, -FOOT_REACH_M, 0)).name]
 	st.on_bottom = body_in and under ~= nil and under.walkable or false
 	if head_in then
-		obj:set_acceleration({ x = 0, y = 6.0, z = 0 }) -- 浮力推回水面（本能：頭要出水）
-	elseif body_in then
-		obj:set_acceleration({ x = 0, y = 0, z = 0 }) -- 踩水持平：頭穩在水面上
-	else
-		obj:set_acceleration({ x = 0, y = -9.8, z = 0 })
-	end
-	if body_in then
-		-- 水的阻尼：限制垂直速度，不然會在水面上下彈跳、頭反覆沒入
-		local vv = obj:get_velocity()
-		if vv.y > 1.2 then
-			obj:set_velocity({ x = vv.x, y = 1.2, z = vv.z })
-		elseif vv.y < -1.2 then
-			obj:set_velocity({ x = vv.x, y = -1.2, z = vv.z })
-		end
-	end
-	if head_in then
-		st.submerged = (st.submerged or 0) + dtime
-		if st.submerged > 4 and not st.breath_alerted then
+		st.submerged = (st.submerged or 0) + dt
+		if st.submerged > BREATH_ALERT_S and not st.breath_alerted then
 			st.breath_alerted = true
 			st.wake = "頭浸在水裡，喘不過氣"
 			st.queue = nil
 			st.act = { kind = "idle" } -- 中斷手上的事，讓大腦立刻反應
 			return
 		end
-		if st.submerged > 40 then
+		if st.submerged > DROWN_S then
 			island_actors.die(st, "溺水")
 			return
 		end
@@ -457,105 +572,25 @@ function island_actors.step(st, lua, dtime)
 		st.breath_alerted = false
 	end
 	if a.kind == "idle" then
-		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		return
 	end
 
 	if a.kind == "walk" then
-		local pos = obj:get_pos()
-		-- 走不到就放棄（不能讓任何角色永遠卡死在推牆）
-		a.t = (a.t or 0) + dtime
-		local dleft = vector.distance(pos, a.target)
-		if not a.best or dleft < a.best - 0.3 then
-			a.best = dleft
-			a.t = 0
-		end
-		-- 大障礙交還給人（SPEC §4.3）：前面是爬不上去的陡坡崖壁就立刻停，不左右亂試
-		local aim = (st.path and st.path[st.path_i]) or a.target
-		if a.t > STEEP_CHECK_SEC and not st.in_water and steep_ahead(pos, aim) then
-			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
-			st.queue = nil
-			st.act = { kind = "idle" }
-			st.wake = "前面的地勢太陡，爬不上去"
-			return
-		end
-		if a.t > BLOCK_SEC then
-			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
-			-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
-			if st.queue and st.queue.kind == "chop"
-				and vector.distance(pos, st.queue.base) < 2.6 then
-				st.act = st.queue
-				st.queue = nil
-				return
+		local budget = dt
+		for _ = 1, WALK_CHAIN_MAX do
+			budget = walk_some(st, budget)
+			if not budget or budget <= 0 or st.dead or st.act.kind ~= "walk" then
+				break
 			end
-			-- 小障礙世界自己繞：左右輪流、越繞越遠（人在林子裡本來就會繞樹）
-			a.detour = (a.detour or 0) + 1
-			if DETOUR_M[a.detour] then
-				local dir = vector.direction(pos, a.target)
-				local side = (a.detour % 2 == 1) and 1 or -1
-				local via = {
-					x = pos.x - dir.z * DETOUR_M[a.detour] * side,
-					y = pos.y,
-					z = pos.z + dir.x * DETOUR_M[a.detour] * side,
-				}
-				st.path = { via, a.target }
-				st.path_i = 1
-				a.t = 0
-				a.best = nil
-				return
-			end
-			st.queue = nil
-			st.act = { kind = "idle" }
-			st.wake = st.in_water and "在水裡撲騰了半天，沒能游到那邊"
-				or "被樹木草叢擋著，繞了幾次都擠不過去"
-			return
-		end
-		local wp = st.path and st.path[st.path_i]
-		if not wp then
-			-- 走完這一段馬上接下一段（小腦自己接的路）：不煞車，人不會每 25 公尺頓一下
-			if st.queue and st.queue.now then
-				local q = st.queue
-				st.queue = nil
-				st.act = { kind = "idle" }
-				q.done(st)
-				return
-			end
-			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
-			st.act = st.queue or { kind = "idle" }
-			st.queue = nil
-			if st.act.kind == "idle" then
-				st.wake = "到了"
-			end
-			return
-		end
-		local d = vector.distance({ x = pos.x, y = 0, z = pos.z }, { x = wp.x, y = 0, z = wp.z })
-		if d < 0.4 then
-			st.path_i = st.path_i + 1
-			return
-		end
-		local dir = vector.direction(pos, { x = wp.x, y = pos.y, z = wp.z })
-		local v = obj:get_velocity()
-		local stam = st.body and island_body.stamina_factor(st.body) or 1
-		local speed = (st.in_water and WALK_SPEED * 0.5 or WALK_SPEED)
-			* island_speed.movemult() * stam
-		-- 這一步不能跨過頭：5 倍速時一步有一公尺多，衝過頭會多走到水裡、火裡
-		speed = math.min(speed, 0.5 * d / math.max(dtime, 0.01)) -- 0.5：每步的時間長短不一，留一半餘裕
-		obj:set_yaw(core.dir_to_yaw(dir)) -- 面向走的方向
-		obj:set_velocity({ x = dir.x * speed, y = v.y, z = dir.z * speed })
-		-- 卡住偵測：貼著障礙就小跳
-		if vector.length({ x = v.x, y = 0, z = v.z }) < 0.2 and math.abs(v.y) < 0.1 then
-			obj:set_velocity({ x = dir.x * WALK_SPEED, y = 5.2, z = dir.z * WALK_SPEED })
 		end
 		return
 	end
 
 	if a.kind == "chop" then
-		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		obj:set_yaw(core.dir_to_yaw(vector.direction(pos, a.base))) -- 面向樹
-		a.left = a.left - dtime * island_speed.simmult()
-			* (st.body and island_body.stamina_factor(st.body) or 1) -- 累了掄斧變慢
-		-- 揮斧的可見回饋：木屑粒子
-		a.ptimer = (a.ptimer or 0) - dtime
+		a.left = a.left - dt * (st.body and island_body.stamina_factor(st.body) or 1) -- 累了掄斧變慢
+		-- 揮斧的可見回饋：木屑粒子（畫面效果，照真實秒）
+		a.ptimer = (a.ptimer or 0) - real_dt
 		if a.ptimer <= 0 then
 			a.ptimer = 1.0
 			core.add_particlespawner({
@@ -590,25 +625,24 @@ function island_actors.step(st, lua, dtime)
 			st.wake = "獵物不見了"
 			return
 		end
-		a.t = (a.t or 0) + dtime
+		a.t = (a.t or 0) + dt
 		local d = vector.distance(pos, tp)
-		if a.t > 90 then
+		if a.t > HUNT_GIVE_UP_S then
 			st.act = { kind = "idle" }
 			st.wake = "追了半天追不上，讓牠跑了"
 			return
 		end
-		if d > 50 then
+		if d > HUNT_LOST_M then
 			st.act = { kind = "idle" }
 			st.wake = "獵物跑遠了，追丟了"
 			return
 		end
 		local dirh = vector.direction(pos, { x = tp.x, y = pos.y, z = tp.z })
 		obj:set_yaw(core.dir_to_yaw(dirh))
-		if d < 1.9 then
-			obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
-			a.cool = (a.cool or 0) - dtime
+		a.cool = (a.cool or 0) - dt
+		if d < STRIKE_REACH_M then
 			if a.cool <= 0 then
-				a.cool = 1.2
+				a.cool = STRIKE_EVERY_S
 				local dead, zh = island_animals.hurt(a.prey, island_actors.strike_damage(st))
 				if dead then
 					island_actors.log_event(st, "獵倒了一隻" .. (zh or "動物"))
@@ -618,21 +652,19 @@ function island_actors.step(st, lua, dtime)
 				end
 			end
 		else
-			-- 追獵用跑的（約步行的 1.5 倍）；體力差跑不快
+			-- 追獵用跑的；體力差跑不快。只追到打得到的距離，不衝過頭
 			local stam = st.body and island_body.stamina_factor(st.body) or 1
-			local spd = WALK_SPEED * 1.5 * island_speed.movemult() * stam
-			local v = obj:get_velocity()
-			obj:set_velocity({ x = dirh.x * spd, y = v.y, z = dirh.z * spd })
-			if vector.length({ x = v.x, y = 0, z = v.z }) < 0.2 and math.abs(v.y) < 0.1 then
-				obj:set_velocity({ x = dirh.x * spd, y = 5.2, z = dirh.z * spd })
-			end
+			local run = math.min(WALK_MPS * RUN_FACTOR * stam * dt, d - STRIKE_REACH_M * 0.8)
+			local np = island_move.advance(pos, tp.x, tp.z, run, BODY)
+			obj:move_to(np, true)
+			st.last_pos = np
 		end
 		return
 	end
 
 	if a.kind == "busy" then
-		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
-		a.left = a.left - dtime * (a.thinking and 1 or island_speed.simmult()) -- 思考等的是真實網路，不能加速
+		-- 等模型（thinking）、等大腦服務重試（real）等的是真實網路，照真實秒；其餘都是模擬秒
+		a.left = a.left - ((a.thinking or a.real) and real_dt or dt)
 		if a.left <= 0 then
 			st.act = { kind = "idle" }
 			if a.done then
@@ -647,7 +679,6 @@ function island_actors.step(st, lua, dtime)
 	-- 一格一格做的活（整地、播種、收割、撒網）：每做完一格世界就變一點，
 	-- 中途被打斷，做完的部分留在世界裡（SPEC §4.3「動作可以中途放棄」）
 	if a.kind == "work" then
-		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		local tp = a.todo[a.i]
 		if not tp then
 			st.act = { kind = "idle" }
@@ -657,12 +688,11 @@ function island_actors.step(st, lua, dtime)
 		if tp.x then
 			obj:set_yaw(core.dir_to_yaw(vector.direction(pos, { x = tp.x, y = pos.y, z = tp.z })))
 		end
-		a.left = a.left - dtime * island_speed.simmult()
-			* (st.body and island_body.stamina_factor(st.body) or 1)
+		a.left = a.left - dt * (st.body and island_body.stamina_factor(st.body) or 1)
 		if a.left <= 0 then
 			a.each(st, tp, a)
 			a.i = a.i + 1
-			a.left = a.per
+			a.left = a.left + a.per -- 多做的零頭算進下一格
 		end
 		return
 	end
@@ -673,12 +703,11 @@ function island_actors.step(st, lua, dtime)
 	end
 
 	if a.kind == "sleep" then
-		obj:set_velocity({ x = 0, y = obj:get_velocity().y, z = 0 })
 		return
 	end
 
 	if a.kind == "pickup" then
-		a.left = a.left - dtime * island_speed.simmult()
+		a.left = a.left - dt
 		if a.left <= 0 then
 			-- a.want＝只拿這一種（nil＝伸手構得到的都拿）；a.n＝最多幾個。
 			-- 拿得動多少算多少，其餘留在原地（SPEC §3.5.1 負重）
@@ -742,6 +771,32 @@ end
 
 island_actors.say = say_bubble
 
+-- 世界時鐘每一小步把每個人推一次（人不在、實體暫時不見的跳過）
+island_clock.on_tick(function(dt, real_dt, first)
+	for _, st in pairs(actors) do
+		-- 一路走下去鎖住的整條路：人停下來（或死了）就放掉
+		if st.far_hold and (st.dead or st.act.kind == "idle" or st.act.thinking) then
+			island_actors.far_release(st)
+		end
+		-- 伺服器這一步的第一小步先清點身體：被引擎收走的同一步就接回，這一步的動作照常推（SPEC §7）。
+		-- 世界時鐘的 globalstep（island_core）比本 mod 的清點早跑，所以在這裡也要叫一次
+		if first then
+			island_actors.body(st)
+		end
+		if not st.dead and st.obj and st.obj:get_pos() then
+			island_actors.step(st, dt, real_dt, first)
+			local cur = st.cur
+			if cur and not st.dead then
+				local state = island_actors.body_state(st)
+				cur.by[state] = (cur.by[state] or 0) + dt
+				if st.act.kind == "idle" then
+					island_actors.act_end(st)
+				end
+			end
+		end
+	end
+end)
+
 -- ------------------------------------------------------------------
 -- L3b 伺服端自測：在東岸沙灘放一個測試角色，走向最近的樹、砍倒、撿拾。
 -- 用 /actortest 觸發（也可在 Ken 不在時由 core.after 自跑）。
@@ -767,7 +822,7 @@ local function run_selftest(origin)
 	local function poll()
 		if st.wake == "樹倒了，東西散落在地上" then
 			st.wake = ""
-			island_actors.walk_to(st, trees[1], { kind = "pickup", left = 1.5 })
+			island_actors.walk_to(st, trees[1], { kind = "pickup", left = PICKUP_S })
 		elseif st.wake == "撿起了地上的東西" then
 			log_event(st, "自測完成；手上：" .. core.write_json(st.held))
 			return
@@ -834,7 +889,7 @@ local TRANSIENT = {
 	fl_set = true, fl_block = true, fl_settling = true, fl_refill_at = true,
 	awaiting = true, hand_shown = true, last_pos = true, last_yaw = true, lost = true, embody_fail_at = true,
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
-	sight = true, called = true,
+	sight = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
 }
 
 function island_actors.record(st)

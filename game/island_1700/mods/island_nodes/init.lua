@@ -1,48 +1,6 @@
 -- island_nodes：世界的「元素週期表」。這裡沒註冊的東西，世界上就不存在。
 -- 貼圖：16x16 像素雜訊（固定種子產生，Minecraft 風）。
 
--- 模擬倍速（SPEC §5，觀察者用 /speed 調）：1 = 一天 20 分鐘。
--- 日夜、身體時鐘、動作計時、動物都乘這個；移動最多放大 move_cap 倍（物理限制）。
-island_speed = { mult = 1, sim_cap = 5, paused = nil }
-function island_speed.set(n)
-	island_speed.mult = n
-	core.settings:set("time_speed", tostring(island_speed.paused and 0 or 72 * n))
-end
--- 整個世界暫停（SPEC §9）：模型叫不到的時候，時間不能自己往前走——
--- 不然站著等回覆的人會渴死。reason 給觀察者看。
--- by：誰喊停的（"brain"＝叫不到模型，會自己探到恢復；其他＝要人下指令才繼續）
-function island_speed.pause(reason, by)
-	if not island_speed.paused then
-		core.chat_send_all("※ 世界暫停：" .. reason)
-		core.log("action", "[island_speed] 暫停：" .. reason)
-	end
-	island_speed.paused = reason
-	island_speed.paused_by = by or "observer"
-	core.settings:set("time_speed", "0")
-end
-function island_speed.resume()
-	if island_speed.paused then
-		island_speed.paused = nil
-		island_speed.paused_by = nil
-		island_speed.set(island_speed.mult)
-		core.chat_send_all("※ 世界繼續")
-		core.log("action", "[island_speed] 繼續")
-	end
-end
--- 人世界的統一倍率（身體、動作、移動、動物都用這個）：
--- 上限 5——思考是真實網路時間加速不了，身體若跑更快，角色來不及反應就死
--- （陳石 20 倍速脫水事件）。10/20 倍只剩日夜快轉。
-function island_speed.simmult()
-	if island_speed.paused then
-		return 0
-	end
-	return math.min(island_speed.mult, island_speed.sim_cap)
-end
-island_speed.movemult = island_speed.simmult
-core.register_on_mods_loaded(function()
-	island_speed.set(1) -- 每局開機回到 1 倍（蓋掉上次殘留的 time_speed）
-end)
-
 local function solid(name, desc, tex, groups)
 	core.register_node("island_nodes:" .. name, {
 		description = desc,
@@ -224,7 +182,17 @@ core.register_node("island_nodes:bamboo_roof", {
 	groups = { choppy = 3, buildpart = 1 },
 })
 
--- 營火：有光、會燒完（node timer）。雨熄之後接天氣系統再做【假設】。
+island_nodes = {}
+local FIRE_CHECK_EVERY = 1 -- 每隔多久看一次火燒完了沒（真實秒；只是查看的間隔，燒多久看的是世界時鐘）
+
+-- 點起一堆火，燒 burn_s 個模擬秒。燒到什麼時候記在節點上（世界時鐘的時刻），
+-- 不用引擎的計時器倒數：那是真實秒，中途換倍速就不準了
+function island_nodes.light_fire(pos, burn_s)
+	core.get_meta(pos):set_float("out_at", island_clock.now() + burn_s)
+	core.get_node_timer(pos):start(FIRE_CHECK_EVERY)
+end
+
+-- 營火：有光、會燒完。被雨澆熄在 island_weather。
 core.register_node("island_nodes:campfire", {
 	description = "營火",
 	tiles = { {
@@ -237,6 +205,9 @@ core.register_node("island_nodes:campfire", {
 	walkable = false,
 	groups = { fire = 1 },
 	on_timer = function(pos)
+		if island_clock.now() < core.get_meta(pos):get_float("out_at") then
+			return true -- 還在燒，下次再看
+		end
 		core.remove_node(pos)
 		core.add_item(pos, "island_items:branches 1") -- 殘柴
 		return false

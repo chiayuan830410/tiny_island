@@ -118,15 +118,31 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 			end
 		end
 	end
+	core.set_timeofday(0.5) -- 豬和鹿白天才動
 	local pig = island_animals.spawn_at("pig", vector.offset(c, 0, 0.5, 0), 1)
-	T.sleep(25)
+	coroutine.yield()
+	-- 叫牠朝四個方向各硬闖一段（一段 20 模擬秒，夠牠走到籬笆邊好幾次）
+	for _, dir in ipairs({ { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = -1, y = 0, z = 0 }, { x = 0, y = 0, z = -1 } }) do
+		pig._dir, pig._bout, pig._timer = dir, 20, 1e9
+		T.wait(function() return pig._bout <= 0 end, 30, "豬走完一段")
+	end
 	local pp = pig.object:get_pos()
 	T.check(pp and math.abs(pp.x - c.x) < 2 and math.abs(pp.z - c.z) < 2,
 		"豬還在籬笆圈裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")
-	local props = pig.object:get_properties()
-	T.check(props.stepheight < 1.5, "豬跨不過一格半")
-	local deer = island_animals.spawn_at("deer", vector.offset(g2, -6, 0.5, 0), 1)
-	T.check(deer.object:get_properties().stepheight > 1.5, "鹿跳得過籬笆")
+	T.check(island_animals.climb_of("pig") < 1.5, "豬跨不過一格半")
+	-- 鹿放在同一個圈裡，朝東走：跳得出去
+	local deer = island_animals.spawn_at("deer", vector.offset(c, -1, 0.5, 0), 1)
+	T.check(island_animals.climb_of("deer") > 1.5, "鹿跨得過的高度比籬笆高")
+	coroutine.yield()
+	-- 只走 4 模擬秒（五公尺多）：再久會走到測試平台的邊上被擋住、掉頭走回來
+	deer._dir, deer._bout, deer._timer = { x = 1, y = 0, z = 0 }, 4, 1e9
+	local far_x = -math.huge
+	T.wait(function()
+		local dp = deer.object:get_pos()
+		far_x = math.max(far_x, dp and dp.x - c.x or far_x)
+		return deer._bout <= 0
+	end, 30, "鹿走完一段")
+	T.check(far_x > 2.5, "鹿跳過了籬笆（最遠到 x 差 " .. far_x .. "）")
 	island_animals.die(pig, island_animals.SPECIES.pig, "測試結束")
 	island_animals.die(deer, island_animals.SPECIES.deer, "測試結束")
 end)

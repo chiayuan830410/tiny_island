@@ -267,6 +267,18 @@ class BrainServerTest(unittest.TestCase):
         self.assertEqual((code, resp['kind']), (422, 'bad_output'))
         self.assertEqual(self.call('/status')[1]['calls_today'], 1, '花掉的用量要算')
 
+    def test_no_consult_action_anywhere(self):
+        # 查通則的動作拿掉了（SPEC 附錄 G）：動作清單、角色提示詞、出發前提示詞都不能再提到它
+        enum = json.load(open(os.path.join(HERE, 'action_schema.json'), encoding='utf-8'))['properties']['action']['enum']
+        self.assertNotIn('consult', enum)
+        for name in ('character_system.txt', 'prepare_system.txt'):
+            text = open(os.path.join(HERE, name), encoding='utf-8').read()
+            for word in ('consult', '查到的通則', '查通則'):
+                self.assertNotIn(word, text, name)
+        # 提示詞列的動作和清單是同一組
+        line = [l for l in open(os.path.join(HERE, 'character_system.txt'), encoding='utf-8') if l.startswith('- action')][0]
+        self.assertEqual(sorted(line.split('：', 1)[1].strip().split('／')), sorted(enum))
+
     def test_missing_claude_is_503(self):
         self.srv_mod.CLAUDE = os.path.join(self.dir, 'no-such-binary')
         self.assertEqual(self.decide()[0], 503)

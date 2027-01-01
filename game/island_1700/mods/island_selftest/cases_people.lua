@@ -47,6 +47,7 @@ end)
 
 case("看人：走路的人看得出往哪邊走；走出視線後記得他那時往哪走", function()
 	local g, a, b = pair(230, -200, 10)
+	T.speed("1/20") -- 要趁他還在走的時候看他：用最慢的檔位
 	island_actors.apply_intent(b, { action = "walk", target = "東邊不遠處" })
 	T.sleep(1)
 	local snap = island_actors.snapshot(a)
@@ -156,10 +157,12 @@ case("一路走下去：有人指名叫他就停下來；別人隨口說話不�
 	island_actors.load_sight(vector.offset(g, 30, 0, 0))
 	T.sleep(2)
 	clear_animals(g)
+	-- 要在他走到一半的時候叫他：用最慢的檔位（5 倍速時兩百公尺一眨眼就走完了）
+	T.speed("1/20")
 	island_actors.apply_intent(a, { action = "walk", target = "東邊" })
 	T.sleep(1)
 	island_actors.do_speak(b, "今天天氣不錯", nil, nil)
-	T.sleep(12)
+	T.sleep(3)
 	T.check(a.act.kind == "walk", "別人隨口說話，他照走：" .. tostring(a.wake))
 	b.obj:set_pos(vector.offset(a.obj:get_pos(), 0, 0, 3))
 	T.sleep(0.5)

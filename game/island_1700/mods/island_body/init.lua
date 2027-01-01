@@ -3,9 +3,6 @@
 
 island_body = {}
 
--- 模擬倍速：1 真實秒＝幾模擬秒。與 time_speed(72) 一致，20 分鐘真實＝1 模擬日。
-island_body.SIM_RATE = tonumber(core.settings:get("island_sim_rate")) or 72
-
 local CFG = {
 	water_l_day = 2.6,          -- 每日基礎需水（60kg 成人）
 	bmr_kcal_per_kg = 22,       -- 基礎代謝

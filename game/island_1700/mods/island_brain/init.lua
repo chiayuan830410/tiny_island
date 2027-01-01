@@ -12,9 +12,9 @@ local URL = core.settings:get("island_brain_url")
 	or "http://host.docker.internal:17777/decide"
 local BASE = URL:gsub("/decide$", "")
 
-local ASK_EVERY = 0.5     -- 每幾秒掃一次有誰閒著（秒）；越短，做完一件事到開始想下一件之間站得越短
-local PROBE_EVERY = 30    -- 世界暫停後每幾秒探一次大腦服務（秒）
-local RETRY_BAD_OUTPUT = 10 -- 模型回的格式不對，那個人幾秒後再問（模擬秒）
+local ASK_EVERY = 0.5     -- 每幾秒掃一次有誰閒著（真實秒）；越短，做完一件事到開始想下一件之間站得越短
+local PROBE_EVERY = 30    -- 世界暫停後每幾秒探一次大腦服務（真實秒）
+local RETRY_BAD_OUTPUT = 10 -- 模型回的格式不對，那個人幾秒後再問（真實秒：等的是大腦服務，不是世界）
 local CALL_TIMEOUT = 190  -- 比服務端的 180 秒略長
 
 island_brain = { calls = 0, cost = 0 }
@@ -120,7 +120,7 @@ local function ask(st)
 		if kind == "retry" or not (resp.intent and resp.intent.action) then
 			core.log("warning", "[island_brain] " .. st.name .. " 這次沒有可用的回覆："
 				.. tostring(res.data):sub(1, 200))
-			st.act = { kind = "busy", left = RETRY_BAD_OUTPUT, done_wake = wake }
+			st.act = { kind = "busy", left = RETRY_BAD_OUTPUT, done_wake = wake, real = true }
 			return
 		end
 		island_brain.calls = island_brain.calls + 1
@@ -168,7 +168,7 @@ core.register_globalstep(function(dtime)
 	timer = 0
 	for _, st in pairs(island_actors.all()) do
 		if st.brain and not st.dead and st.act.kind == "idle" and not st.awaiting
-			and island_actors.body(st) then
+			and island_actors.body(st) and island_actors.sight_ready(st) then
 			ask(st)
 		end
 	end
