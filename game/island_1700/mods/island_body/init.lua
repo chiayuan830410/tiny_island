@@ -23,8 +23,12 @@ local CFG = {
 	soak_hours = 1 / 6,          -- 淋雨或泡水多久全身濕透（小時）【假設】
 	dry_hours = 2.0,             -- 離開雨水後自然晾乾（小時）【假設】
 	dry_hours_fire = 1 / 3,      -- 在火邊烤乾（小時）【假設】
-	lct_dry_c = 24,              -- 下臨界溫度：穿單薄衣物、乾、靜止（°C）【假設；裸身 26–28】
-	lct_wet_c = 28,              -- 衣服濕透＝保暖幾乎歸零，等同裸身（Pugh 1966）
+	-- 下臨界溫度（乾、靜止）＝裸身 − 每 clo 幾度 × 身上衣服的 clo ×（1 − 濕）。衣服濕透保暖幾乎歸零（Pugh 1966）
+	lct_naked_c = 28,            -- 裸身（°C）：熱中性區下限 26–28（Kingma 2014 轉引）
+	c_per_clo = 6,               -- 每 clo 把下臨界溫度壓低幾度（ASHRAE 55-2010 附錄 B：約 6°C/clo）
+	-- 開局每個人身上那身單薄衣褲（不是物品、不會破）：0.67 clo 讓乾的時候剛好是原本的 24°C【假設】；
+	-- ASHRAE 表 5.2.2.2A：長褲＋短袖 0.57、長褲＋長袖 0.61。自己做的衣服另外加，見 island_items.WARMTH
+	base_clothes = { zh = "單薄的衣褲", clo = 0.67 },
 	wind_c_per_ms = 0.5,         -- 每 1 m/s 風把下臨界溫度墊高幾度【假設】
 	wind_c_max = 6,              -- 風的影響上限（°C）【假設】
 	shiver_bmr_per_c = 0.25,     -- 每冷 1°C 要多燒幾倍基礎代謝來發抖【假設】
@@ -167,6 +171,12 @@ function island_body.sleep_wake_at(light)
 	return SLEEP_WAKE_BRIGHT * light
 end
 
+-- 靜止、沒風時的下臨界溫度（°C）：wet＝身上多濕 0..1；clo_extra＝開局那身以外多穿的衣服（clo）
+function island_body.lct_still(wet, clo_extra)
+	local clo = CFG.base_clothes.clo + (clo_extra or 0)
+	return CFG.lct_naked_c - CFG.c_per_clo * clo * (1 - (wet or 0))
+end
+
 -- 寒冷：濕＋風＋低溫把「下臨界溫度」墊高；比它冷就得發抖（燒熱量），
 -- 發抖補不上的部分讓核心體溫往下掉。env＝{temp, rain, wind, fire, in_water}
 local function cold_step(b, activity, h, env)
@@ -176,7 +186,7 @@ local function cold_step(b, activity, h, env)
 	else
 		b.wet = math.max(0, b.wet - h / (env.fire and CFG.dry_hours_fire or CFG.dry_hours))
 	end
-	local lct = CFG.lct_dry_c + (CFG.lct_wet_c - CFG.lct_dry_c) * b.wet
+	local lct = island_body.lct_still(b.wet, env.clo_extra)
 		+ math.min(CFG.wind_c_max, (env.wind or 0) * CFG.wind_c_per_ms)
 		- EFFORT[activity].heat_c
 	b.cold = env.fire and 0 or math.max(0, lct - env.temp)

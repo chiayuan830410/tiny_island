@@ -424,6 +424,18 @@ core.register_node("island_nodes:stone_wall", {
 	tiles = { "island_gravel.png^[colorize:#6a6a6a:90" },
 	groups = { cracky = 2, buildpart = 1 },
 })
+-- 織布機（SPEC §3.5.3）：〈使槎5〉「番婦用圓木挖空為機……橫竹木桿於機內，卷舒其經」——
+-- 水平背帶織機，沒有機台，地上只擺著那個挖空的木槽（矮矮一截）。loom 群組＝織布條要在它旁邊（配方的場所）。
+-- 擋不了風：porous
+core.register_node("island_nodes:loom", {
+	description = "織布機",
+	tiles = { "island_tree_top.png", "island_tree_top.png", "island_tree.png" },
+	drawtype = "nodebox",
+	node_box = { type = "fixed", fixed = { -0.45, -0.5, -0.2, 0.45, -0.15, 0.2 } },
+	paramtype = "light",
+	groups = { choppy = 2, buildpart = 1, porous = 1, loom = 1 },
+	_measure = "架",
+})
 core.register_node("island_nodes:bamboo_roof", {
 	description = "竹頂",
 	tiles = { "island_bamboo_roof.png" },

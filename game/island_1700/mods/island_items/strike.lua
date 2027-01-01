@@ -85,6 +85,7 @@ island_items.SOFT = {}
 for _, n in ipairs({ "waterskin_empty", "fishing_net", "rice", "cooked_rice", "fruit", "salt", "cloth", "rope",
 	"feather", "sinew", "fat", "rawhide", "leather", "leather_thong", "bone_needle", "bone_hook", "glue",
 	"clay", "sand", "pot_clay_raw", "jar_raw", "bowl_raw", "brick_raw", "roof_tile_raw",
+	"ramie_root", "ramie_stem", "ramie_fiber", "thread", "cloth_strip", "clothes", "net_panel",
 	"dirt_pile", "bellows", "iron_ore_crushed", "copper_ore_crushed", "gold_coin", "charcoal", "sulfur", "niter_earth", "gold_ore", "paddy", "fiber", "rattan", "thatch", "terminalia_nut", "pandanus_fruit", "peanut", "egg", "taro", "sweet_potato" }) do
 	island_items.SOFT[P .. n] = true
 end

@@ -236,6 +236,7 @@ island_clock.on_tick(function(dt)
 				env.light = island_actors.light_at(st.obj:get_pos())
 				-- 延燒的火焰有多近（SPEC §4.1 燒傷）
 				env.heat = island_fire and island_fire.heat_at(st.obj:get_pos()) or nil
+				env.clo_extra = island_items.extra_clo(st.held) -- 身上帶著的衣服（SPEC §4.1）
 			end
 			local woke_before = st.wake
 			local cause = island_body.tick(st.body, activity, step / 3600, env)
@@ -1807,7 +1808,7 @@ function island_actors.do_craft(st, target, reason)
 	end
 	if not picked and not has_all(recipe) then
 		for _, r in ipairs(island_items.RECIPES) do
-			if r.zh == recipe.zh and has_all(r) then
+			if (r.zh == recipe.zh or (r.product and r.product == recipe.product)) and has_all(r) then
 				recipe = r
 				break
 			end
@@ -2437,7 +2438,7 @@ function island_actors.do_sow(st, target_text, reason_text)
 			island_actors.log_event(st2, "種下" .. crop.zh .. " " .. a.n .. " 格")
 			island_core.event("sow", { who = st2.name, crop = crop_id, n = a.n })
 			island_actors.remember(st2, "我在田裡種下了" .. crop.zh)
-			return "把一斤" .. island_actors.item_zh(crop.seed):gsub("（.*）", "") .. "種進田裡了"
+			return "把一" .. (crop.seed_unit or "斤") .. island_actors.item_zh(crop.seed):gsub("（.*）", "") .. "種進田裡了"
 		end,
 	}
 end
@@ -2482,17 +2483,23 @@ function island_actors.do_harvest(st, target)
 	st.act = {
 		kind = "work", effort = island_actors.EFFORT.harvest, zh = "在田裡收成", todo = todo, i = 1, per = per, left = per, n = 0, got = 0,
 		each = function(st2, p, a)
-			local id, amount = island_farm.harvest(p)
+			local id, amount, extra = island_farm.harvest(p)
 			if id then
 				a.n = a.n + 1
-				-- 零頭累積成整斤才入手；中途被打斷，已經割下的還是你的
-				local f = (st2.harvest_frac[id] or 0) + amount
-				local whole = math.floor(f)
-				st2.harvest_frac[id] = f - whole
-				if whole > 0 then
-					island_actors.add_to_held(st2, island_farm.CROPS[id].product, whole)
-					a.got = a.got + whole
-					a.crop = id
+				a.crop = id
+				-- 零頭累積成一整份才入手（零頭照物品記）；中途被打斷，已經割下的還是你的
+				local function gain(item, n)
+					local f = (st2.harvest_frac[item] or 0) + n
+					local whole = math.floor(f + 1e-9)
+					st2.harvest_frac[item] = f - whole
+					if whole > 0 then
+						island_actors.add_to_held(st2, item, whole)
+					end
+					return whole
+				end
+				a.got = a.got + gain(island_farm.CROPS[id].product, amount)
+				for item, n in pairs(extra or {}) do
+					gain(item, n)
 				end
 			end
 		end,
@@ -2501,7 +2508,8 @@ function island_actors.do_harvest(st, target)
 				return "把枯掉的都拔乾淨了，什麼也沒收到"
 			end
 			local zh = island_farm.CROPS[a.crop or first._crop].zh
-			island_actors.log_event(st2, "收了" .. zh .. " " .. a.n .. " 格，得 " .. a.got .. " 斤")
+			island_actors.log_event(st2, "收了" .. zh .. " " .. a.n .. " 格，得 " .. a.got .. " "
+				.. (island_farm.CROPS[a.crop or first._crop].unit or "斤"))
 			island_core.event("harvest", { who = st2.name, crop = a.crop, cells = a.n, jin = a.got })
 			island_actors.remember(st2, "我收成了" .. zh)
 			return "把身邊熟了的" .. zh .. "收下來了"

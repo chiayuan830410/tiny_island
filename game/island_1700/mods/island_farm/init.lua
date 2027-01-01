@@ -8,7 +8,11 @@ island_farm = {}
 -- ------------------------------------------------------------------
 -- 可調數字（出處見 SPEC 附錄 E「作物」；【假設】＝查無文獻）
 -- ------------------------------------------------------------------
--- 一格＝1 平方公尺。產量與種子的單位是「斤裝」（0.6 kg）。
+-- 一格＝1 平方公尺。產量與種子的單位沒寫＝「斤裝」（0.6 kg）；seed_unit／unit＝種子／收成一份的量詞。
+-- 多年生的作物（苧麻）用欄位講，不看作物名：
+--   wilt_days、overripe_days 空著＝旱不死、熟了不收也不枯
+--   perennial＝收成只割地上的部分，那格回到第一階段從頭再長
+--   extra＝收成時每格另外得到的東西 { item, per_m2 }（分株的宿根）
 island_farm.CROPS = {
 	rice = {
 		zh = "稻子", also = { "稻" }, -- also：對象裡平常的叫法（SPEC §4.3「對象怎麼認」）
@@ -59,6 +63,21 @@ island_farm.CROPS = {
 		overripe_days = 30,   -- 【假設】
 		harvest_min_per_m2 = 2,
 		stage_zh = { "剛冒出幾片小圓葉", "一叢一叢貼著地長", "開過小黃花，枝葉很密", "葉子轉黃，土裡的莢該是飽了" },
+	},
+	-- 2027-01-01 加：苧麻（SPEC §3.5.2）。船上帶宿根來種；〈諸羅10〉紵「宿根在地，入春自生」
+	ramie = {
+		zh = "苧麻", also = { "苧", "紵" }, tex = "rice",
+		seed = "island_items:ramie_root", product = "island_items:ramie_stem",
+		seed_unit = "把", unit = "捆",
+		days = 60,            -- 沒缺水的日子長到能割（天）：臺灣一年割 3–4 次、韓國 3 次【推算】
+		yield_per_m2 = 0.2,   -- 捆/格（一捆 5 kg 鮮莖）＝乾纖維 0.04 kg/格/割：1,600 kg/公頃/年 ÷ 4 割
+		m2_per_seed = 2,      -- 一把宿根 0.4 kg 種 2 格＝2,000 kg/公頃【假設：種苗量查無】
+		kc = 1.0,             -- FAO-56 沒有苧麻【假設】
+		-- wilt_days、overripe_days 不寫：宿根旱不死，莖放著不割也不會沒了
+		perennial = true,
+		extra = { item = "island_items:ramie_root", per_m2 = 0.1 }, -- 割莖時順手分株【假設】
+		harvest_min_per_m2 = 2, -- 割莖、打掉葉子【假設】
+		stage_zh = { "剛冒出新芽", "莖長到膝蓋高", "莖長到一人高，葉背灰白", "莖長到兩公尺高，基部轉成黃褐色" },
 	},
 }
 local SOIL_CAP_MM = 60      -- 根層能存多少水（壤土約 150 mm/m × 根深 0.4 m）
@@ -185,11 +204,11 @@ function island_farm.update(pos)
 			stress = stress + 1
 			dry_run = dry_run + 1
 		end
-		if dry_run > crop.wilt_days then
+		if crop.wilt_days and dry_run > crop.wilt_days then
 			die(pos, "缺水")
 			return DEAD
 		end
-		if ripe_days > crop.overripe_days then
+		if crop.overripe_days and ripe_days > crop.overripe_days then
 			die(pos, "熟過頭")
 			return DEAD
 		end
@@ -277,7 +296,7 @@ function island_farm.sow(field_pos, crop_id)
 	return true
 end
 
--- 收一格：熟了才有東西。回傳 作物id, 產量（斤，小數）；沒熟回傳 nil
+-- 收一格：熟了才有東西。回傳 作物id, 產量（收成的份數，小數）, 另外得到的 { [物品]=份數 }；沒熟回傳 nil
 function island_farm.harvest(pos)
 	local name = island_farm.update(pos)
 	local def = core.registered_nodes[name]
@@ -292,8 +311,17 @@ function island_farm.harvest(pos)
 	local meta = core.get_meta(pos)
 	-- 渴過的日子長不好：產量按「沒缺水的日子」比例打折
 	local good = 1 - math.min(1, meta:get_int("stress") / crop.days)
+	local extra = crop.extra and { [crop.extra.item] = crop.extra.per_m2 } or nil
+	if crop.perennial then
+		-- 根留在土裡：回到第一階段從頭長，土裡的水照舊
+		core.swap_node(pos, { name = "island_farm:" .. def._crop .. "_1" })
+		for _, k in ipairs({ "growth", "stress", "dry_run", "ripe_days" }) do
+			meta:set_int(k, 0)
+		end
+		return def._crop, crop.yield_per_m2 * good, extra
+	end
 	core.remove_node(pos)
-	return def._crop, crop.yield_per_m2 * good
+	return def._crop, crop.yield_per_m2 * good, extra
 end
 
 -- 給感知快照：附近的田長什麼樣。回傳 { {距離, 位置, 文字}, ... }

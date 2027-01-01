@@ -264,6 +264,40 @@ for _, r in ipairs({
 	{ id = "roast_taro", zh = "烤芋頭", also = { "熟芋頭" }, product = "island_items:taro_cooked", count = 1,
 		ingredients = { ["island_items:taro"] = 1 }, mins = 36,
 		near_node = "group:fire", near_zh = "附近要有燒著的火" },
+	-- 苧麻、線、布（SPEC §3.5.3 表；每一個數字的出處在那張表）。一份都壓在幾小時內做得完：
+	-- 做的過程被打斷那一份就沒做成，所以長活拆成一份一份（績一團線、織一幅布條、結一片網）
+	{ id = "ret_ramie", zh = "刮麻", also = { "剝麻", "剝苧麻", "刮苧麻", "剝皮刮麻" },
+		product = "island_items:ramie_fiber", count = 4,
+		ingredients = { ["island_items:ramie_stem"] = 1 }, tool_group = "blade", mins = 90 },
+	{ id = "spin_thread", zh = "績麻", also = { "捻線", "紡線", "績線", "搓線", "績苧麻" },
+		product = "island_items:thread", count = 1,
+		ingredients = { ["island_items:ramie_fiber"] = 1 }, mins = 240 },
+	{ id = "weave_strip", zh = "織布條", also = { "織布" },
+		product = "island_items:cloth_strip", count = 1,
+		ingredients = { ["island_items:thread"] = 2 }, mins = 350,
+		near_node = "group:loom", near_zh = "附近要有織布機" },
+	{ id = "bolt_cloth", zh = "疊成一匹布", also = { "一匹布", "捲布", "疊布" },
+		product = "island_items:cloth", count = 1,
+		ingredients = { ["island_items:cloth_strip"] = 22 }, mins = 20 },
+	{ id = "cut_cloth", zh = "裁布條", also = { "裁布", "剪布" },
+		product = "island_items:cloth_strip", count = 22,
+		ingredients = { ["island_items:cloth"] = 1 }, tool_group = "blade", mins = 30 },
+	{ id = "sew_clothes", zh = "布衣", also = { "衣服", "上衣", "縫衣服", "做衣服", "苧麻衣", "麻衣" },
+		product = "island_items:clothes", count = 1,
+		ingredients = { ["island_items:cloth_strip"] = 5, ["island_items:thread"] = 1 }, tool_group = "blade", mins = 180 },
+	{ id = "knot_net", zh = "網片", also = { "結網", "結網片" },
+		product = "island_items:net_panel", count = 1,
+		ingredients = { ["island_items:thread"] = 5 }, mins = 240 },
+	{ id = "fishing_net", zh = "漁網", also = { "網子", "魚網" },
+		product = "island_items:fishing_net", count = 1,
+		ingredients = { ["island_items:net_panel"] = 8, ["island_items:stone"] = 3 }, mins = 120 },
+	{ id = "twine_ramie", zh = "苧麻繩", also = { "搓苧麻繩" }, product = "island_items:rope", count = 1,
+		ingredients = { ["island_items:ramie_fiber"] = 10 }, mins = 72 },
+	{ id = "loom", zh = "織布機", also = { "織機", "腰機", "背帶織機" }, product = "island_nodes:loom", count = 1,
+		ingredients = { ["island_items:log"] = 1, ["island_items:bamboo_pole"] = 2, ["island_items:rope"] = 1 },
+		tool_group = "axe", mins = 240,
+		dismantle_mins = 30, -- 拆一件多久（模擬分鐘；跟其他構件同一個數，SPEC §4.5「拆除得回」）
+		salvage = { ["island_items:bamboo_pole"] = 0.5 } }, -- 挖空的木槽不再是原木、繩割斷，竹竿收回一根
 }) do
 	r.known = true
 	island_items.RECIPES[#island_items.RECIPES + 1] = r

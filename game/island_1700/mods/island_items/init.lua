@@ -298,6 +298,38 @@ for _, o in ipairs(island_nodes.ORES) do
 	item(o.id, o.item_zh, o.base == "stone" and "sharp_stone" or "salt", o.stack)
 	island_items.KG[o.item] = o.item_kg
 end
+-- 苧麻、線、布（SPEC §3.5.2、§3.5.3）。一份的重量照那一步的實際份量定，鏈上前後對得起來：
+-- 一捆鮮莖 5 kg 含纖維約 4% → 刮出 4 把（0.05 kg）；一把績成一團線，脫膠少約 25% → 0.0375 kg；
+-- 兩團線織一幅布條（耗損約一成）→ 0.068 kg，22 幅＝一匹 1.5 kg（跟船上的布一樣重）
+item("ramie_root", "苧麻宿根（一把）", "sweet_potato", 99)   -- 船上帶來種的地下莖
+item("ramie_stem", "苧麻莖（一捆）", "bamboo", 20)           -- 割下來的鮮莖
+item("ramie_fiber", "苧麻纖維（一把）", "rope", 99)
+item("thread", "苧麻線（一團）", "rope", 99)
+item("cloth_strip", "布條（一幅）", "cloth", 99)              -- 背帶織機織的窄幅布
+item("clothes", "布衣（長袖上衣）", "cloth", 1)
+item("net_panel", "網片", "net", 20)
+for name, kg in pairs({ ramie_root = 0.4, ramie_stem = 5, ramie_fiber = 0.05, thread = 0.0375,
+	cloth_strip = 0.068, clothes = 0.38, net_panel = 0.19 }) do
+	island_items.KG["island_items:" .. name] = kg
+end
+island_items.KG["island_nodes:loom"] = 12 -- 挖空的一段圓木＋幾根竹木桿【假設】
+
+-- 穿在身上的衣服有多保暖（SPEC §4.1）。clo＝ASHRAE 55 表 5.2.2.2B 的單件保暖值；
+-- 開局身上那身單薄衣褲不是物品，寫在 island_body 的資料裡。帶在身上就算穿著，好幾件只算最暖的一件【假設】
+island_items.WARMTH = {
+	["island_items:clothes"] = { clo = 0.25 }, -- 薄長袖襯衫、薄長袖毛衣都是 0.25
+}
+-- 身上帶的衣服比開局那身多出幾 clo（held＝身上的東西清單）
+function island_items.extra_clo(held)
+	local best = 0
+	for _, it in ipairs(held or {}) do
+		local w = island_items.WARMTH[it.name]
+		if w and w.clo > best then
+			best = w.clo
+		end
+	end
+	return best
+end
 -- 裝得了淡水的容器（SPEC §3.5.1）。一種容器一筆，順序＝沒指名時先用哪一種：
 --   water_l   裝滿時裡面的水（公升）；empty_kg 空的重量（公斤），裝著水＝空的＋水（1 公升 1 公斤）
 --   step_l    一格幾公升（一次喝一格；沒寫＝整個容器一格）
@@ -698,7 +730,16 @@ island_items.USE = {
 	["island_items:fruit"] = "刺莓叢上結的紅色小果（gather）",
 	["island_items:melia_fruit"] = "苦楝樹上結的黃色小果（gather）；味道很苦",
 	["island_items:handle"] = "枝柴削成的木柄",
-	["island_items:rope"] = "綁東西用，用一次少一條",
+	["island_items:rope"] = "綁東西用，用一次少一條；做的時候對象寫「繩子」，就照身上有的材料挑一種做法",
+	["island_items:cloth"] = "一匹布，能裁成布條（craft，對象寫「裁布條」）",
+	["island_items:ramie_root"] = "苧麻的地下莖，種在整好的田裡（sow）；種一次年年割得到莖，旱的時候不長但不會死",
+	["island_items:ramie_stem"] = "在田裡割苧麻得到（harvest）；刮掉外皮剩下的是苧麻纖維",
+	["island_items:ramie_fiber"] = "苧麻莖刮出來的；績成苧麻線，也能搓成繩子",
+	["island_items:thread"] = "苧麻纖維一根根接起來、捻成的線；在織布機旁邊能織成布條，也能結成網片、縫衣服",
+	["island_items:cloth_strip"] = "背帶織機織出來的窄幅布，22 幅疊起來就是一匹布的份量；能縫成布衣",
+	["island_items:clothes"] = "帶在身上就算穿在外面；身上是乾的時候比只穿自己原本那身單薄衣褲暖一些，濕透了就不保暖；好幾件只算一件",
+	["island_items:net_panel"] = "苧麻線結成的一片網；八片加上石塊當網墜就是一張漁網",
+	["island_nodes:loom"] = "背帶織布機：挖空的圓木槽加竹木桿；可以擺在地上（place，要寫方位）；人坐在它旁邊才能把苧麻線織成布條",
 	["island_items:mortar"] = "舂米的工具",
 	["island_items:dirt_pile"] = "挖地得到（dig；土、草地、沙地、碎石地都挖得起來）；放下去變成一格土（place，要寫方位）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
