@@ -19,7 +19,8 @@ local short_zh = island_actors.short_zh
 local FIT_IN = island_actors.FIT_IN
 
 function island_actors.attach_body(st, weight, age)
-	st.body = island_body.new(weight or 58, age or 28)
+	-- 編號當亂數身分：同一個人每次擲骰各自獨立，不同人不共用一條亂數（SPEC §7）
+	st.body = island_body.new(weight or 58, age or 28, st.id)
 	st.memory = st.memory or {}
 	st.heard = st.heard or {}
 	st.known = st.known or {}
@@ -580,14 +581,15 @@ end
 island_actors.thirst_after = thirst_after
 
 -- 喝 litres 公升：照喝的量花時間（SPEC §4.3 喝水），水一口一口進身體——中途被打斷，喝下去的算數。
--- 喝完的那一刻 wake_of(st) 給回報（渴不渴要照喝完時的身體講）。hand＝手上拿著的容器（捧溪水＝nil）
-local function drink_timed(st, litres, sea, boiled, hand, wake_of)
+-- 喝完的那一刻 wake_of(st) 給回報（渴不渴要照喝完時的身體講）。hand＝手上拿著的容器（捧溪水＝nil）。
+-- source＝哪一種水（island_body.WATER 的鍵：stream／well／sea／boiled…），生不生病照水源算（SPEC §4.1）
+local function drink_timed(st, litres, source, hand, wake_of)
 	local got = 0
 	local function sip(st2, l)
 		l = math.min(litres - got, l)
 		if l > 0 then
 			got = got + l
-			island_body.drink(st2.body, l, sea, boiled)
+			island_body.drink(st2.body, l, source)
 		end
 	end
 	st.act = { kind = "busy", effort = island_actors.EFFORT.drink, left = litres / island_actors.DRINK_L_PER_S, hand = hand,
@@ -607,7 +609,8 @@ local function drink_container(st, c, name)
 	local l = c.step_l or c.water_l
 	local kind = w.boiled and "燒開過的水" or "水"
 	local short = (c.short or c.zh) -- 「鐵鍋」講成「鍋」
-	drink_timed(st, l, false, w.boiled, name, function(st2)
+	-- 容器裡的生水一律算地表水等級（井水裝進容器也一樣，SPEC §4.1 簡化）
+	drink_timed(st, l, w.boiled and "boiled" or "stream", name, function(st2)
 		local feel = thirst_after(st2)
 		if c.steps == 1 then
 			return ("喝光了%s裡%s，%s；%s空了"):format(c.zh, w.boiled and "燒開過的水" or "的水", feel, c.zh)
@@ -629,14 +632,14 @@ function island_actors.do_drink(st, target)
 	local sw = not only and at_hand(pos, SEAW)
 	local c, name = island_actors.held_water(st, target, only and function(x) return x == only end)
 	if fw then
-		drink_timed(st, HAND_DRINK_L, false, false, nil, function(st2) return "捧起溪水喝了，" .. thirst_after(st2) end)
+		drink_timed(st, HAND_DRINK_L, "stream", nil, function(st2) return "捧起溪水喝了，" .. thirst_after(st2) end)
 	elseif well then
-		drink_timed(st, HAND_DRINK_L, false, false, nil, function(st2) return "打起井水喝了，" .. thirst_after(st2) end)
+		drink_timed(st, HAND_DRINK_L, "well", nil, function(st2) return "打起井水喝了，" .. thirst_after(st2) end)
 	elseif c then
 		-- 附近沒淡水：喝身上容器裡的水
 		drink_container(st, c, name)
 	elseif sw then
-		drink_timed(st, SEA_DRINK_L, true, false, nil, function()
+		drink_timed(st, SEA_DRINK_L, "sea", nil, function()
 			return ("捧起海水喝了約 %s 公升，又鹹又苦，更渴了"):format(island_items.fmt_l(SEA_DRINK_L))
 		end)
 		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
@@ -907,9 +910,10 @@ function island_actors.do_eat(st, target)
 	if f then
 		st.act = { kind = "busy", effort = island_actors.EFFORT.eat, left = EAT_S, hand = f.name, done = function(st2)
 			if island_actors.take_from_held(st2, f.name, 1) then
-				island_body.eat(st2.body, f.kcal, f.pathogen)
+				island_body.eat(st2.body, f.kcal, f.ill_p)
 				if f.water_l then
-					island_body.drink(st2.body, f.water_l, false, f.water_boiled)
+					-- 粥裡的水是煮開過的；椰子水封在果殼裡
+					island_body.drink(st2.body, f.water_l, f.water_boiled and "boiled" or "nut")
 				end
 				st2.wake = f.done
 			end
