@@ -457,6 +457,20 @@ function island_actors.snapshot(st)
 		st.stream = fw -- 看過流水的地方：離開視線後還認得路（SPEC §4.3 移動）
 		seen[#seen + 1] = { d, dir_word(fw.x - pos.x, fw.z - pos.z) .. dist_word(d) .. "有流水" }
 	end
+	-- 井（挖到一半的也看得到，挖多深了用「幾個人深」講）
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -wr, -3, -wr), vector.offset(pos, wr, 3, wr),
+		{ "group:well_water", "group:well_pit" })) do
+		local ndef = core.registered_nodes[core.get_node(p).name]
+		local d = vector.distance(pos, p)
+		local deep = ""
+		if ndef._well then
+			local m = core.get_meta(p):get_float("dug_min") / 60 / ndef._well.hours_per_m
+			deep = m < 1 and "，才剛開挖" or ("，約" .. persons(m) .. "深")
+		end
+		gkeys[#gkeys + 1] = "well"
+		seen[#seen + 1] = { d, "一口" .. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z)
+			.. dist_word(d) .. deep .. "）" }
+	end
 	local sw = island_actors.water_near(pos, wr, island_actors.SEAW)
 	if sw then
 		local d = vector.distance(pos, sw)
@@ -776,6 +790,13 @@ dispatch = function(st, intent)
 			end
 			return
 		end
+		if target:find("井", 1, true) then
+			local w = island_actors.water_near(pos, 40, island_actors.WELL)
+			if w then
+				go_waterside(st, pos, w, nil)
+				return
+			end
+		end
 		if target:find("溪") or target:find("水") then
 			local w = island_actors.water_near(pos, 40, island_actors.FRESH)
 			if w then
@@ -1061,11 +1082,13 @@ dispatch = function(st, intent)
 	if act == "drink" then
 		-- 身邊有淡水喝淡水；有滿水囊就地喝水囊；否則才走向遠處的水
 		if island_actors.water_near(pos, 2.5, island_actors.FRESH)
+			or island_actors.water_near(pos, 2.5, island_actors.WELL)
 			or island_actors.holds(st, "island_items:waterskin_full")
 			or island_actors.water_near(pos, 2.5, island_actors.SEAW) then
 			island_actors.do_drink(st)
 		else
 			local far = island_actors.water_near(pos, 40, island_actors.FRESH)
+				or island_actors.water_near(pos, 40, island_actors.WELL)
 				or island_actors.water_near(pos, 40, island_actors.SEAW)
 			if far then
 				go_waterside(st, pos, far, { kind = "drinkarrive" })

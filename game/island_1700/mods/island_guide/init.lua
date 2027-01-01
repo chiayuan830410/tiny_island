@@ -200,6 +200,17 @@ local function build()
 	for _, w in ipairs(WORLD) do
 		add(w[1], "地方與東西", w[2], w[3], {}, w[4])
 	end
+	-- 井：數字從「挖到一半的井」的定義印
+	local well = core.registered_nodes["island_nodes:well_pit"]._well
+	add("well", "地方與東西", "井",
+		"井水是淡水，可以喝（drink）、可以裝水囊（fill_waterskin）；井是在土地上往下挖出來的（dig，對象寫「井」加方位，例如「井 北邊」，挖在身旁那一格）",
+		{
+			("要往下挖約 %d 公尺才見水；每往下一公尺約要一個人 %d 個小時的工，幾個人挖同一口，工是加在一起算的"):format(
+				well.depth_m, well.hours_per_m),
+			("一次挖約 %d 個小時就停下來；沒挖完的留著，站在旁邊再下一次 dig（對象寫「井」）就接著挖"):format(well.round_min / 60),
+			"每挖深一公尺，挖出來的一擔土到手上",
+			"石頭地挖不了",
+		}, { "水井", "井水", "挖井", "挖到一半的井" })
 
 	table.sort(entries, function(a, b)
 		if a.cat ~= b.cat then

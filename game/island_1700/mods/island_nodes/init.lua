@@ -289,6 +289,26 @@ core.register_node("island_nodes:bamboo_roof", {
 	groups = { choppy = 3, buildpart = 1 },
 })
 
+-- 井（SPEC §4.5 第二批）。挖井是一輪一輪的長活，挖了多少記在「挖到一半的井」這個方塊上，
+-- 誰來接著挖都算同一口。井身在地面以下，不另外挖出一格一格的洞（人掉不進去）。
+-- 數字全在 _well（單位寫在欄位名上）：
+--   depth_m      挖多深見水。文獻只說手掘井常見 5–20 m；島上的地下水位沒有資料【假設：取最淺的 5 m】
+--   hours_per_m  每往下一公尺要幾個人時。文獻：五個人在鬆而不塌的土裡一天約 1 m（含襯砌）；
+--                一人日算 8 小時【假設】→ 40 人時
+--   round_min    一輪挖多久（模擬分鐘），之後停下來重新想【假設】
+--   tick_min     每這麼久記一次進度（模擬分鐘）；被打斷時挖好的留著
+core.register_node("island_nodes:well_pit", {
+	description = "挖到一半的井",
+	tiles = { "island_dirt.png^[colorize:#000000:150", "island_dirt.png" },
+	groups = { crumbly = 1, well_pit = 1 },
+	_well = { depth_m = 5, hours_per_m = 40, round_min = 120, tick_min = 10, done = "island_nodes:well" },
+})
+core.register_node("island_nodes:well", {
+	description = "井",
+	tiles = { "island_water.png^[verticalframe:4:0", "island_stone.png" },
+	groups = { cracky = 1, well_water = 1 },
+})
+
 -- 火。fire 群組＝燒著的火：取暖、烤東西、煮飯、被雨澆熄（island_weather）都認這個群組，不認名字。
 -- _burn_sec＝一根柴燒多久（真實秒＠1 倍速；300 約 6 模擬小時【假設】）
 -- 營火：有光、會燒完（node timer）。

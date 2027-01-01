@@ -397,3 +397,57 @@ case("灶：就地砌、火生在灶裡燒得久一倍、能烤東西取暖；�
 	T.check(island_guide.lookup("灶"):find("做法", 1, true), "通則查得到灶怎麼做")
 	T.remove(st)
 end)
+
+case("井：一輪一輪往下挖，別人接著挖算同一口；挖到深度出淡水，喝得到、裝得滿水囊", function()
+	local PIT, WELLN, DIRT = "island_nodes:well_pit", "island_nodes:well", "island_items:dirt_pile"
+	local cfg = core.registered_nodes[PIT]._well
+	local g = T.flat(-100, -360, 8)
+	local st = T.actor(g, { { name = "island_items:waterskin_empty", count = 1 } }, { weight = 120 })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local cell = vector.offset(base, 0, -1, -1)
+	T.eq(T.intent(st, { action = "dig", target = "井" }, 20), "要說清楚井挖在哪邊（北、南、東、西）", "沒講挖哪邊")
+	core.set_node(vector.offset(base, 1, -1, 0), { name = "island_nodes:stone" })
+	T.eq(T.intent(st, { action = "dig", target = "井 東邊" }, 20), "那裡不是好挖的土，挖不了井", "石頭地")
+	-- 挖一輪：地上多了一口挖到一半的井，進度記在那一格上
+	T.eq(T.intent(st, { action = "dig", target = "井 北邊" }, 120), "往下挖了一陣，還沒見到水", "挖一輪")
+	T.eq(core.get_node(cell).name, PIT, "北邊地上是挖到一半的井")
+	local meta = core.get_meta(cell)
+	T.eq(meta:get_float("dug_min"), cfg.round_min, "一輪的工都記上了")
+	T.eq(T.count(st, DIRT), 0, "還沒挖滿一公尺，沒有土")
+	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口挖到一半的井（北就在旁邊，才剛開挖）", 1, true), "快照看得到挖到一半的井：" .. txt)
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "身邊沒有水", "還沒出水，裝不了")
+	-- 挖了三公尺多：快照講得出多深
+	local per_m = cfg.hours_per_m * 60
+	meta:set_float("dug_min", per_m * 3.4)
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口挖到一半的井（北就在旁邊，約2 個人深）", 1, true), "快照講得出挖多深了：" .. txt)
+	-- 只差半輪就見水；換一個人站在旁邊接著挖（不必再講方位）
+	meta:set_float("dug_min", cfg.depth_m * per_m - cfg.round_min / 2)
+	local st2 = T.actor(vector.offset(base, -1, 0, 0), {}, { weight = 120 })
+	T.sleep(1)
+	T.eq(T.intent(st2, { action = "dig", target = "井" }, 120), "挖到水了，井底滲出清水", "別人接著挖到見水")
+	T.eq(core.get_node(cell).name, WELLN, "成了一口井")
+	T.eq(T.count(st2, DIRT), 1, "挖完最後一公尺，得到一擔土")
+	T.remove(st2)
+	T.eq(T.intent(st, { action = "dig", target = "井 北邊" }, 20), "那裡已經是一口出水的井了", "出水的井不用再挖")
+	-- 井水是淡水
+	st.body.water_deficit = 1.6
+	T.eq(T.intent(st, { action = "drink" }, 20), "打起井水喝了，口不渴了", "喝井水")
+	T.check(st.body.water_deficit < 1.0, "喝了真的解渴")
+	T.eq(T.intent(st, { action = "fill_waterskin" }, 20), "水囊裝滿了", "井邊裝水囊")
+	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊滿了")
+	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
+	T.check(txt:find("一口井（北就在旁邊）", 1, true), "快照看得到井：" .. txt)
+	T.check(not txt:find("流水", 1, true), "井不是流水：" .. txt)
+	-- 幾步外口渴的人：自己走到井邊喝
+	local far = T.actor(vector.offset(base, 0, 0, 6), {})
+	T.sleep(1)
+	far.body.water_deficit = 1.6
+	T.eq(T.intent(far, { action = "drink" }, 40), "打起井水喝了，口不渴了", "走到井邊喝")
+	T.remove(far)
+	local guide = island_guide.lookup("井")
+	T.check(guide:find("dig", 1, true) and guide:find(cfg.depth_m .. " 公尺", 1, true), "通則查得到井怎麼挖：" .. guide)
+	T.remove(st)
+end)

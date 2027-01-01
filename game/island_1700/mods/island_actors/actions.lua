@@ -275,9 +275,12 @@ local function water_near(pos, radius, kinds)
 	end)
 	return found[1]
 end
+-- 井水也是淡水，但不是「流水」：不養魚、不灌田，所以另外一組
+local WELL = { ["island_nodes:well"] = true }
 island_actors.water_near = water_near
 island_actors.FRESH = FRESH
 island_actors.SEAW = SEAW
+island_actors.WELL = WELL
 
 -- 喝水。回饋必須講明來源（溪水／水囊／海水），不然角色會把帳記錯
 -- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
@@ -288,6 +291,9 @@ function island_actors.do_drink(st)
 	if fw then
 		island_body.drink(st.body, 1.2, false)
 		st.wake = "捧起溪水喝了，口不渴了"
+	elseif water_near(pos, 2.5, WELL) then
+		island_body.drink(st.body, 1.2, false)
+		st.wake = "打起井水喝了，口不渴了"
 	elseif island_actors.holds(st, "island_items:waterskin_full") then
 		-- 附近沒淡水：喝水囊裡的水
 		island_actors.take_from_held(st, "island_items:waterskin_full", 1)
@@ -308,7 +314,7 @@ function island_actors.do_fill_skin(st)
 	local pos = st.obj:get_pos()
 	if not island_actors.holds(st, "island_items:waterskin_empty") then
 		st.wake = "沒有空水囊"
-	elseif water_near(pos, 2.5, FRESH) then
+	elseif water_near(pos, 2.5, FRESH) or water_near(pos, 2.5, WELL) then
 		island_actors.take_from_held(st, "island_items:waterskin_empty", 1)
 		island_actors.add_to_held(st, "island_items:waterskin_full", 1)
 		st.wake = "水囊裝滿了"
@@ -839,6 +845,9 @@ local DIGGABLE = {
 }
 
 function island_actors.do_dig(st, target_text, reason_text)
+	if (target_text or ""):find("井", 1, true) then
+		return island_actors.do_dig_well(st, target_text, reason_text)
+	end
 	local pos = vector.round(st.obj:get_pos())
 	local cand = {}
 	local v = pick(target_text, reason_text, island_actors.dir_of)
@@ -1151,6 +1160,80 @@ function island_actors.do_fish(st)
 				return "忙了半天，捕到了魚"
 			end
 			return "忙了半天，一條也沒捕到"
+		end,
+	}
+end
+
+-- ------------------------------------------------------------------
+-- 挖井（SPEC §4.5 第二批）：一輪一輪往下挖，進度記在那一格上；挖到見水的深度就是一口井。
+-- 深度、工時、一輪多久都在 island_nodes:well_pit 的 _well 裡
+-- ------------------------------------------------------------------
+local WELL_PIT_REACH_M = 2 -- 身邊這麼近有挖到一半的井，就接著挖那一口（公尺）
+
+function island_actors.do_dig_well(st, target_text, reason_text)
+	local fpos = st.obj:get_pos()
+	local cell = core.find_node_near(fpos, WELL_PIT_REACH_M, { "group:well_pit" })
+	if not cell then
+		local d = pick(target_text, reason_text, island_actors.dir_of)
+		if not d then
+			st.wake = "要說清楚井挖在哪邊（北、南、東、西）"
+			st.act = { kind = "idle" }
+			return
+		end
+		local pos = vector.round(fpos)
+		cell = { x = pos.x + d[1], y = pos.y - 1, z = pos.z + d[2] }
+		local name = core.get_node(cell).name
+		if WELL[name] then
+			st.wake = "那裡已經是一口出水的井了"
+			st.act = { kind = "idle" }
+			return
+		end
+		if not DIGGABLE[name] or solid_at(vector.offset(cell, 0, 1, 0)) then
+			st.wake = "那裡不是好挖的土，挖不了井"
+			st.act = { kind = "idle" }
+			return
+		end
+	end
+	local cfg = core.registered_nodes["island_nodes:well_pit"]._well
+	local per_m_min = cfg.hours_per_m * 60
+	local total_min = cfg.depth_m * per_m_min
+	local todo = {}
+	for i = 1, math.floor(cfg.round_min / cfg.tick_min) do
+		todo[i] = { x = cell.x, z = cell.z }
+	end
+	local per = sim_min(cfg.tick_min)
+	st.act = {
+		kind = "work", zh = "在挖井", todo = todo, i = 1, per = per, left = per,
+		each = function(st2, _, a)
+			local name = core.get_node(cell).name
+			if DIGGABLE[name] then
+				core.set_node(cell, { name = "island_nodes:well_pit" }) -- 開挖
+			elseif (core.registered_nodes[name].groups.well_pit or 0) == 0 then
+				a.gone, a.i = not WELL[name], #a.todo -- 別人先挖到水了，或那一格被改掉了
+				a.water = WELL[name]
+				return
+			end
+			local meta = core.get_meta(cell)
+			local before = meta:get_float("dug_min")
+			local dug = before + cfg.tick_min
+			meta:set_float("dug_min", dug)
+			-- 每往下挖完一公尺，挖出來的一擔土到手（土方守恆）
+			local piles = math.floor(dug / per_m_min + 1e-6) - math.floor(before / per_m_min + 1e-6)
+			if piles > 0 then
+				island_actors.add_to_held(st2, "island_items:dirt_pile", piles)
+			end
+			if dug >= total_min then
+				core.set_node(cell, { name = cfg.done })
+				a.water, a.i = true, #a.todo
+				island_core.event("well", { who = st2.name, x = cell.x, y = cell.y, z = cell.z })
+				island_actors.remember(st2, "井挖到水了")
+			end
+		end,
+		finish = function(st2, a)
+			island_actors.log_event(st2, a.water and "井挖到水了" or "挖了一陣井")
+			return a.water and "挖到水了，井底滲出清水"
+				or a.gone and "那口挖到一半的井不在了"
+				or "往下挖了一陣，還沒見到水"
 		end,
 	}
 end
