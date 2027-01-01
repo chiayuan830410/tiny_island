@@ -144,8 +144,7 @@ case("東西沒了號不重用：撿光的那一堆、拆掉的構件、換了�
 	a.obj:set_pos(g)
 	T.sleep(1)
 	local wall = T.no(a, "竹牆", "看到")
-	core.remove_node(at(-4, 0, 0))
-	R.retire_cell(at(-4, 0, 0))
+	core.remove_node(at(-4, 0, 0)) -- 沒有人在中間拍快照：拆掉那一刻號就作廢了
 	core.set_node(at(-4, 0, 0), { name = "island_nodes:bamboo_wall" })
 	T.check(T.no(a, "竹牆", "看到") ~= wall, "拆掉重搭的竹牆是新的號")
 	-- 同一格換了一類東西（牆→竹子）：不必有人叫作廢，也是新的號

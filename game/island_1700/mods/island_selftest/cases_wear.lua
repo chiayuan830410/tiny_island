@@ -291,7 +291,7 @@ case("磨損跟著那一件走：放下、撿起、進出貨箱、死後掉落�
 	local cpos = vector.offset(vector.round(p), 3, 0, 0)
 	island_crate.place(cpos, { { name = axe, count = 2 } })
 	T.eq(T.intent(st, { action = "put_down", target = "斧頭 貨箱" }), "把斧頭放進了貨箱", "放進貨箱")
-	local inside = table.concat(island_actors.snapshot(st)["貨箱裡"], "｜")
+	local inside = T.bare(island_actors.snapshot(st)["貨箱裡"])
 	T.eq(inside, "斧頭×2｜斧頭（很舊了 7/10）×1", "貨箱裡新的舊的分開列")
 	T.eq(T.intent(st, { action = "pick_up", target = "斧頭 1" }), "從貨箱拿了斧頭 1 個", "拿一把")
 	T.eq(useds(st, axe)[1], 0, "拿到的是新的")

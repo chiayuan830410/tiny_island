@@ -264,7 +264,10 @@ case("方位：認得上岸的地方在哪，說得出口就走得回去；陸�
 	T.check(island_actors.snapshot(st)["方位"] == nil, "沒上過岸的人沒有這一欄")
 	st.origin = { x = g.x + 60, y = g.y, z = g.z }
 	local txt = island_actors.snapshot(st)["方位"][1]
-	T.check(txt == "上岸的地方在東幾十步外", "快照講出方向和遠近：" .. txt)
+	T.check(T.bare(txt) == "上岸的地方在東幾十步外", "快照講出方向和遠近：" .. txt)
+	local op = st.origin
+	T.check(txt:match("^%[%d+%] ") and txt:find(("(%d, %d, %d)"):format(op.x, op.y, op.z), 1, true),
+		"這一句有編號，座標是記得的那個位置：" .. txt)
 	-- 認得的地方說一次就一路走到（以前每 25 公尺要回頭問一次）
 	local wake = T.intent(st, { action = "walk", target = "上岸的地方" }, 240)
 	local d1 = vector.distance(st.obj:get_pos(), st.origin)
@@ -310,7 +313,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	local snap = island_actors.snapshot(st)
 	T.check(table.concat(snap["看到"], "｜"):find("一個貨箱（西", 1, true), "十二公尺外看得到貨箱：" .. table.concat(snap["看到"], "｜"))
 	T.eq(snap["貨箱裡"], nil, "離遠了看不到裡面")
-	T.eq(snap["方位"][1], "我們的貨箱在西，不遠處", "方位欄講得出貨箱在哪")
+	T.eq(T.bare(snap["方位"][1]), "我們的貨箱在西，不遠處", "方位欄講得出貨箱在哪")
 
 	local wake = T.intent(st, { action = "pick_up", target = "水囊 1" }, 60)
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "從箱裡拿到一個水囊（剛剛：" .. tostring(wake) .. "）")
@@ -318,7 +321,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	snap = island_actors.snapshot(st)
 	local inside = table.concat(snap["貨箱裡"], "｜")
 	T.check(inside:find("水囊（滿）×3", 1, true) and inside:find("×300", 1, true), "走近看得到裡面還剩什麼：" .. inside)
-	T.eq(snap["方位"][1], "我們的貨箱就在旁邊", "在箱邊不給方向")
+	T.eq(T.bare(snap["方位"][1]), "我們的貨箱就在旁邊", "在箱邊不給方向")
 
 	-- 拿得動多少拿多少：米一斤 0.6 公斤，背不動三百斤
 	T.intent(st, { action = "pick_up", target = "米 300" }, 60)
@@ -347,7 +350,7 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	-- 走遠了還是知道箱子在哪，說「貨箱」就走得回來
 	st.obj:set_pos(vector.offset(g, 35, 0.5, 0))
 	T.sleep(1)
-	T.eq(island_actors.snapshot(st)["方位"][1], "我們的貨箱在西，幾十步外", "走遠了方位欄還是講得出來")
+	T.eq(T.bare(island_actors.snapshot(st)["方位"][1]), "我們的貨箱在西，幾十步外", "走遠了方位欄還是講得出來")
 	T.intent(st, { action = "walk", target = "貨箱" }, 120)
 	T.intent(st, { action = "walk", target = "貨箱" }, 120)
 	T.check(vector.distance(st.obj:get_pos(), cpos) < 3, "走回箱邊（還差 " .. vector.distance(st.obj:get_pos(), cpos) .. "）")
@@ -380,16 +383,16 @@ case("貨箱：「看到」欄和「方位」欄對同一個貨箱講的遠近�
 		local snap = island_actors.snapshot(st)
 		local entry
 		for _, s in ipairs(snap["看到"]) do
-			if s:find("一個貨箱（", 1, true) == 1 then
-				entry = s
+			if T.bare(s):find("一個貨箱（", 1, true) == 1 then
+				entry = T.bare(s)
 			end
 		end
 		local tag = ("（離貨箱 %.1f m）"):format(d)
 		T.eq(entry, "一個貨箱（西，" .. w .. "）", "看到欄" .. tag)
-		T.eq(snap["方位"][1], d < island_actors.NEAR_M and "我們的貨箱就在旁邊" or ("我們的貨箱在西，" .. w), "方位欄" .. tag)
+		T.eq(T.bare(snap["方位"][1]), d < island_actors.NEAR_M and "我們的貨箱就在旁邊" or ("我們的貨箱在西，" .. w), "方位欄" .. tag)
 		T.eq(entry:find("就在旁邊", 1, true) ~= nil, snap["方位"][1]:find("就在旁邊", 1, true) ~= nil, "兩欄說法一致" .. tag)
 		if dx == 5 then
-			T.eq(snap["方位"][1], "我們的貨箱在西，幾步外", "5 m 是幾步外，不是就在旁邊")
+			T.eq(T.bare(snap["方位"][1]), "我們的貨箱在西，幾步外", "5 m 是幾步外，不是就在旁邊")
 		end
 		if d < island_actors.NEAR_M then
 			T.eq(T.intent(st, { action = "walk", target = "貨箱" }, 20), "已經在貨箱旁邊了", "就在旁邊說去貨箱" .. tag)

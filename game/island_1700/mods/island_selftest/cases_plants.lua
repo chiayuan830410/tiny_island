@@ -72,7 +72,7 @@ case("每種樹：立得起來、快照叫得出名字；結果的季節樹葉�
 			T.sleep(0.6)
 			local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
 			local text = "一棵" .. sp.zh .. (bears and ("，結著" .. island_actors.item_zh(sp.fruit.item):gsub("（.*）", "")) or "")
-			T.check(seen:find(text .. "，在", 1, true), ("%d 月看到欄寫「%s」：%s"):format(m, text, seen))
+			T.check(seen:find(text .. "（", 1, true), ("%d 月看到欄寫「%s」：%s"):format(m, text, seen))
 			local tree = island_items.collect_tree(base)
 			T.eq(#tree.trunk, 4, sp.zh .. "樹幹 4 格")
 			T.eq(#tree.leaves, island_nodes.CROWN_LEAVES, sp.zh .. "樹葉格數")
@@ -140,7 +140,7 @@ case("摘果：摘苦楝子、採刺莓；摘過樹葉和灌叢換回沒果的�
 	T.sleep(1)
 	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(seen:find("一棵苦楝，結著苦楝子", 1, true) and seen:find("一叢刺莓，結著果", 1, true), "看到欄：" .. seen)
-	T.check(seen:find("一棵樟樹，在", 1, true), "樟樹只寫樹名：" .. seen)
+	T.check(seen:find("一棵樟樹（", 1, true), "樟樹只寫樹名：" .. seen)
 
 	local rubus = island_items.BUSH_SPECIES.rubus
 	local said = T.intent(st, { action = "gather", target = "刺莓" }, 200)

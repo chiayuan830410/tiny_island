@@ -269,6 +269,15 @@ end
 -- 編號（SPEC §4.2「編號與座標」、§4.3「對象怎麼寫」，D70）：動作的對象一律寫編號。
 -- 案例不自己記號碼：用名字向快照查。
 -- ------------------------------------------------------------------
+-- 快照的字去掉編號與座標（「[214] 一個貨箱（北，就在旁邊）(-3, 6, 443)」→「一個貨箱（北，就在旁邊）」）：
+-- 案例要核對的是那一行講了什麼時用；號是多少、座標對不對另外有案例（cases_refs.lua）。給一行或一整欄（併成「｜」隔開的一串）
+function T.bare(text)
+	if type(text) == "table" then
+		text = table.concat(text, "｜")
+	end
+	return (tostring(text):gsub("%[%d+%] ", ""):gsub(" ?%(%-?%d+, %-?%d+, %-?%d+%)", ""))
+end
+
 -- 拍一份快照，在 col 那一欄找名字相符的那一行，回傳它的編號（"[236]"）。
 --   name＝那樣東西的叫法（「貨箱」「水囊（滿）」「流水」「陳石」）：先找叫法一模一樣的；沒有才找那一行的字裡有 name 的
 --   col＝"看到"、"身上"、"貨箱裡"、"方位"、"遠處"、"地勢"、"自己"；箱籃架櫃、牛車、窯裡面的是「竹籃裡」「竹架上」「牛車上」。
@@ -343,6 +352,16 @@ function T.act(st, intent, timeout)
 	end
 	island_actors.snapshot(st) -- 他照的是這一份
 	return T.intent(st, out, timeout)
+end
+
+-- 做法編號（"做#18"）。id＝配方的 id（island_items.RECIPES 的 id，「twine_fiber」）或不是配方的做法的整個 id（「dig:well」）。
+-- 用 id 不用做法的中文名：同名的做法有好幾條（「繩子」三條），名字指不出是哪一條
+function T.method(id)
+	local tag = island_refs.method_tag(id:find(":", 1, true) and id or ("recipe:" .. id))
+	if not tag then
+		error("沒有「" .. tostring(id) .. "」這條做法的編號（island_items/method_no.lua）", 2)
+	end
+	return tag
 end
 
 -- 走到那樣東西旁邊（walk 到它的編號）並等走到；回傳走完的「剛剛」。name、col 同 T.no

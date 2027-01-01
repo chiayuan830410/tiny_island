@@ -184,7 +184,7 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 		local cw = island_actors.dist_word(vector.distance(who.obj:get_pos(), cpos))
 		local crate_seen
 		for _, s in ipairs(wsnap["看到"]) do
-			if s:find("一個貨箱（", 1, true) == 1 then
+			if T.bare(s):find("一個貨箱（", 1, true) == 1 then
 				crate_seen = s
 			end
 		end

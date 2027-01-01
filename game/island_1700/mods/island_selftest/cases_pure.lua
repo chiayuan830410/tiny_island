@@ -4623,4 +4623,11 @@ case("編號：舊分派的橋（待子任務 1–3 移除）——編號翻成�
 	T.eq(why, "通則裡沒有「做#99999」這個做法，什麼也沒做", "做法編號不存在")
 	out = R.legacy(st, { action = "walk", target = "[10]" })
 	T.eq(out.target, "[10]", "走路自己認編號，不翻")
+	-- 改好的動作登記在 island_actors.ACT：它收到的是模型寫的原樣，不經過橋
+	island_actors.ACT.give = function() end
+	local raw = { action = "give", target = "[99]", to = "[1]" }
+	local same, refused = R.legacy(st, raw)
+	island_actors.ACT.give = nil
+	T.eq(same, raw, "登記了的動作原樣交出去（號不對也由它自己回報）")
+	T.eq(refused, nil, "橋不替它回報")
 end)

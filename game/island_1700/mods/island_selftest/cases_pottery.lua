@@ -9,7 +9,7 @@ local DAY = 86400
 local S = island_items.SITES
 
 local function seen(st)
-	return table.concat(island_actors.snapshot(st)["看到"] or {}, "｜")
+	return T.bare(island_actors.snapshot(st)["看到"] or {}) -- 只看講了什麼，不看編號與座標
 end
 -- pos 附近某一種方塊（找最近的一格）
 local function node_near(pos, name)

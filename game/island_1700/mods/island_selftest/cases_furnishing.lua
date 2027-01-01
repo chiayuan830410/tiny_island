@@ -3,7 +3,7 @@
 local case, T = island_selftest.case, island_selftest.T
 
 local function seen(st)
-	return table.concat(island_actors.snapshot(st)["看到"], "｜")
+	return T.bare(island_actors.snapshot(st)["看到"]) -- 只看講了什麼，不看編號與座標
 end
 local function north_of(st)
 	return vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
