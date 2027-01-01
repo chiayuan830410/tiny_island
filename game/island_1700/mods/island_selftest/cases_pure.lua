@@ -3567,3 +3567,140 @@ case("牛車：三條配方的材料對得上；車輪、車架的材料放腳�
 	T.check(island_items.USE[island_cart.NODE]:find("lead", 1, true)
 		and not island_items.USE[island_cart.NODE]:find("pick_up 對象寫「牛車」", 1, true), "通則講的是 lead")
 end)
+
+-- 方塊的樣子（SPEC §10）：建築與地面的方塊各用自己的貼圖、照實物畫，不拿別的貼圖染色湊
+local TEXTURE_RULE_SKIP = { "tree", "leaves", "bamboo", "bush", "crop", "remains", "carcass" } -- 植物另有分支；遺體、動物屍體照 §10 刻意拿活著的貼圖上色
+local TEXTURE_MODS = { "island_nodes", "island_items", "island_farm", "island_actors" } -- 貼圖可能放在哪些 mod
+
+local function texture_names(def)
+	local out = {}
+	for _, t in ipairs(def.tiles or {}) do
+		out[#out + 1] = type(t) == "table" and t.name or t
+	end
+	for _, t in ipairs(def.special_tiles or {}) do
+		out[#out + 1] = type(t) == "table" and t.name or t
+	end
+	return out
+end
+
+case("方塊的貼圖：每個建築與地面的方塊有自己的貼圖檔，不染色湊，共用的只有資料裡寫明理由的", function()
+	local users, checked, pending = {}, 0, {}
+	for name, def in pairs(core.registered_nodes) do
+		local skip = name == "air" or name == "ignore" or not (def.tiles and #def.tiles > 0)
+		for _, g in ipairs(TEXTURE_RULE_SKIP) do
+			skip = skip or (def.groups and (def.groups[g] or 0) > 0)
+		end
+		-- 還沒畫自己的貼圖的（island_nodes.TEXTURE_PENDING）先不管；但已經合規的不能還留在表上
+		if not skip and island_nodes.TEXTURE_PENDING[name] then
+			skip = true
+			pending[name] = def
+		end
+		if not skip then
+			checked = checked + 1
+			for _, tex in ipairs(texture_names(def)) do
+				T.check(not tex:find("^", 1, true), name .. " 的貼圖是拿別的貼圖加工湊的：" .. tex)
+				local found = false
+				for _, mod in ipairs(TEXTURE_MODS) do
+					local f = io.open(core.get_modpath(mod) .. "/textures/" .. tex, "rb")
+					if f then
+						f:close()
+						found = true
+					end
+				end
+				T.check(found, name .. " 用的貼圖檔不存在：" .. tex)
+				users[tex] = users[tex] or {}
+				users[tex][name] = true
+			end
+		end
+	end
+	T.check(checked >= 25, "檢查到的方塊太少（" .. checked .. "），是不是沒載入")
+	for name in pairs(island_nodes.TEXTURE_PENDING) do
+		T.check(pending[name], "TEXTURE_PENDING 列了不存在（或不歸這條規則管）的方塊：" .. name)
+	end
+	-- 借＝加工別的貼圖，或那張貼圖別的方塊（含植物）也在用
+	local used_by = {}
+	for name, def in pairs(core.registered_nodes) do
+		for _, tex in ipairs(texture_names(def)) do
+			used_by[tex] = used_by[tex] or {}
+			used_by[tex][name] = true
+		end
+	end
+	for name, def in pairs(pending) do
+		local borrowed = false
+		for _, tex in ipairs(texture_names(def)) do
+			local others = false
+			for other in pairs(used_by[tex] or {}) do
+				others = others or other ~= name
+			end
+			borrowed = borrowed or tex:find("^", 1, true) ~= nil or others
+		end
+		T.check(borrowed, name .. " 已經有自己的貼圖了，從 TEXTURE_PENDING 刪掉")
+	end
+	for tex, set in pairs(users) do
+		local names = {}
+		for n in pairs(set) do
+			names[#names + 1] = n
+		end
+		if #names > 1 then
+			local allow = island_nodes.SHARED_TEXTURES[tex]
+			T.check(allow and allow.why ~= "", tex .. " 被好幾個方塊共用、資料裡沒寫理由：" .. table.concat(names, "、"))
+			local listed = {}
+			for _, n in ipairs(allow.nodes) do
+				listed[n] = true
+			end
+			for _, n in ipairs(names) do
+				T.check(listed[n], tex .. " 的共用理由沒列到 " .. n)
+			end
+		end
+	end
+	-- 以前湊出來或借來的，現在要各自一張（Ken 2027-01-01 點名的那幾個）
+	local function tiles_of(n)
+		return table.concat(texture_names(core.registered_nodes[n]), ",")
+	end
+	T.check(tiles_of("island_nodes:bamboo_fence") ~= tiles_of("island_nodes:bamboo_wall"), "竹籬和竹牆不同貼圖")
+	T.check(not tiles_of("island_nodes:wooden_post"):find("island_tree", 1, true), "木柱不借活樹幹的貼圖")
+	T.check(tiles_of("island_nodes:stove") ~= tiles_of("island_nodes:stove_lit"), "灶燒著火看得出來")
+end)
+
+-- 換了樣子不能改到規則（SPEC §4.5）：擋不擋路、過不過得去、幾格高照舊。
+-- 沒寫 collision_box 的 nodebox 由引擎拿 node_box 當碰撞，所以門和灶的 node_box 也要釘住
+case("方塊換了樣子，碰撞與高度照舊：竹籬一格半、門兩格、開著的門走得過、灶矮一座", function()
+	local R = core.registered_nodes
+	local function same(a, b)
+		if type(a) ~= type(b) then return false end
+		if type(a) ~= "table" then return math.abs(a - b) < 1e-9 end
+		if #a ~= #b then return false end
+		for i = 1, #a do
+			if not same(a[i], b[i]) then return false end
+		end
+		return true
+	end
+	local function no_fixed_collision(def)
+		return def.collision_box == nil or def.collision_box.type ~= "fixed"
+	end
+	local fence = R["island_nodes:bamboo_fence"]
+	T.check(same(fence.collision_box.fixed, { -0.5, -0.5, -0.5, 0.5, 1.0, 0.5 }), "竹籬碰撞一格半高、占滿一格")
+	T.eq(fence.walkable ~= false, true, "竹籬擋路")
+	T.eq(fence.groups.porous, 1, "竹籬透風")
+	for _, b in ipairs(fence.node_box.fixed) do
+		T.check(b[5] <= 1.0 + 1e-9, "竹籬畫出來的竿子不高過擋得住的一格半")
+	end
+	local door, open = R["island_nodes:door"], R["island_nodes:door_open"]
+	T.check(same(door.node_box.fixed, { -0.5, -0.5, -0.5, 0.5, 1.5, 0.5 }) and no_fixed_collision(door), "關著的門：兩格高的整塊")
+	T.eq(door.walkable ~= false, true, "關著的門擋路")
+	T.check(same(open.node_box.fixed, { -0.5, -0.5, -0.5, -0.38, 1.5, 0.5 }) and no_fixed_collision(open), "開著的門：門板收在一邊")
+	T.eq(open.walkable, false, "開著的門走得過")
+	T.eq(door.groups.tall, 1, "門連上面一格也占著")
+	for _, n in ipairs({ "island_nodes:stove", "island_nodes:stove_lit" }) do
+		local s = R[n]
+		T.check(same(s.node_box.fixed, { -0.45, -0.5, -0.45, 0.45, 0.1, 0.45 }) and no_fixed_collision(s), n .. " 矮矮一座")
+		T.eq(s.groups.porous, 1, n .. " 不擋風")
+	end
+	T.check(same(R["island_nodes:wooden_post"].node_box.fixed, { -0.22, -0.5, -0.22, 0.22, 0.5, 0.22 }), "木柱粗細照舊")
+	for _, n in ipairs({ "bamboo_wall", "thatch_roof", "earth_wall", "rammed_earth_wall", "stone_wall", "bamboo_roof",
+		"well", "well_pit" }) do
+		local d = R["island_nodes:" .. n]
+		T.check((d.drawtype or "normal") == "normal" and d.walkable ~= false and no_fixed_collision(d), n .. " 仍是整格實心方塊")
+		T.eq(d.groups.porous, nil, n .. " 沒有變成透風")
+	end
+end)

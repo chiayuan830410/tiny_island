@@ -5,7 +5,8 @@
 
 local MODS_DIR = "/game/mods/"
 -- 案例用得到的 mod，照相依順序
-local LOAD = { "island_core", "island_nodes", "island_items", "island_body", "island_weather", "island_fire",
+-- LOAD 是全域：貼圖總覽圖（tools/textures/dump.lua）載同一串
+LOAD = { "island_core", "island_nodes", "island_items", "island_body", "island_weather", "island_fire", "island_farm",
 	"island_mapgen", "island_animals", "island_actors", "island_brain", "island_opening" }
 
 dofile("/tools/puretest/fakecore.lua").load(MODS_DIR, LOAD, {

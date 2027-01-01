@@ -1,0 +1,399 @@
+{
+  "_說明": "tools/textures.sh 產生的貼圖（16×16，跟現有的像素風一致）。每一筆＝一張貼圖：file 檔名、mod 放進哪個 mod 的 textures/、pattern 用哪一種花紋（gen.py 裡同名的函式）、seed 固定亂數種子（同一份資料永遠畫出同一張）、其餘欄位是那種花紋的參數。顏色一律 #rrggbb；尺寸單位都是像素（1 像素＝1/16 格）。what 寫照的是什麼實物（文獻在 SPEC §4.5／§10）。",
+  "textures": [
+    {
+      "file": "island_post_side.png",
+      "mod": "island_nodes",
+      "pattern": "hewn_wood",
+      "seed": 11,
+      "what": "木柱側面：原木削去樹皮，看得到直的木紋和一刀一刀削過的斜面",
+      "base": "#a57a4a",
+      "grain": "#7e5a34",
+      "light": "#c0935c",
+      "facet_every": 5
+    },
+    {
+      "file": "island_post_top.png",
+      "mod": "island_nodes",
+      "pattern": "end_grain",
+      "seed": 12,
+      "what": "木柱頂面：鋸斷的木頭橫切面，一圈圈年輪，沒有樹皮",
+      "base": "#c79a62",
+      "ring": "#9c6f40",
+      "core": "#7a5530",
+      "ring_gap": 2.2
+    },
+    {
+      "file": "island_bamboo_fence.png",
+      "mod": "island_nodes",
+      "pattern": "culm",
+      "seed": 21,
+      "what": "竹籬的竹竿：砍下曬乾的竹竿，黃褐色、一節一節，竿子用細繩綁在橫竿上（形狀由 nodebox 做出稀疏的直竿和兩道橫竿）",
+      "base": "#b9a45a",
+      "shade": "#8f7c3c",
+      "light": "#d6c47a",
+      "node": "#6e5e2a",
+      "node_rows": [
+        3,
+        11
+      ],
+      "stripe_w": 4
+    },
+    {
+      "file": "island_bamboo_wall.png",
+      "mod": "island_nodes",
+      "pattern": "slat_wall",
+      "seed": 31,
+      "what": "竹牆側面：劈開的竹片一片片直排，上下兩道繩子橫綁（「插竹為牆」）",
+      "slat_w": 3,
+      "base": "#c2ae68",
+      "shade": "#97843f",
+      "gap": "#4a3f1c",
+      "node": "#7d6b30",
+      "rope": "#8a6e44",
+      "rope_dark": "#5e4a2c",
+      "rope_rows": [
+        3,
+        12
+      ]
+    },
+    {
+      "file": "island_bamboo_wall_top.png",
+      "mod": "island_nodes",
+      "pattern": "slat_top",
+      "seed": 32,
+      "what": "竹牆頂面：竹片的斷口排成一列，中間是空心的竹腔",
+      "slat_w": 3,
+      "base": "#c2ae68",
+      "hollow": "#5a4a22",
+      "gap": "#3b3215"
+    },
+    {
+      "file": "island_door.png",
+      "mod": "island_nodes",
+      "pattern": "woven_door",
+      "seed": 41,
+      "what": "竹門：竹竿綁的框，中間用茅草編成的門板（《番俗六考》「織蓬為門」）；門有兩格高，這張上下接起來，每格頂上一道橫竿",
+      "frame": "#a8934c",
+      "frame_dark": "#76662e",
+      "weave_a": "#c9b06a",
+      "weave_b": "#9c8444",
+      "weave_gap": "#5b4a26",
+      "rope": "#6b5230",
+      "frame_w": 2
+    },
+    {
+      "file": "island_door_top.png",
+      "mod": "island_nodes",
+      "pattern": "door_top",
+      "seed": 42,
+      "what": "竹門頂面：門框上緣的竹竿斷口和夾在中間的茅草邊",
+      "frame": "#a8934c",
+      "frame_dark": "#76662e",
+      "straw": "#b39a55"
+    },
+    {
+      "file": "island_thatch_top.png",
+      "mod": "island_nodes",
+      "pattern": "thatch_top",
+      "seed": 51,
+      "what": "茅草頂上面：一束一束的茅草一排排往下疊，上一排蓋住下一排的根部",
+      "course_h": 4,
+      "colors": [
+        "#b79a52",
+        "#a58843",
+        "#c9ad64",
+        "#957a3a"
+      ],
+      "shadow": "#5e4a22"
+    },
+    {
+      "file": "island_thatch_side.png",
+      "mod": "island_nodes",
+      "pattern": "thatch_side",
+      "seed": 52,
+      "what": "茅草頂側面（簷口）：剪齊的草束根部，密密一截截，下緣參差垂下",
+      "colors": [
+        "#a58843",
+        "#8e7436",
+        "#b89b55",
+        "#7a6330"
+      ],
+      "dark": "#4e3e1c"
+    },
+    {
+      "file": "island_earth_wall.png",
+      "mod": "island_nodes",
+      "pattern": "daub",
+      "seed": 61,
+      "what": "土牆（竹篾塗泥）：和了碎草的泥抹在竹篾上，表面手抹的不平、看得到草屑和細裂縫，偶爾露出底下的竹篾",
+      "base": "#9a7650",
+      "dark": "#7a5a3a",
+      "light": "#b08c62",
+      "straw": "#d1b870",
+      "crack": "#5a3f26",
+      "straw_count": 9,
+      "crack_count": 2,
+      "lath": "#b6a262"
+    },
+    {
+      "file": "island_thatch_under.png",
+      "mod": "island_nodes",
+      "pattern": "thatch_under",
+      "seed": 53,
+      "what": "茅草頂底面（在屋裡抬頭看到的）：一根根竹椽，中間露出鋪在上面的茅草",
+      "rafter": "#a8934c",
+      "rafter_dark": "#76662e",
+      "straw": [
+        "#8e7436",
+        "#7a6330",
+        "#a58843"
+      ],
+      "rafter_every": 5
+    },
+    {
+      "file": "island_rammed_earth_wall.png",
+      "mod": "island_nodes",
+      "pattern": "rammed",
+      "seed": 71,
+      "what": "夯土牆（版築）：土一層層倒進模板夯實，看得到水平的一層層夯築紋（分界斷斷續續、不像木板縫那麼齊），夾著小石子",
+      "layers": [
+        3,
+        2,
+        4,
+        3,
+        4
+      ],
+      "colors": [
+        "#9a7752",
+        "#8c6b48",
+        "#a5825b",
+        "#866745",
+        "#94734e"
+      ],
+      "line": "#6a4e32",
+      "pebble": "#b0a694",
+      "grain": 8,
+      "line_fill": 0.7,
+      "pebbles": 7
+    },
+    {
+      "file": "island_stone_wall.png",
+      "mod": "island_nodes",
+      "pattern": "cobbles",
+      "seed": 81,
+      "what": "石砌牆（乾砌）：撿來的圓卵石一層層疊，不用灰漿，石頭之間是黑的縫",
+      "rows": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "stone_w": [
+        4,
+        6
+      ],
+      "colors": [
+        "#8d8a84",
+        "#a3a09a",
+        "#77746e",
+        "#979185"
+      ],
+      "light": "#bdbab3",
+      "shadow": "#55524c",
+      "gap": "#2e2b27"
+    },
+    {
+      "file": "island_stove_side.png",
+      "mod": "island_nodes",
+      "pattern": "stove_side",
+      "seed": 91,
+      "what": "灶的側面與背面：三塊石頭支著、縫用泥糊滿（灶只有 0.6 格高，看得到的是這張下面 10 列）",
+      "mud": "#946a44",
+      "mud_dark": "#7a5434",
+      "stone": "#8e8b84",
+      "stone_light": "#aeaba3",
+      "stone_dark": "#5f5c56",
+      "has_mouth": false,
+      "mouth_color": "#1e1612",
+      "soot": "#3a2c22",
+      "glow": null
+    },
+    {
+      "file": "island_stove_front.png",
+      "mod": "island_nodes",
+      "pattern": "stove_side",
+      "seed": 91,
+      "what": "灶的正面（朝北那面）：同樣三石糊泥，下方開一個添柴的拱形火口，口上燻黑",
+      "mud": "#946a44",
+      "mud_dark": "#7a5434",
+      "stone": "#8e8b84",
+      "stone_light": "#aeaba3",
+      "stone_dark": "#5f5c56",
+      "has_mouth": true,
+      "mouth_color": "#1e1612",
+      "soot": "#3a2c22",
+      "glow": null
+    },
+    {
+      "file": "island_stove_lit_front.png",
+      "mod": "island_nodes",
+      "pattern": "stove_side",
+      "seed": 91,
+      "what": "燒著火的灶正面（朝北那面）：添柴的火口裡看得到火光",
+      "mud": "#946a44",
+      "mud_dark": "#7a5434",
+      "stone": "#8e8b84",
+      "stone_light": "#aeaba3",
+      "stone_dark": "#5f5c56",
+      "has_mouth": true,
+      "mouth_color": "#1e1612",
+      "soot": "#3a2c22",
+      "glow": [
+        "#ff7a1a",
+        "#ffc23a"
+      ]
+    },
+    {
+      "file": "island_stove_top.png",
+      "mod": "island_nodes",
+      "pattern": "stove_top",
+      "seed": 92,
+      "what": "灶的頂面：泥糊的灶緣圍著放鍋的圓口，三塊石頭的頂露在灶緣上，口裡是冷灰",
+      "mud": "#946a44",
+      "mud_dark": "#7a5434",
+      "stone": "#9a978f",
+      "hole": "#2a2320",
+      "ash": "#6e6a66",
+      "embers": null
+    },
+    {
+      "file": "island_stove_lit_top.png",
+      "mod": "island_nodes",
+      "pattern": "stove_top",
+      "seed": 92,
+      "what": "燒著火的灶頂面：鍋位裡柴火燒紅",
+      "mud": "#946a44",
+      "mud_dark": "#7a5434",
+      "stone": "#9a978f",
+      "hole": "#2a2320",
+      "ash": "#6e6a66",
+      "embers": [
+        "#ff5a10",
+        "#ff9a20",
+        "#ffd44a"
+      ]
+    },
+    {
+      "file": "island_well_pit_top.png",
+      "mod": "island_nodes",
+      "pattern": "pit_top",
+      "seed": 101,
+      "what": "挖到一半的井：地上一個黑洞洞的圓坑，坑邊是挖出來翻鬆的土",
+      "base_tex": "island_dirt.png",
+      "rim": "#a8825a",
+      "hole": [
+        "#3a2a1c",
+        "#1c140e",
+        "#0e0a07"
+      ],
+      "radius": 5.5
+    },
+    {
+      "file": "island_well_top.png",
+      "mod": "island_nodes",
+      "pattern": "well_top",
+      "seed": 111,
+      "what": "井口：一圈石頭砌的井欄，中間是深處的井水",
+      "stones": [
+        "#8d8a84",
+        "#a3a09a",
+        "#77746e"
+      ],
+      "gap": "#2e2b27",
+      "water": [
+        "#1e3f5a",
+        "#2a5676"
+      ],
+      "outer_r": 7.9,
+      "inner_r": 4.8
+    },
+    {
+      "file": "island_well_side.png",
+      "mod": "island_nodes",
+      "pattern": "cobbles",
+      "seed": 112,
+      "what": "井壁：井身用石頭一圈圈襯砌（地面以下才看得到）",
+      "rows": [
+        3,
+        3,
+        4,
+        3,
+        3
+      ],
+      "stone_w": [
+        3,
+        5
+      ],
+      "colors": [
+        "#6f6c66",
+        "#7d7a73",
+        "#5e5b55"
+      ],
+      "light": "#918e87",
+      "shadow": "#45423d",
+      "gap": "#1d1b18"
+    },
+    {
+      "file": "island_gravel.png",
+      "mod": "island_nodes",
+      "pattern": "pebbles",
+      "seed": 121,
+      "what": "碎石：大大小小的圓石子堆在一起（原本跟石頭一樣是灰色雜點，分不出來）",
+      "colors": [
+        "#8f8a80",
+        "#a9a397",
+        "#766f66",
+        "#9b8f7e",
+        "#b8b2a6"
+      ],
+      "gap": "#4a453e",
+      "count": 22
+    },
+    {
+      "file": "island_water.png",
+      "mod": "island_nodes",
+      "pattern": "water_anim",
+      "seed": 131,
+      "what": "溪與湖的淡水：清淺、偏綠，水紋細（原本跟海水幾乎一樣）",
+      "frames": 4,
+      "base": "#2f6f86",
+      "deep": "#275e74",
+      "ripple": "#5aa0b2",
+      "spark": "#9fd2dc",
+      "ripples": 7
+    },
+    {
+      "file": "island_sea.png",
+      "mod": "island_nodes",
+      "pattern": "water_anim",
+      "seed": 132,
+      "what": "海水：深藍，浪頭有白色的碎浪",
+      "frames": 4,
+      "base": "#1c4678",
+      "deep": "#163a66",
+      "ripple": "#3c6ea4",
+      "spark": "#d8e6f0",
+      "ripples": 6
+    },
+    {
+      "file": "island_wood_chip.png",
+      "mod": "island_actors",
+      "pattern": "chip",
+      "seed": 141,
+      "what": "砍樹噴出的木屑：斧頭劈下來的淺色新鮮木片（原本借用枝柴的縮圖）",
+      "wood": "#d9b98a",
+      "edge": "#a9824f"
+    }
+  ]
+}

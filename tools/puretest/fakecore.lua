@@ -56,6 +56,7 @@ function M.load(mods_dir, mods, extra)
 		end,
 		-- 假世界是空的：找方塊、找身邊的東西一律什麼都沒有
 		find_nodes_in_area = function() return {} end,
+		find_nodes_in_area_under_air = function() return {} end,
 		get_objects_inside_radius = function() return {} end,
 	}
 	for k, v in pairs(extra or {}) do
