@@ -44,12 +44,7 @@ end)
 local emerging = {}
 local need_retry = false
 local function node_at(p)
-	local n = core.get_node_or_nil(p)
-	if n then
-		return n
-	end
-	core.load_area(p)
-	n = core.get_node_or_nil(p)
+	local n = island_core.node_at(p)
 	if n then
 		return n
 	end
