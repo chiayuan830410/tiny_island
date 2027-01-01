@@ -1122,6 +1122,15 @@ function island_actors.snapshot(st)
 		saw(d, "一口" .. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z)
 			.. sight_dist(d) .. deep .. "）", p, { ndef.description, "井" }, ndef.description)
 	end
+	-- 炭坑：空的、蓋著土在悶燒的（冒不冒煙、土有沒有被雨沖開，island_items.CHARCOAL.describe）
+	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -wr, -3, -wr), vector.offset(pos, wr, 3, wr),
+		{ "group:charcoal_pit" })) do
+		local d = vector.distance(pos, p)
+		local what, state = island_items.CHARCOAL.describe(p)
+		gkeys[#gkeys + 1] = "charcoal_pit"
+		saw(d, what .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. sight_dist(d)
+			.. (state and ("，" .. state) or "") .. "）", p, { "炭坑" })
+	end
 	local sw = island_actors.water_near(pos, wr, island_actors.SEAW, wdy)
 	if sw then
 		local d = vector.distance(pos, sw)

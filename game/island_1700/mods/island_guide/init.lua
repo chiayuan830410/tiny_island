@@ -242,6 +242,21 @@ function island_guide.node_key(name)
 	return nil
 end
 
+-- 燒炭的一條做法（一種木頭一句）：「燒炭（craft）：原木×18、土堆×1……，照常燒完約得木炭 100 斤」
+local function charcoal_line(r)
+	local C = island_items.CHARCOAL
+	local load = C.load_by_id(r.pit)
+	local parts = {}
+	for name, n in pairs(r.ingredients) do
+		parts[#parts + 1] = item_zh(name):gsub("（.*）", "") .. "×" .. n
+	end
+	table.sort(parts)
+	return ("做法（craft，對象寫「%s」，站在挖好的炭坑旁邊；材料放在腳邊的地上也算；身上要有火石，或身邊有燒著的火）：%s；"
+		.. "約要 %s 個小時把%s堆進坑、點火、蓋上土；蓋土之後悶 %d 個小時燒透，照常燒完約得木炭 %d 斤（多少有出入）")
+		:format(r.zh, table.concat(parts, "、"), string.format("%.1f", r.mins / 60):gsub("%.0$", ""),
+			item_zh(load.item):gsub("（.*）", ""), C.burn_h, r.count)
+end
+
 local function build()
 	entries, by_key = {}, {}
 
@@ -283,7 +298,7 @@ local function build()
 				for _, a in ipairs(r.also or {}) do
 					aliases[#aliases + 1] = a
 				end
-				more[#more + 1] = r.in_place
+				more[#more + 1] = r.pit and charcoal_line(r) or r.in_place
 					and ("做法（craft，對象寫「" .. r.zh .. "」加方位，例如「" .. r.zh
 						.. " 北邊」；就地砌在身旁那一格，那格有東西就往上疊，做好就立在那裡；材料放在腳邊的地上也算）："
 						.. recipe_line(r))
@@ -438,6 +453,23 @@ local function build()
 			"井不是流水：井裡沒有魚，也不會讓旁邊的田變濕",
 		}, { "水井", "井水", "挖井", "挖到一半的井" })
 	remains_entry()
+	-- 炭坑：數字從 island_items.CHARCOAL 印
+	local C = island_items.CHARCOAL
+	local loads = {}
+	for _, l in ipairs(C.LOADS) do
+		loads[#loads + 1] = ("%s %d 個約得木炭 %d 斤"):format(item_zh(l.item):gsub("（.*）", ""), l.n,
+			math.floor(C.expected_jin(l) + 0.5))
+	end
+	add("charcoal_pit", "地方與東西", "炭坑",
+		"在土地上挖的坑，木頭堆進去點火、蓋上土悶燒，燒成木炭；挖坑是 dig，對象寫「炭坑」加方位（例如「炭坑 北邊」，挖在身旁那一格），挖出來的一擔土到手上",
+		{
+			"站在挖好的炭坑旁邊 craft「燒炭」：木頭和一擔土（材料放在腳邊的地上也算），還要點得著火（身邊有燒著的火，或身上有取得了火的東西）；一坑裝一種木頭：" .. table.concat(loads, "；"),
+			("蓋上土之後悶約 %d 個小時才燒透；燒透了坑口就不冒煙"):format(C.burn_h),
+			("站在蓋著土的炭坑旁邊 dig「炭坑」＝扒開取炭，約要 %d 分鐘，蓋坑的那擔土拿回來，坑還在、可以再燒"):format(C.open_min),
+			"還沒燒透就扒開，一見風沒燒成炭的木頭會燒成灰，只剩燒成的那一部分",
+			"悶燒時碰上大雨、坑上沒有遮，蓋的土會被沖開，裡面大半燒成灰",
+			"石頭地挖不了",
+		}, { "炭窯", "土窯", "燒炭坑" })
 
 	table.sort(entries, function(a, b)
 		if a.cat ~= b.cat then

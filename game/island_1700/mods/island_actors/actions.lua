@@ -1045,13 +1045,17 @@ local HEARTH = { ["group:hearth"] = true } -- 還沒生火的灶（認群組，�
 
 -- 身上的柴裡挑一根（SPEC §4.3 對象怎麼認）：指名了哪一種就用那一種（指名的身上沒有、或認不出是哪一種，就照實說，不拿別的頂替）；
 -- 沒指名照柴表的順序。ok(f)＝這個動作用得上的那幾種（生火不認點不著的原木）。
+-- 一次要用掉幾個照柴表的 per_fire（木炭一次放一把）；不夠一份的不算有。
 -- 回傳 柴表的一筆；或 nil, 回報的話
 local function pick_fuel(st, act, target, ok)
-	local have, fuel_of, kinds = {}, {}, {}
+	local have, fuel_of, kinds, short = {}, {}, {}, {}
 	for _, f in ipairs(island_items.FUEL) do
 		kinds[#kinds + 1] = f.name
-		if island_actors.holds(st, f.name) then
+		local n = held_count(st, f.name)
+		if n >= (f.per_fire or 1) then
 			have[#have + 1], fuel_of[f.name] = f.name, f
+		elseif n > 0 then
+			short[#short + 1] = f
 		end
 	end
 	local i, named = island_actors.pick_named(target or "", island_actors.entries_of(kinds), have,
@@ -1059,6 +1063,13 @@ local function pick_fuel(st, act, target, ok)
 	if i then
 		return fuel_of[have[i]]
 	elseif named then
+		local fit = island_actors.mentions(target or "", island_actors.entries_of(kinds), island_actors.item_vocab())
+		for _, f in ipairs(short) do
+			if fit[f.name] and fit[f.name].tier >= FIT_IN then
+				return nil, (act == "add_fuel" and "身上的%s不夠添一次（一次要 %d 個）" or "身上的%s不夠生一堆火（一堆要 %d 個）")
+					:format(short_zh(f.name), f.per_fire)
+			end
+		end
 		return nil, island_actors.report(st, act, target, "身上沒有" .. named)
 	end
 	-- 對象欄寫了、卻不是柴（在場但不是這一類、或認不出的字）：照實講，不拿身上的柴頂替（SPEC §4.3 對象怎麼認）
@@ -1100,6 +1111,26 @@ end
 local function fire_beside(st)
 	local pos = st.obj and st.obj:get_pos()
 	return pos and at_hand(pos, FIRE) ~= nil or false
+end
+
+-- 點一次火（炭坑、窯、爐這些「要點得著」的地方共用；SPEC §3.5.1「對外的判斷」）：照取火表當下用得上的
+-- 第一種法子試一次，跟 start_fire 同一套——器具試一次耗一次、成不成看天氣、火絨生著了才用掉。
+-- 回傳 true；點不著回傳 false, 照實講的話
+function island_actors.kindle(st)
+	local ig, why = island_items.can_kindle(st.held, fire_beside(st))
+	if not ig then
+		return false, why
+	end
+	local wet = fire_weather(st.obj:get_pos())
+	local lit = island_clock.rand(math.floor(island_clock.now()), who_salt(st)) < ig.p[wet]
+	island_actors.wear_tool(st, ig.item and island_actors.entry_by_name(st, ig.item))
+	if not lit then
+		return false, wet == "rain" and ig.fail_rain or ig.fail
+	end
+	if ig.tinder then
+		island_actors.take_from_held(st, island_items.tinder_held(st.held), 1)
+	end
+	return true
 end
 
 -- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火；身邊有燒著的火＝拿它引火，沒有就要身上有取火的東西。
@@ -1184,14 +1215,14 @@ function island_actors.do_start_fire(st, target)
 			st2.wake = ig.gone or (short_zh(ig.item) .. "不在手上了，生不了火")
 		elseif fire and ig.tinder and not tinder then
 			st2.wake = "手邊沒有火絨了"
-		elseif fire and not island_actors.holds(st2, fuel.name) then
+		elseif fire and held_count(st2, fuel.name) < (fuel.per_fire or 1) then
 			st2.wake = "手邊沒有柴了"
 		elseif fire and not lit then
 			-- 沒生起來：工夫照花、取火的器具照耗，柴和火絨還在
 			st2.wake = wet == "rain" and ig.fail_rain or ig.fail
 			island_actors.wear_tool(st2, tool)
 		elseif fire then
-			island_actors.take_from_held(st2, fuel.name, 1)
+			island_actors.take_from_held(st2, fuel.name, fuel.per_fire or 1)
 			if tinder then
 				island_actors.take_from_held(st2, tinder, 1)
 			end
@@ -1266,14 +1297,14 @@ function island_actors.do_add_fuel(st, target)
 	st.act = { kind = "busy", effort = island_actors.EFFORT.add_fuel, left = ADD_FUEL_S, hand = fuel.name, done = function(st2)
 		if not island_core.fires.is_fire(core.get_node(at).name) then
 			st2.wake = "火已經熄了，柴沒添進去"
-		elseif not island_actors.holds(st2, fuel.name) then
+		elseif held_count(st2, fuel.name) < (fuel.per_fire or 1) then
 			st2.wake = "手邊沒有柴了"
 		else
 			local no2 = island_nodes.add_fuel(at, fuel)
 			if no2 then
 				st2.wake = refused(no2, fuel)
 			else
-				island_actors.take_from_held(st2, fuel.name, 1)
+				island_actors.take_from_held(st2, fuel.name, fuel.per_fire or 1)
 				st2.wake = ("把%s添進了%s，%s"):format(short_zh(fuel.name), where, island_nodes.fire_size_zh(at))
 				island_actors.remember(st2, "我往火裡添了柴")
 			end
@@ -1405,7 +1436,7 @@ local place_cell -- 定義在下面「建造」一節；就地砌的配方也用
 local UTF8_CHAR = "[\1-\127\194-\244][\128-\191]*"
 local CRAFT_USING = { ["用"] = true, ["拿"] = true } -- 後面接的是材料
 local CRAFT_VERBS = {} -- 材料那一段到這些字為止（「用纖維搓繩」＝材料是纖維、要做的是繩）
-for _, ch in ipairs({ "做", "製", "編", "搓", "削", "打", "綁", "烤", "舂", "磨", "蓋", "紮", "成", "砍", "鑿", "敲", "搭",
+for _, ch in ipairs({ "做", "製", "編", "搓", "削", "打", "綁", "烤", "舂", "磨", "蓋", "紮", "成", "砍", "鑿", "敲", "搭", "燒", "悶",
 	"：", ":", "，", ",", "；", ";", "。" }) do
 	CRAFT_VERBS[ch] = true
 end
@@ -1532,16 +1563,28 @@ function island_actors.do_craft(st, target, reason)
 		st.act = { kind = "busy", effort = island_actors.EFFORT.craft, left = CRAFT_FAIL_S, done_wake = "弄了半天，不成個樣子" }
 		return
 	end
+	-- 燒炭：一種木頭一條、同名。對象或理由寫了用哪一種木頭（「用竹竿燒炭」）就用那一條
+	local picked -- 指名了用哪一種木頭：材料不夠就照實講缺什麼，不換成別種木頭
+	if recipe.pit then
+		local named = island_actors.mentions((target or "") .. " " .. (reason or ""), island_actors.item_entries())
+		for _, r in ipairs(island_items.RECIPES) do
+			local wood = r.pit and r.zh == recipe.zh and island_items.CHARCOAL.load_by_id(r.pit).item
+			if wood and named[wood] and named[wood].tier >= FIT_IN then
+				recipe, picked = r, true
+				break
+			end
+		end
+	end
 	-- 同名的配方（燒開水：鍋裡有幾公升各一條）：挑身上材料湊得齊的那一條
 	local function has_all(r)
 		for iname, cnt in pairs(r.ingredients) do
-			if not has_material(st, iname, cnt, r.in_place) then
+			if not has_material(st, iname, cnt, r.in_place or r.pit) then
 				return false
 			end
 		end
 		return true
 	end
-	if not has_all(recipe) then
+	if not picked and not has_all(recipe) then
 		for _, r in ipairs(island_items.RECIPES) do
 			if r.zh == recipe.zh and has_all(r) then
 				recipe = r
@@ -1550,7 +1593,7 @@ function island_actors.do_craft(st, target, reason)
 		end
 	end
 	for iname, cnt in pairs(recipe.ingredients) do
-		if not has_material(st, iname, cnt, recipe.in_place) then
+		if not has_material(st, iname, cnt, recipe.in_place or recipe.pit) then
 			-- 材料是「裝著水的容器」時講清楚缺的是水，不然身上明明有空鍋卻說缺鐵鍋
 			local w = island_items.WATER_ITEM[iname]
 			st.wake = "材料不夠，缺" .. (w and ("裝著水的" .. w.c.zh) or island_actors.item_zh(iname):gsub("（.*）", ""))
@@ -1603,11 +1646,63 @@ function island_actors.do_craft(st, target, reason)
 			return
 		end
 	end
+	-- 燒炭：要在挖好的空炭坑旁邊，要點得著火（取火表的任何一種法子，SPEC §3.5.1「取火」）
+	local C = island_items.CHARCOAL
+	local pit
+	if recipe.pit then
+		local pos = st.obj:get_pos()
+		pit = core.find_node_near(pos, C.reach_m, { C.pit })
+		if not pit then
+			st.wake = core.find_node_near(pos, C.reach_m, { C.pit_lit }) and "身邊的炭坑已經蓋上土在悶燒了"
+				or "身邊沒有挖好的炭坑"
+			st.act = { kind = "idle" }
+			return
+		end
+		local _, no_fire = island_items.can_kindle(st.held, fire_beside(st))
+		if no_fire then
+			st.wake = "炭坑點不著：" .. no_fire
+			st.act = { kind = "idle" }
+			return
+		end
+	end
 	-- 用石器做要幾倍的時間（SPEC §4.6）；照開工那一刻手上的工具算
 	local first_tool = needs_tool and tool_entry(st)
 	local mins = recipe.mins * (first_tool and island_items.work_x(first_tool.name) or 1)
 	st.act = { kind = "busy", effort = recipe.effort or island_actors.EFFORT.craft, left = mins * 60,
 		hand = recipe.tool or (first_tool and first_tool.name) or next(recipe.ingredients), done = function(st2)
+		if pit then
+			-- 做的這段時間裡坑被占了、材料被人拿走了、火石不見了：沒做成，材料不扣
+			if core.get_node(pit).name ~= C.pit then
+				st2.wake = "那個炭坑已經不是空的了"
+				return
+			end
+			for iname, cnt in pairs(recipe.ingredients) do
+				if not has_material(st2, iname, cnt, true) then
+					st2.wake = "材料不見了，沒做成"
+					return
+				end
+			end
+			-- 沒點著：木頭和土都還在，取火的器具照耗
+			local lit, no_fire = island_actors.kindle(st2)
+			if not lit then
+				st2.wake = "炭坑沒點著：" .. no_fire
+				return
+			end
+			for iname, cnt in pairs(recipe.ingredients) do
+				use_material(st2, iname, cnt, true)
+			end
+			-- 點火的時刻、裝的是哪一種木頭、這一坑的種子記在坑上；之後誰來看、誰來開都照這幾個數算
+			local now = island_clock.now()
+			core.set_node(pit, { name = C.pit_lit })
+			local meta = core.get_meta(pit)
+			meta:set_float("start_s", now)
+			meta:set_string("load", recipe.pit)
+			meta:set_int("seed", C.seed_of(pit, now))
+			st2.wake = "木頭堆進炭坑、點著了火，蓋上了土"
+			island_actors.remember(st2, "我在炭坑裡燒炭")
+			island_actors.log_event(st2, "燒炭（" .. recipe.pit .. "）")
+			return
+		end
 		if cell then
 			-- 做的這段時間裡，那一格被占了、材料被人拿走了：沒做成，材料不扣
 			if core.get_node(cell).name ~= "air" then
@@ -1897,9 +1992,17 @@ local DIGGABLE = {
 	["island_nodes:gravel"] = "island_items:dirt_pile",
 }
 
+-- dig 的對象寫了這些字＝挖炭坑／開炭坑（SPEC §3.5.3 燒炭）
+local PIT_WORDS = { "炭坑", "炭窯", "木炭", "燒炭" }
+
 function island_actors.do_dig(st, target_text, reason_text)
 	if (target_text or ""):find("井", 1, true) then
 		return island_actors.do_dig_well(st, target_text, reason_text)
+	end
+	for _, w in ipairs(PIT_WORDS) do
+		if (target_text or ""):find(w, 1, true) then
+			return island_actors.do_dig_pit(st, target_text, reason_text)
+		end
 	end
 	local pos = vector.round(st.obj:get_pos())
 	local cand = {}
@@ -2310,4 +2413,71 @@ function island_actors.do_dig_well(st, target_text, reason_text)
 				or "往下挖了一陣，還沒見到水"
 		end,
 	}
+end
+
+-- ------------------------------------------------------------------
+-- 炭坑（SPEC §3.5.3 燒炭）：dig 的對象寫「炭坑」。
+--   身邊有蓋著土的炭坑＝扒開取炭（燒滿時數、沒被雨沖開＝整坑的炭；太早開、被雨沖開過＝只剩燒成的那幾成）
+--   否則＝在身旁那一格挖一個炭坑（要寫方位；挖出來的一擔土到手上，蓋坑就用它）
+-- 數字都在 island_items.CHARCOAL
+-- ------------------------------------------------------------------
+function island_actors.do_dig_pit(st, target_text, reason_text)
+	local C = island_items.CHARCOAL
+	local fpos = st.obj:get_pos()
+	local lit = core.find_node_near(fpos, C.reach_m, { C.pit_lit })
+	if lit then
+		st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = sim_min(C.open_min), done = function(st2)
+			if core.get_node(lit).name ~= C.pit_lit then
+				st2.wake = "那個炭坑已經被人扒開了"
+				return
+			end
+			local s = C.state(lit)
+			local n = s.load and C.yield_jin(s.load, s.seed, s.progress) or 0
+			core.set_node(lit, { name = C.pit }) -- 坑還在，可以再燒
+			island_actors.add_to_held(st2, C.cover, 1) -- 蓋坑的土扒回來（土方守恆）
+			if n > 0 then
+				island_actors.add_to_held(st2, C.item, n)
+			end
+			local got = n > 0 and ("取出了木炭 " .. n .. " 斤") or "一點炭也沒有，只剩灰"
+			if s.washed then
+				-- 蓋的土被雨沖開、空氣跑進去：還沒燒成炭的、已經燒成的一部分都燒成了灰（FAO 41 Ch.5：進氣太多燒成灰）
+				st2.wake = "扒開了炭坑，蓋的土被雨沖開過，裡面大半燒成了灰，" .. got
+			elseif not s.burned then
+				-- 還沒燒透就扒開：一見風，沒燒成炭的木頭整個燒起來（FAO 41 Ch.5：開小坑可能要潑水才不會起火）
+				st2.wake = "扒開了炭坑，裡面還沒燒透，一見風就燒起來，燒成了灰，" .. got
+			else
+				st2.wake = "扒開了炭坑，" .. got
+			end
+			island_actors.remember(st2, "我扒開炭坑，" .. got)
+			island_actors.log_event(st2, "開炭坑：木炭 " .. n .. " 斤")
+			island_core.event("charcoal", { who = st2.name, jin = n, burned = s.burned, washed = s.washed })
+		end }
+		return
+	end
+	local d = pick(target_text, reason_text, island_actors.dir_of)
+	if not d then
+		st.wake = core.find_node_near(fpos, C.reach_m, { C.pit }) and "身邊已經有一個挖好的炭坑了"
+			or "要說清楚炭坑挖在哪邊（北、南、東、西）"
+		st.act = { kind = "idle" }
+		return
+	end
+	local pos = vector.round(fpos)
+	local cell = { x = pos.x + d[1], y = pos.y - 1, z = pos.z + d[2] }
+	if not DIGGABLE[core.get_node(cell).name] or solid_at(vector.offset(cell, 0, 1, 0)) then
+		st.wake = "那裡不是好挖的土，挖不了炭坑"
+		st.act = { kind = "idle" }
+		return
+	end
+	-- 一立方公尺的坑跟挖一格土一樣算工
+	st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = DIG_S, done = function(st2)
+		local got = DIGGABLE[core.get_node(cell).name]
+		if not got then
+			st2.wake = "那裡已經挖不了了"
+			return
+		end
+		core.set_node(cell, { name = C.pit })
+		island_actors.add_to_held(st2, got, 1)
+		st2.wake = "挖好了一個炭坑"
+		island_actors.log_event(st2, "挖了炭坑")
+	end }
 end

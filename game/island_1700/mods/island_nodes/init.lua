@@ -19,9 +19,14 @@ island_nodes.FIRE = {
 local FIRE_CHECK_EVERY = 1 -- 每隔多久看一次火燒完了沒（真實秒；只是查看的間隔，燒多久看的是世界時鐘）
 local EPS = 1e-6
 
--- 這種柴燒完會不會剩一截殘柴（完好的會、殘柴本身不會）；frac＝island_items.FUEL 的份量
-local function leaves_stub(frac)
-	return frac > island_nodes.FIRE.stub_frac + EPS
+-- 這種柴燒完會不會剩一截殘柴（完好的會、殘柴本身不會、燒成灰的木炭不會）；frac＝island_items.FUEL 的份量，
+-- ash＝柴表上記著「燒到熄什麼都不剩」
+local function leaves_stub(frac, ash)
+	return not ash and frac > island_nodes.FIRE.stub_frac + EPS
+end
+-- 柴表的一筆（island_items 比這個 mod 晚載入，用到的時候才查）
+local function fuel_def(name)
+	return name and name ~= "" and island_items and island_items.fuel_def(name) or nil
 end
 
 -- 一根完好的柴在這堆火裡燒多久（模擬秒）：寫在火的方塊定義上（灶比營火久）
@@ -34,14 +39,16 @@ end
 -- 不用引擎的計時器倒數：那是真實秒，中途換倍速就不準了。
 -- fuel_frac＝用的那種柴是「一根完好的柴」的幾分之幾（island_items.FUEL）；
 -- wholes＝火上添過幾根完好的柴（每一根燒到熄都剩一截殘柴），熄的時候才算得出剩多少；
--- fuel_item＝生火用的是哪一種柴（幾乎沒燒到就熄、又沒添過柴，留下的是原來那一份；沒給＝枝柴）
+-- fuel_item＝生火用的是哪一種柴（幾乎沒燒到就熄、又沒添過柴，留下的是原來那一份；沒給＝枝柴）。
+-- 木炭燒完不剩殘柴，熄的時候要知道；以後的鍛爐、煉爐也要認火是不是炭火（fire_fuel）
 function island_nodes.light_fire(pos, burn_s, fuel_frac, fuel_item)
 	local meta = core.get_meta(pos)
 	meta:set_string("fuel_item", fuel_item or "")
 	meta:set_float("out_at", island_clock.now() + burn_s)
 	meta:set_float("burn_s", burn_s)
 	meta:set_float("fuel_frac", fuel_frac or 1)
-	meta:set_int("wholes", leaves_stub(fuel_frac or 1) and 1 or 0)
+	local fdef = fuel_def(fuel_item)
+	meta:set_int("wholes", leaves_stub(fuel_frac or 1, fdef and fdef.ash) and 1 or 0)
 	core.get_node_timer(pos):start(FIRE_CHECK_EVERY)
 end
 
@@ -56,6 +63,11 @@ function island_nodes.fuel_left(pos)
 		return total > 0 and (meta:get_float("fuel_frac") or 1) * left_s / total or 0
 	end
 	return left_s / per
+end
+
+-- 這堆火燒的是哪一樣東西（""＝沒記：舊存檔裡的火，或添過柴、不只一種混著燒）
+function island_nodes.fire_fuel(pos)
+	return core.get_meta(pos):get_string("fuel_item")
 end
 
 -- 這堆火還剩幾成沒燒（1＝剛點著、0＝該熄了）
@@ -107,7 +119,7 @@ function island_nodes.add_fuel(pos, fuel)
 	-- 沒記根數的舊火：照點火時那一根算
 	local wholes = meta:contains("wholes") and meta:get_int("wholes")
 		or (leaves_stub(meta:get_float("fuel_frac") > 0 and meta:get_float("fuel_frac") or 1) and 1 or 0)
-	meta:set_int("wholes", wholes + (leaves_stub(frac) and 1 or 0))
+	meta:set_int("wholes", wholes + (leaves_stub(frac, fuel.ash) and 1 or 0))
 	meta:set_string("fuel_item", "") -- 添過柴＝不只一種柴混著燒：熄了不再還回「原來那一份」
 	core.get_node_timer(pos):start(FIRE_CHECK_EVERY)
 end
@@ -140,6 +152,21 @@ function island_nodes.fire_out(pos, doused)
 		same, stubs = 1, 0
 	end
 	local unlit = def and def._unlit
+	-- 只燒木炭、沒添過別的柴的火：燒到熄什麼都不剩，不會有殘柴；被澆熄時還沒燒掉的照比例還原成木炭。
+	-- （木炭跟柴混著燒的火：沒燒掉的份量一律照殘柴算【簡化】）
+	local fuel = fuel_def(fuel_item)
+	if fuel and fuel.ash then
+		local back = doused and math.floor(island_nodes.fire_left(pos) * (fuel.per_fire or 1) + 1e-9) or 0
+		if unlit then
+			core.set_node(pos, { name = unlit })
+		else
+			core.remove_node(pos)
+		end
+		if back > 0 then
+			core.add_item(unlit and vector.offset(pos, 0, 0.6, 0) or pos, fuel.name .. " " .. back)
+		end
+		return
+	end
 	if unlit then
 		core.set_node(pos, { name = unlit })
 	else
@@ -423,6 +450,22 @@ core.register_node("island_nodes:well", {
 	description = "井",
 	tiles = { "island_water.png^[verticalframe:4:0", "island_stone.png" },
 	groups = { cracky = 1, well_water = 1 },
+})
+
+-- 炭坑（SPEC §3.5.3 燒炭）：在地面挖下去的一個坑，木頭堆進去、點火、蓋上土悶燒，時候到了扒開取炭。
+-- charcoal_pit 群組：1＝挖好的空坑、2＝蓋著土在悶燒的坑。悶燒的坑不是「火」（沒有 fire 群組）：
+-- 火焰悶在土底下，不能拿來煮東西取暖，也不是雨一下就澆熄的明火。
+-- 燒了多久不靠計時器：點火的時刻（世界時鐘）記在方塊上，誰來看、誰來開都拿現在的時刻去算，
+-- 所以沒人在附近、區塊沒在跑的時候，時間照樣算進去（數字與算法在 island_items.CHARCOAL）
+core.register_node("island_nodes:charcoal_pit", {
+	description = "炭坑",
+	tiles = { "island_dirt.png^[colorize:#000000:120", "island_dirt.png" },
+	groups = { crumbly = 1, charcoal_pit = 1 },
+})
+core.register_node("island_nodes:charcoal_pit_lit", {
+	description = "炭坑",
+	tiles = { "island_dirt.png^[colorize:#3a2a1a:140", "island_dirt.png" },
+	groups = { crumbly = 1, charcoal_pit = 2, not_in_creative_inventory = 1 },
 })
 
 -- 火。fire 群組＝燒著的火：取暖、烤東西、煮飯、被雨澆熄（island_weather）都認這個群組，不認名字。

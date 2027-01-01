@@ -252,7 +252,7 @@ case("看過的動物走出視線後還記得在哪；竹竿能當柴生火", fu
 	snap = island_actors.snapshot(st)
 	T.check(not txt(snap["方位"]):find("最後看到豬", 1, true), "過了一天不再講")
 
-	T.eq(T.intent(st, { action = "start_fire" }, 60), "手邊沒有柴（枝柴、枯枝、竹竿或斷掉的木柄）", "沒柴生不了火")
+	T.eq(T.intent(st, { action = "start_fire" }, 60), "手邊沒有柴（枝柴、枯枝、竹竿、斷掉的木柄或木炭）", "沒柴生不了火")
 	st.held[#st.held + 1] = { name = "island_items:bamboo_pole", count = 2 }
 	T.eq(T.intent(st, { action = "start_fire" }, 60), "火生起來了", "竹竿當柴")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 1, "燒掉一根竹竿")

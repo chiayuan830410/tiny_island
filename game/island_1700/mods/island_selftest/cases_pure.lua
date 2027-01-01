@@ -773,7 +773,7 @@ case("對象指名：名字互相包住時挑對的、指名了卻沒有就說�
 	T.eq(st3.wake, "整根原木點不著火", "原木生不了火")
 	st3.act = { kind = "idle" }
 	island_actors.do_start_fire(st3, "")
-	T.eq(st3.wake, "手邊沒有柴（枝柴、枯枝、竹竿或斷掉的木柄）", "只有原木＝沒有生得了火的柴")
+	T.eq(st3.wake, "手邊沒有柴（枝柴、枯枝、竹竿、斷掉的木柄或木炭）", "只有原木＝沒有生得了火的柴")
 	T.eq(st3.act.kind, "idle", "沒開始生火")
 	-- 吃：身上的東西不能吃
 	local st2 = fake({ { name = "island_items:rice", count = 1 } })
@@ -1853,7 +1853,7 @@ case("空手起步：採集得到的東西出發，照配方表做得出石斧�
 		frac[f.name] = f.frac
 	end
 	T.check(frac[island_items.DEADWOOD.item] < frac["island_items:branches"], "一把枯枝燒得比一根枝柴短")
-	T.eq(island_items.fuel_names("、", "或"), "枝柴、枯枝、竹竿或斷掉的木柄", "柴的名字照表的順序（殘柴、點不著的原木不列）")
+	T.eq(island_items.fuel_names("、", "或"), "枝柴、枯枝、竹竿、斷掉的木柄或木炭", "柴的名字照表的順序（殘柴、點不著的原木不列；木炭在最後）")
 
 	-- 石器比鐵器慢；鐵的和石的都在身上時拿鐵的
 	T.eq(island_items.work_x("island_items:axe"), 1, "鐵斧是基準")
@@ -1909,4 +1909,56 @@ case("空手起步：採集得到的東西出發，照配方表做得出石斧�
 	T.eq(island_items.WEAR["island_items:fire_drill"].per, "use", "火鑽照次數耗")
 	T.check(island_items.igniter_line(island_items.IGNITERS[#island_items.IGNITERS]):find("十次大約成八次", 1, true),
 		"取火表講得成話：" .. island_items.igniter_line(island_items.IGNITERS[#island_items.IGNITERS]))
+end)
+
+case("燒炭的數字（SPEC §3.5.3）：一坑裝多少、出多少照文獻；浮動固定種子、上下一成；燒不滿照比例；木炭當柴", function()
+	local C = island_items.CHARCOAL
+	local function load(id)
+		local l = C.load_by_id(id)
+		T.check(l, "有這種裝法：" .. id)
+		return l
+	end
+	-- 原木 18 根＝360 公斤，6:1 出 60 公斤＝100 斤（Horne 1982：1–1.5 m³ 的坑出炭 60 kg）
+	local log = load("log")
+	T.eq(island_items.kg(log.item) * log.n, 360, "一坑原木 360 公斤")
+	T.eq(math.floor(C.expected_jin(log) + 0.5), 100, "原木一坑約 100 斤")
+	T.check(math.abs(log.yield - 1 / 6) < 1e-9, "原木出炭 6:1（FAO「較常見」）")
+	T.check(math.abs(load("bamboo").yield - 0.185) < 1e-9, "竹 18.5%（土堆窯燒竹實測 18.48%）")
+	T.check(load("branches").yield < log.yield, "枝柴出炭比原木差")
+	-- 浮動：同一個種子每次一樣、落在 ±10% 內、不同種子會不一樣
+	local lo, hi, seen = math.huge, -math.huge, {}
+	for s = 1, 500 do
+		local n = C.yield_jin(log, s * 7919, 1)
+		T.eq(C.yield_jin(log, s * 7919, 1), n, "同一個種子算兩次一樣")
+		lo, hi = math.min(lo, n), math.max(hi, n)
+		seen[n] = true
+	end
+	T.check(lo >= 90 and hi <= 110, ("浮動在一成內：%d–%d 斤"):format(lo, hi))
+	T.check(hi - lo >= 10, "真的有浮動：" .. lo .. "–" .. hi)
+	-- 燒不滿：照燒成的比例；沒燒到＝沒有炭
+	local full = C.yield_jin(log, 12345, 1)
+	T.eq(C.yield_jin(log, 12345, 0), 0, "沒燒到就沒有炭")
+	T.check(math.abs(C.yield_jin(log, 12345, 0.5) - full / 2) <= 1, "燒一半得一半")
+	T.eq(C.yield_jin(log, 12345, 2), full, "燒超過時數不會多出炭")
+	T.eq(C.burn_h, 48, "悶 48 小時（FAO 小坑兩天內可開）")
+	-- 做法：一種木頭一條、同名燒炭、都要一擔土蓋坑、要點火
+	local n = 0
+	for _, r in ipairs(island_items.RECIPES) do
+		if r.pit then
+			n = n + 1
+			T.eq(r.zh, "燒炭", "同名")
+			T.eq(r.ingredients[C.cover], 1, "蓋坑用一擔土")
+			T.check(r.kindle, "要點火")
+			T.eq(r.ingredients[C.load_by_id(r.pit).item], C.load_by_id(r.pit).n, "木頭的數量照裝法")
+		end
+	end
+	T.eq(n, #C.LOADS, "每一種裝法一條做法")
+	-- 木炭當柴：一堆 3 斤、燒得比一根枝柴久（同樣重熱量兩倍）、燒成灰、排在柴表最後
+	local f = island_items.fuel_def(C.item)
+	T.check(f and f.ash and f.per_fire == 3, "木炭在柴表：一堆 3 斤、燒成灰")
+	T.check(f.frac > 1, "一堆炭火燒得比一根枝柴久：" .. f.frac)
+	T.check(math.abs(f.frac - 1.8) < 1e-9, "3 斤 × 0.6 × 熱量兩倍 ÷ 枝柴 2 公斤＝1.8")
+	T.eq(island_items.FUEL[#island_items.FUEL].name, C.item, "沒指名時最後才拿木炭")
+	T.eq(island_items.kg(C.item), 0.6, "木炭一個＝一斤")
+	T.check(island_items.USE[C.item], "木炭有用法")
 end)

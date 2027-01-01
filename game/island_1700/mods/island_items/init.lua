@@ -53,6 +53,7 @@ item("charred_wood", "殘柴（燒剩的一截）", "branches", 60)
 local BROKEN_HANDLE_FRAC = 0.25 -- 比例（一根完好枝柴燒到熄的幾分之幾）
 -- 枯枝：樹下撿的一把細枝，重量是枝柴的一半，燒一半的時間【假設：細枝其實燒得更快，沒有數字】
 -- 原木排最後、照重量算的 frac 等 KG 表定了才補（見下面）
+-- per_fire＝生一堆火、添一次柴用掉幾個（沒寫＝1），unit＝那幾個的單位；ash＝燒到熄什麼都不剩（沒有殘柴）。木炭那一筆在 charcoal.lua 補上
 island_items.FUEL = {
 	{ name = island_nodes.FIRE.whole_item, frac = 1 },
 	{ name = "island_items:deadwood", frac = 0.5 },
@@ -68,10 +69,19 @@ function island_items.fuel_zh()
 	for _, f in ipairs(island_items.FUEL) do
 		local def = core.registered_items[f.name]
 		if f.kindle ~= false then -- 點不著的（整根原木）不算生火用的柴
-			out[#out + 1] = (FUEL_UNIT[f.name] or "根") .. ((def and def.description or f.name):gsub("（.*）", ""))
+			-- 一次用好幾個的（木炭）講數量和它的單位，其餘講「一根、一把、一截」
+			out[#out + 1] = (f.per_fire and (f.per_fire .. " " .. (f.unit or "個")) or ("一" .. (FUEL_UNIT[f.name] or "根")))
+				.. ((def and def.description or f.name):gsub("（.*）", ""))
 		end
 	end
-	return "一" .. table.concat(out, "、一", 1, #out - 1) .. "或一" .. out[#out]
+	return table.concat(out, "、", 1, #out - 1) .. "或" .. out[#out]
+end
+function island_items.fuel_def(name)
+	for _, f in ipairs(island_items.FUEL) do
+		if f.name == name then
+			return f
+		end
+	end
 end
 item("bamboo_pole", "竹竿", "bamboo", 20)
 item("fruit", "野果", "fruit", 30)
@@ -845,3 +855,4 @@ dofile(core.get_modpath("island_items") .. "/wear.lua")
 dofile(core.get_modpath("island_items") .. "/strike.lua")
 dofile(core.get_modpath("island_items") .. "/crafts.lua")
 dofile(core.get_modpath("island_items") .. "/crate.lua")
+dofile(core.get_modpath("island_items") .. "/charcoal.lua")
