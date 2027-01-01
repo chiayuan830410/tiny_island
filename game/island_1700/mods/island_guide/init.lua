@@ -3,7 +3,7 @@
 -- 內容一律從遊戲資料產生（物品表、配方表、食物表、作物表、物種表），資料改了通則就跟著改，
 -- 不另外手寫一份。四個出口：
 --   brief(key)   一句話，快照看到／拿到那樣東西時附上
---   lookup(text) 一條的全文，角色用 consult 動作查
+--   lookup(text) 一條的全文（自動測試核對條目用；角色看的是提示詞最後的全文）
 --   text()       全部條目的全文，接在角色提示詞最後（附錄 G）
 --   export_md()  整份 GUIDE.md（給人看：text() 前面加一段給開發者的說明）
 
@@ -231,7 +231,7 @@ function island_guide.full(e)
 	return s
 end
 
--- 角色查通則：名字一模一樣的先、其次是對象裡提到的條目名最長的
+-- 照名字找一條：名字一模一樣的先、其次是提到的條目名最長的
 function island_guide.lookup(text)
 	text = (text or ""):gsub("%s", "")
 	local best, blen

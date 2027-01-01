@@ -402,24 +402,11 @@ case("通則：拿著、看到的東西各附一句；查得到全文；查不�
 	local txt = table.concat(snap["通則"], "｜")
 	T.check(txt:find("水囊（空）：站在淡水邊可以裝滿（fill_waterskin）", 1, true), "身上的東西有一句：" .. txt)
 	T.check(txt:find("竹竿：", 1, true), "看到的東西也有一句：" .. txt)
-	T.eq(snap["查到的通則"], nil, "沒查就沒有全文")
-
-	T.intent(st, { action = "consult", target = "竹牆" }, 20)
-	local function consulted()
-		return table.concat(island_actors.snapshot(st)["查到的通則"] or {}, "｜")
-	end
-	T.check(consulted():find("竹竿×4、繩子×1", 1, true), "查得到竹牆怎麼做：" .. consulted())
-	T.eq(T.intent(st, { action = "consult", target = "飛機" }, 20), "通則裡沒有「飛機」這一條", "查不到會講")
-	-- 查過的留最近三條：下一輪不會忘了剛查過什麼
-	T.check(consulted():find("【竹牆", 1, true), "查過的還在：" .. consulted())
-	T.intent(st, { action = "consult", target = "火" }, 20)
-	T.check(consulted():find("枝柴或一根竹竿", 1, true), "火的條目講得出要什麼柴：" .. consulted())
-	T.intent(st, { action = "consult", target = "竹竿" }, 20)
-	T.intent(st, { action = "consult", target = "火" }, 20)
-	T.eq(#island_actors.snapshot(st)["查到的通則"], 3, "重查同一條不佔新位子")
-	T.intent(st, { action = "consult", target = "枝柴" }, 20)
-	T.check(not consulted():find("【竹牆", 1, true) and #island_actors.snapshot(st)["查到的通則"] == 3,
-		"只留最近三條：" .. consulted())
+	-- consult 拿掉了（全文每一輪都在提示詞最後）：舊對話的慣性回了它，照實講沒有這個動作，不會出事
+	local wake = T.intent(st, { action = "consult", target = "竹牆" }, 20)
+	T.eq(wake, "沒有「consult」這個動作，什麼也沒做", "回了 consult")
+	T.eq(island_actors.snapshot(st)["查到的通則"], nil, "快照沒有「查到的通則」欄")
+	T.check(island_actors.snapshot(st)["通則"], "「通則」欄還在")
 
 	-- 每一條配方都查得到；每一種動物、作物都有條目
 	for _, r in ipairs(island_items.RECIPES) do

@@ -86,7 +86,6 @@ local WATER_STANDOFF = 1.3  -- 走去水邊時，停在離水這麼遠的岸上�
 local EDGE_MARGIN = 2       -- 朝一個方向走，離深水還有這麼遠就停（公尺）
 local WALK_STEP = 25        -- 走路每一段多長（公尺）；走完一段看一眼要不要停
 local WALK_FAR_M = 200      -- 只說方向時最多一路走多遠（公尺）
-local GUIDE_RECENT = 3      -- 「查到的通則」欄留最近查過的幾條
 -- 耗時的單位都是模擬秒（SPEC §5：世界只有一個時鐘）
 local OBSERVE_S = 8         -- 停下來看一圈要多久（模擬秒）
 local OBSERVE_FREE = 2      -- 連續觀察幾次以內不加時間
@@ -701,7 +700,6 @@ function island_actors.snapshot(st)
 		["地勢"] = ground_txt,
 		["貨箱裡"] = crate_inside,
 		["通則"] = island_guide and island_guide.briefs(gkeys),
-		["查到的通則"] = st.guide_recent and #st.guide_recent > 0 and st.guide_recent or nil,
 		["方位"] = places,
 		["聽到"] = or_none(st.heard),
 		["記得"] = or_none(st.memory),
@@ -1446,26 +1444,6 @@ dispatch = function(st, intent)
 		island_actors.do_gather(st, target)
 		return
 	end
-	if act == "consult" then
-		-- 查通則（SPEC 附錄 G）：全文下一輪出現在「查到的通則」欄，看完就收起來
-		-- 查過的留最近三條：每次決定都是從頭想，沒留著的話下一輪就忘了剛查過什麼
-		local answer = island_guide and island_guide.lookup(target)
-		if answer then
-			st.guide_recent = st.guide_recent or {}
-			for i = #st.guide_recent, 1, -1 do
-				if st.guide_recent[i] == answer then
-					table.remove(st.guide_recent, i)
-				end
-			end
-			st.guide_recent[#st.guide_recent + 1] = answer
-			if #st.guide_recent > GUIDE_RECENT then
-				table.remove(st.guide_recent, 1)
-			end
-		end
-		st.wake = answer and "查了通則" or ("通則裡沒有「" .. target .. "」這一條")
-		st.act = { kind = "busy", left = 2, done_wake = st.wake }
-		return
-	end
 	if act == "sleep" then
 		island_actors.do_sleep(st)
 		return
@@ -1556,7 +1534,8 @@ dispatch = function(st, intent)
 			done_wake = "歇了一會", pose = act, state = "stand" }
 		return
 	end
-	st.wake = "不知道怎麼做這件事"
+	-- 沒有的動作（例如已經拿掉的 consult）：照實講沒有這個動作，不替他換成別的事做
+	st.wake = "沒有「" .. act .. "」這個動作，什麼也沒做"
 	st.act = { kind = "idle" }
 end
 
