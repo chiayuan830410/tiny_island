@@ -804,6 +804,39 @@ case("對象欄寫了在場但不是這一類的東西、寫了名字、或沒�
 	core.remove_node(fire)
 end)
 
+-- 實局（2027-01-02，四艘船都有）：走到貨箱的座標＝站上貨箱頂；從那裡走向幾步外的欖仁樹，腳比地面高一格，
+-- 最低那層樹葉的頂面剛好在跨得上去的 2.3 m 內，人一層一層踩上樹冠頂，撿枯枝回「在下面，太低了，搆不到」，沒人生得了火
+case("走到樹那裡不會踩上樹冠：站在貨箱頂上的人走向幾步外的欖仁樹，到的是樹下的地面、撿得到枯枝；已經在樹冠頂上的人落回地面", function()
+	T.fine_weather()
+	core.set_timeofday(0.5)
+	local g = T.flat(-300, 340, 12)
+	local ground_y = g.y - 0.5 -- 站在地面上時腳的高度
+	-- 跟實局同一個擺法：貨箱在 (0, 0)，四格高的欖仁樹在東 3、南 3
+	island_crate.place(g, {})
+	local tree = vector.offset(g, 3, 0, 3)
+	island_nodes.place_tree(vector.offset(tree, 0, -1, 0), "terminalia", 4)
+	local st = T.actor(vector.offset(g, -6, 0, 0), {})
+	T.sleep(1)
+	-- 前提：目的地寫貨箱那一格的座標＝走上貨箱頂（SPEC §4.3 移動「座標＝走到那一格」）
+	T.eq(walk(st, T.at(g)), "到了", "走到貨箱那一格")
+	T.check(math.abs(st.obj:get_pos().y - (ground_y + 1)) < 0.01, "前提：人站在貨箱頂上（腳高 " .. st.obj:get_pos().y .. "）")
+	local tree_no = T.cell(st, tree)
+	local said = walk(st, tree_no)
+	local pos = st.obj:get_pos()
+	core.log("action", ("[selftest] 　從貨箱頂走向欖仁樹 → %s，人在 %s"):format(tostring(said), core.pos_to_string(pos, 1)))
+	T.check(math.abs(pos.y - ground_y) < 0.01, "人在樹下的地面，不在樹葉上（腳高 " .. pos.y .. "，地面 " .. ground_y .. "）：" .. tostring(said))
+	T.eq(said, "到了", "走到樹旁")
+	said = T.act(st, { action = "gather", target = tree_no, with = T.method("gather:deadwood") }, 90)
+	T.check(said and said:find("^在樹下撿了枯枝"), "樹下撿得到枯枝：" .. tostring(said))
+	-- 已經在樹冠頂上的人（改版前走上去的）：樹葉撐不住，落回地面
+	st.obj:set_pos(vector.offset(tree, 1, 5.5, 0))
+	T.wait(function()
+		return math.abs(st.obj:get_pos().y - ground_y) < 0.01
+	end, 10, "樹冠頂上的人落回地面（腳高 " .. st.obj:get_pos().y .. "）")
+	T.remove(st)
+	core.remove_node(g)
+end)
+
 -- SPEC §3.5.3「空手起步的鏈」：不靠船上的鐵器與火石，也有柴、有石器、有火
 case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削火鑽、鑽木取火、綁石斧、砍倒一棵樹", function()
 	local g = T.flat(380, -300, 12)
