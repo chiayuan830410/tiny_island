@@ -5273,3 +5273,36 @@ case("切中文：mod 裡的 pattern 不把全形字放進字元集 [...]（放�
 	T.check(scanned >= 50, "掃過每個 mod 的 .lua（" .. scanned .. " 個）")
 	T.check(#bad == 0, "字元集裡放了全形字（改用 island_refs.before／strip）：" .. table.concat(bad, "、"))
 end)
+
+case("折行：每行不超過指定寬度、優先斷在停頓、標點不放行首、一個字都不少", function()
+	T.check(math.abs(island_text.width("不渴（1/10）") - (2 + 1 + 4 * 0.6 + 1)) < 1e-9, "全形字算 1、英數算 0.6")
+	local s = "不渴（1/10）、不太餓（2/10）、不累（3/10）、全身濕透、冷得手腳僵硬、牙齒打顫（7/10）"
+	for _, max in ipairs({ 6, 10, 17.5, 40 }) do
+		local lines = island_text.wrap(s, max)
+		for _, l in ipairs(lines) do
+			T.check(island_text.width(l) <= max + 1e-9, ("寬度 %s：「%s」超過了"):format(max, l))
+			T.check(not l:find("^、"), "頓號不放行首：" .. l)
+		end
+		T.eq(table.concat(lines), s, "寬度 " .. max .. "：字一個不少")
+	end
+	T.eq(table.concat(island_text.wrap(s, 17.5), "|"),
+		"不渴（1/10）、不太餓（2/10）、|不累（3/10）、全身濕透、|冷得手腳僵硬、牙齒打顫（7/10）", "斷在頓號後面")
+	T.eq(#island_text.wrap("甲\n乙", 10), 2, "原本的換行照留")
+	T.eq(table.concat(island_text.wrap("沒有停頓的一長串字就照寬度切", 5), "|"), "沒有停頓的|一長串字就|照寬度切", "沒有停頓就塞滿")
+end)
+
+case("名牌錯開：站得近的一個疊一個往上排（字尾補空行），離得遠的不動", function()
+	local function at(x) return { x = x, y = 0, z = 0 } end
+	local pads = island_actors.tag_pads({
+		{ id = 3, pos = at(1), lines = 3 }, { id = 1, pos = at(0), lines = 1 }, { id = 2, pos = at(40), lines = 1 },
+		{ id = 4, pos = at(2), lines = 1 },
+	})
+	T.eq(pads[1], 0, "編號最小的不動")
+	T.eq(pads[2], 0, "離得遠的不動")
+	-- 名牌整塊以頭頂為中心：補 p 行，字的下緣在中心下方 (行數−p)/2 行；要不高過下面那個的上緣（中心上方 (行數+p)/2 行）
+	T.eq(pads[3], 3 + 1, "三行的疊在一行的上面")
+	T.eq(pads[4], 1 + 3 + 4, "再上面一個")
+	local function top(id, lines) return -(lines + pads[id]) / 2 end
+	T.check(top(3, 3) + 3 <= top(1, 1), "3 號的字整個在 1 號上面")
+	T.check(top(4, 1) + 1 <= top(3, 3), "4 號的字整個在 3 號上面")
+end)
