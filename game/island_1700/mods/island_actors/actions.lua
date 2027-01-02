@@ -3037,6 +3037,7 @@ end
 local FISH_CAST_MIN = 5   -- 一次下網／出手幾分鐘
 local FISH_CASTS = 6      -- 一輪幾次（共半小時），之後停下來重新想
 local FISH_KG_EACH = 0.6  -- 一條（一斤）
+local FISH_WATER_M = 3    -- 人離水幾格內才下得了手（公尺；魚群搆得到、人卻站在離水遠的岸上＝下不了網）
 local FISH_GONE_KG = 0.01 -- 那一群剩不到這麼多＝撈光了（公斤；跟 island_animals.school_near 同一條線）
 -- 那一隻是不是魚群（物種資料的 school 欄）
 local function is_school(le)
@@ -3069,6 +3070,10 @@ island_actors.ACT.fish = function(st, intent)
 	end } })
 	if not got or (got.gear and not q:on_me(got.gear)) or not q:reach(t) then
 		return q:fail()
+	end
+	local here = st.obj:get_pos()
+	if not (water_near(here, FISH_WATER_M, FRESH) or water_near(here, FISH_WATER_M, SEAW)) then
+		return q:plain(("身邊 %d 公尺內沒有水"):format(FISH_WATER_M))
 	end
 	local gear = got.gear
 	local how = { method = "hand", zh = "在水裡徒手摸魚" }
