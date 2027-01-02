@@ -4615,7 +4615,11 @@ case("編號：舊分派的橋（待子任務 1–3 移除）——編號翻成�
 	local none, why = R.legacy(st, { action = "give", target = "[99]", to = "[1]" })
 	T.eq(none, nil, "號不在輸入裡：不翻")
 	T.eq(why, "這一次的輸入裡沒有 [99]，東西沒給出去", "當場回報")
+	-- unyoke 已經登記在 island_actors.ACT（子任務 3）：這裡只驗橋本身的翻法，先拿掉登記再驗
+	local unyoke = island_actors.ACT.unyoke
+	island_actors.ACT.unyoke = nil
 	out = R.legacy(st, { action = "unyoke", target = "" })
+	island_actors.ACT.unyoke = unyoke
 	T.eq(out.action .. "/" .. out.target, "lead/卸下牛車", "unyoke 翻成舊的 lead 寫法")
 	out = R.legacy(st, { action = "drink", target = "溪水" })
 	T.eq(out.target, "溪水", "舊的名字寫法原樣交給舊分派（暫時還能動）")
