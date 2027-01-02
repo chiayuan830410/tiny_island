@@ -2319,6 +2319,34 @@ case("延燒到還沒載入的地方：火的時鐘停在那一刻，地圖好�
 	burn_until(sim, 600)
 end)
 
+case("reburn：已經在燒的格子改燒竹構件，從這一刻起燒 900 秒；舊的草 OUT 不再熄掉這一格", function()
+	local w, sim = fire_world(all_grass, { wind = 0, dry = 1 })
+	sim:schedule(0, 1, 0, 0, 0)
+	sim:run(0, 1e9)
+	local h = island_fire.Sim.hash(0, 1, 0)
+	local cell = sim.cells[h]
+	T.check(cell, "草燒起來")
+	local grass_out = cell.out
+	-- 過幾秒再改燒，才分得出沿用草剩下的時間，還是竹構件從現在起算
+	sim:run(5, 1e9)
+	cell = sim.cells[h]
+	T.check(cell, "五模擬秒後草還在燒")
+	sim.now_hint = 5
+	sim:reburn(cell, "bamboo_build", "island_nodes:firecracker")
+	T.eq(cell.f, "bamboo_build", "燃料改成竹構件")
+	T.eq(cell.was, "island_nodes:firecracker", "燒完要還原的是爆竹")
+	T.eq(cell.t0, 5, "從改燒的那一刻起算")
+	T.check(cell.out >= 5 + FM.FUELS.bamboo_build.burn_s, "燒完時刻至少是竹構件的 900 模擬秒")
+	-- 草原本的 OUT（含 first_spread 拖長的）到了：這一格還在
+	burn_until(sim, math.max(grass_out, 5 + FM.CFG.smoulder_max_s) + 1)
+	T.check(sim.cells[h], "草該燒完時竹構件還在燒")
+	T.eq(sim.cells[h].f, "bamboo_build", "還是竹構件")
+	sim:run(5 + FM.FUELS.bamboo_build.burn_s * 0.4, 1e9)
+	T.check(sim.cells[h], "還沒到一半，仍在燒")
+	T.check(sim:douse(0, 1, 0), "提早弄熄")
+	T.check(not sim.cells[h], "弄熄的是這一格")
+end)
+
 case("弄熄：被澆熄的格子不再燒；火線全弄熄了就不再延燒", function()
 	local w, sim = fire_world(all_grass, { wind = 0, dry = 1 })
 	sim:schedule(0, 1, 0, 0, 0)
@@ -4275,12 +4303,14 @@ case("火藥與鳥槍的資料：配方、槍在射的東西那張表、彈丸�
 	local Q = island_items.RANGED[I .. "quartz_musket"]
 	T.eq(island_items.gun_misfire_p(Q, false), 0, "石英鳥槍乾天點不著的機會是 0")
 	T.eq(island_items.gun_misfire_p(Q, true), 0.5, "石英鳥槍淋雨沒遮蔽是 0.5")
-	-- 點不著是第六個固定種子亂數，跟中不中（第四個）不是同一個
-	local seed = 1 * 7919 + 1
-	local r4 = island_clock.rand(seed, 4800 + 3)
-	local r6 = island_clock.rand(seed, 4800 + 5)
+	-- 點不著是第六個固定種子亂數，跟中不中（第四個）不是同一個：走真正的 rolls 路徑
+	local roller = { id = 1, strikes = 0 }
+	local _, _, _, r4, _, r6 = island_actors.fight_rolls(roller)
+	T.eq(roller.strikes, 1, "擲一次算這輩子第幾下")
 	T.check(r4 ~= r6 and r6 >= 0 and r6 < 1, "點不著和射中不中各擲一次")
-	T.eq(island_clock.rand(seed, 4800 + 5), r6, "同一種子擲出來一樣")
+	local _, _, _, r4b, _, r6b = island_actors.fight_rolls({ id = 1, strikes = 0 })
+	T.eq(r4b, r4, "同一編號、同一下，射中不中一樣")
+	T.eq(r6b, r6, "同一編號、同一下，點不著一樣")
 	-- 炸：同一格加六個面鄰格；只給力道是鈍傷
 	local cells = island_items.blast_cells({ x = 0, y = 1, z = 0 })
 	T.eq(#cells, 7, "炸到七格")
@@ -4290,7 +4320,10 @@ case("火藥與鳥槍的資料：配方、槍在射的東西那張表、彈丸�
 	-- 通則：新東西查得到，槍講怎麼放
 	island_guide.build()
 	T.check(island_guide.lookup("火繩槍"):find("拿來放", 1, true), "通則的火繩槍：" .. island_guide.lookup("火繩槍"))
-	T.check(island_guide.lookup("火藥"):find("火藥", 1, true), "通則有火藥")
+	T.check(island_guide.lookup("火繩槍"):find("打中", 1, true), "通則的火繩槍寫打中")
+	T.check(not island_guide.lookup("火繩槍"):find("放中", 1, true), "通則的火繩槍不寫放中")
+	local powder_guide = island_guide.lookup("火藥")
+	T.check(powder_guide and powder_guide:sub(1, #"【火藥】") == "【火藥】", "通則的火藥是這一條：" .. tostring(powder_guide))
 	T.check(island_guide.lookup("火藥包"):find("place", 1, true), "通則的火藥包講得出先擺")
 	T.check(island_guide.lookup("爆竹"):find("不傷人", 1, true), "通則的爆竹講得出不傷人")
 	-- 船上沒有槍、火藥、硝石、火繩（D19）：貨架與預設清單都沒有這些名字。
@@ -4312,6 +4345,29 @@ case("火藥與鳥槍的資料：配方、槍在射的東西那張表、彈丸�
 	p.cargo[1].item = "火繩槍"
 	local ok, e = island_opening.validate(p)
 	T.check(not ok and table.concat(e, "；"):find("貨架上沒有這樣東西", 1, true), "清單寫火繩槍不合")
+end)
+
+case("火繩槍淋雨：火繩還點著時，放槍那一步的檢查回報淋著雨，火繩點不著，沒放", function()
+	local I = "island_items:"
+	local GUN = island_items.RANGED[I .. "matchlock"]
+	local st = { held = {
+		{ name = I .. "matchlock", count = 1 },
+		{ name = I .. "gunpowder", count = 1 },
+		{ name = I .. "shot_iron", count = 1 },
+		{ name = I .. "matchcord_lit", count = 1 },
+	} }
+	-- 純計算沒有可靠的地圖可問遮蔽；這一案只核對淋雨、頭上沒遮蔽、手上火繩還點著時的回報
+	local prev_sheltered = island_weather.sheltered
+	island_weather.sheltered = function()
+		return false
+	end
+	island_weather.force = { rate = 5, temp = 20, wind = 0 }
+	T.eq(island_actors.gun_lack(st, GUN, { x = 0, y = 10, z = 0 }, true),
+		"淋著雨，火繩點不著，沒放", "火繩還點著時淋雨不能放")
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	T.eq(island_actors.gun_lack(st, GUN, { x = 0, y = 10, z = 0 }, true), nil, "乾天、火繩點著＝放得了")
+	island_weather.force = nil
+	island_weather.sheltered = prev_sheltered
 end)
 
 -- 通則是全部載完才建的，建不起來整個伺服器開不了機（2027-01-01 整合時抓到：沒有成品的配方讓它拋錯）

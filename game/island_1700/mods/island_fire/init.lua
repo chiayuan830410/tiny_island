@@ -131,6 +131,55 @@ local function flammable(name)
 	return (items and items.FLAMMABLE and items.FLAMMABLE[name]) or fuel_of[name] ~= nil
 end
 
+-- 腳下那一格：跟走路同一格（island_move 用 floor(y+0.51)、floor(x+0.5)）
+local function foot_cell(pos)
+	return { x = math.floor(pos.x + 0.5), y = math.floor(pos.y + 0.51), z = math.floor(pos.z + 0.5) }
+end
+
+local function actors()
+	return rawget(_G, "island_actors")
+end
+
+-- 火碰到掉在地上的火藥包、火藥桶、爆竹（SPEC §3.5.1）。回傳 true＝這件已經處理過，不要再當一般燒掉
+local function touch_dropped(obj, name, ipos)
+	local items = rawget(_G, "island_items")
+	if not items then
+		return false
+	end
+	if items.POWDER_BLAST_IDS and items.POWDER_BLAST_IDS[name] then
+		-- 掉在地上的：在那個位置立刻炸，不是只把東西刪掉
+		local def = core.registered_nodes[name] or core.registered_items[name]
+		obj:remove()
+		local A = actors()
+		if A and A.detonate and def and def._blast_j then
+			A.detonate(nil, ipos, def._blast_j)
+		end
+		return true
+	end
+	if items.POWDER_BANG_IDS and items.POWDER_BANG_IDS[name] then
+		-- 掉在地上的爆竹：擺到腳下那一格再當竹搭的構件點著。火焰是這場火，不是佔格的東西
+		local under = foot_cell(ipos)
+		local under_name = core.get_node(under).name
+		-- 空氣、火焰以外才算佔著；當成有東西的話，已經在燒的格子永遠擺不回去
+		if under_name ~= "air" and under_name ~= FLAME then
+			return true
+		end
+		core.set_node(under, { name = name })
+		obj:remove()
+		local sim = island_fire.sim
+		local burning = sim and sim.cells[island_fire.Sim.hash(under.x, under.y, under.z)]
+		if burning then
+			-- 這一格已經在燒：改成竹構件從現在燒起，不能再 ignite（登記表裡已有這一格）
+			sim:reburn(burning, "bamboo_build", name)
+			core.set_node(under, { name = FLAME })
+		else
+			island_fire.ignite(under)
+		end
+		return true
+	end
+	return false
+end
+
 function world.on_ignite(cell)
 	local node = core.get_node(cell)
 	if node.name ~= "air" and node.name ~= FLAME then
@@ -139,11 +188,27 @@ function world.on_ignite(cell)
 			cell.items = crate.contents(cell)
 		end
 	end
+	local def = core.registered_nodes[node.name]
+	-- 擺著的火藥包、火藥桶：火點著那一格就炸、拿掉，不把那一格變成火焰
+	if def and def._blast_j then
+		core.remove_node(cell)
+		cell.spent = true
+		local A = actors()
+		if A and A.detonate then
+			A.detonate(nil, cell, def._blast_j)
+		end
+		dirty = true
+		return
+	end
 	core.set_node(cell, { name = FLAME })
 	-- 火焰旁邊地上會燒的東西（柴、竹竿、茅草…）一起燒掉。地上的東西只有在有人在附近的區塊才存在
 	for _, obj in ipairs(core.get_objects_inside_radius(cell, ITEM_BURN_M)) do
 		local le = obj:get_luaentity()
-		if le and le.name == "__builtin:item" and flammable(ItemStack(le.itemstring):get_name()) then
+		local ipos = obj:get_pos()
+		local name = le and le.name == "__builtin:item" and ItemStack(le.itemstring):get_name()
+		if name and ipos and touch_dropped(obj, name, ipos) then
+			-- 火藥包、火藥桶、爆竹走上面那一條
+		elseif name and flammable(name) then
 			obj:remove()
 		end
 	end
@@ -197,6 +262,15 @@ function world.on_out(cell, how)
 	for _, it in ipairs(cell.items or {}) do
 		if not flammable(it.name) then
 			items.drop(cell, it.name, it.count or 1, it.used)
+		end
+	end
+	-- 爆竹燒完才響；提早弄熄東西還在，不響（SPEC §3.5.1）
+	local was = cell.was and core.registered_nodes[cell.was]
+	if how == "burnt" and was and was._bang then
+		local A = actors()
+		local hear = island_items and island_items.RANGED["island_items:matchlock"]
+		if A and A.hear_bang and hear then
+			A.hear_bang(cell, hear.hear_m, "一聲爆竹響")
 		end
 	end
 end

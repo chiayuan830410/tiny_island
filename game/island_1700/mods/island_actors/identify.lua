@@ -338,13 +338,11 @@ island_actors.ACTS_ON = {
 			return ((t.kind == "water" or t.kind == "sea") and "ctx") or (item_of(t) and is_container(t.item) and t.item)
 		end },
 	start_fire = { on = "柴（" .. island_items.fuel_names("、", "或") .. "）", none = "沒生火", unknown = HELD_NONE,
-		plain = with(FIRE_PLAIN, with(KINDLE_PLAIN, { "火繩", "火藥包", "火藥桶", "爆竹", "煙火" })),
+		plain = with(FIRE_PLAIN, with(KINDLE_PLAIN, island_items.powder_fire_plain())),
 		fits = function(t)
 			local it = item_of(t)
 			-- 火繩、火藥包、火藥桶、爆竹是生火的對象，不是柴（SPEC §3.5.1「火藥與鳥槍」）
-			if it == "island_items:matchcord" or it == "island_items:matchcord_lit"
-				or it == "island_nodes:powder_pack" or it == "island_nodes:powder_barrel"
-				or it == "island_nodes:firecracker" then
+			if it and island_items.POWDER_FIRE_IDS[it] then
 				return "ctx"
 			end
 			return (it and KINDLES[it] and "ctx") or (it and is_fuel(it) and it)

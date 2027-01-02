@@ -241,6 +241,8 @@ core.register_globalstep(function()
 	for _, st in pairs(actors) do
 		island_actors.body(st)
 	end
+	-- 掉在地上的點著的火繩不是角色，淋雨要另外看；放在容器裡的不是地上的東西（SPEC §3.5.1）
+	island_actors.douse_dropped_matchcord()
 end)
 
 function island_actors.get(id)

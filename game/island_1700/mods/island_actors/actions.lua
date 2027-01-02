@@ -1382,30 +1382,57 @@ end
 island_actors.fire_beside = fire_beside
 
 -- 點身上的火繩，或點身邊擺著的火藥包、火藥桶、爆竹（SPEC §3.5.1「火藥與鳥槍」）。
--- 對象沒寫這些＝不是這條路，回傳 false，讓原本的生火接著做
-local MATCHCORD, MATCHCORD_LIT = "island_items:matchcord", "island_items:matchcord_lit"
-local FUSE_MIN = 5 -- 點引信花的時間跟身邊有火時引火同一條（取火表「身邊燒著的火」，模擬分鐘）
-local BLAST_ZH = {
-	["火藥包"] = "island_nodes:powder_pack",
-	["火藥桶"] = "island_nodes:powder_barrel",
-	["爆竹"] = "island_nodes:firecracker",
-	["煙火"] = "island_nodes:firecracker",
-}
-function island_actors.try_powder_fire(st, target)
-	target = target or ""
-	-- 「火繩槍」裡也有「火繩」兩個字：寫槍不是在點火繩
-	local lighting_cord = target:find("火繩", 1, true) and not target:find("火繩槍", 1, true)
-	local blast_zh, blast_node
-	for zh, name in pairs(BLAST_ZH) do
-		if target:find(zh, 1, true) then
-			blast_zh, blast_node = zh, name
-			break
+-- 對象沒寫這些＝不是這條路，回傳 false，讓原本的生火接著做。
+-- 認 island_items.POWDER_FIRE 那張表，不拿名字的一段去套
+-- 火繩的物品 id 讀 POWDER_FIRE，不在這裡另寫一份名字
+local MATCHCORD, MATCHCORD_LIT = island_items.POWDER_FIRE[1].items[1], island_items.POWDER_FIRE[1].items[2]
+
+-- 點引信花的時間跟身邊有火時引火同一條：讀取火表，不另抄一份
+local function fuse_mins()
+	for _, ig in ipairs(island_items.IGNITERS) do
+		if ig.near_fire then
+			return ig.mins
 		end
 	end
-	if not lighting_cord and not blast_node then
+end
+
+-- 對象寫了 POWDER_FIRE 裡的哪幾列。寫了好幾樣＝回傳 nil, true（不隨便挑）
+local function powder_named(target)
+	target = target or ""
+	if target == "" then
+		return nil
+	end
+	local entries, present = {}, {}
+	for i, row in ipairs(island_items.POWDER_FIRE) do
+		entries[i] = { key = i, names = row.names }
+		present[i] = i
+	end
+	local fit = island_actors.mentions(target, entries, island_actors.item_vocab())
+	local hit
+	for i, row in ipairs(island_items.POWDER_FIRE) do
+		if fit[i] then
+			if hit then
+				return nil, true
+			end
+			hit = row
+		end
+	end
+	return hit
+end
+
+function island_actors.try_powder_fire(st, target)
+	local row, many = powder_named(target)
+	if many then
+		st.wake = "對象寫了好幾樣，沒點"
+		st.act = { kind = "idle" }
+		return true
+	end
+	if not row then
 		return false
 	end
-	if lighting_cord and not blast_node then
+	local lighting_cord = row.kind == "cord"
+	local blast_zh, blast_node = row.zh, row.node
+	if lighting_cord then
 		if island_actors.holds(st, MATCHCORD_LIT) and not island_actors.holds(st, MATCHCORD) then
 			st.wake = "火繩已經點著了"
 			st.act = { kind = "idle" }
@@ -1462,7 +1489,7 @@ function island_actors.try_powder_fire(st, target)
 		return true
 	end
 	local at, node = best, blast_node
-	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = FUSE_MIN * 60, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = fuse_mins() * 60, done = function(st2)
 		if core.get_node(at).name ~= node then
 			st2.wake = blast_zh .. "不在那裡了"
 			return
@@ -1475,6 +1502,7 @@ function island_actors.try_powder_fire(st, target)
 		local def = core.registered_nodes[node]
 		core.remove_node(at)
 		if def._bang then
+			island_actors.see_lit(st2, blast_zh)
 			island_actors.hear_bang(at, island_items.RANGED["island_items:matchlock"].hear_m, "一聲爆竹響", st2)
 			if st2.act.kind ~= "down" and not st2.dead then
 				st2.wake = "爆竹響了一聲"
@@ -1499,6 +1527,26 @@ function island_actors.douse_held_matchcord(st, pos)
 	end
 	while island_actors.holds(st, MATCHCORD_LIT) do
 		swap_held(st, MATCHCORD_LIT, MATCHCORD)
+	end
+end
+
+-- 掉在地上、人死了掉在地上的點著的火繩：淋雨沒遮蔽就滅。放在容器裡的不是地上的東西，不算淋到
+function island_actors.douse_dropped_matchcord()
+	if not island_weather or not island_nodes.LAMP then
+		return
+	end
+	if island_weather.rain_rate() < island_nodes.LAMP.douse_mm_h then
+		return
+	end
+	for _, ent in pairs(core.luaentities) do
+		if ent.name == "__builtin:item" and ent.itemstring and ent.itemstring ~= "" then
+			local name, count, used, hw = island_items.parse_stack(ent.itemstring)
+			local pos = name == MATCHCORD_LIT and ent.object:get_pos()
+			if pos and not island_weather.sheltered(pos) then
+				ent.object:remove()
+				island_items.drop(pos, MATCHCORD, count or 1, used, hw)
+			end
+		end
 	end
 end
 

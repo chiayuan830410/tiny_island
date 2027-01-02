@@ -133,14 +133,14 @@ function island_items.ranged_line(name)
 			:format(r.verb, r.unit, r.unit, r.verb, r.verb, r.unit, r.unit, r.verb, r.range_m, r.verb,
 				r.verb, r.unit, r.draw_s, r.verb, r.verb)
 	end
-	-- 槍：講火藥、彈丸，不講箭（SPEC §3.5.1「火藥與鳥槍」）
+	-- 槍：講火藥、彈丸，不講箭。動作的字是「放」，打中／沒打中寫「打」（SPEC §3.5.1「火藥與鳥槍」）
 	if r.gun then
 		local ignite = r.ignite == "matchcord" and "身上要有點著的火繩" or "身上要有石英"
 		return ("拿來%s（attack，with 寫它；身上要有火藥、彈丸，%s）：站在原地一%s一%s放，不追上去；要看得到對方；"
-			.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不放；裝填到放約 %d 秒；"
-			.. "%s中的是刺傷；彈丸不掉在地上、撿不回來；身上有好幾種彈丸時，"
+			.. "離得越遠、對方個頭越小越不容易打中，超過約 %d 公尺不放；裝填到放約 %d 秒；"
+			.. "打中的是刺傷；彈丸不掉在地上、撿不回來；身上有好幾種彈丸時，"
 			.. "with 裡也寫了哪一種就用那一種，沒寫就用身上排在最前面的那一種")
-			:format(r.verb, ignite, r.unit, r.unit, r.verb, r.range_m, r.draw_s, r.verb)
+			:format(r.verb, ignite, r.unit, r.unit, r.range_m, r.draw_s)
 	end
 	return ("拿來%s（attack，with 寫它；身上要有箭）：站在原地一%s一%s放，不追上去；要看得到對方；"
 		.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不放；搭一%s、拉開到放出去約 %d 秒；"
@@ -243,6 +243,36 @@ island_items.USE[CRACKER] = "可以擺在地上（place，要寫方位）；擺�
 island_items.FLAMMABLE[PACK] = true
 island_items.FLAMMABLE[BARREL] = true
 island_items.FLAMMABLE[CRACKER] = true
+
+-- 生火對象認這張表，不拿「火繩」兩個字去套「火繩槍」（SPEC §3.5.1 點火繩）。
+-- 順序固定：對象寫了好幾樣時照這個順序看，不靠 pairs
+island_items.POWDER_FIRE = {
+	{ kind = "cord", names = { "火繩", "火繩（點著）" },
+		items = { "island_items:matchcord", "island_items:matchcord_lit" } },
+	{ kind = "blast", names = { "火藥包" }, node = PACK, zh = "火藥包" },
+	{ kind = "blast", names = { "火藥桶" }, node = BARREL, zh = "火藥桶" },
+	{ kind = "bang", names = { "爆竹", "煙火" }, node = CRACKER, zh = "爆竹" },
+}
+island_items.POWDER_FIRE_IDS = {
+	["island_items:matchcord"] = true,
+	["island_items:matchcord_lit"] = true,
+	[PACK] = true,
+	[BARREL] = true,
+	[CRACKER] = true,
+}
+-- 火碰到會立刻炸的（一份火藥、火繩、槍只是燒掉）
+island_items.POWDER_BLAST_IDS = { [PACK] = true, [BARREL] = true }
+island_items.POWDER_BANG_IDS = { [CRACKER] = true }
+
+function island_items.powder_fire_plain()
+	local out = {}
+	for _, row in ipairs(island_items.POWDER_FIRE) do
+		for _, n in ipairs(row.names) do
+			out[#out + 1] = n
+		end
+	end
+	return out
+end
 
 -- ------------------------------------------------------------------
 -- 劍（Ken：「只做石頭、木頭、鐵、銅的劍」「劍最利，砍人最強」）。石劍在 init.lua／strike.lua

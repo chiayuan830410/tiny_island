@@ -21,6 +21,23 @@ local function arena(cx, cz, r)
 	return g
 end
 
+-- 聽爆竹的人要活著：草會延燒到場邊，沙不燒。草緣離觀察者要超過燙傷距離，爆竹響仍在 200 m 內聽得到
+local function arena_hear(cx, cz)
+	local g = arena(cx, cz, 16)
+	for dx = -16, 16 do
+		for dz = -16, 16 do
+			if math.max(math.abs(dx), math.abs(dz)) > 7 then
+				core.set_node({ x = cx + dx, y = g.y - 1, z = cz + dz }, { name = SAND })
+			end
+		end
+	end
+	return g
+end
+
+local function hearer_on_sand(g)
+	return T.actor(vector.offset(g, 12, 0, 0), {})
+end
+
 -- 乾季的天氣：很久沒下雨、草枯透了。from＝風從哪個方位來（度）
 local function dry_weather(wind, from)
 	island_weather.force = { rate = 0, temp = 24, wind = wind or 0, wind_from = from or 270, dry_h = 1000, moist = 0.1 }
@@ -421,4 +438,345 @@ case("剛燒起來就澆熄的木箱還是木箱，裡面的東西都在（不�
 	T.eq(island_crate.count(chest, "island_items:axe"), 1, "裡面的斧頭還在")
 	core.remove_node(chest)
 	cleanup()
+end)
+
+-- ------------------------------------------------------------------
+-- 火碰到火藥（SPEC §3.5.1「火藥與鳥槍」、§3.5.4）
+-- ------------------------------------------------------------------
+local PACK, BARREL, CRACKER = "island_nodes:powder_pack", "island_nodes:powder_barrel", "island_nodes:firecracker"
+local POWDER, CORD, LIT, GUN = "island_items:gunpowder", "island_items:matchcord",
+	"island_items:matchcord_lit", "island_items:matchlock"
+
+local function clear_animals(g)
+	for _, o in ipairs(core.get_objects_inside_radius(g, 40)) do
+		local le = o:get_luaentity()
+		if le and le._sp then
+			island_animals.remove(le)
+		end
+	end
+end
+
+local function on_ground(g, itemname)
+	local n = 0
+	for _, o in ipairs(core.get_objects_inside_radius(g, 20)) do
+		local le = o:get_luaentity()
+		local stack = le and le.name == "__builtin:item" and ItemStack(le.itemstring)
+		if stack and stack:get_name() == itemname then
+			n = n + stack:get_count()
+		end
+	end
+	return n
+end
+
+case("火碰到擺著的火藥包：立刻炸、那一格不變成火焰；旁邊的火藥包不跟著炸", function()
+	local g = arena(360, 200, 10)
+	clear_animals(g)
+	dry_weather(0)
+	local pack = vector.offset(g, 0, 0, 0)
+	local other = vector.offset(g, 2, 0, 0)
+	core.set_node(pack, { name = PACK })
+	core.set_node(other, { name = PACK })
+	local st = T.actor(vector.offset(g, 1, 0, 0), {})
+	island_fire.ignite(pack)
+	T.wait(function() return name_at(pack) == "air" end, 20, "火藥包炸了")
+	T.check(name_at(pack) ~= FLAME, "炸了的那一格不是火焰")
+	T.eq(name_at(other), PACK, "旁邊的火藥包還在，要等火燒到才炸")
+	T.check(#(st.body.wounds or {}) >= 1, "旁邊的人被炸到")
+	T.check((st.wake or ""):find("被火引爆的火藥炸中", 1, true), "火引爆不寫任何人：" .. tostring(st.wake))
+	core.remove_node(other)
+	cleanup()
+	T.remove(st)
+end)
+
+case("火碰到擺著的爆竹：照竹搭的構件燒；提早弄熄爆竹還在、不響；燒完才響", function()
+	local g = arena_hear(360, 230)
+	clear_animals(g)
+	dry_weather(0)
+	local cracker = vector.offset(g, 0, 0, 0)
+	core.set_node(cracker, { name = CRACKER })
+	local st = hearer_on_sand(g)
+	-- 慢檔：一半的燃燒時間拉得開，提早弄熄不跟燒完搶
+	T.speed("1/20")
+	island_fire.ignite(cracker)
+	T.wait(function() return name_at(cracker) == FLAME end, 20, "爆竹燒起來")
+	T.pass(60, 30)
+	T.check(island_fire.put_out(cracker), "還沒燒到一半就弄熄")
+	T.eq(name_at(cracker), CRACKER, "提早弄熄，爆竹還在")
+	T.check(not (st.wake or ""):find("爆竹", 1, true), "提早弄熄不響：" .. tostring(st.wake))
+	T.speed()
+	island_fire.ignite(cracker)
+	T.wait(function() return name_at(cracker) == "air" end, 20, "爆竹燒完")
+	T.check(not st.dead, "聽的人還活著：" .. tostring(st.dead))
+	T.check((st.heard and table.concat(st.heard, "｜"):find("爆竹", 1, true))
+		or (st.wake or ""):find("爆竹", 1, true), "燒完才響：" .. tostring(st.wake) .. "／" .. tostring(st.heard))
+	T.eq(#(st.body.wounds or {}), 0, "爆竹不傷人")
+	cleanup()
+	T.remove(st)
+end)
+
+case("火碰到掉在地上的火藥包：在那個位置炸，不是只把東西刪掉", function()
+	local g = arena(390, 200, 10)
+	clear_animals(g)
+	dry_weather(0)
+	local st = T.actor(vector.offset(g, 6, 0, 0), {})
+	local at = vector.offset(g, 0, 0.5, 0)
+	island_items.drop(at, PACK, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, PACK), 1, "火藥包在地上")
+	-- 放在火藥包同一格：水牛會走，晚一點就可能走出七格
+	local ox = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 0), 1)
+	T.check(ox, "水牛放得上去")
+	ox._dir, ox._bout, ox._timer = nil, 0, 1e9
+	T.wait(function()
+		local p = ox.object and ox.object:get_pos()
+		return p and math.floor(p.y + 0.51) == g.y
+	end, 5, "水牛站穩")
+	island_fire.ignite(g)
+	T.wait(function() return on_ground(g, PACK) == 0 end, 20, "地上的火藥包沒了")
+	local body = ox.object and island_animals.body_of(ox)
+	T.check(body and body.wounds and #body.wounds >= 1, "炸到旁邊的動物，不是只刪掉東西")
+	island_animals.remove(ox)
+	cleanup()
+	T.remove(st)
+end)
+
+case("一份火藥碰到火：燒掉，不炸", function()
+	local g = arena(390, 230, 10)
+	clear_animals(g)
+	dry_weather(0)
+	local st = T.actor(vector.offset(g, 6, 0, 0), {})
+	island_items.drop(vector.offset(g, 0, 0.5, 0), POWDER, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, POWDER), 1, "火藥在地上")
+	island_fire.ignite(g)
+	T.wait(function() return on_ground(g, POWDER) == 0 end, 20, "火藥燒掉了")
+	T.eq(#(st.body.wounds or {}), 0, "一份火藥不炸")
+	cleanup()
+	T.remove(st)
+end)
+
+-- 地上某一種掉落物的實體；沒有＝nil
+local function dropped_obj(g, itemname)
+	for _, o in ipairs(core.get_objects_inside_radius(g, 20)) do
+		local le = o:get_luaentity()
+		local stack = le and le.name == "__builtin:item" and ItemStack(le.itemstring)
+		if stack and stack:get_name() == itemname then
+			return o
+		end
+	end
+end
+
+-- 腳下那一格：跟走路、island_fire 同一格
+local function foot_cell(pos)
+	return { x = math.floor(pos.x + 0.5), y = math.floor(pos.y + 0.51), z = math.floor(pos.z + 0.5) }
+end
+
+case("火碰到掉在地上的爆竹：腳下那一格有東西＝留在地上，這一次不燒也不響", function()
+	local g = arena_hear(420, 200)
+	clear_animals(g)
+	dry_weather(0)
+	local st = hearer_on_sand(g)
+	-- 油燈不擋路，掉落物落到草上；腳下那一格仍是油燈佔著。油燈不在燃料表裡，火點不著這一格
+	core.set_node(g, { name = "island_nodes:oil_lamp" })
+	-- 掉在格子靠東邊：火焰點在東鄰格才進得了 1 m。東西在格子正中、火焰在鄰格中心時約 1.12 m，on_ignite 看不到
+	island_items.drop(vector.offset(g, 0.45, 0.5, 0), CRACKER, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, CRACKER), 1, "爆竹在地上")
+	local obj = dropped_obj(g, CRACKER)
+	T.check(obj and obj:get_pos(), "找得到地上的爆竹")
+	local ipos = obj:get_pos()
+	-- 落地後定在靠東邊：火焰鄰格才在 1 m 內。東西若回到格子正中，鄰格火焰約 1.12 m，on_ignite 看不到
+	obj:set_pos({ x = g.x + 0.45, y = ipos.y, z = g.z })
+	ipos = obj:get_pos()
+	local under = foot_cell(ipos)
+	T.eq(name_at(under), "island_nodes:oil_lamp", "腳下那一格有東西")
+	local flame = vector.offset(g, 1, 0, 0)
+	local dist = vector.distance(ipos, flame)
+	T.check(dist <= 1.0, ("火焰那一格離爆竹 %.2f m，要在 1 m 內"):format(dist))
+	island_fire.ignite(flame)
+	T.wait(function()
+		return name_at(flame) == FLAME or island_fire.count() > 0
+	end, 20, "火焰真的燒起來")
+	T.check(name_at(flame) == FLAME or island_fire.count() > 0, "火焰真的燒起來")
+	T.pass(30, 20)
+	T.eq(on_ground(g, CRACKER), 1, "那一格有東西，爆竹留在地上")
+	T.check(name_at(under) ~= CRACKER, "沒有擺回地上")
+	T.check(not (st.wake or ""):find("爆竹", 1, true), "這一次不響：" .. tostring(st.wake))
+	core.remove_node(g)
+	cleanup()
+	T.remove(st)
+end)
+
+case("火碰到擺著的火藥桶：立刻炸、那一格不變成火焰", function()
+	local g = arena(420, 230, 10)
+	clear_animals(g)
+	dry_weather(0)
+	local barrel = vector.offset(g, 0, 0, 0)
+	core.set_node(barrel, { name = BARREL })
+	local st = T.actor(vector.offset(g, 1, 0, 0), {})
+	island_fire.ignite(barrel)
+	T.wait(function() return name_at(barrel) == "air" end, 20, "火藥桶炸了")
+	T.check(name_at(barrel) ~= FLAME, "炸了的那一格不是火焰")
+	T.check(#(st.body.wounds or {}) >= 1, "旁邊的人被炸到")
+	T.check((st.wake or ""):find("被火引爆的火藥炸中", 1, true), "火引爆不寫任何人：" .. tostring(st.wake))
+	cleanup()
+	T.remove(st)
+end)
+
+case("火碰到掉在地上的火藥桶：在那個位置炸，不是只把東西刪掉", function()
+	local g = arena(450, 200, 10)
+	clear_animals(g)
+	dry_weather(0)
+	local st = T.actor(vector.offset(g, 6, 0, 0), {})
+	island_items.drop(vector.offset(g, 0, 0.5, 0), BARREL, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, BARREL), 1, "火藥桶在地上")
+	-- 放在火藥桶同一格：水牛會走，晚一點就可能走出七格
+	local ox = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 0), 1)
+	T.check(ox, "水牛放得上去")
+	ox._dir, ox._bout, ox._timer = nil, 0, 1e9
+	T.wait(function()
+		local p = ox.object and ox.object:get_pos()
+		return p and math.floor(p.y + 0.51) == g.y
+	end, 5, "水牛站穩")
+	island_fire.ignite(g)
+	T.wait(function() return on_ground(g, BARREL) == 0 end, 20, "地上的火藥桶沒了")
+	local body = ox.object and island_animals.body_of(ox)
+	T.check(body and body.wounds and #body.wounds >= 1, "炸到旁邊的動物，不是只刪掉東西")
+	island_animals.remove(ox)
+	cleanup()
+	T.remove(st)
+end)
+
+case("火碰到掉在地上的爆竹：腳下那一格是空的＝擺回地上當竹搭的構件燒", function()
+	local g = arena_hear(450, 230)
+	clear_animals(g)
+	dry_weather(0)
+	local st = hearer_on_sand(g)
+	island_items.drop(vector.offset(g, 0, 0.5, 0), CRACKER, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, CRACKER), 1, "爆竹在地上")
+	local obj = dropped_obj(g, CRACKER)
+	T.check(obj and obj:get_pos(), "找得到地上的爆竹")
+	-- 落地後再記一次：東西可能還在沉，太早記的格子會跟火碰到時對不上
+	local under = foot_cell(obj:get_pos())
+	T.eq(name_at(under), "air", "腳下那一格是空的")
+	-- 火焰點在爆竹所在的站立格：跟掉在地上的火藥包同一條，距離在 1 m 內
+	island_fire.ignite(g)
+	T.wait(function()
+		return name_at(g) == FLAME or island_fire.count() > 0
+	end, 20, "火焰真的燒起來")
+	T.wait(function()
+		return on_ground(g, CRACKER) == 0
+	end, 20, "地上的爆竹被擺回腳下那一格")
+	T.eq(on_ground(g, CRACKER), 0, "地上的爆竹離開了")
+	T.check(name_at(under) == CRACKER or name_at(under) == FLAME,
+		("擺回腳下那一格當構件燒（那一格現在是 %s）"):format(name_at(under)))
+	-- 十五分鐘的燒引擎案例等不完，跟擺著的爆竹那一案同一套慢檔
+	T.speed("1/20")
+	T.wait(function() return name_at(under) == FLAME end, 20, "爆竹燒起來")
+	T.pass(60, 30)
+	T.check(island_fire.put_out(under), "還沒燒到一半就弄熄")
+	T.eq(name_at(under), CRACKER, "提早弄熄，爆竹還在")
+	T.check(not (st.wake or ""):find("爆竹", 1, true), "提早弄熄不響：" .. tostring(st.wake))
+	T.speed()
+	island_fire.ignite(under)
+	T.wait(function() return name_at(under) == "air" end, 20, "爆竹燒完")
+	T.check(not st.dead, "聽的人還活著：" .. tostring(st.dead))
+	T.check((st.heard and table.concat(st.heard, "｜"):find("爆竹", 1, true))
+		or (st.wake or ""):find("爆竹", 1, true), "燒完才響：" .. tostring(st.wake) .. "／" .. tostring(st.heard))
+	T.eq(#(st.body.wounds or {}), 0, "爆竹不傷人")
+	cleanup()
+	T.remove(st)
+end)
+
+case("火碰到掉在地上的爆竹：腳下那一格已經在燒＝擺上去當竹搭的構件燒；草該燒完時還在燒；提早弄熄爆竹還在", function()
+	local g = arena_hear(510, 230)
+	clear_animals(g)
+	dry_weather(0)
+	local st = hearer_on_sand(g)
+	T.wait(function() return core.compare_block_status(g, "active") end, 20, "場地區塊啟用")
+	-- 5 倍速時草焰可能在測試看到之前就燒完；先降速，丟爆竹時站立格才還在燒
+	T.speed("1/20")
+	-- 先讓站立格燒起來，再把爆竹丟上去：擺回去時走 reburn，不是剛點著那一格的 ignite
+	island_fire.ignite(g)
+	T.wait(function() return name_at(g) == FLAME end, 20, "站立格先燒起來")
+	T.eq(name_at(g), FLAME, "丟下去之前腳下那一格已經在燒")
+	-- 掉在格子靠東邊：鄰格火焰才進得了 1 m。東西在格子正中、火焰在鄰格中心時約 1.12 m，on_ignite 看不到
+	island_items.drop(vector.offset(g, 0.45, 0.5, 0), CRACKER, 1)
+	local function placed()
+		local cell = island_fire.sim.cells[island_fire.Sim.hash(g.x, g.y, g.z)]
+		return on_ground(g, CRACKER) == 0 and cell and cell.f == "bamboo_build"
+	end
+	-- 鄰格若已燒到，掉落當下就會被擺回去；還在地上才補點東鄰格，不靠延燒碰運氣
+	T.wait(function()
+		return on_ground(g, CRACKER) == 1 or placed()
+	end, 20, "爆竹出現在地上，或已被擺回正在燒的那一格")
+	local under = g
+	if not placed() then
+		local obj = dropped_obj(g, CRACKER)
+		T.check(obj and obj:get_pos(), "找得到地上的爆竹")
+		-- 火焰不擋路，東西該落在草面上；直接放到草面，腳下才是正在燒的站立格，不等物理落地
+		obj:set_pos({ x = g.x + 0.45, y = g.y - 0.5, z = g.z })
+		under = foot_cell(obj:get_pos())
+		T.check(under.x == g.x and under.y == g.y and under.z == g.z, "腳下那一格是原本在燒的站立格")
+		T.eq(name_at(under), FLAME, "腳下那一格已經在燒")
+		local flame = vector.offset(g, 1, 0, 0)
+		local dist = vector.distance(obj:get_pos(), flame)
+		T.check(dist <= 1.0, ("火焰那一格離爆竹 %.2f m，要在 1 m 內"):format(dist))
+		island_fire.ignite(flame)
+		T.wait(placed, 20, "地上的爆竹被擺回正在燒的那一格")
+	end
+	T.eq(on_ground(g, CRACKER), 0, "地上的爆竹離開了")
+	T.wait(function() return name_at(under) == FLAME end, 20, "爆竹燒起來")
+	-- 慢檔：草最長拖到 smoulder_max_s 也等得完，又拉得開竹構件一半（450 秒），提早弄熄不跟燒完搶
+	T.speed("1/20")
+	-- 草一格 15 秒，first_spread 最長拖到 smoulder_max_s；過了這段草一定燒完，竹構件 900 秒還在燒
+	local grass_done_s = island_fire.model.CFG.smoulder_max_s + island_fire.model.FUELS.grass.burn_s
+	T.pass(grass_done_s, 120)
+	T.wait(function() return island_fire.stats().lag_s == 0 end, 20, "火跟上時鐘")
+	T.eq(name_at(under), FLAME, "草該燒完的時候，爆竹還在燒")
+	local burning = island_fire.sim.cells[island_fire.Sim.hash(under.x, under.y, under.z)]
+	T.check(burning and burning.f == "bamboo_build", "這一格照竹搭的構件在燒")
+	T.check(island_fire.put_out(under), "還沒燒到一半就弄熄")
+	T.eq(name_at(under), CRACKER, "提早弄熄，爆竹還在")
+	T.check(not (st.wake or ""):find("爆竹", 1, true), "提早弄熄不響：" .. tostring(st.wake))
+	T.speed()
+	cleanup()
+	T.remove(st)
+end)
+
+case("火繩、點著的火繩碰到火：燒掉，不炸", function()
+	local g = arena(480, 200, 10)
+	clear_animals(g)
+	dry_weather(0)
+	local st = T.actor(vector.offset(g, 6, 0, 0), {})
+	island_items.drop(vector.offset(g, 0, 0.5, 0), CORD, 1)
+	island_items.drop(vector.offset(g, 0.2, 0.5, 0), LIT, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, CORD), 1, "火繩在地上")
+	T.eq(on_ground(g, LIT), 1, "點著的火繩在地上")
+	island_fire.ignite(g)
+	T.wait(function()
+		return on_ground(g, CORD) == 0 and on_ground(g, LIT) == 0
+	end, 20, "火繩燒掉了")
+	T.eq(#(st.body.wounds or {}), 0, "火繩不炸")
+	cleanup()
+	T.remove(st)
+end)
+
+case("槍碰到火：燒掉，不炸", function()
+	local g = arena(480, 230, 10)
+	clear_animals(g)
+	dry_weather(0)
+	local st = T.actor(vector.offset(g, 6, 0, 0), {})
+	-- 兩把槍都在 FLAMMABLE 同一條，測一把就夠
+	island_items.drop(vector.offset(g, 0, 0.5, 0), GUN, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, GUN), 1, "槍在地上")
+	island_fire.ignite(g)
+	T.wait(function() return on_ground(g, GUN) == 0 end, 20, "槍燒掉了")
+	T.eq(#(st.body.wounds or {}), 0, "槍不炸，旁邊的人沒受傷")
+	cleanup()
+	T.remove(st)
 end)
