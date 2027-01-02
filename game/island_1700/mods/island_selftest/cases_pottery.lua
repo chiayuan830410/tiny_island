@@ -1,7 +1,6 @@
 -- 黏土、陶、窯、磚瓦、玻璃（SPEC §4.5「黏土、陶與燒製」）。
 
 local case, T = island_selftest.case, island_selftest.T
-local H = dofile(core.get_modpath("island_selftest") .. "/helpers_actions.lua")
 
 local CLAY, SAND = "island_items:clay", "island_items:sand"
 local RAW, DRY, POT = "island_items:pot_clay_raw", "island_items:pot_clay_dry", "island_items:clay_pot"
@@ -22,18 +21,18 @@ end
 local FS = "island_items:flint_steel"
 -- 在窯、柴堆裡生火：target＝那一座的編號，with＝取火的東西（＋fuel 那一種柴在身上、地上的每一堆）
 local function light(st, pos, fuel, timeout)
-	local with = { H.no(st, FS) }
-	for _, t in ipairs(fuel and H.held(st, fuel) or {}) do
+	local with = { T.item(st, FS) }
+	for _, t in ipairs(fuel and T.rows(st, fuel) or {}) do
 		with[#with + 1] = island_refs.tag(t.no)
 	end
-	for _, t in ipairs(fuel and H.drops(st, fuel) or {}) do
+	for _, t in ipairs(fuel and T.drops(st, fuel) or {}) do
 		with[#with + 1] = island_refs.tag(t.no)
 	end
-	return T.act(st, { action = "start_fire", target = H.cell(st, pos), with = table.concat(with, " ") }, timeout or 60)
+	return T.act(st, { action = "start_fire", target = T.cell(st, pos), with = table.concat(with, " ") }, timeout or 60)
 end
 -- 「剛剛」是不是「做好了：X，立在 at，是 [n]」
 local function built(wake, zh, at)
-	return tostring(wake):find("做好了：" .. zh .. "，立在 " .. H.at(at) .. "，是 [", 1, true) == 1
+	return tostring(wake):find("做好了：" .. zh .. "，立在 " .. T.at(at) .. "，是 [", 1, true) == 1
 end
 local function moved(st, from)
 	return vector.distance(st.obj:get_pos(), from) > 0.2
@@ -63,14 +62,14 @@ case("黏土地：地圖上溪岸有、挖寫的那一格起來是黏土；沙�
 	T.check(table.concat(island_actors.snapshot(st)["地勢"] or {}, "｜"):find("黏土地", 1, true), "地勢欄看得到黏土地")
 	T.eq(T.intent(st, { action = "dig" }, 40), "沒寫要挖哪一格，沒挖", "沒寫挖哪一格（R1）")
 	T.eq(T.intent(st, { action = "dig", target = "北邊" }, 40), "對象寫的是「北邊」，沒有編號，沒挖", "寫方向不算（R2）")
-	local far = T.intent(st, { action = "dig", at = H.at(vector.offset(base, 0, -1, -7)) }, 40)
+	local far = T.intent(st, { action = "dig", at = T.at(vector.offset(base, 0, -1, -7)) }, 40)
 	T.check(far:find("離這裡 %d+ 公尺，伸手搆不到，沒挖$") and not moved(st, was), "那一格太遠：不替他走過去（R5）：" .. far)
 	T.eq(T.count(st, CLAY), 0, "什麼都沒挖到")
-	T.eq(T.intent(st, { action = "dig", at = H.at(vector.offset(base, 0, -1, -1)) }, 40), "挖起了一堆黏土", "挖黏土地")
+	T.eq(T.intent(st, { action = "dig", at = T.at(vector.offset(base, 0, -1, -1)) }, 40), "挖起了一堆黏土", "挖黏土地")
 	T.eq(T.count(st, CLAY), 20, "一格二十團")
 	T.check(core.get_node(vector.offset(base, 0, -1, -1)).name ~= "island_nodes:clay_ground", "那一格挖掉了")
 	st.held = {}
-	T.eq(T.intent(st, { action = "dig", at = H.at(vector.offset(base, 1, -1, 0)) }, 40), "挖起了一堆沙", "挖沙地")
+	T.eq(T.intent(st, { action = "dig", at = T.at(vector.offset(base, 1, -1, 0)) }, 40), "挖起了一堆沙", "挖沙地")
 	T.eq(T.count(st, SAND), 10, "一格十袋沙")
 	T.remove(st)
 end)
@@ -83,7 +82,7 @@ case("從黏土到陶鍋（露天堆燒）：捏坯→擺在地上晾十五天�
 		{ name = "island_items:branches", count = 8 }, { name = "island_items:thatch", count = 2 },
 	})
 	T.sleep(1)
-	T.eq(H.craft(st, "form_pot", { timeout = 90 }), "做好了：陶鍋坯", "捏坯")
+	T.eq(T.craft(st, "form_pot", { timeout = 90 }), "做好了：陶鍋坯", "捏坯")
 	T.eq(T.count(st, RAW), 1, "得到一個濕坯")
 	T.eq(T.count(st, CLAY), 0, "三團黏土用掉")
 	T.eq(T.intent(st, { action = "put_down", target = "陶鍋坯" }, 30), "把陶鍋坯（濕）×1擺在地上了", "放下＝擺著晾")
@@ -100,16 +99,16 @@ case("從黏土到陶鍋（露天堆燒）：捏坯→擺在地上晾十五天�
 	T.eq(core.get_node(spot).name, "air", "拿空了，那一攤就沒了")
 
 	local pile = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
-	local wake = H.craft(st, "firing_pile", { at = pile, timeout = 60 })
+	local wake = T.craft(st, "firing_pile", { at = pile, timeout = 60 })
 	T.check(built(wake, "柴堆", pile), "堆柴堆：" .. wake)
 	T.eq(core.get_node(pile).name, "island_nodes:firing_pile", "柴堆立在寫的那一格")
 	T.eq(T.intent(st, { action = "put_down", target = "陶鍋坯 柴堆" }, 30), "把陶鍋坯（乾）×1放進柴堆裡了", "坯放進柴堆")
 	T.check(seen(st):find("柴堆（", 1, true) and seen(st):find("裡面有陶鍋坯（乾）×1", 1, true), "看得到柴堆裡有什麼：" .. seen(st))
 	-- 沒寫落點（R1）、寫名字（R2）、沒寫取火的東西（R9）：都沒生
-	T.eq(T.act(st, { action = "start_fire", with = H.no(st, FS) }, 60), "沒寫火生在哪裡，沒生火", "沒寫生在哪裡：不替他找柴堆（R1）")
-	T.eq(T.intent(st, { action = "start_fire", target = "柴堆", with = H.no(st, FS) }, 60),
+	T.eq(T.act(st, { action = "start_fire", with = T.item(st, FS) }, 60), "沒寫火生在哪裡，沒生火", "沒寫生在哪裡：不替他找柴堆（R1）")
+	T.eq(T.intent(st, { action = "start_fire", target = "柴堆", with = T.item(st, FS) }, 60),
 		"對象寫的是「柴堆」，沒有編號，沒生火", "寫名字不算（R2）")
-	wake = T.act(st, { action = "start_fire", target = H.cell(st, pile) }, 60)
+	wake = T.act(st, { action = "start_fire", target = T.cell(st, pile) }, 60)
 	T.check(wake:find("^with 沒寫取火的東西；身上的取火的東西有 ") and wake:find("沒生火$"), "沒寫用什麼取火：不替他挑（R9）：" .. wake)
 	T.eq(core.get_node(pile).name, "island_nodes:firing_pile", "柴堆還沒點著")
 	T.eq(light(st, pile), "柴堆的火生起來了", "點柴堆（不另外要柴）")
@@ -199,7 +198,7 @@ case("窯：就地砌在寫的那一格；窯太遠、沒寫取火的東西、�
 	island_items.drop(vector.offset(st.obj:get_pos(), 1, 0, 1), "island_items:stone", 8)
 	local home = st.obj:get_pos()
 	local kiln = vector.offset(vector.round(home), 0, 0, -1)
-	local wake = H.craft(st, "kiln", { at = kiln, ground = true, timeout = 300 })
+	local wake = T.craft(st, "kiln", { at = kiln, ground = true, timeout = 300 })
 	T.check(built(wake, "窯", kiln), "砌窯（石塊在腳邊也算）：" .. wake)
 	T.eq(core.get_node(kiln).name, "island_nodes:kiln", "窯立在寫的那一格")
 	T.check(seen(st):find("一座窯", 1, true) and seen(st):find("裡面是空的", 1, true), "空窯：" .. seen(st))
@@ -209,7 +208,7 @@ case("窯：就地砌在寫的那一格；窯太遠、沒寫取火的東西、�
 	T.eq(T.intent(st, { action = "put_down", target = "陶鍋坯 窯" }, 30), "把陶鍋坯（乾）×4放進窯裡了", "四個乾坯進窯")
 	T.eq(T.intent(st, { action = "put_down", target = "沙 窯" }, 30), "把沙（一袋）×2放進窯裡了", "沙進窯")
 	T.eq(T.intent(st, { action = "put_down", target = "米 窯" }, 30), "米在身上，可是它不是擺進窯裡燒的東西，沒放", "不是燒的東西")
-	wake = T.act(st, { action = "start_fire", target = H.cell(st, kiln) }, 30)
+	wake = T.act(st, { action = "start_fire", target = T.cell(st, kiln) }, 30)
 	T.check(wake:find("^with 沒寫取火的東西；身上的取火的東西有 ") and wake:find("沒生火$"), "沒寫用什麼取火（R9）：" .. wake)
 	T.eq(light(st, kiln, nil, 30), "柴不夠，窯燒一輪要枝柴×20（放在腳邊的地上也算）", "沒柴")
 	island_items.drop(vector.offset(st.obj:get_pos(), -1, 0, 1), "island_items:branches", S.kiln.fuel.n)
@@ -274,7 +273,7 @@ case("灶裡燒沙：火生在寫的那口灶裡，沙待滿兩小時變玻璃�
 	core.set_node(stove, { name = "island_nodes:stove" })
 	T.eq(T.intent(st, { action = "put_down", target = "陶鍋坯 灶" }, 30), "陶鍋坯在身上，可是它不是擺進灶裡燒的東西，沒放", "坯不進灶")
 	T.eq(T.intent(st, { action = "put_down", target = "沙 灶" }, 30), "把沙（一袋）×1放進灶裡了", "沙進灶")
-	local lit = T.act(st, { action = "start_fire", target = H.cell(st, stove), with = H.nos(st, FS, "island_items:branches") }, 60)
+	local lit = T.act(st, { action = "start_fire", target = T.cell(st, stove), with = T.items(st, FS, "island_items:branches") }, 60)
 	T.check(lit:find("^灶裡的火生起來了"), "火生在灶裡：" .. lit)
 	island_clock.advance(S.stove.fire_h * 3600 - 600)
 	T.eq(island_firing.count(stove, GLASS), 0, "還沒滿兩小時")
@@ -282,9 +281,9 @@ case("灶裡燒沙：火生在寫的那口灶裡，沙待滿兩小時變玻璃�
 	T.eq(island_firing.count(stove, GLASS), 1, "滿兩小時變玻璃")
 	T.check(seen(st):find("裡面有玻璃（一塊）×1", 1, true), "看得到灶裡的玻璃：" .. seen(st))
 	T.eq(T.intent(st, { action = "pick_up", target = "玻璃" }, 30), "拿了玻璃（一塊）×1", "灶口是開的，燒著也拿得出來")
-	T.eq(T.act(st, { action = "craft", target = T.method("glass_bottle"), with = H.no(st, GLASS) }, 60),
+	T.eq(T.act(st, { action = "craft", target = T.method("glass_bottle"), with = T.item(st, GLASS) }, 60),
 		"with 沒寫燒著的火，什麼也沒做", "沒寫在哪一堆火邊做（R9）")
-	T.eq(H.craft(st, "glass_bottle", { timeout = 60 }), "做好了：玻璃瓶", "火邊做玻璃瓶")
+	T.eq(T.craft(st, "glass_bottle", { timeout = 60 }), "做好了：玻璃瓶", "火邊做玻璃瓶")
 	T.eq(T.count(st, "island_items:glass_bottle"), 2, "一塊玻璃兩個瓶")
 	core.remove_node(stove)
 	island_weather.force = nil
@@ -301,7 +300,7 @@ case("陶鍋頂替鐵鍋：煮飯、燒開水、走動會灑；陶罐一次喝�
 	-- 煮飯要鍋裡有水（SPEC §3.5.1「煮飯要水」；規則跟鐵鍋一樣，認容器表不認名字）
 	local RICE = "island_items:rice"
 	local function cook(pot, timeout)
-		return T.act(st, { action = "cook_rice", target = H.cell(st, fire), with = H.nos(st, pot, RICE) }, timeout)
+		return T.act(st, { action = "cook_rice", target = T.cell(st, fire), with = T.items(st, pot, RICE) }, timeout)
 	end
 	T.eq(cook("island_items:clay_pot_water_1", 240), "飯煮好了，鍋裡的水煮乾了", "陶鍋煮飯")
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
@@ -310,7 +309,7 @@ case("陶鍋頂替鐵鍋：煮飯、燒開水、走動會灑；陶罐一次喝�
 	T.check(dry:find("裡沒有水，沒煮$"), "空的陶鍋煮不了飯：" .. dry)
 	-- 鍋裡有水：燒開
 	st.held = { { name = "island_items:clay_pot_water_4", count = 1 }, { name = "island_items:rice", count = 1 } }
-	T.eq(H.craft(st, "clay_pot_boil_4", { timeout = 60 }), "做好了：燒開水", "陶鍋燒開水")
+	T.eq(T.craft(st, "clay_pot_boil_4", { timeout = 60 }), "做好了：燒開水", "陶鍋燒開水")
 	T.eq(T.count(st, "island_items:clay_pot_boiled_4"), 1, "四公升燒開過的水")
 	-- 快壞的陶鍋：這一鍋煮好了才裂
 	st.held = { { name = "island_items:clay_pot_water_1", count = 1, used = island_items.WEAR[POT].life - 1 },
@@ -323,7 +322,7 @@ case("陶鍋頂替鐵鍋：煮飯、燒開水、走動會灑；陶罐一次喝�
 	-- 陶罐：十公升、一次喝兩公升
 	st.held = { { name = "island_items:clay_jar_water_5", count = 1 } }
 	st.body.water_deficit = 3
-	local drank = T.act(st, { action = "drink", target = H.no(st, "island_items:clay_jar_water_5") }, 400) -- 喝水要花時間（SPEC §4.3 喝水）
+	local drank = T.act(st, { action = "drink", target = T.item(st, "island_items:clay_jar_water_5") }, 400) -- 喝水要花時間（SPEC §4.3 喝水）
 	T.check(drank:find("2 公升", 1, true) and drank:find("8 公升", 1, true), "喝陶罐：一次兩公升、還剩八公升：" .. drank)
 	T.eq(T.count(st, "island_items:clay_jar_water_4"), 1, "剩四格")
 	core.remove_node(fire)
@@ -336,18 +335,18 @@ case("磚牆、瓦頂：磚瓦的坯照樣晾、照樣燒；磚牆就地砌在�
 	local p = T.flat(-180, 340, 8)
 	local st = T.actor(p, { { name = CLAY, count = 9 } })
 	T.sleep(1)
-	T.eq(H.craft(st, "form_brick", { timeout = 30 }), "做好了：磚坯", "壓磚坯")
+	T.eq(T.craft(st, "form_brick", { timeout = 30 }), "做好了：磚坯", "壓磚坯")
 	T.eq(T.count(st, "island_items:brick_raw"), 2, "六團土兩塊")
-	T.eq(H.craft(st, "form_roof_tile", { timeout = 40 }), "做好了：瓦坯", "壓瓦坯")
+	T.eq(T.craft(st, "form_roof_tile", { timeout = 40 }), "做好了：瓦坯", "壓瓦坯")
 	T.eq(T.count(st, "island_items:roof_tile_raw"), 2, "三團土兩片")
 	st.held = { { name = "island_items:brick", count = 8 }, { name = "island_items:dirt_pile", count = 1 } }
 	local wall = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
-	local wake = H.craft(st, "brick_wall", { at = wall, timeout = 120 })
+	local wake = T.craft(st, "brick_wall", { at = wall, timeout = 120 })
 	T.check(built(wake, "磚牆", wall) and core.get_node(wall).name == "island_nodes:brick_wall", "砌磚牆：" .. wake)
 	T.check( not core.registered_nodes["island_nodes:brick_wall"]._rain_days, "磚牆立著、不是會被雨沖壞的那一類")
 	T.eq(T.intent(st, { action = "pick_up", target = "磚牆" }, 40), "把磚牆拆了下來，得回磚×8；土堆收不回來", "拆磚牆")
 	st.held = { { name = "island_items:roof_tile", count = 8 }, { name = "island_items:bamboo_pole", count = 2 } }
-	T.eq(H.craft(st, "tile_roof", { timeout = 120 }), "做好了：瓦頂", "做瓦頂")
+	T.eq(T.craft(st, "tile_roof", { timeout = 120 }), "做好了：瓦頂", "做瓦頂")
 	T.eq(T.count(st, "island_nodes:tile_roof"), 1, "瓦頂在手上，等著搭上去")
 	island_weather.force = nil
 	T.remove(st)

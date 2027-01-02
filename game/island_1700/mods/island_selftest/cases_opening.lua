@@ -186,7 +186,8 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
 	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
 		and self_txt:find(island_actors.item_zh(plan.cargo[1].good.item) .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
-	local cargo_txt = self_txt:match("出發時船上帶的東西（都裝在貨箱裡）：([^｜]*)") or ""
+	local cargo_at = select(2, self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true))
+	local cargo_txt = cargo_at and island_refs.before(self_txt:sub(cargo_at + 1), { "｜" }) or ""
 	T.check(not cargo_txt:find("雞", 1, true), "牲口不列在「裝在貨箱裡」那一句：" .. cargo_txt)
 	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
 	-- 貨箱在幾步外：方位欄跟「看到」欄講的遠近一樣（SPEC §4.2「就在旁邊」＝3 m）。

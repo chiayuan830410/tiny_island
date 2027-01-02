@@ -23,27 +23,6 @@ function island_actors.carcasses_near(pos, r, cond)
 	return list
 end
 
--- 【相容，待收尾移除】照名字認屍體：只剩 perceive.lua 的 pick_up 舊分支（子任務 1）在叫，那個動作改成編號之後刪掉。
--- 回傳 hit, named, picked：hit＝那一具；named＝指名了卻沒有那一種的屍體；picked＝對象裡確實寫了牠的名字
-function island_actors.carcass_named(pos, text, r)
-	local list = island_actors.carcasses_near(pos, r)
-	local ids = {}
-	for i, c in ipairs(list) do
-		ids[i] = c.rec.sp
-	end
-	local i, named = island_actors.pick_named(text or "", island_actors.animal_entries(), ids,
-		{ extra = island_actors.item_vocab() })
-	if named then
-		return nil, named
-	end
-	return list[i or 1], nil, i ~= nil
-end
-
--- 【相容，待收尾移除】對象欄講的是不是屍體（perceive.lua 的 pick_up／put_down 舊分支還在叫）
-function island_actors.says_carcass(text)
-	return (text or ""):find("屍體", 1, true) ~= nil or (text or ""):find("骨骸", 1, true) ~= nil
-end
-
 local function name_of(rec)
 	return (island_carcass.describe(rec, island_carcass.stage_of(rec)))
 end
@@ -89,12 +68,6 @@ end
 -- 把一具屍體整具扛起來（SPEC §3.6：扛不扛得動照負重規則，一次一具）。pick_up 的落地函式（分派在 perceive.lua）。
 -- t＝那一具的 thing（kind＝"carcass"）；搆不到＝照實回報，不走過去（D70）
 function island_actors.do_lift_carcass(st, t)
-	-- 【相容，待收尾移除】舊分派傳的是 carcass_named 找到的 { rec＝, pos＝ }：換成 thing（號照快照的發法查）
-	if t.rec and not t.kind then
-		local no = t.rec.id and island_refs.peek(island_refs.key.carcass(t.rec.id))
-			or island_refs.peek("cc:" .. island_refs.xyz(t.pos)) or 0
-		t = { no = no, kind = "carcass", id = t.rec.id, pos = t.pos, zh = name_of(t.rec) }
-	end
 	local q = island_refs.query(st, {}, "pick_up")
 	local rec = rec_of(t)
 	if not rec then
@@ -124,7 +97,7 @@ function island_actors.do_lift_carcass(st, t)
 		else
 			st2.carcass = island_carcass.take(t.pos)
 			island_actors.log_event(st2, "扛起" .. name_of(rec2))
-			st2.wake = "把" .. name_of(rec2) .. "扛起來了"
+			st2.wake = "把" .. island_refs.name(t) .. "扛起來了"
 		end
 	end }
 end

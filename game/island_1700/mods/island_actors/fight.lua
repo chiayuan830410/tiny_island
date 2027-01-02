@@ -603,9 +603,3 @@ island_actors.ACT.attack = function(st, intent)
 	end
 	begin(st, a, pos, tp)
 end
-
--- 【相容，待收尾移除】舊的 do_attack(st, intent, pos)：perceive.lua 的 attack 分支（子任務 1）還在叫；
--- attack 登記在 ACT 之後分派先走 ACT，走到這裡也照編號做
-function island_actors.do_attack(st, intent)
-	return island_actors.ACT.attack(st, intent)
-end

@@ -1,34 +1,33 @@
 -- 建造（SPEC §4.5／D31）與意圖落地的共通規則。
 
 local case, T = island_selftest.case, island_selftest.T
-local H = dofile(core.get_modpath("island_selftest") .. "/helpers_actions.lua") -- 用物品 id、那一格查編號，照配方寫 with
 
 local WALL, ROOF = "island_nodes:bamboo_wall", "island_nodes:bamboo_roof"
 local FLINT, BRANCH = "island_items:flint_steel", "island_items:branches"
 
 -- 回報句尾帶位置與新編號的：「〔head〕，在 (x, y, z)，是 [n]」
 local function at_tail(w, head, pos)
-	local want = (head .. "，在 " .. H.at(pos) .. "，是 "):gsub("%p", "%%%0")
+	local want = (head .. "，在 " .. T.at(pos) .. "，是 "):gsub("%p", "%%%0")
 	return tostring(w):find("^" .. want .. "%[%d+%]$") ~= nil
 end
 -- 安一個構件（D70）：target＝身上那個構件那一行、at＝擺在哪一格
 local function put(st, item, pos, timeout)
-	return T.act(st, { action = "place", target = H.no(st, item), at = H.at(pos) }, timeout or 40)
+	return T.act(st, { action = "place", target = T.item(st, item), at = T.at(pos) }, timeout or 40)
 end
 local function placed(w, zh, pos)
 	return at_tail(w, "把" .. zh .. "安好了", pos)
 end
 -- 就地砌：「做好了：土牆，立在 (x, y, z)，是 [n]」
 local function built(w, zh, pos)
-	local want = ("做好了：" .. zh .. "，立在 " .. H.at(pos) .. "，是 "):gsub("%p", "%%%0")
+	local want = ("做好了：" .. zh .. "，立在 " .. T.at(pos) .. "，是 "):gsub("%p", "%%%0")
 	return tostring(w):find("^" .. want .. "%[%d+%]$") ~= nil
 end
 -- 生火（D70）：with＝取火的東西＋柴；營火寫 at、灶寫 target
 local function fire_at_cell(st, fuel, pos, timeout)
-	return T.act(st, { action = "start_fire", with = H.nos(st, FLINT, fuel), at = H.at(pos) }, timeout or 40)
+	return T.act(st, { action = "start_fire", with = T.items(st, FLINT, fuel), at = T.at(pos) }, timeout or 40)
 end
 local function fire_in(st, fuel, stove, timeout)
-	return T.act(st, { action = "start_fire", target = H.cell(st, stove), with = H.nos(st, FLINT, fuel) }, timeout or 40)
+	return T.act(st, { action = "start_fire", target = T.cell(st, stove), with = T.items(st, FLINT, fuel) }, timeout or 40)
 end
 
 case("建造：寫哪一格就擺哪一格、那一格有東西不往上疊、沒支撐擺不住、沒寫或寫名字或太遠都不擺、拆下來得回材料", function()
@@ -41,30 +40,30 @@ case("建造：寫哪一格就擺哪一格、那一格有東西不往上疊、�
 
 	local up = vector.offset(base, 0, 2, 0)
 	-- 沒寫哪一個構件（R1）、寫了名字（R2）、沒寫哪一格（R1）、at 寫方位詞（R11）、那一格太遠（R5）：都沒擺
-	T.eq(T.intent(st, { action = "place", at = H.at(north) }), "沒寫要擺哪一個構件，沒擺", "沒寫構件")
-	T.eq(T.intent(st, { action = "place", target = "竹牆", at = H.at(north) }), "對象寫的是「竹牆」，沒有編號，沒擺", "寫了名字")
+	T.eq(T.intent(st, { action = "place", at = T.at(north) }), "沒寫要擺哪一個構件，沒擺", "沒寫構件")
+	T.eq(T.intent(st, { action = "place", target = "竹牆", at = T.at(north) }), "對象寫的是「竹牆」，沒有編號，沒擺", "寫了名字")
 	T.eq(T.intent(st, { action = "place", target = "竹牆 北邊" }), "對象寫的是「竹牆 北邊」，沒有編號，沒擺", "舊寫法（名字＋方位）")
-	T.eq(T.act(st, { action = "place", target = H.no(st, WALL) }), "沒寫擺在哪一格，沒擺", "沒寫哪一格")
-	T.eq(T.act(st, { action = "place", target = H.no(st, WALL), at = "北邊" }), "at 寫的是「北邊」，不是位置，沒擺", "at 寫方位詞")
+	T.eq(T.act(st, { action = "place", target = T.item(st, WALL) }), "沒寫擺在哪一格，沒擺", "沒寫哪一格")
+	T.eq(T.act(st, { action = "place", target = T.item(st, WALL), at = "北邊" }), "at 寫的是「北邊」，不是位置，沒擺", "at 寫方位詞")
 	local w = put(st, WALL, vector.offset(north, 0, 0, -6))
 	T.check(w:find("伸手搆不到，沒擺$"), "那一格太遠，不走過去擺：" .. w)
 	T.eq(T.count(st, WALL), 3, "三面牆都還在身上")
 	T.eq(core.get_node(north).name, "air", "北邊還是空的")
 	-- 理由欄提到別的方位，不能把牆帶到那邊去
-	w = T.act(st, { action = "place", target = H.no(st, WALL), at = H.at(north), reason = "東邊和西邊等一下再放" })
+	w = T.act(st, { action = "place", target = T.item(st, WALL), at = T.at(north), reason = "東邊和西邊等一下再放" })
 	T.check(placed(w, "竹牆", north), "第一面牆：" .. w)
 	T.eq(core.get_node(north).name, WALL, "北邊那格是竹牆")
 	T.eq(core.get_node(east).name, "air", "東邊那格還是空的")
 
 	-- 同一格再擺一面：那一格有東西＝照實講，世界不替他往上疊（R12）；往上疊要自己寫上面那一格
-	T.eq(put(st, WALL, north), H.at(north) .. " 那一格有竹牆，沒擺", "同一格不往上疊")
+	T.eq(put(st, WALL, north), T.at(north) .. " 那一格有竹牆，沒擺", "同一格不往上疊")
 	T.eq(T.count(st, WALL), 2, "牆沒用掉")
 	T.eq(core.get_node(vector.offset(north, 0, 1, 0)).name, "air", "上面那一格還是空的")
 	T.check(placed(put(st, WALL, vector.offset(north, 0, 1, 0)), "竹牆", vector.offset(north, 0, 1, 0)), "第二面牆寫上面那一格：" .. tostring(st.wake))
 
 	-- 頭頂那格旁邊沒有同高的構件：沒有支撐
 	w = put(st, ROOF, up)
-	T.eq(w, H.at(up) .. " 那一格沒有支撐，擺不住，沒擺", "懸空的頂擺不住")
+	T.eq(w, T.at(up) .. " 那一格沒有支撐，擺不住，沒擺", "懸空的頂擺不住")
 	T.eq(T.count(st, ROOF), 1, "竹頂還在手上")
 
 	T.check(placed(put(st, WALL, vector.offset(north, 0, 2, 0)), "竹牆", vector.offset(north, 0, 2, 0)), "第三面牆：" .. tostring(st.wake))
@@ -89,7 +88,7 @@ case("意圖：同一件立刻失敗的事連做第三次起要多花時間", fu
 	local p = T.flat(330, 60)
 	local st = T.actor(p, {})
 	T.sleep(1)
-	local north = H.at(vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1))
+	local north = T.at(vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1))
 	island_actors.apply_intent(st, { action = "place", at = north })
 	T.eq(st.act.kind, "idle", "第一次：立刻知道做不成")
 	island_actors.apply_intent(st, { action = "place", at = north })
@@ -99,7 +98,7 @@ case("意圖：同一件立刻失敗的事連做第三次起要多花時間", fu
 	T.wait(function() return st.act.kind == "idle" end, 30, "耗完")
 	T.eq(st.wake, "沒寫要擺哪一個構件，沒擺", "耗完之後仍然知道為什麼做不成")
 	-- 換一件事就不罰
-	island_actors.apply_intent(st, { action = "dig", at = H.at(vector.offset(vector.round(st.obj:get_pos()), 0, -1, 0)) })
+	island_actors.apply_intent(st, { action = "dig", at = T.at(vector.offset(vector.round(st.obj:get_pos()), 0, -1, 0)) })
 	T.eq(st.act.kind, "busy", "換成挖土：正常開始做")
 	T.remove(st)
 end)
@@ -182,7 +181,7 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 	local g2 = T.flat(-150, -320, 10)
 	local st = T.actor(g2, { { name = "island_items:bamboo_pole", count = 2 } })
 	T.sleep(1)
-	T.eq(H.craft(st, "bamboo_fence"), "做好了：竹籬", "兩根竹竿做一段竹籬")
+	T.eq(T.craft(st, "bamboo_fence"), "做好了：竹籬", "兩根竹竿做一段竹籬")
 	local fpos = vector.offset(vector.round(st.obj:get_pos()), 1, 0, 0)
 	T.check(placed(put(st, "island_nodes:bamboo_fence", fpos), "竹籬", fpos), "竹籬立在東邊：" .. tostring(st.wake))
 	T.eq(core.get_node(fpos).name, "island_nodes:bamboo_fence", "那一格是竹籬")
@@ -254,29 +253,29 @@ case("土牆：土背不動就落在腳邊，就地砌在 at 寫的那一格；�
 	T.eq(T.intent(st, { action = "dig" }, 20), "沒寫要挖哪一格，沒挖", "沒寫哪一格")
 	T.eq(T.intent(st, { action = "dig", at = "南邊" }, 20), "at 寫的是「南邊」，不是位置，沒挖", "at 寫方位詞")
 	T.eq(T.intent(st, { action = "dig", target = "南邊" }, 20), "對象寫的是「南邊」，沒有編號，沒挖", "舊寫法（對象寫方位）")
-	local far = T.intent(st, { action = "dig", at = H.at(vector.offset(south_ground, 0, 0, 6)) }, 20)
+	local far = T.intent(st, { action = "dig", at = T.at(vector.offset(south_ground, 0, 0, 6)) }, 20)
 	T.check(far:find("伸手搆不到，沒挖$"), "那一格太遠，不走過去挖：" .. far)
 	T.eq(T.count(st, DIRT), 0, "一擔土都沒挖")
-	T.eq(T.intent(st, { action = "dig", at = H.at(south_ground) }, 40), "挖起了一堆土", "挖第一擔")
+	T.eq(T.intent(st, { action = "dig", at = T.at(south_ground) }, 40), "挖起了一堆土", "挖第一擔")
 	T.eq(core.get_node(south_ground).name, "air", "南邊那一格地挖掉了")
-	T.intent(st, { action = "dig", at = H.at(east_ground) }, 40)
+	T.intent(st, { action = "dig", at = T.at(east_ground) }, 40)
 	T.eq(T.count(st, DIRT), 1, "手上只背得動一擔")
 	T.eq(on_ground(base, DIRT), 1, "另一擔在腳邊")
 	-- 沒寫砌在哪一格（R1）：材料不動
-	T.eq(H.craft(st, "earth_wall", { ground = true }), "沒寫做在哪一格，什麼也沒做", "沒寫 at")
+	T.eq(T.craft(st, "earth_wall", { ground = true }), "沒寫做在哪一格，什麼也沒做", "沒寫 at")
 	T.eq(T.count(st, DIRT), 1, "材料還在")
 	-- 只寫身上那一擔：世界不替他把腳邊那一堆算進去
-	T.eq(H.craft(st, "earth_wall", { at = north }), "材料不夠，缺土堆，什麼也沒做", "腳邊那一堆沒寫進 with")
+	T.eq(T.craft(st, "earth_wall", { at = north }), "材料不夠，缺土堆，什麼也沒做", "腳邊那一堆沒寫進 with")
 	T.eq(on_ground(base, DIRT), 1, "腳邊那一擔沒動")
 	-- 寫了哪一格、兩擔都寫進 with：手上一擔＋腳邊一擔，就地砌在北邊
-	local made = H.craft(st, "earth_wall", { at = north, ground = true })
+	local made = T.craft(st, "earth_wall", { at = north, ground = true })
 	T.check(built(made, "土牆", north), "砌土牆：" .. made)
 	T.eq(core.get_node(north).name, EARTH, "北邊那格是土牆")
 	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 0, "兩擔土都用掉了")
 	T.eq(T.count(st, "island_items:thatch"), 1, "茅草用掉一捆")
 	T.eq(T.count(st, EARTH), 0, "土牆不在手上")
 	-- 土不夠：講缺什麼
-	T.eq(H.craft(st, "earth_wall", { at = vector.offset(north, 0, 1, 0), ground = true }), "with 沒寫土堆，什麼也沒做", "沒有土了")
+	T.eq(T.craft(st, "earth_wall", { at = vector.offset(north, 0, 1, 0), ground = true }), "with 沒寫土堆，什麼也沒做", "沒有土了")
 	-- 拆掉：得回兩擔土（茅草收不回來）
 	T.eq(T.intent(st, { action = "pick_up", target = "土牆" }, 40), "把土牆拆了下來，得回土堆×2；茅草收不回來", "拆土牆")
 	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, "air", "北邊空了")
@@ -303,26 +302,26 @@ case("夯土牆、石砌牆：就地築起來；夯土要夯具；拆掉得回�
 	-- 腳邊那幾堆土的編號（上一案拆土牆留下的土在 30 公尺外也看得到：只寫伸手搆得到的）
 	local function dirt_here()
 		local nos = {}
-		for _, t in ipairs(H.drops(st, DIRT)) do
+		for _, t in ipairs(T.drops(st, DIRT)) do
 			if vector.distance(t.pos, st.obj:get_pos()) < island_actors.NEAR_M then
 				nos[#nos + 1] = island_refs.tag(t.no)
 			end
 		end
 		return table.concat(nos, " ")
 	end
-	T.eq(H.craft(st, "rammed_earth_wall", { at = north, extra = dirt_here() }), "with 沒寫夯具，什麼也沒做", "沒有夯具")
-	T.eq(H.craft(st, "rammer"), "做好了：夯具", "原木劈成夯具")
-	local made = H.craft(st, "rammed_earth_wall", { at = north, extra = dirt_here() })
+	T.eq(T.craft(st, "rammed_earth_wall", { at = north, extra = dirt_here() }), "with 沒寫夯具，什麼也沒做", "沒有夯具")
+	T.eq(T.craft(st, "rammer"), "做好了：夯具", "原木劈成夯具")
+	local made = T.craft(st, "rammed_earth_wall", { at = north, extra = dirt_here() })
 	T.check(built(made, "夯土牆", north), "築夯土牆：" .. made)
 	T.eq(core.get_node(north).name, "island_nodes:rammed_earth_wall", "北邊是夯土牆")
 	T.eq(on_ground(base, DIRT), 0, "三擔土用掉了")
 	T.eq(T.count(st, "island_items:rammer"), 1, "夯具還在")
 	-- 同一格再砌：那一格有東西＝照實講，不往上疊（R12）；太遠的一格（R5）也不砌；石塊都沒動
-	T.eq(H.craft(st, "stone_wall", { at = north }), H.at(north) .. " 那一格有夯土牆，什麼也沒做", "同一格不往上疊")
-	local far = H.craft(st, "stone_wall", { at = vector.offset(north, 0, 0, -6) })
+	T.eq(T.craft(st, "stone_wall", { at = north }), T.at(north) .. " 那一格有夯土牆，什麼也沒做", "同一格不往上疊")
+	local far = T.craft(st, "stone_wall", { at = vector.offset(north, 0, 0, -6) })
 	T.check(far:find("伸手搆不到，什麼也沒做$"), "那一格太遠：" .. far)
 	T.eq(T.count(st, STONE), 8, "八塊石都還在")
-	made = H.craft(st, "stone_wall", { at = above })
+	made = T.craft(st, "stone_wall", { at = above })
 	T.check(built(made, "石砌牆", above), "疊石砌牆（寫上面那一格）：" .. made)
 	T.eq(core.get_node(above).name, "island_nodes:stone_wall", "石砌牆疊在夯土牆上面")
 	T.eq(T.count(st, STONE), 0, "八塊石用掉了")
@@ -425,13 +424,13 @@ case("竹門：開關寫那扇門的編號；關著擋風擋路、開著走得�
 			end
 		end
 	end
-	T.eq(H.craft(st, "door"), "做好了：竹門", "竹竿、茅草、繩做一扇門")
+	T.eq(T.craft(st, "door"), "做好了：竹門", "竹竿、茅草、繩做一扇門")
 	T.check(placed(put(st, DOOR, north), "竹門", north), "門立在門口：" .. tostring(st.wake))
 	T.eq(core.get_node(north).name, DOOR, "門口那格是關著的門")
 	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(txt:find("一扇竹門（北就在旁邊，關著）", 1, true), "快照看得到門關著：" .. txt)
 	-- 門占兩格：門的上半截那一格擺不了東西（R12：那一格有竹門），世界不替他疊到別處
-	T.eq(put(st, WALL, vector.offset(north, 0, 1, 0)), H.at(vector.offset(north, 0, 1, 0)) .. " 那一格有竹門，沒擺", "門的上半截擺不了")
+	T.eq(put(st, WALL, vector.offset(north, 0, 1, 0)), T.at(vector.offset(north, 0, 1, 0)) .. " 那一格有竹門，沒擺", "門的上半截擺不了")
 	T.eq(core.get_node(vector.offset(north, 0, 1, 0)).name, "air", "門的上半截沒有被塞東西")
 	T.eq(T.count(st, WALL), 1, "牆還在身上")
 	island_weather.force = { rate = 0, temp = 20, wind = 8 }
@@ -444,11 +443,11 @@ case("竹門：開關寫那扇門的編號；關著擋風擋路、開著走得�
 	-- 打開：風吹得進來、人走得過
 	-- 開門（D70）：target＝那扇門的編號。沒寫（R1）、寫名字（R2）、寫的不是門（R6）：門都沒動
 	local function door_no()
-		return H.cell(st, north)
+		return T.cell(st, north)
 	end
 	T.eq(T.intent(st, { action = "open" }, 20), "沒寫要開哪一扇門，沒開", "沒寫哪一扇")
 	T.eq(T.intent(st, { action = "open", target = "竹門" }, 20), "對象寫的是「竹門」，沒有編號，沒開", "寫了名字")
-	local not_door = T.act(st, { action = "open", target = H.cell(st, vector.offset(north, 1, 0, 0)) }, 20)
+	local not_door = T.act(st, { action = "open", target = T.cell(st, vector.offset(north, 1, 0, 0)) }, 20)
 	T.check(not_door:find("可是它不是門，沒開$"), "寫的是旁邊那片牆：" .. not_door)
 	T.eq(core.get_node(north).name, DOOR, "門還關著")
 	T.eq(T.act(st, { action = "open", target = door_no() }, 20), "把門打開了", "開門")
@@ -507,7 +506,7 @@ case("竹門：開關寫那扇門的編號；關著擋風擋路、開著走得�
 	island_actors.add_raw(st, DOOR, 1)
 	core.set_node(vector.offset(base, 1, 1, 0), { name = WALL })
 	local east = vector.offset(base, 1, 0, 0)
-	T.eq(put(st, DOOR, east), H.at(east) .. " 那一格上面的空間不夠，立不起來，沒擺", "門口不夠高")
+	T.eq(put(st, DOOR, east), T.at(east) .. " 那一格上面的空間不夠，立不起來，沒擺", "門口不夠高")
 	T.eq(T.count(st, DOOR), 1, "門還在身上")
 	T.check(island_guide.lookup("門"):find("做法", 1, true), "通則查得到門怎麼做")
 	T.remove(st)
@@ -522,15 +521,15 @@ case("灶：就地砌、對象寫灶的編號火就生在灶裡、燒得久一�
 	T.sleep(1)
 	local base = vector.round(st.obj:get_pos())
 	local north = vector.offset(base, 0, 0, -1)
-	local made = H.craft(st, "stove", { at = north })
+	local made = T.craft(st, "stove", { at = north })
 	T.check(built(made, "灶", north), "三塊石一擔土砌一口灶：" .. made)
 	T.eq(core.get_node(north).name, STOVE, "北邊是灶")
 	island_weather.force = { rate = 0, temp = 20, wind = 8 }
 	T.eq(island_weather.env_at(base).wind, 8, "灶矮，不擋風")
 	T.check(not island_weather.env_at(base).fire, "還沒生火：不算在火邊")
-	T.eq(H.craft(st, "roast_sweet_potato"), "with 沒寫燒著的火，什麼也沒做", "沒火烤不了")
+	T.eq(T.craft(st, "roast_sweet_potato"), "with 沒寫燒著的火，什麼也沒做", "沒火烤不了")
 	-- 生火（D70）：沒寫生在哪裡（R1）、對象寫名字（R2）、灶不在手邊（R5）＝沒生火，世界不替他挑灶、不走過去
-	local kit = H.nos(st, FLINT, BRANCH)
+	local kit = T.items(st, FLINT, BRANCH)
 	T.eq(T.intent(st, { action = "start_fire", with = kit }, 20), "沒寫火生在哪裡，沒生火", "沒寫生在哪裡：身邊有灶也不替他生在灶裡")
 	T.eq(T.intent(st, { action = "start_fire", target = "灶", with = kit }, 20), "對象寫的是「灶」，沒有編號，沒生火", "寫了名字")
 	local here = st.obj:get_pos()
@@ -550,7 +549,7 @@ case("灶：就地砌、對象寫灶的編號火就生在灶裡、燒得久一�
 	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(txt:find("一口灶（北就在旁邊，燒著火，燒得正旺）", 1, true), "快照看得到灶燒著火、火的樣子：" .. txt)
 	T.check(island_weather.env_at(base).fire, "灶邊算在火邊（取暖、烘乾）")
-	T.eq(H.craft(st, "roast_sweet_potato"), "做好了：烤地瓜", "灶上烤東西")
+	T.eq(T.craft(st, "roast_sweet_potato"), "做好了：烤地瓜", "灶上烤東西")
 	-- 灶已經燒著：對象寫它＝照實講已經燒著，不另生（SPEC §4.5 灶）
 	local again = fire_in(st, BRANCH, north)
 	T.check(again:find("已經燒著火了，沒生火$"), "寫燒著的灶：" .. again)
@@ -710,7 +709,7 @@ case("就在旁邊同一把尺（構件）：快照說幾步外的門寫了編�
 	local dw = island_actors.dir_word(door.x - st.obj:get_pos().x, door.z - st.obj:get_pos().z)
 	T.check(txt:find("一扇竹門（" .. dw .. "幾步外，關著）", 1, true), "快照說門在幾步外：" .. txt)
 	local p0 = st.obj:get_pos()
-	local w = T.act(st, { action = "open", target = H.cell(st, door) }, 20)
+	local w = T.act(st, { action = "open", target = T.cell(st, door) }, 20)
 	T.check(w:find("竹門在" .. dw, 1, true) and w:find("伸手搆不到，沒開$"), "幾步外的門開不到（R5）：" .. w)
 	T.eq(core.get_node(door).name, DOOR, "門還關著")
 	T.check(vector.distance(st.obj:get_pos(), p0) < 0.1, "人沒有走過去")
@@ -731,7 +730,7 @@ case("就在旁邊同一把尺（構件）：快照說幾步外的門寫了編�
 	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(txt:find("一扇竹門（" .. island_actors.dir_word(near.x - pos.x, near.z - pos.z) .. "就在旁邊，關著）", 1, true),
 		"快照說門就在旁邊：" .. txt)
-	T.eq(T.act(st, { action = "open", target = H.cell(st, near) }, 20), "把門打開了", "就在旁邊的門開得到")
+	T.eq(T.act(st, { action = "open", target = T.cell(st, near) }, 20), "把門打開了", "就在旁邊的門開得到")
 	T.remove(st)
 end)
 
@@ -747,16 +746,16 @@ case("井：開井寫做法編號＋哪一格，一輪一輪往下挖；別人�
 	local WELL_M = T.method("dig:well")
 	local north = vector.offset(base, 0, 0, -1)
 	T.eq(T.intent(st, { action = "dig", target = WELL_M }, 20), "沒寫要挖哪一格，沒挖", "沒寫挖哪一格")
-	T.eq(T.intent(st, { action = "dig", target = "井", at = H.at(north) }, 20), "對象寫的是「井」，沒有編號，沒挖", "寫了名字")
+	T.eq(T.intent(st, { action = "dig", target = "井", at = T.at(north) }, 20), "對象寫的是「井」，沒有編號，沒挖", "寫了名字")
 	T.eq(T.intent(st, { action = "dig", target = WELL_M, at = "北邊" }, 20), "at 寫的是「北邊」，不是位置，沒挖", "at 寫方位詞")
-	local toofar = T.intent(st, { action = "dig", target = WELL_M, at = H.at(vector.offset(north, 0, 0, -6)) }, 20)
+	local toofar = T.intent(st, { action = "dig", target = WELL_M, at = T.at(vector.offset(north, 0, 0, -6)) }, 20)
 	T.check(toofar:find("伸手搆不到，沒挖$"), "那一格太遠，不走過去挖：" .. toofar)
 	T.eq(core.get_node(cell).name ~= PIT, true, "北邊還沒開挖")
 	core.set_node(vector.offset(base, 1, -1, 0), { name = "island_nodes:stone" })
-	local stone = T.intent(st, { action = "dig", target = WELL_M, at = H.at(vector.offset(base, 1, 0, 0)) }, 20)
+	local stone = T.intent(st, { action = "dig", target = WELL_M, at = T.at(vector.offset(base, 1, 0, 0)) }, 20)
 	T.check(stone:find("不是好挖的土，挖不了井，沒挖$"), "石頭地：" .. stone)
 	-- 挖一輪：地上多了一口挖到一半的井，進度記在那一格上
-	T.check(at_tail(T.intent(st, { action = "dig", target = WELL_M, at = H.at(north) }, 120), "往下挖了一陣，還沒見到水", cell),
+	T.check(at_tail(T.intent(st, { action = "dig", target = WELL_M, at = T.at(north) }, 120), "往下挖了一陣，還沒見到水", cell),
 		"挖一輪：" .. tostring(st.wake))
 	T.eq(core.get_node(cell).name, PIT, "北邊地上是挖到一半的井")
 	local meta = core.get_meta(cell)
@@ -764,7 +763,7 @@ case("井：開井寫做法編號＋哪一格，一輪一輪往下挖；別人�
 	T.eq(T.count(st, DIRT), 0, "還沒挖滿一公尺，沒有土")
 	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(txt:find("一口挖到一半的井（北就在旁邊，才剛開挖）", 1, true), "快照看得到挖到一半的井：" .. txt)
-	local dry = T.act(st, { action = "fill_waterskin", target = H.no(st, "island_items:waterskin_empty"), with = H.cell(st, cell) }, 20)
+	local dry = T.act(st, { action = "fill_waterskin", target = T.item(st, "island_items:waterskin_empty"), with = T.cell(st, cell) }, 20)
 	T.check(dry:find("沒裝$"), "還沒出水，裝不了：" .. dry)
 	T.eq(T.count(st, "island_items:waterskin_empty"), 1, "水囊還是空的")
 	-- 挖了三公尺多：快照講得出多深
@@ -777,24 +776,24 @@ case("井：開井寫做法編號＋哪一格，一輪一輪往下挖；別人�
 	local far = T.actor(vector.offset(base, 0, 0, 6), {})
 	T.sleep(1)
 	local fp = far.obj:get_pos()
-	local out = T.act(far, { action = "dig", target = H.cell(far, cell) }, 20)
+	local out = T.act(far, { action = "dig", target = T.cell(far, cell) }, 20)
 	T.check(out:find("在北", 1, true) and out:find("伸手搆不到，沒挖$"), "幾步外的井挖不到：" .. out)
 	T.check(vector.distance(far.obj:get_pos(), fp) < 0.1, "人沒有走過去")
 	T.eq(core.get_node(cell).name, PIT, "井還是挖到一半")
 	local st2 = T.actor(vector.offset(base, -1, 0, 0), {}, { weight = 120 })
 	T.sleep(1)
-	T.check(at_tail(T.act(st2, { action = "dig", target = H.cell(st2, cell) }, 120), "挖到水了，井底滲出清水", cell),
+	T.check(at_tail(T.act(st2, { action = "dig", target = T.cell(st2, cell) }, 120), "挖到水了，井底滲出清水", cell),
 		"別人接著挖到見水：" .. tostring(st2.wake))
 	T.eq(core.get_node(cell).name, WELLN, "成了一口井")
 	T.eq(T.count(st2, DIRT), 1, "挖完最後一公尺，得到一擔土")
 	T.remove(st2)
-	local done = T.intent(st, { action = "dig", target = WELL_M, at = H.at(north) }, 20)
+	local done = T.intent(st, { action = "dig", target = WELL_M, at = T.at(north) }, 20)
 	T.check(done:find("已經是一口出水的井了，沒挖$"), "出水的井不用再挖：" .. done)
 	-- 井水是淡水
 	st.body.water_deficit = 1.6
-	T.eq(T.act(st, { action = "drink", target = H.cell(st, cell) }, 20), "打起井水喝了，口不渴了", "喝井水")
+	T.eq(T.act(st, { action = "drink", target = T.cell(st, cell) }, 20), "打起井水喝了，口不渴了", "喝井水")
 	T.check(st.body.water_deficit < 1.0, "喝了真的解渴")
-	T.eq(T.act(st, { action = "fill_waterskin", target = H.no(st, "island_items:waterskin_empty"), with = H.cell(st, cell) }, 20),
+	T.eq(T.act(st, { action = "fill_waterskin", target = T.item(st, "island_items:waterskin_empty"), with = T.cell(st, cell) }, 20),
 		"水囊裝滿了", "井邊裝水囊")
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊滿了")
 	txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
@@ -802,11 +801,11 @@ case("井：開井寫做法編號＋哪一格，一輪一輪往下挖；別人�
 	T.check(not txt:find("流水", 1, true), "井不是流水：" .. txt)
 	-- 幾步外口渴的人：寫了井的編號也喝不到、世界不替他走；自己走到井邊再喝
 	far.body.water_deficit = 1.6
-	local thirsty = T.act(far, { action = "drink", target = H.cell(far, cell) }, 40)
+	local thirsty = T.act(far, { action = "drink", target = T.cell(far, cell) }, 40)
 	T.check(thirsty:find("伸手搆不到", 1, true), "幾步外喝不到：" .. thirsty)
 	T.check(vector.distance(far.obj:get_pos(), fp) < 0.1 and far.body.water_deficit > 1.5, "沒走過去、沒喝到")
-	T.intent(far, { action = "walk", target = H.cell(far, cell) }, 60)
-	T.eq(T.act(far, { action = "drink", target = H.cell(far, cell) }, 40), "打起井水喝了，口不渴了", "自己走到井邊喝")
+	T.intent(far, { action = "walk", target = T.cell(far, cell) }, 60)
+	T.eq(T.act(far, { action = "drink", target = T.cell(far, cell) }, 40), "打起井水喝了，口不渴了", "自己走到井邊喝")
 	T.remove(far)
 	local guide = island_guide.lookup("井")
 	T.check(guide:find("dig", 1, true) and guide:find(cfg.depth_m .. " 公尺", 1, true), "通則查得到井怎麼挖：" .. guide)
@@ -886,7 +885,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	T.eq(left_at(at, STUB), 6, "燒到一半熄掉：剩六截殘柴")
 	T.eq(left_at(at, BR), 0, "不是完好的柴")
 	-- 手上沒柴了
-	T.eq(T.act(st, { action = "start_fire", with = H.no(st, FLINT), at = H.at(SE) }, 40), "with 沒寫柴，沒生火", "沒有柴：地上的殘柴不替他撿")
+	T.eq(T.act(st, { action = "start_fire", with = T.item(st, FLINT), at = T.at(SE) }, 40), "with 沒寫柴，沒生火", "沒有柴：地上的殘柴不替他撿")
 	-- 剛生起來就熄：還是完好的一根
 	clear_ground()
 	island_actors.add_raw(st, BR, 1)
@@ -948,7 +947,7 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	end
 	-- 添柴（D70）：target＝那堆火的編號、with＝身上哪一樣柴
 	local function add(fire, fuel, want, what)
-		T.eq(T.act(st, { action = "add_fuel", target = H.cell(st, fire), with = H.no(st, fuel) }, 60), want, what)
+		T.eq(T.act(st, { action = "add_fuel", target = T.cell(st, fire), with = T.item(st, fuel) }, 60), want, what)
 	end
 	local at = vector.offset(base, 1, 0, 0)
 	T.check(at_tail(fire_at_cell(st, BR, at), "火生起來了", at), "先生一堆火：" .. tostring(st.wake))
@@ -957,7 +956,7 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	T.check(seen_txt():find("燒得正旺", 1, true), "剛生的火燒得正旺：" .. seen_txt())
 	-- 生火永遠是生一堆新的火：身邊有火也一樣（Ken：可能就是想生好幾堆火）；身邊有火＝拿它引火，不耗火石（SPEC §3.5.1 取火）
 	local second = vector.offset(base, -1, 0, 0)
-	T.check(at_tail(T.act(st, { action = "start_fire", with = H.cell(st, at) .. " " .. H.no(st, BR), at = H.at(second) }, 40),
+	T.check(at_tail(T.act(st, { action = "start_fire", with = T.cell(st, at) .. " " .. T.item(st, BR), at = T.at(second) }, 40),
 		"火生起來了", second), "身邊有火，生火還是另生一堆（with 寫那堆火＝引火）：" .. tostring(st.wake))
 	T.eq(#fires_near(), 2, "兩堆火")
 	T.eq(flint_used(), 1, "引火不耗火石")
@@ -967,9 +966,9 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	-- 添柴：火多燒一根柴的時間，不用火石，不另生一堆
 	local out0 = core.get_meta(at):get_float("out_at")
 	-- 沒寫哪一堆火（R1）、對象寫名字（R2）、沒寫用哪一樣柴（R9：列出身上的，不替他挑）：都沒添
-	T.eq(T.act(st, { action = "add_fuel", with = H.no(st, BR) }, 20), "沒寫要添哪一堆火，沒添柴", "沒寫哪一堆火：身邊只有一堆也不替他挑")
-	T.eq(T.intent(st, { action = "add_fuel", target = "火", with = H.no(st, BR) }, 20), "對象寫的是「火」，沒有編號，沒添柴", "寫了名字")
-	local nofuel = T.act(st, { action = "add_fuel", target = H.cell(st, at) }, 20)
+	T.eq(T.act(st, { action = "add_fuel", with = T.item(st, BR) }, 20), "沒寫要添哪一堆火，沒添柴", "沒寫哪一堆火：身邊只有一堆也不替他挑")
+	T.eq(T.intent(st, { action = "add_fuel", target = "火", with = T.item(st, BR) }, 20), "對象寫的是「火」，沒有編號，沒添柴", "寫了名字")
+	local nofuel = T.act(st, { action = "add_fuel", target = T.cell(st, at) }, 20)
 	T.check(nofuel:find("^with 沒寫柴；身上的柴有 ") and nofuel:find("沒添柴$"), "沒寫用哪一樣柴：" .. nofuel)
 	T.eq(core.get_meta(at):get_float("out_at"), out0, "火沒有多燒")
 	T.eq(T.count(st, BR), 6, "柴沒動")
@@ -1023,7 +1022,7 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	-- 下雨澆熄：照堆著還沒燒的柴留下。添過 6 根完好的柴（生火、枝柴×3、竹竿、原木各算一根），還剩 2.5 根沒燒：
 	-- 25 截＋每根本來會剩的 6 截＝31 截 → 湊滿 11 截還回完好的一根：兩根、剩 9 截殘柴
 	set_left(at, 2.5)
-	local fire_no = H.cell(st, at)
+	local fire_no = T.cell(st, at)
 	island_weather.force = { rate = 10, temp = 26, wind = 3 }
 	T.wait(function() return core.get_node(at).name ~= FIRE end, 15, "露天的火被雨澆熄")
 	island_weather.force = nil
@@ -1033,11 +1032,11 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	T.check(stubs >= 8 and stubs <= 9, "剩八、九截殘柴（等雨的那幾秒也在燒）：" .. stubs)
 	clear_ground()
 	-- 火熄了：添柴照實講、不替他生火；生火要取火的東西
-	local out = T.intent(st, { action = "add_fuel", target = fire_no, with = H.no(st, BR) }, 20)
+	local out = T.intent(st, { action = "add_fuel", target = fire_no, with = T.item(st, BR) }, 20)
 	T.check(out:find("沒添柴$") or out:find("柴沒添進去$"), "火熄了還寫它的舊編號：添柴不替他生火：" .. out)
 	T.eq(T.count(st, BR), 2, "柴沒用掉")
 	T.eq(#fires_near(), 0, "沒有火")
-	T.eq(T.act(st, { action = "start_fire", with = H.no(st, BR), at = H.at(vector.offset(base, 0, 0, 1)) }, 40), "with 沒寫取火的東西，沒生火", "火熄了、沒火石＝沒東西可點")
+	T.eq(T.act(st, { action = "start_fire", with = T.item(st, BR), at = T.at(vector.offset(base, 0, 0, 1)) }, 40), "with 沒寫取火的東西，沒生火", "火熄了、沒火石＝沒東西可點")
 	-- 灶：添柴延長的是灶的時間（一根 12 小時），燒完照添進去的根數剩殘柴
 	local stove = vector.offset(base, 0, 0, -1)
 	core.set_node(stove, { name = "island_nodes:stove" })
@@ -1060,12 +1059,12 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	island_nodes.light_fire(far, per * 0.3, 1)
 	T.sleep(1)
 	local p0, far_left = st.obj:get_pos(), island_nodes.fuel_left(far)
-	local toofar = T.act(st, { action = "add_fuel", target = H.cell(st, far), with = H.no(st, BR) }, 20)
+	local toofar = T.act(st, { action = "add_fuel", target = T.cell(st, far), with = T.item(st, BR) }, 20)
 	T.check(toofar:find("在東 8 公尺外", 1, true) and toofar:find("伸手搆不到，柴沒添進去$"), "幾步外的火添不到：" .. toofar)
 	T.check(vector.distance(st.obj:get_pos(), p0) < 0.1, "人沒有走過去")
 	T.eq(T.count(st, BR), 1, "柴還在身上")
 	T.check(island_nodes.fuel_left(far) <= far_left, "那堆火沒有多柴")
-	T.intent(st, { action = "walk", target = H.cell(st, far) }, 60)
+	T.intent(st, { action = "walk", target = T.cell(st, far) }, 60)
 	add(far, BR, "把枝柴添進了火裡，燒得正旺", "自己走到火邊再添")
 	T.check(vector.distance(st.obj:get_pos(), far) < island_actors.NEAR_M, "人走到了火邊")
 	core.remove_node(far)
@@ -1100,25 +1099,25 @@ case("炭坑燒炭：挖坑寫做法編號＋哪一格、燒炭的 with 寫炭�
 	local E, W, SO = vector.offset(base, 1, 0, 0), vector.offset(base, -1, 0, 0), vector.offset(base, 0, 0, 1)
 	-- 燒炭（D70）：with＝那個炭坑、取火的東西、腳邊的原木每一堆、手上蓋坑的土
 	local function burn(with_flint)
-		return H.craft(st, "charcoal_log", { ground = true,
-			extra = H.cell(st, pit) .. (with_flint and (" " .. H.no(st, FLINT)) or "") })
+		return T.craft(st, "charcoal_log", { ground = true,
+			extra = T.cell(st, pit) .. (with_flint and (" " .. T.item(st, FLINT)) or "") })
 	end
 	-- 開坑（D70）：target＝那個炭坑的編號
 	local function open()
-		return T.act(st, { action = "dig", target = H.cell(st, pit) }, 60)
+		return T.act(st, { action = "dig", target = T.cell(st, pit) }, 60)
 	end
 	local ok, err = pcall(function()
 	-- 挖坑：target＝挖炭坑的做法編號、at＝挖在哪一格。沒寫哪一格（R1）、寫名字（R2）、太遠（R5）都不挖；挖出來的一擔土到手上
 	T.eq(T.intent(st, { action = "dig", target = PIT_M }, 20), "沒寫要挖哪一格，沒挖", "沒寫挖哪一格")
-	T.eq(T.intent(st, { action = "dig", target = "炭坑", at = H.at(north) }, 20), "對象寫的是「炭坑」，沒有編號，沒挖", "寫了名字")
-	local toofar = T.intent(st, { action = "dig", target = PIT_M, at = H.at(vector.offset(north, 0, 0, -6)) }, 20)
+	T.eq(T.intent(st, { action = "dig", target = "炭坑", at = T.at(north) }, 20), "對象寫的是「炭坑」，沒有編號，沒挖", "寫了名字")
+	local toofar = T.intent(st, { action = "dig", target = PIT_M, at = T.at(vector.offset(north, 0, 0, -6)) }, 20)
 	T.check(toofar:find("伸手搆不到，沒挖$"), "那一格太遠，不走過去挖：" .. toofar)
 	T.eq(T.count(st, DIRT), 0, "還沒挖")
-	T.check(at_tail(T.intent(st, { action = "dig", target = PIT_M, at = H.at(north) }, 40), "挖好了一個炭坑", pit), "挖炭坑：" .. tostring(st.wake))
+	T.check(at_tail(T.intent(st, { action = "dig", target = PIT_M, at = T.at(north) }, 40), "挖好了一個炭坑", pit), "挖炭坑：" .. tostring(st.wake))
 	T.eq(core.get_node(pit).name, C.pit, "北邊地上是一個空的炭坑")
 	T.eq(T.count(st, DIRT), 1, "挖出來的一擔土在手上")
 	T.check(seen():find("一個挖好的炭坑（北就在旁邊）", 1, true), "快照看得到空的炭坑：" .. seen())
-	local dug = T.intent(st, { action = "dig", target = PIT_M, at = H.at(north) }, 20)
+	local dug = T.intent(st, { action = "dig", target = PIT_M, at = T.at(north) }, 20)
 	T.check(dug:find("已經是一個炭坑了，沒挖$"), "已經有坑：" .. dug)
 	-- 空的炭坑沒東西可扒：對象寫它的編號＝照實講它不是挖得了的東西
 	local empty = open()
@@ -1133,7 +1132,7 @@ case("炭坑燒炭：挖坑寫做法編號＋哪一格、燒炭的 with 寫炭�
 	T.eq(on_ground(base, LOG), 18, "原木還在腳邊")
 	island_actors.add_raw(st, FLINT, 1)
 	-- with 沒寫炭坑：世界不替他找身邊的坑
-	local nopit = H.craft(st, "charcoal_log", { ground = true, extra = H.no(st, FLINT) })
+	local nopit = T.craft(st, "charcoal_log", { ground = true, extra = T.item(st, FLINT) })
 	T.eq(nopit, "with 沒寫炭坑，什麼也沒做", "沒寫哪一個炭坑")
 	T.eq(core.get_node(pit).name, C.pit, "坑還是空的")
 	-- 有頂遮著（這一段不受天氣影響）：原木 18 根在腳邊＋手上一擔土，堆進坑、點火、蓋土

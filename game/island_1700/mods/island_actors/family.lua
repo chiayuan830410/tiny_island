@@ -457,46 +457,6 @@ function island_family.hand_over(st, child, other)
 	end
 end
 
--- 【相容，待收尾移除】對象欄照字講的是哪個孩子：先照自己記得的稱呼；沒有稱呼的用「孩子、嬰兒」這類字指——
--- 身上抱著的先，其次看得到的裡面最近的（世界替他挑：D70 之前的做法）。mine＝只找自己抱著的。
--- 只剩 perceive.lua 舊的分派（子任務 1）在叫；孩子是人，改成寫他的編號之後整段刪
-local CHILD_WORDS = { "孩子", "嬰兒", "幼兒", "小孩", "娃" }
-function island_family.find_child(st, text, mine)
-	if not text or text == "" then
-		return nil
-	end
-	local pos = island_actors.pos_of(st)
-	local best, blen
-	for _, c in pairs(island_actors.all()) do
-		local label = st.known[c.id]
-		if c.id ~= st.id and is_small(c) and label and text:find(label, 1, true)
-			and (not mine or c.carried_by == st.id) and (not blen or #label > blen) then
-			best, blen = c, #label
-		end
-	end
-	if best then
-		return best
-	end
-	local said = false
-	for _, w in ipairs(CHILD_WORDS) do
-		said = said or text:find(w, 1, true) ~= nil
-	end
-	if not said then
-		return nil
-	end
-	local near, nd
-	for _, c in pairs(island_actors.all()) do
-		local cp = c.id ~= st.id and is_small(c) and island_actors.pos_of(c)
-		if cp and (not mine or c.carried_by == st.id) then
-			local d = c.carried_by == st.id and -1 or vector.distance(pos, cp)
-			if d <= F.follow_see_m and (not nd or d < nd) then
-				near, nd = c, d
-			end
-		end
-	end
-	return near
-end
-
 -- ------------------------------------------------------------------
 -- 取名（SPEC §4.7）：程式不替孩子取名。大人說話時在 name_child 欄寫了名字，聽到的人就這樣叫他；
 -- 孩子自己認的名字＝生他的人頭一個取的（生他的人都不在了，才是頭一個這樣叫他的人取的）
@@ -749,20 +709,18 @@ local function nurse(child, carrier)
 end
 island_family.nurse = nurse
 
--- 把吃的、喝的餵給還不會自己拿的孩子（SPEC §4.3 give 的對象是孩子）。回傳「剛剛」那句。
--- what＝身上那一筆（island_refs.entry 解出來的，D70：餵的就是寫的那一行）；
--- 【相容，待收尾移除】也收物品名（perceive.lua 舊的 give 分支還在傳名字）
-function island_family.feed(st, child, what)
-	local entry = type(what) == "table" and what or nil
-	local itemname = entry and entry.name or what
+-- 把吃的、喝的餵給還不會自己拿的孩子（SPEC §4.3 give 的對象是孩子）。entry＝身上那一筆（D70：餵的就是他寫的那一行）。
+-- 回傳「剛剛」那句、餵進去了沒有
+function island_family.feed(st, child, entry)
+	local itemname = entry.name
 	local label = label_of(st, child)
 	local years = island_actors.age_years(child)
 	if island_items.WATER_ITEM[itemname] then
 		-- 喝掉那個容器的一格（容器還在大人手上）
-		local c, litres, boiled = island_actors.use_water(st, itemname)
+		local c, litres, boiled = island_actors.use_water(st, entry)
 		-- 容器裡的生水一律算地表水等級（跟大人喝容器裡的水同一條，SPEC §4.1）
 		island_body.drink(child.body, litres, boiled and "boiled" or "stream")
-		return "餵" .. label .. "喝了" .. (c.short or c.zh) .. "裡的水"
+		return "餵" .. label .. "喝了" .. (c.short or c.zh) .. "裡的水", true
 	end
 	local food
 	for _, f in ipairs(island_items.FOOD) do
@@ -771,24 +729,17 @@ function island_family.feed(st, child, what)
 		end
 	end
 	if not food then
-		return label .. "還太小，拿不住東西，沒有給"
+		return label .. "還太小，拿不住東西，沒有給", false
 	end
 	if years < F.solid_years then
-		return label .. "還太小，只會吃奶，餵不進去"
+		return label .. "還太小，只會吃奶，餵不進去", false
 	end
-	if entry then
-		if not island_refs.has_entry(st, entry) then
-			return island_actors.short_zh(itemname) .. "已經不在身上了，沒有給"
-		end
-		island_actors.take_entry(st, entry)
-	elseif not island_actors.take_from_held(st, itemname, 1) then
-		return "身上沒有那樣東西"
-	end
+	island_actors.take_entry(st, entry)
 	island_body.eat(child.body, food.kcal, food.ill_p, food.toxin_units)
 	if food.water_l then
 		island_body.drink(child.body, food.water_l, food.water_boiled and "boiled" or "nut") -- 跟大人吃同一樣東西同一條
 	end
-	return "餵" .. label .. "吃了" .. island_actors.short_zh(itemname)
+	return "餵" .. label .. "吃了" .. island_actors.short_zh(itemname), true
 end
 
 -- 哭：渴、餓、冷、病到了大人會醒的那條線就哭；聽得到的人都聽到，睡著的也會被吵醒【假設】

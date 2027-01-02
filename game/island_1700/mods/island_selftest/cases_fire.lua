@@ -2,7 +2,6 @@
 -- 沒有人在旁邊的火、重開機、每步的上限。規則本身的算數在 cases_pure.lua。
 
 local case, T = island_selftest.case, island_selftest.T
-local H = dofile(core.get_modpath("island_selftest") .. "/helpers_actions.lua") -- 用物品 id 查編號
 
 local GRASS, SAND, FLAME = "island_nodes:grass", "island_nodes:sand", "island_nodes:flame"
 local SCORCHED = "island_nodes:scorched"
@@ -260,15 +259,15 @@ case("撲滅：寫哪一堆火、用什麼撲——水囊的水潑上去澆熄�
 	end
 	local SKIN = "island_items:waterskin_full"
 	-- 沒寫要撲哪一堆（R1）、寫了名字（R2）：水沒動
-	T.eq(T.act(st, { action = "put_out", with = H.no(st, SKIN) }), "沒寫要撲哪一堆火，沒撲", "沒寫對象")
-	T.eq(T.intent(st, { action = "put_out", target = "火", with = H.no(st, SKIN) }), "對象寫的是「火」，沒有編號，沒撲", "寫了名字")
+	T.eq(T.act(st, { action = "put_out", with = T.item(st, SKIN) }), "沒寫要撲哪一堆火，沒撲", "沒寫對象")
+	T.eq(T.intent(st, { action = "put_out", target = "火", with = T.item(st, SKIN) }), "對象寫的是「火」，沒有編號，沒撲", "寫了名字")
 	island_fire.ignite(vector.offset(g, 2, 0, 0))
 	T.wait(burning_beside, 20, "草燒起來")
 	-- 沒寫用什麼撲（R9）：列出身上潑得了的，不替他潑
 	local lack = T.act(st, { action = "put_out", target = "一片火" })
 	T.check(lack:find("^with 沒寫撲火的東西；身上的撲火的東西有 ") and lack:find("水囊（滿），沒撲$"), "沒寫用什麼撲：" .. lack)
 	T.eq(T.count(st, SKIN), 1, "水還在")
-	local wake = T.act(st, { action = "put_out", target = "一片火", with = H.no(st, SKIN) })
+	local wake = T.act(st, { action = "put_out", target = "一片火", with = T.item(st, SKIN) })
 	T.check(wake:find("^把水囊裡的水潑在火上，澆熄了 %d+ 處；伸手搆得到的地方") and wake:find("；水囊空了$"),
 		"潑水：撲了幾格、那一片還剩多少（裁定 3）：" .. wake)
 	T.eq(T.count(st, "island_items:waterskin_empty"), 1, "水囊空了")
@@ -280,7 +279,7 @@ case("撲滅：寫哪一堆火、用什麼撲——水囊的水潑上去澆熄�
 	st.held = { { name = "island_items:branches", count = 1 } }
 	island_fire.ignite(vector.offset(g, -2, 0, 0))
 	T.wait(burning_beside, 20, "草燒起來")
-	wake = T.act(st, { action = "put_out", target = "一片火", with = H.no(st, "island_items:branches") })
+	wake = T.act(st, { action = "put_out", target = "一片火", with = T.item(st, "island_items:branches") })
 	T.check(wake:find("^用枝柴拍熄了 %d+ 處火；伸手搆得到的地方"), "拍打：" .. wake)
 	cleanup()
 
@@ -290,7 +289,7 @@ case("撲滅：寫哪一堆火、用什麼撲——水囊的水潑上去澆熄�
 	island_fire.ignite(vector.offset(g, 0, 0, 2))
 	T.wait(burning_beside, 20, "草燒起來")
 	T.eq(T.act(st, { action = "put_out", target = "一片火" }), "with 沒寫撲火的東西，沒撲", "空手")
-	local rice = H.no(st, "island_items:rice")
+	local rice = T.item(st, "island_items:rice")
 	T.eq(T.act(st, { action = "put_out", target = "一片火", with = rice }),
 		rice .. " 米（一斤裝）在身上，可是它不是裝著水的容器、枝柴或布，沒撲", "米撲不了火（R6）")
 	cleanup()
@@ -304,12 +303,12 @@ case("撲滅：寫哪一堆火、用什麼撲——水囊的水潑上去澆熄�
 	st.held = { { name = "island_items:waterskin_full", count = 1 } }
 	st.obj:set_pos(vector.offset(g, -5, 0, 0))
 	T.sleep(1)
-	wake = T.act(st, { action = "put_out", target = H.node(st, "group:fire"), with = H.no(st, SKIN) })
+	wake = T.act(st, { action = "put_out", target = T.node(st, "group:fire"), with = T.item(st, SKIN) })
 	T.check(wake:find("在東 6 公尺外", 1, true) and wake:find("伸手搆不到，沒撲$"), "營火在六公尺外：" .. wake)
 	T.eq(T.count(st, SKIN), 1, "水沒潑")
 	st.obj:set_pos(g)
 	T.sleep(1)
-	wake = T.act(st, { action = "put_out", target = H.node(st, "group:fire"), with = H.no(st, SKIN) })
+	wake = T.act(st, { action = "put_out", target = T.node(st, "group:fire"), with = T.item(st, SKIN) })
 	T.check(wake:find("潑在火上，火熄了", 1, true), "潑熄營火：" .. wake)
 	T.eq(name_at(camp), "air", "營火沒了")
 	T.speed()
@@ -358,7 +357,7 @@ case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，�
 					stand = vector.offset(S, 0, 0, dz * 2)
 				end
 				local digger = T.actor(stand, {})
-				T.eq(T.intent(digger, { action = "dig", at = H.at(vector.offset(S, dx, -1, dz)) }, 40), "挖起了一堆土",
+				T.eq(T.intent(digger, { action = "dig", at = T.at(vector.offset(S, dx, -1, dz)) }, 40), "挖起了一堆土",
 					("挖掉 (%d,%d) 的草皮"):format(dx, dz))
 				T.remove(digger)
 				T.eq(name_at(vector.offset(S, dx, -1, dz)), "air", ("(%d,%d) 的草皮挖走了"):format(dx, dz))
@@ -369,21 +368,21 @@ case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，�
 	local st = T.actor(vector.offset(S, -1, -1, 0), flint())
 	T.sleep(1)
 	local function kit(who)
-		return H.nos(who, "island_items:flint_steel", "island_items:branches")
+		return T.items(who, "island_items:flint_steel", "island_items:branches")
 	end
 	-- 沒寫火生在哪裡（R1）、沒寫用什麼生（R9）、那一格太遠（R5）、那一格有東西（R12）：都沒生、柴沒動
 	T.eq(T.act(st, { action = "start_fire", with = kit(st) }, 60), "沒寫火生在哪裡，沒生火", "沒寫落點")
-	T.check(T.act(st, { action = "start_fire", at = H.at(S) }, 60):find("^with 沒寫取火的東西；身上的取火的東西有 "),
+	T.check(T.act(st, { action = "start_fire", at = T.at(S) }, 60):find("^with 沒寫取火的東西；身上的取火的東西有 "),
 		"沒寫用什麼生：" .. tostring(st.wake))
-	T.check(T.act(st, { action = "start_fire", with = kit(st), at = H.at(vector.offset(S, 9, 0, 0)) }, 60)
+	T.check(T.act(st, { action = "start_fire", with = kit(st), at = T.at(vector.offset(S, 9, 0, 0)) }, 60)
 		:find("離這裡 %d+ 公尺，伸手搆不到，沒生火$"), "落點太遠：" .. tostring(st.wake))
-	local taken = T.act(st, { action = "start_fire", with = kit(st), at = H.at(vector.offset(S, 0, -1, 0)) }, 60)
-	T.check(taken:find(H.at(vector.offset(S, 0, -1, 0)) .. " 那一格有", 1, true) and taken:find("，沒生火$"),
+	local taken = T.act(st, { action = "start_fire", with = kit(st), at = T.at(vector.offset(S, 0, -1, 0)) }, 60)
+	T.check(taken:find(T.at(vector.offset(S, 0, -1, 0)) .. " 那一格有", 1, true) and taken:find("，沒生火$"),
 		"那一格有東西：不換一格、不清地：" .. taken)
 	T.eq(T.count(st, "island_items:branches"), 1, "柴沒動")
 	T.eq(name_at(S), "air", "還沒有火")
-	local lit = T.act(st, { action = "start_fire", with = kit(st), at = H.at(S) }, 60)
-	T.check(lit:find("^火生起來了，在 " .. H.at(S):gsub("%p", "%%%0") .. "，是 %[%d+%]$"), "生火就只是生火：" .. lit)
+	local lit = T.act(st, { action = "start_fire", with = kit(st), at = T.at(S) }, 60)
+	T.check(lit:find("^火生起來了，在 " .. T.at(S):gsub("%p", "%%%0") .. "，是 %[%d+%]$"), "生火就只是生火：" .. lit)
 	T.remove(st)
 	T.eq(name_at(S), "island_nodes:campfire", "火生在 S")
 	T.eq(name_at(vector.offset(S, 0, -1, 0)), GRASS, "火堆底下那一格沒動")
@@ -397,8 +396,8 @@ case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，�
 	local st2 = T.actor(vector.offset(g, 3, 0, 0), flint())
 	T.sleep(1)
 	local camp = vector.offset(g, 4, 0, 0)
-	T.check(T.act(st2, { action = "start_fire", with = H.nos(st2, "island_items:flint_steel", "island_items:branches"),
-		at = H.at(camp) }, 60):find("^火生起來了"), "生火：" .. tostring(st2.wake))
+	T.check(T.act(st2, { action = "start_fire", with = T.items(st2, "island_items:flint_steel", "island_items:branches"),
+		at = T.at(camp) }, 60):find("^火生起來了"), "生火：" .. tostring(st2.wake))
 	T.remove(st2)
 	T.eq(name_at(camp), "island_nodes:campfire", "火生在他寫的那一格")
 	local grass_left = 0

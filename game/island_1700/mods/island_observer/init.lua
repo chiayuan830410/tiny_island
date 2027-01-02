@@ -5,7 +5,7 @@
 -- 寫在 /who 後面時，/who 裡讀到的是不存在的全域變數，一執行整台伺服器就當掉（2027-01-01 11:48）
 local ACT_ZH = {
 	idle = "站著", walk = "走路", chop = "砍樹", pickup = "撿東西",
-	busy = "做事", sleep = "睡覺", drinkarrive = "去喝水", hunt = "追打", down = "倒地", work = "幹活",
+	busy = "做事", sleep = "睡覺", hunt = "追打", down = "倒地", work = "幹活",
 }
 
 core.register_chatcommand("who", {

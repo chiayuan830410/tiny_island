@@ -100,9 +100,3 @@ end
 island_actors.ACT.take_off = function(st, intent)
 	return dress(st, intent, false)
 end
-
--- 【相容，待收尾移除】舊的 do_dress(st, 對象的字, on)：perceive.lua 的 put_on／take_off 分支（子任務 1）還在叫；
--- 這兩個動作登記在 ACT 之後分派先走 ACT，走到這裡也照編號做
-function island_actors.do_dress(st, target, on)
-	return dress(st, { action = on and "put_on" or "take_off", target = target }, on)
-end

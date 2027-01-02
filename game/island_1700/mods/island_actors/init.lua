@@ -273,7 +273,7 @@ end
 local KIND_STATE = {
 	walk = "walk", hunt = "walk", down = "down",
 	chop = "work", work = "work", pickup = "work", busy = "work",
-	sleep = "sleep", idle = "stand", drinkarrive = "stand",
+	sleep = "sleep", idle = "stand",
 }
 function island_actors.body_state(st)
 	if st.act.thinking then
@@ -802,11 +802,6 @@ function island_actors.step(st, dt, real_dt, first)
 		return
 	end
 
-	if a.kind == "drinkarrive" then
-		island_actors.do_drink(st)
-		return
-	end
-
 	if a.kind == "sleep" then
 		return
 	end
@@ -857,10 +852,11 @@ function island_actors.step(st, dt, real_dt, first)
 			if taken > 0 then
 				log_event(st, "撿起：" .. a.want .. " " .. taken)
 				-- 從哪裡拿的照實講（貨箱、木箱、竹籃…；架子是「從竹架上」）
+				-- 拿的是哪一行照他寫的編號講（a.line.tag＝「[215] 米（一斤裝）」；SPEC §4.3 拿取，D70）
 				local from = a.crate and ("從" .. island_crate.zh(a.crate) .. (island_crate.inside_zh(a.crate) == "上" and "上" or ""))
-				st.wake = a.crate and (left_behind and (from .. "拿了拿得動的份量")
-						or ("%s拿了%s %d 個"):format(from, island_actors.item_zh(a.want), taken))
-					or left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
+				local what = a.line.tag or island_actors.item_zh(a.want)
+				st.wake = a.crate and ("%s拿了 %s %d 個"):format(from, what, taken) .. (left_behind and "，其餘的拿不動" or "")
+					or ("撿起了 %s %d 個"):format(what, taken) .. (left_behind and "，其餘的拿不動，還在地上" or "")
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
 			elseif a.crate then
@@ -1044,7 +1040,7 @@ local TRANSIENT = {
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 	size_obj = true, size_shown = true,
 	sight = true, guide_pending = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
-	sight_at = true, far_at = true, recall_at = true, fetch_legs = true,
+	sight_at = true, far_at = true, recall_at = true,
 	refs = true, refs_seen = true, -- 最近一份快照的編號登記（island_refs；每份快照重做）
 	lead = true, -- 套著的牛車（SPEC §3.5.4）：不存；重開機後車停在原地，要再套一次
 }

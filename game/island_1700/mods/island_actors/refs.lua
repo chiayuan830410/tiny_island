@@ -111,7 +111,7 @@ R.ACTIONS = {
 	lie_with = { ask = { to = "要跟誰" }, undone = "沒有表示", reach_m = R.NEAR_M },
 	pick_up = { ask = { target = "要拿哪一樣" }, undone = "沒拿", reach_m = R.NEAR_M, verb = "拿",
 		kind_zh = "擺在地上、容器裡的東西或搭起來的構件" },
-	put_down = { ask = { target = "要放下哪一樣" }, undone = "沒放下", reach_m = R.NEAR_M, verb = "放",
+	put_down = { ask = { target = "要放下哪一樣", at = "沒燒過的坯要擺在哪一格晾" }, undone = "沒放下", reach_m = R.NEAR_M, verb = "放",
 		kind_zh = "身上帶著的東西" },
 	give = { ask = { target = "要給哪一樣", to = "要給誰" }, undone = "東西沒給出去", reach_m = R.NEAR_M, verb = "給",
 		kind_zh = "身上帶著的東西" },
@@ -673,6 +673,39 @@ end
 -- ------------------------------------------------------------------
 -- 把欄位的字解成編號、座標、數量、做法（純字串；不碰世界）
 -- ------------------------------------------------------------------
+-- 中文的字是好幾個 byte：Lua 的字元集（[^：（]、[「『]+）是一個 byte 一個 byte 比的，拿全形字放進字元集去切
+-- 會把別的字切成半個（「田裡的稻」的叫法被切壞、刻字結尾的「一」少一個 byte）。切中文一律用下面兩個，照整個字比。
+-- text 裡最先出現 marks 任何一個之前的那一段（一個都沒有＝整串）
+function R.before(text, marks)
+	local cut = #text + 1
+	for _, m in ipairs(marks) do
+		local at = text:find(m, 1, true)
+		if at and at < cut then
+			cut = at
+		end
+	end
+	return text:sub(1, cut - 1)
+end
+-- 去掉 text 頭尾的空白和 marks 裡的那幾種字（引號）
+function R.strip(text, marks)
+	local changed = true
+	while changed do
+		changed = false
+		local t = text:gsub("^%s+", ""):gsub("%s+$", "")
+		for _, m in ipairs(marks) do
+			if t:sub(1, #m) == m then
+				t = t:sub(#m + 1)
+			end
+			if #t >= #m and t:sub(-#m) == m then
+				t = t:sub(1, -#m - 1)
+			end
+		end
+		changed = t ~= text
+		text = t
+	end
+	return text
+end
+
 local function trim(s)
 	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
@@ -1345,6 +1378,11 @@ function R.list_of(got)
 	for _, t in pairs(got or {}) do
 		if type(t) == "table" and t.no then
 			out[#out + 1] = t
+		elseif type(t) == "table" then
+			-- 可以寫好幾行的角色（一爐的料、同一種材料身上一行地上一堆）是一串
+			for _, one in ipairs(t) do
+				out[#out + 1] = one
+			end
 		end
 	end
 	table.sort(out, function(a, b) return a.no < b.no end)
@@ -1355,7 +1393,7 @@ end
 function R.entries_of(st, things)
 	local out = {}
 	for _, t in ipairs(things or {}) do
-		local e = t._entry or R.entry(st, t) -- _entry＝【相容，待收尾移除】舊呼叫法湊出來的 thing 直接帶著那一筆
+		local e = R.entry(st, t)
 		if e then
 			out[#out + 1] = e
 		end
@@ -1412,7 +1450,7 @@ function R.materials(st, things, need, undone)
 		for _, t in ipairs(things) do
 			if t.name == iname and (t.kind == "held" and t.owner == st.id
 				or t.kind == "drop" and pos and vector.distance(pos, t.pos) < R.NEAR_M) then
-				have, first = have + (t._entry and (t._entry.count or 1) or R.have(st, t)), first or t
+				have, first = have + R.have(st, t), first or t
 			end
 		end
 		if not first then

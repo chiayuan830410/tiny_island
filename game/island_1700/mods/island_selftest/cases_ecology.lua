@@ -1075,7 +1075,7 @@ end)
 
 -- 放一隻、讓牠死，回傳牠的屍體（{ pos, rec, stage }）
 local function carcass_of(g, sp, dx, dz)
-	local le = island_animals.spawn_at(sp, vector.offset(g, dx, 0.5, dz), 1)
+	local le = T.animal(sp, vector.offset(g, dx, 0.5, dz))
 	T.check(le, sp .. " 放得上去")
 	local t, at = island_clock.now(), le.object:get_pos()
 	island_animals.die(le, island_animals.SPECIES[sp], "被獵殺")
@@ -1130,8 +1130,7 @@ case("解體（D70）：target 寫那具屍體的編號、with 寫利器的編�
 	T.check(w:find("扛在身上，動不了刀，沒動手$"), "扛著的動不了刀：" .. w)
 	T.check(st.carcass ~= nil, "還扛在身上")
 	-- 活的動物不是屍體：R6
-	local crab = island_animals.spawn_at("crab", vector.offset(st.obj:get_pos(), 1, 0.5, 1), 1)
-	T.still(crab)
+	local crab = T.animal("crab", vector.offset(st.obj:get_pos(), 1, 0.5, 1))
 	T.sleep(1)
 	w = T.act(st, { action = "butcher", target = "椰子蟹", with = { { "刀", col = "身上" } } })
 	T.check(w:find("可是牠不是動物的屍體，沒動手$"), "活的動物不能解體：" .. w)

@@ -127,9 +127,3 @@ island_actors.ACT.stop_bleeding = function(st, intent)
 		end }
 	island_actors.log_event(st, (cloth and "用布包" or "按住") .. label .. "的傷口")
 end
-
--- 【相容，待收尾移除】舊的 do_stop_bleeding(st, intent, pos)：perceive.lua 的 stop_bleeding 分支（子任務 1）還在叫；
--- 這個動作登記在 ACT 之後分派先走 ACT，走到這裡也照編號做
-function island_actors.do_stop_bleeding(st, intent)
-	return island_actors.ACT.stop_bleeding(st, intent)
-end
