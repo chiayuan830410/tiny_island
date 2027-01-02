@@ -12,7 +12,7 @@
 # 完整日誌在 server/testdata/last-<組名>.log（單一容器時是 last-all.log）。
 cd "$(dirname "$0")/.."
 
-# 案例分組＝island_selftest/cases_<組名>.lua；新增一組要同時加進那個 mod 的 init.lua
+# 案例分組＝island_selftest/cases_<組名>.lua；新增一組要同時加進那個 mod 的 groups.lua
 GROUPS=(pure building furnishing weather production ecology opening water people body clock wear fight guide vision fire plants mining pottery family metal cart)
 
 write_guide=0

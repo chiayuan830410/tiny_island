@@ -411,7 +411,7 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	-- 攻擊、放構件、放下、播種
 	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "打月桃")
 	-- 旁邊剛好有動物也一樣：指名月桃不拿最近的動物來打（整合時偶發：附近有野生的椰子蟹就追過去了）
-	local crab = island_animals.spawn_at("crab", vector.offset(st.obj:get_pos(), 3, 0.5, 0), 1)
+	local crab = T.animal("crab", vector.offset(st.obj:get_pos(), 3, 0.5, 0))
 	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "旁邊有動物時打月桃")
 	island_animals.remove(crab)
 	T.eq(T.intent(st, { action = "place", target = "布 北邊" }, 30), "布在身上，可是它不是能搭起來的構件或土堆，沒擺", "拿布當構件擺")
@@ -460,7 +460,7 @@ case("對象欄寫了在場但不是這一類、或認不出的東西：照實�
 		{ name = "island_items:axe", count = 1 },
 	}
 	local st = T.actor(g, table.copy(held))
-	local crab = island_animals.spawn_at("crab", vector.offset(g, 4, 0.5, 4), 1)
+	local crab = T.animal("crab", vector.offset(g, 4, 0.5, 4))
 	T.sleep(1)
 	local start = st.obj:get_pos()
 	-- 貨箱在三十步外：拿取認不出的東西不先走回貨箱
@@ -656,7 +656,7 @@ end
 
 -- 在平台上放一隻、讓牠死，回傳牠的屍體（{ pos, rec, stage }）和死前算好的（體重, 肉的物品, 幾塊）
 local function dead_animal(g, sp, dx, dz, cause)
-	local le = island_animals.spawn_at(sp, vector.offset(g, dx, 0.5, dz), 1)
+	local le = T.animal(sp, vector.offset(g, dx, 0.5, dz))
 	T.check(le, sp .. " 放得上去")
 	local kg, item, meat = island_animals.carcass_of(le, island_animals.SPECIES[sp])
 	local t = island_clock.now()
@@ -745,7 +745,7 @@ case("解體：要利器（尖石、刀都行）、一輪一輪做、兩個人�
 	T.eq(T.intent(b, { action = "butcher" }, 30), "山豬的屍體上的肉和皮都已經取完了", "取完了再解")
 	T.check(seen(b):find("皮已經剝掉，肉已經割光", 1, true), "解完的樣子：" .. seen(b))
 	-- 對象在場、但不是屍體
-	local crab = island_animals.spawn_at("crab", vector.offset(g, 0, 0.5, 5), 1)
+	local crab = T.animal("crab", vector.offset(g, 0, 0.5, 5))
 	T.sleep(1)
 	w = T.intent(b, { action = "butcher", target = "椰子蟹" }, 30)
 	T.check(w:find("^椰子蟹在") and w:find("，可是牠不是動物的屍體，沒動手$"), "活的動物不能解體：" .. tostring(w))

@@ -53,7 +53,7 @@ case("動物存檔：鹿與魚群的狀態存得下來、放得回去", function
 	local id = deer._id
 	island_animals.remove(deer)
 	T.ground(rec.pos.x, rec.pos.z)
-	local back = island_animals.restore(rec)
+	local back = island_animals.restore(rec) -- 不經 T.animal：要測的就是讀檔放回來
 	T.check(back, "放回去")
 	T.eq(back._id, id, "編號相同")
 	T.eq(back._sex, rec.sex, "性別相同")
@@ -141,7 +141,7 @@ case("鹿的生育：交配季有公鹿就懷孕、懷滿 225 天生下小鹿、
 	mother._cond, mother._due, mother._life_h = 1, nil, now_day * 24
 	mother._born = now_day - 4 * 365
 	-- 放一頭成年公鹿在她旁邊
-	local buck = island_animals.restore({ sp = "deer", id = 90001, pos = vector.offset(mp, 2, 0.5, 0),
+	local buck = T.animal("deer", vector.offset(mp, 2, 0.5, 0), { id = 90001,
 		sex = "m", born = now_day - 5 * 365, cond = 0.9, life_h = now_day * 24 })
 	T.check(buck, "公鹿就位")
 	local before = #deer_list()
@@ -220,8 +220,8 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	local g = T.keep(T.flat(-300, 200, 16))
 	T.set_day(1)
 	-- 船貨裡的牲口：一母一公
-	local hen = island_animals.spawn_at("chicken", vector.offset(g, 2, 0.5, 0), 1)
-	local cock = island_animals.spawn_at("chicken", vector.offset(g, -2, 0.5, 0), 2)
+	local hen = T.animal("chicken", vector.offset(g, 2, 0.5, 0))
+	local cock = T.animal("chicken", vector.offset(g, -2, 0.5, 0), { k = 2 })
 	T.check(hen and cock, "雞放得上去")
 	T.eq(hen._sex, "f", "第一隻是母的")
 	T.eq(cock._sex, "m", "第二隻是公的")
@@ -241,7 +241,7 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	T.check(eggs >= 1 and eggs <= 20, "六十天下了幾顆蛋（" .. eggs .. " 顆；一年四十顆的話約六七顆）")
 
 	-- 山豬：死了肉不會自己掉出來，都在屍體上；數量跟體重有關（跟原本打倒就掉的算法一樣）
-	local boar = island_animals.spawn_at("boar", vector.offset(g, 6, 0.5, 6), 1)
+	local boar = T.animal("boar", vector.offset(g, 6, 0.5, 6))
 	T.check(boar, "山豬放得上去")
 	local bp = boar.object:get_pos()
 	island_animals.die(boar, island_animals.SPECIES.boar, "被獵")
@@ -257,7 +257,7 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	T.eq(body.rec.meat_item, "island_items:pork_raw", "是豬肉")
 
 	-- 山羌：成年母的、身體狀況滿，肉＝去內臟重 6.8 公斤 × 0.6 ÷ 0.45 ≈ 9 塊（SPEC 附錄 C）
-	local mj = island_animals.spawn_at("muntjac", vector.offset(g, -6, 0.5, 6), 1)
+	local mj = T.animal("muntjac", vector.offset(g, -6, 0.5, 6))
 	T.check(mj, "山羌放得上去")
 	local mdef = island_animals.SPECIES.muntjac
 	mj._sex = "f"
@@ -317,7 +317,7 @@ case("屍體：被打死、餓死、老死都在原地留下屍體，肉不掉�
 		return list[1]
 	end
 	-- 被打死：真的走受擊那條路
-	local goat = island_animals.spawn_at("goat", vector.offset(g, 4, 0.5, 0), 1)
+	local goat = T.animal("goat", vector.offset(g, 4, 0.5, 0))
 	local kg, item, meat = island_animals.carcass_of(goat, island_animals.SPECIES.goat)
 	-- 受傷模型（SPEC §4.1）：拿斧頭一下一下砍到當場死為止（打中哪裡用固定的數輪著給）
 	local AXE = island_items.strike_props("island_items:axe")
@@ -338,12 +338,12 @@ case("屍體：被打死、餓死、老死都在原地留下屍體，肉不掉�
 	T.check(math.abs(c.rec.kg - kg) < 1e-6, "體重記著")
 	T.eq(c.rec.hide, "island_items:hide_medium", "皮還在身上")
 	-- 老死：真的走一生的結算
-	local pig = island_animals.spawn_at("pig", vector.offset(g, -4, 0.5, 0), 1)
+	local pig = T.animal("pig", vector.offset(g, -4, 0.5, 0))
 	pig._born = island_clock.now() / 86400 - island_animals.SPECIES.pig.life.max_age_days - 1
 	pig._life_h = island_clock.now() / 3600 - 1.01
 	one("pig", "老死")
 	-- 餓死
-	local muntjac = island_animals.spawn_at("muntjac", vector.offset(g, 0, 0.5, 4), 1)
+	local muntjac = T.animal("muntjac", vector.offset(g, 0, 0.5, 4))
 	local mdef = island_animals.SPECIES.muntjac
 	muntjac._cond = 1
 	local _, _, fat = island_animals.carcass_of(muntjac, mdef)
@@ -356,7 +356,7 @@ case("屍體：被打死、餓死、老死都在原地留下屍體，肉不掉�
 	T.eq(starved.rec.meat_total, lean, "餓死的山羌屍體上的肉照瘦的算（" .. lean .. " 塊）")
 	T.check(lean < fat, "比壯的少（壯的 " .. fat .. " 塊）")
 	-- 外觀級的小動物：一樣留下屍體，上面沒有成塊的肉
-	local rat = island_animals.spawn_at("rat", vector.offset(g, 0, 0.5, -4), 1)
+	local rat = T.animal("rat", vector.offset(g, 0, 0.5, -4))
 	T.check(strike_dead(rat), "老鼠打死了")
 	local r = one("rat", "被獵殺")
 	T.eq(r.rec.meat_total, 0, "老鼠沒有肉的資料")
@@ -369,7 +369,7 @@ case("屍體：被打死、餓死、老死都在原地留下屍體，肉不掉�
 			"地上沒有掉出來的肉：" .. tostring(le and le.itemstring))
 	end
 	-- 魚群是一群，不是一具身體
-	local school = island_animals.spawn_at("fish", vector.offset(g, 6, 0.5, 6), 1)
+	local school = T.animal("fish", vector.offset(g, 6, 0.5, 6))
 	island_animals.die(school, island_animals.SPECIES.fish, "測試")
 	T.sleep(1)
 	T.eq(#bodies("fish"), 0, "魚群不留屍體")
@@ -442,11 +442,11 @@ case("動物的長相：每種都有自己的模型與貼圖、公母幼體照�
 	local g = T.flat(-300, 230, 12)
 	T.set_day(5)
 	local today = island_clock.now() / DAY
-	local fawn = island_animals.restore({ sp = "deer", id = 90101, pos = vector.offset(g, 2, 0.5, 0), home = g,
+	local fawn = T.animal("deer", vector.offset(g, 2, 0.5, 0), { id = 90101, home = g,
 		sex = "m", born = today - 1, cond = 0.8, life_h = today * 24 })
-	local stag = island_animals.restore({ sp = "deer", id = 90102, pos = vector.offset(g, -2, 0.5, 0), home = g,
+	local stag = T.animal("deer", vector.offset(g, -2, 0.5, 0), { id = 90102, home = g,
 		sex = "m", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
-	local doe = island_animals.restore({ sp = "deer", id = 90103, pos = vector.offset(g, 0, 0.5, 3), home = g,
+	local doe = T.animal("deer", vector.offset(g, 0, 0.5, 3), { id = 90103, home = g,
 		sex = "f", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
 	T.check(fawn and stag and doe, "鹿放得上去")
 	local fp, sp_, dp = fawn.object:get_properties(), stag.object:get_properties(), doe.object:get_properties()
@@ -466,7 +466,7 @@ case("動物的長相：每種都有自己的模型與貼圖、公母幼體照�
 	-- 停著與在動換姿勢（鳥、狐蝠）
 	T.eq(SP.bird.look.rest, "bird_perch", "鳥有停棲的姿勢")
 	T.eq(SP.bat.look.rest, "bat_roost", "狐蝠有倒掛的姿勢")
-	local bird = core.add_entity(vector.offset(g, 0, 6, 0), "island_animals:bird"):get_luaentity()
+	local bird = T.animal("bird", vector.offset(g, 0, 6, 0))
 	T.wait(function() return bird.object:get_properties().mesh == "island_bird_perch.glb" end, 20, "鳥停著的時候是收翅的樣子")
 	island_animals.remove(bird)
 end)
@@ -514,7 +514,7 @@ case("動物的動畫：在動的時候播、走得快擺得快、停下來就�
 	local g = T.flat(-300, 290, 8)
 	T.set_day(5)
 	local today = island_clock.now() / DAY
-	local deer = island_animals.restore({ sp = "deer", id = 90201, pos = vector.offset(g, 0, 0.5, 0), home = g,
+	local deer = T.animal("deer", vector.offset(g, 0, 0.5, 0), { id = 90201, home = g,
 		sex = "f", born = today - 4 * 365, cond = 0.8, life_h = today * 24 })
 	T.check(deer, "鹿放得上去")
 	local before = deer.object:get_pos()
@@ -533,7 +533,7 @@ case("動物的動畫：在動的時候播、走得快擺得快、停下來就�
 	island_animals.remove(deer)
 
 	-- 鳥：飛的時候換張翅的模型並拍翅，停下來先關掉動畫再換收翅的模型
-	local bird = core.add_entity(vector.offset(g, 0, 6, 0), "island_animals:bird"):get_luaentity()
+	local bird = T.animal("bird", vector.offset(g, 0, 6, 0))
 	bird._going, bird._pace = { x = 1, y = 0, z = 0 }, SP.bird.wander
 	island_animals.show_motion(bird)
 	T.eq(bird.object:get_properties().mesh, "island_bird.glb", "鳥飛的時候張翅")
@@ -608,12 +608,11 @@ end)
 
 local function put(sp, pos, sex, age_days, extra)
 	local today = island_clock.now() / DAY
-	local rec = { sp = sp, pos = vector.offset(pos, 0, 0.5, 0), home = pos, sex = sex, born = today - age_days,
-		cond = 0.8, life_h = today * 24 }
+	local rec = { home = pos, sex = sex, born = today - age_days, cond = 0.8, life_h = today * 24 }
 	for k, v in pairs(extra or {}) do
 		rec[k] = v
 	end
-	return island_animals.restore(rec)
+	return T.animal(sp, vector.offset(pos, 0, 0.5, 0), rec)
 end
 
 case("新物種：資料齊全、叫法、模型、黑熊五個位置、洄游的季節外不在", function()
@@ -675,7 +674,7 @@ case("新物種：資料齊全、叫法、模型、黑熊五個位置、洄游�
 		island_clock.advance((ahead == 0 and 365 or ahead) * DAY)
 	end
 	go_doy(w[1] + 10)
-	local fish = core.add_entity(vector.new(520, 0, 0), "island_animals:flyingfish"):get_luaentity()
+	local fish = T.animal("flyingfish", vector.new(520, 0, 0))
 	T.wait(function() return island_animals.describe(fish) end, 20, "季節裡看得到飛魚")
 	T.eq(island_animals.describe(fish):sub(1, #"一群飛魚"), "一群飛魚", "飛魚論群")
 	go_doy(w[2] + 30)
@@ -703,10 +702,12 @@ case("黑熊：平常避開人；人突然出現在身邊、母熊帶小熊、�
 	local function appear(animal, d, young)
 		local who = T.actor(vector.offset(g, FAR_M, 0, 0))
 		T.speed("1/20")
-		-- 等人站穩的這段時間牠們已經閒晃開了：搬回原位、這一段不讓牠自己閒晃，量的才是寫好的那個距離
+		-- 等人站穩的這段時間牠們照規則避開人走開了（放出來就站住，不閒晃；躲人照樣躲）：
+		-- 搬回原位，量的才是寫好的那個距離
 		for i, le in ipairs({ animal, young }) do
 			le.object:set_pos(vector.offset(g, (i - 1) * 2, 0.5, (i - 1) * 2))
-			le._home, le._timer, le._dir, le._bout = vector.new(g), 1e9, nil, 0
+			le._home = vector.new(g)
+			T.still(le)
 		end
 		local p = vector.offset(g, d, 0, 0)
 		who.obj:set_pos(p)
@@ -785,15 +786,14 @@ case("穿山甲蜷成一團、狗跟自家人與吠生人、貓抓老鼠、石�
 	local b = SP.dog.bond
 	local mine = T.actor(vector.offset(g, 0, 0, 0))
 	mine.ship = "east"
-	local dog = island_animals.spawn_at("dog", vector.offset(g, 20, 0.5, 0), 1, "east")
+	local dog = T.animal("dog", vector.offset(g, 20, 0.5, 0), { owner = "east" })
 	T.eq(dog._owner, "east", "記得是哪一船帶來的")
 	T.wait(function() return vector.distance(dog.object:get_pos(), island_actors.pos_of(mine)) <= b.near_m + 1 end, 60,
 		"狗靠到自家人身邊")
 	T.eq(dog._bark, nil, "身邊只有自家人不吠")
 	T.eq(island_animals.describe(dog), "一隻狗", "平常的講法")
-	-- 生人放在離狗 12 公尺（吠的距離內 3 公尺）；等人站穩的那一兩秒真實時間裡，狗一段閒晃就能走開十幾公尺，
-	-- 之後又被自家人拉在身邊、可能一直離生人超過吠的距離。要量的是吠，不讓閒晃攪進來（跟著自家人照樣跟）
-	T.still(dog)
+	-- 生人放在離狗 12 公尺（吠的距離內 3 公尺）。狗放出來就站住（T.animal）：等人站穩的那一兩秒真實時間裡，
+	-- 狗一段閒晃就能走開十幾公尺，之後又被自家人拉在身邊、可能一直離生人超過吠的距離（跟著自家人照樣跟）
 	local other = T.actor(vector.offset(dog.object:get_pos(), b.stranger_m - 3, 0, 0))
 	other.ship = "west"
 	mine.heard = nil
@@ -808,10 +808,10 @@ case("穿山甲蜷成一團、狗跟自家人與吠生人、貓抓老鼠、石�
 
 	-- 貓抓老鼠：吃掉、不留肉、吃飽了一陣子不再抓
 	local cat = put("cat", g, "f", 2 * 365)
-	local rat = core.add_entity(vector.offset(g, 5, 0.5, 0), "island_animals:rat"):get_luaentity()
+	local rat = T.animal("rat", vector.offset(g, 5, 0.5, 0))
 	T.wait(function() return not rat.object:get_pos() end, 60, "貓抓到老鼠、吃掉")
 	T.check((cat._full_until or 0) > island_clock.now() / DAY, "吃了一隻，抵一段時間的食量")
-	local rat2 = core.add_entity(vector.offset(cat.object:get_pos(), 3, 0, 0), "island_animals:rat"):get_luaentity()
+	local rat2 = T.animal("rat", vector.offset(cat.object:get_pos(), 3, 0, 0))
 	T.sleep(3)
 	T.check(rat2.object:get_pos(), "吃飽的貓不抓")
 	island_animals.remove(rat2)
@@ -865,7 +865,7 @@ case("測試用的站住：走到一半的牲口也停下；只撥下次決定�
 		return math.sqrt((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2)
 	end
 	local function mid_bout()
-		local le = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 0), 1)
+		local le = T.animal("buffalo", vector.offset(g, 0, 0.5, 0))
 		-- 放出來那一步就決定了要走：朝東一段、走最長的那麼久
 		le._timer, le._dir, le._bout = 0.001, { x = 1, y = 0, z = 0 }, 14
 		return le, le.object:get_pos()
@@ -894,11 +894,12 @@ case("餵牲口：草料表每一列都對得上物種的食性；沒草的時�
 
 	local g = T.flat(-320, 240, 12)
 	T.set_day(40)
-	local cow = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 0), 1)
-	local hen = island_animals.spawn_at("chicken", vector.offset(g, 8, 0.5, 8), 1)
+	local cow = T.animal("buffalo", vector.offset(g, 0, 0.5, 0))
+	local hen = T.animal("chicken", vector.offset(g, 8, 0.5, 8))
 	cow._cond, hen._cond = 0.8, 0.8
-	island_animals.tether(cow, cow.object:get_pos()) -- 拴著：走不開，測起來才知道牠吃的是哪一堆
-	T.still(cow) -- 繩長 3 m、草料要在 2 m 內才吃得到：站在原地，每天都搆得到那一堆
+	-- 拴著：走不開，測起來才知道牠吃的是哪一堆。繩長 3 m、草料要在 2 m 內才吃得到：
+	-- 放出來就站在原地（T.animal），每天都搆得到那一堆
+	island_animals.tether(cow, cow.object:get_pos())
 	island_grass.barren = true
 	-- 一天吃多少捆照資料算，不寫死（水牛的成體重後來照文獻改過）：體重 × 一天吃體重的幾成 ÷ 一捆稻草的乾物量。
 	-- 五天吃掉五天份；肚子裡另外最多存一天份（一放下去就先吃進去的），所以是五到六天份
@@ -941,8 +942,7 @@ end)
 case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快照看得到；放開拿回繩子；野的牽不了", function()
 	local g = T.flat(-340, 280, 16)
 	T.set_day(41)
-	local goat = island_animals.spawn_at("goat", vector.offset(g, 3, 0.5, 0), 1)
-	T.still(goat)
+	local goat = T.animal("goat", vector.offset(g, 3, 0.5, 0))
 	local st = T.actor(vector.offset(g, 0, 1, 0), {})
 	T.sleep(1)
 	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "身上沒有繩子", "沒有繩子牽不了")
@@ -980,7 +980,7 @@ case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快�
 	T.eq(T.count(st, "island_items:rope"), 1, "繩子拿回來了")
 	T.eq(island_animals.rope_state(goat), nil, "羊身上沒有繩子")
 	-- 野的牽不了
-	local deer = island_animals.spawn_at("deer", vector.offset(sp, 6, 0.5, 6), 1)
+	local deer = T.animal("deer", vector.offset(sp, 6, 0.5, 6))
 	w = T.intent(st, { action = "lead", target = "梅花鹿" })
 	T.check(w:find("不是養著的牲口", 1, true), "野生的牽不了：" .. w)
 	-- 牲口死了，繩子掉在原地
@@ -997,8 +997,7 @@ end)
 case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、擠過要等；抱窩的母雞不下蛋", function()
 	local g = T.flat(-360, 320, 12)
 	T.set_day(50)
-	local cow = island_animals.spawn_at("buffalo", vector.offset(g, 2, 0.5, 0), 1)
-	T.still(cow)
+	local cow = T.animal("buffalo", vector.offset(g, 2, 0.5, 0))
 	local st = T.actor(vector.offset(g, 0, 1, 0), {})
 	T.sleep(1)
 	cow._cond = 1
@@ -1023,7 +1022,7 @@ case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、�
 	T.eq(island_animals.milk_ready(cow), 0, "過了泌乳期沒有奶")
 
 	-- 抱窩：懷著（孵蛋）的母雞不下蛋
-	local hen = island_animals.spawn_at("chicken", vector.offset(g, -6, 0.5, -6), 1)
+	local hen = T.animal("chicken", vector.offset(g, -6, 0.5, -6))
 	hen._cond = 1
 	hen._due = island_clock.now() / 86400 + 400 -- 一直抱著
 	local hp = hen.object:get_pos()

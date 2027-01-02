@@ -137,7 +137,7 @@ case("追獵物用跑的：全力跑撐不久，力氣用完只剩小跑，停�
 	local g = T.flat(120, 260, 36)
 	local st = T.actor(vector.offset(g, -30, 0, 0), {})
 	-- 一頭不會被追上的獵物：每一步都把牠搬到人前面 20 公尺（要量的是人怎麼跑，不是鹿怎麼逃）
-	local prey = island_animals.spawn_at("deer", vector.offset(g, -10, 0, 0), 1)
+	local prey = T.animal("deer", vector.offset(g, -10, 0, 0))
 	T.check(prey, "放得出鹿")
 	coroutine.yield()
 	-- 回傳人到現在一共往東跑了幾公尺（搬回起點的那幾段補回去）
@@ -333,10 +333,9 @@ case("時鐘：動物的速度與計時是模擬秒，換檔位走的距離一�
 	core.set_timeofday(0.5) -- 鹿白天才動
 	for _, key in ipairs({ "1/5", "5" }) do
 		T.speed(key)
-		local le = island_animals.spawn_at("deer", vector.offset(g, -15, 0, 0), 1)
+		-- 量的是從放出來的地方走了多遠：T.animal 放出來就站住，放出來到叫牠走之間的那一步裡不會自己先閒晃一段
+		local le = T.animal("deer", vector.offset(g, -15, 0, 0))
 		T.check(le, "放得出鹿")
-		-- 量的是從放出來的地方走了多遠：放出來到叫牠走之間的那一步裡不讓牠自己先閒晃一段（T.still 的說明）
-		T.still(le)
 		coroutine.yield()
 		-- 叫牠朝東走一段 10 模擬秒的路（閒晃的一段）；下次決定排到很久以後
 		le._dir, le._bout, le._timer = { x = 1, y = 0, z = 0 }, 10, 1e9

@@ -90,6 +90,24 @@ function T.roam(le)
 	le._timer = 0
 end
 
+-- 案例裡放動物一律用這個：放出來當場站住（T.still），要看牠自己閒晃的那一段才叫 T.roam。
+-- 為什麼預設站住：放出來到案例量位置、拍快照之間，伺服器一步在測試的倍速下就是幾十到幾百模擬秒，
+-- 機器一忙，一步裡就能落下一兩次閒晃的決定、走開十幾二十公尺（people 組「走路認得快照裡講到的每一樣東西」
+-- 的豬曾經這樣走出平台、掉到坡下，快照裡就沒有豬）。一處一處記得補 T.still 遲早會漏，所以放在這一個入口。
+-- 這是測試的做法，不是世界的規則：閒晃的規則（island_animals）照舊；怕人、躲火、跟人、撲人、蜷起來照樣照規則動。
+-- rec＝存檔紀錄的其他欄位（k＝第幾隻：奇數母、偶數公；owner、sex、born、cond、life_h、id…），跟讀檔同一份格式
+function T.animal(sp, pos, rec)
+	local r = { sp = sp, pos = pos, home = pos, k = 1 }
+	for key, v in pairs(rec or {}) do
+		r[key] = v
+	end
+	local le = island_animals.SPECIES[sp] and island_animals.restore(r)
+	if le then
+		T.still(le)
+	end
+	return le
+end
+
 -- 晴天、不冷不熱、微風（island_weather.force）：看得到多遠、火燒不燒得起來、煙看不看得到都不跟著當天的天氣變。
 -- 每個案例開始時天氣回到照常（不固定），上一個案例中途失敗、沒來得及放開的也一樣
 function T.fine_weather()
@@ -290,14 +308,13 @@ function T.remove(st)
 	end
 end
 
--- 案例分組＝一個檔一組。island_selftest_groups（逗號分隔）指定只載入哪幾組；不設＝全部。
--- 新增一組要同時加進 tools/selftest.sh 的 GROUPS
+-- 案例分組（groups.lua）。island_selftest_groups（逗號分隔）指定只載入哪幾組；不設＝全部
 local MP = core.get_modpath("island_selftest")
 local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "furnishing", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "fight", "guide", "vision", "fire", "plants", "mining", "pottery", "family", "metal", "cart" }) do
+for _, f in ipairs(dofile(MP .. "/groups.lua")) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
