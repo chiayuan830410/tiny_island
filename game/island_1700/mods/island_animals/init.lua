@@ -564,9 +564,10 @@ local function restore_when_loaded(rec)
 		end)
 end
 
--- 保險：有狀態的動物只能死於世界裡的原因（餓、老、被獵）。引擎偶爾會把剛跨進
--- 還沒啟用的區塊的實體收掉（實測：一年半裡 11 隻鹿無聲消失 4 隻，沒有任何死亡紀錄）；
--- 發現實體不見了就照最後的紀錄放回原地。
+-- 保險：有狀態的動物只能死於世界裡的原因（餓、老、被獵）。引擎會把站在「還沒啟用、剛好被卸載」的
+-- 區塊上的實體收掉（實測：一年半裡 11 隻鹿無聲消失 4 隻，沒有任何死亡紀錄）。那個空窗由
+-- island_core/loaded.lua 擋（SPEC §7「世界怎麼擋」第 3 點）；這裡是擋不到時的最後一道：
+-- 發現實體不見了就照最後的紀錄放回原地（剛放下去的在 on_activate 就記了第一筆）。
 local GUARD_EVERY = 5 -- 秒
 island_animals.lost = 0 -- 開機以來放回過幾次（自動測試盯這個數字）
 island_animals.deaths = {} -- 開機以來各種死因的次數
@@ -1088,7 +1089,10 @@ for name, def in pairs(SPECIES) do
 			alive[self] = true
 			local p = self.object:get_pos()
 			self._home = rec.home or p
-			island_core.keep_loaded(self, p)
+			-- 帶上實體：每一步最後看牠現在站的區塊啟用了沒（island_core/loaded.lua，SPEC §7）
+			island_core.keep_loaded(self, p, self.object)
+			-- 放下去的這一刻就有紀錄：第一次清點之前實體不見了，保險（上面的清點）也放得回來
+			self._last = self._id and record_of(self) or nil
 		end,
 		on_deactivate = function(self)
 			alive[self] = nil
