@@ -142,7 +142,7 @@ case("四個登陸點：人站的每一格、貨箱那一格都是乾地，四�
 	end
 end)
 
-case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是誰和同船的人、不認得別船的人", function()
+case("上岸：十個人站在沙灘、船貨裝在貨箱裡、看得到貨箱的人拿得到裡面的東西、知道自己是誰和同船的人、不認得別船的人", function()
 	local ship, other = island_opening.SHIPS[1], island_opening.SHIPS[4]
 	T.ground(ship.x, ship.z)
 	T.ground(other.x, other.z)
@@ -190,20 +190,20 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	T.check(not core.write_json(snap):find("不相識", 1, true), "同船的人不會互不相識")
 	T.check(mates_txt:find("鄭火", 1, true) and not mates_txt:find("林阿水", 1, true), "名單不含自己：" .. mates_txt)
 	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在沙灘上的貨箱裡", "第一句剛剛")
-	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
-	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
+	-- 東西是他們自己裝上船的：知道帶了什麼
+	T.check(self_txt:find("出發時船上帶的東西（上岸時都裝在貨箱裡）：", 1, true)
 		and self_txt:find(island_actors.item_zh(plan.cargo[1].good.item) .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
-	local cargo_at = select(2, self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true))
+	local cargo_at = select(2, self_txt:find("出發時船上帶的東西（上岸時都裝在貨箱裡）：", 1, true))
 	local cargo_txt = cargo_at and island_refs.before(self_txt:sub(cargo_at + 1), { "｜" }) or ""
 	T.check(not cargo_txt:find("雞", 1, true), "牲口不列在「裝在貨箱裡」那一句：" .. cargo_txt)
 	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
-	-- 貨箱在幾步外：方位欄跟「看到」欄講的遠近一樣（SPEC §4.2「就在旁邊」＝3 m）。
-	-- 每個人都比：登陸點在海邊的樹林帶裡（樹長到離島心 465 m，登陸點在 450 m），有的人跟貨箱之間隔著一棵樹的樹幹，
-	-- 他的「看到」欄就沒有貨箱（看不到是對的）；看得到的人，講的遠近都要跟方位欄一樣
+	-- 貨箱在幾步外。它跟別的箱籃架櫃一樣是構件（SPEC §3.5.1 存放）：看得到的人「看到」欄有它、講的遠近照距離；
+	-- 貨箱在哪不另外塞給他——方位欄只講上岸的地方，不講貨箱
 	local n_seen = 0
 	for _, who in ipairs(landed) do
 		local wsnap = island_actors.snapshot(who)
-		local cw = island_actors.dist_word(vector.distance(who.obj:get_pos(), cpos))
+		local d = vector.distance(who.obj:get_pos(), cpos)
+		local cw = island_actors.dist_word(d)
 		local crate_seen
 		for _, s in ipairs(wsnap["看到"]) do
 			if T.bare(s):find("一個貨箱（", 1, true) == 1 then
@@ -214,13 +214,34 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 			n_seen = n_seen + 1
 			T.check(crate_seen:find(cw, 1, true), who.name .. " 看到欄講貨箱" .. cw .. "：" .. crate_seen)
 		else
-			T.eq(island_actors.crate_seen(who.obj:get_pos()), nil, who.name .. " 看到欄沒有貨箱，是因為真的看不到")
+			T.check(d > island_actors.sight_r("part"), who.name .. " 看到欄沒有貨箱，是因為真的看不到（離 " .. d .. " m）")
 		end
-		T.check(wsnap["方位"][1]:find(cw, 1, true), who.name .. " 方位欄也講" .. cw .. "：" .. wsnap["方位"][1])
+		local places = T.bare(wsnap["方位"] or {})
+		T.check(places:find("上岸的地方在", 1, true) == 1, who.name .. " 方位欄講上岸的地方：" .. places)
+		T.check(not places:find("貨箱", 1, true), who.name .. " 方位欄不講貨箱在哪：" .. places)
 	end
 	core.log("action", ("[selftest] 　十個人裡 %d 個看得到貨箱"):format(n_seen))
 	T.check(n_seen >= 5, "大多數人看得到貨箱（" .. n_seen .. " 個）")
-	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
+	T.eq(me.crate, nil, "角色身上不再記著貨箱的固定座標")
+	T.eq(snap["貨箱裡"], nil, "沒有另外的「貨箱裡」一欄")
+	-- 物資拿得到：人在箱邊（直接放過去——登陸點在樹林帶裡，走不走得過去看樹和人怎麼站，不是這一條要驗的），
+	-- 寫箱裡那一行的編號拿一個
+	local first = plan.cargo[1].good.item
+	me.obj:set_pos(vector.add(vector.offset(cpos, 0, 0.5, 0), vector.multiply(vector.direction(cpos, vector.new(pos.x, cpos.y, pos.z)), 2)))
+	T.sleep(1)
+	local took = T.act(me, { action = "pick_up", target = { island_items.label(first), col = "貨箱裡" }, count = "1" }, 30)
+	T.eq(T.bare(took), "從貨箱拿了 " .. island_items.label(first) .. " 1 個", "從貨箱拿到船上帶來的東西")
+	T.eq(T.count(me, first), 1, "東西在身上")
+	T.eq(island_crate.count(cpos, first), plan.cargo[1].count - 1, "箱裡少了一個")
+	-- 還裝著一船的貨：整個拿不起來（跟木箱同一句）
+	T.eq(T.act(me, { action = "pick_up", target = { "貨箱", col = "看到" } }, 30), "貨箱裡面還有東西，整個拿不起來", "裝著貨的貨箱拿不起來")
+	T.eq(core.get_node(cpos).name, island_crate.NODE, "貨箱還在原地")
+	-- 放回去、站回原位：後面的檢查（和接著用這一船人的案例）照剛上岸的樣子
+	T.check(T.act(me, { action = "put_down", target = T.item(me, first), count = "1", to = { "貨箱", col = "看到" } }, 30)
+		:find("放進了", 1, true), "放回貨箱：" .. tostring(me.wake))
+	me.obj:set_pos(pos)
+	T.sleep(1)
+	snap = island_actors.snapshot(me)
 	local seen = table.concat(snap["看到"], "｜")
 	T.check(seen:find("陳石（", 1, true), "認得同船的人：" .. seen)
 	for _, word in ipairs({ "東船", "east", "族", "隊" }) do

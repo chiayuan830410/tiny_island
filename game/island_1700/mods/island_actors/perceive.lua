@@ -111,7 +111,7 @@ local SLOPE_STEEP_M = 10    -- 超過這麼多算陡坡（公尺）
 local PERSON_M = 1.7        -- 高度用「幾個人高」講
 local SIGHT_WAIT_MAX_S = 5  -- 等引擎把身邊的東西放出來，最多等多久（真實秒；引擎預設 2 秒一輪）
 local SIGHT_WAIT_STEP_S = 0.1 -- 多久再看一次放出來了沒（真實秒）
-local CRATE_LOOK_M = 6      -- 走到貨箱這麼近才看得到裡面（公尺）
+local CRATE_LOOK_M = 6      -- 走到箱籃架櫃、牛車這麼近才看得到裡面（公尺）
 -- 「看到」欄列構件的範圍（公尺；往下、往上）
 local PART_SEE = { down = 3, up = 5 } -- 水平半徑問 sight_r("part")
 local PERSON_STANDOFF_M = 1.4 -- 走到人旁邊時停在離他多遠（公尺；一臂之外，不踩到對方）
@@ -194,7 +194,7 @@ end
 -- 是不是「地」：站得住、而且不是樹（樹和葉子不算地形）
 local function is_ground(x, y, z)
 	local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
-	-- 竹叢、貨箱也不是地形（以前竹叢被講成「地勢陡升，爬不上去」、貨箱被當成一種地面）
+	-- 竹叢、放東西的箱櫃也不是地形（以前竹叢被講成「地勢陡升，爬不上去」、貨箱被當成一種地面）
 	return def and def.walkable and not (def.groups.tree or def.groups.leaves
 		or def.groups.bamboo or def.groups.crate or def.groups.cart) or false
 end
@@ -353,11 +353,11 @@ local SIGHT = {
 	cover_contrast = 0.1, -- 埋在草裡的東西跟背景的對比（0..1）【假設】
 	-- 一樣一樣列出來的東西，各掃描身邊多大的範圍（公尺）。這是效能與快照長度的上限，不是視力；
 	-- 範圍裡的每一樣還是要過 island_sight 才算看得到
-	objects_m = 60, crate_m = 60, remains_m = 60, trees_m = 20, bushes_m = 14,
+	objects_m = 60, cart_m = 60, remains_m = 60, trees_m = 20, bushes_m = 14,
 	parts_m = 10, water_m = 20, field_m = 14,
 	site_min_m = 14,      -- 比這近的構件已經一個一個列了，不再講成「一處」（公尺）
 	-- 大小（公尺）：沒有自己尺寸資料的東西
-	node_m = 1,           -- 一格大的東西（貨箱、構件、灌叢、一格水、一步高的地形起伏）
+	node_m = 1,           -- 一格大的東西（構件、牛車、灌叢、一格水、一步高的地形起伏）
 	tree_m = 4,           -- 一棵樹（mapgen：幹高 4–6、樹冠寬 5）
 	fruit_m = 0.2,        -- 樹上的果子（要看清楚它才分得出樹種、結了什麼）【假設】
 	leaf_m = 0.3,         -- 灌叢的葉子（要看清楚它才叫得出是月桃還是黃藤）【假設】
@@ -501,16 +501,7 @@ local function item_seen(pos, op, iname, cnt, cond)
 	return item_look(pos, op, iname, cnt, cond) >= Sg.IDENTIFY
 end
 island_actors.item_seen = item_seen
--- 看得到的貨箱（一格大的東西）：回傳位置、距離；沒有＝nil
--- （只認開局那一種貨箱；自己做的箱籃架櫃是構件，跟別的構件列在一起）
-local function crate_seen(pos, cond)
-	local cpos, cd = island_crate.near(pos, SIGHT.crate_m, island_crate.is_ship)
-	if cpos and look(pos, cpos, node_t, cond or sight_cond()) >= Sg.RECOGNIZE then
-		return cpos, cd
-	end
-end
-island_actors.crate_seen = crate_seen
--- 自己做的箱籃架櫃（也是一格大的東西）看不看得到：指名裡面的東西時用（identify.lua）
+-- 牛車（一格大的東西）看不看得到
 function island_actors.store_seen(pos, p, cond)
 	return look(pos, p, node_t, cond or sight_cond()) >= Sg.RECOGNIZE
 end
@@ -1229,30 +1220,8 @@ function island_actors.snapshot(st)
 		end
 	end
 
-	-- 貨箱（一格大的東西；走近才看得到裡面）
-	local crate_inside
-	local cpos, cd = crate_seen(pos, cond)
-	if cpos then
-		gkeys[#gkeys + 1] = "crate"
-		sight["crate"] = "貨箱"
-		local crate_t = cell_thing("crate", "貨箱", cpos, { on = "裡" })
-		local subs = {}
-		if cd <= CRATE_LOOK_M then
-			local inside = island_crate.numbered(cpos, Rf.fresh)
-			for _, it in ipairs(inside) do
-				gitem(it.name, cd)
-			end
-			crate_inside = stored_lines(crate_t, inside, subs)
-			if #crate_inside == 0 then
-				crate_inside[1] = "（空的）"
-			end
-		end
-		saw(cd, "一個貨箱（" .. dir_word(cpos.x - pos.x, cpos.z - pos.z) .. "，" .. sight_dist(cd) .. "）", cpos, { "貨箱" },
-			nil, nil, crate_t, subs)
-	end
-
-	-- 牛車（SPEC §3.5.4）：一格大的東西，看不看得到跟箱籃架櫃同一套（store_seen）；走近才看得到車上有什麼
-	for _, kpos in ipairs(island_crate.all_near(pos, SIGHT.crate_m, island_cart.is_cart)) do
+	-- 牛車（SPEC §3.5.4）：一格大的東西，看不看得到照一格大的東西算（store_seen）；走近才看得到車上有什麼
+	for _, kpos in ipairs(island_crate.all_near(pos, SIGHT.cart_m, island_cart.is_cart)) do
 		if island_actors.store_seen(pos, kpos, cond) then
 			local kd = vector.distance(pos, kpos)
 			gitem(island_cart.NODE, kd)
@@ -1334,7 +1303,7 @@ function island_actors.snapshot(st)
 		local ndef = core.registered_nodes[island_nodes.ripen(p)]
 		gkeys[#gkeys + 1] = "shelter"
 		sight["shelter"] = "搭起來的構件"
-		-- 放得了東西的（箱籃架櫃）：走近才看得到裡面、上面有什麼（跟貨箱同一個距離）
+		-- 放得了東西的（貨箱、箱籃架櫃）：走近才看得到裡面、上面有什麼
 		local extra = ""
 		local part_t = cell_thing("part", ndef.description, p, { on = island_crate.inside_zh(p) })
 		local subs = {}
@@ -1525,14 +1494,9 @@ function island_actors.snapshot(st)
 		places[#places + 1] = text
 		recall[#recall + 1] = { line = text, place = { pos = p, names = names, zh = zh or names[1] } }
 	end
-	if st.crate then
-		-- 跟「看到」欄同一把尺（dist_word）：那一欄說幾步外，這裡就不說就在旁邊
-		local d = vector.distance(pos, st.crate)
-		knew(d < NEAR_M and "我們的貨箱就在旁邊"
-			or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z) .. "，" .. far_word(d)),
-			st.crate, { "我們的貨箱", "貨箱" }, nil,
-			thing("crate", Rf.cell_known(st.crate, "crate"), "我們的貨箱", st.crate))
-	elseif st.origin then
+	-- 上岸的地方：他自己走過的路，知道大概在哪（SPEC §4.2「方位」欄）。貨箱在哪不在這裡講：
+	-- 它跟別的箱籃架櫃一樣會被搬走，看得到才列在「看到」欄，看不到之後記不記得是他自己的事
+	if st.origin then
 		knew("上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
 			.. far_word(vector.distance(pos, st.origin)), st.origin, { "上岸的地方" }, nil,
 			thing("place", Rf.no(Rf.key.place(st.origin)), "上岸的地方", st.origin))
@@ -1680,18 +1644,6 @@ function island_actors.snapshot(st)
 	st.far_nos = far_now
 	st.far_at = land_at -- 「遠處」欄每一行講的地方
 	st.recall_at = recall
-	-- 貨箱那一行被上限擠掉時（不會發生在搆得到的距離），「貨箱裡」欄的號還是要能用：那一欄照樣印出來了
-	if crate_inside then
-		for _, e in ipairs(seen) do
-			if e[5] and e[5].kind == "crate" then
-				for _, sub_t in ipairs(e[6] or {}) do
-					sub_t.col = "貨箱裡"
-					Rf.add(reg, sub_t)
-				end
-			end
-		end
-	end
-
 	-- 身上的每一行（SPEC §4.2）：沒用過的同一種併成一行（這個人＋這種東西一個號；穿著的與沒穿的分開），
 	-- 用過的工具一件一行、一件一個號，號跟著那一件走。工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
 	local held = {}
@@ -1783,7 +1735,7 @@ function island_actors.snapshot(st)
 			me[#me + 1] = st.relation
 		end
 		if st.cargo_known then
-			me[#me + 1] = "出發時船上帶的東西（都裝在貨箱裡）：" .. st.cargo_known
+			me[#me + 1] = "出發時船上帶的東西（上岸時都裝在貨箱裡）：" .. st.cargo_known
 		end
 		if st.stock_known then
 			me[#me + 1] = "船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：" .. st.stock_known
@@ -1841,7 +1793,6 @@ function island_actors.snapshot(st)
 		["看到"] = or_none(seen_txt),
 		["地勢"] = ground_txt,
 		["遠處"] = #land_txt > 0 and land_txt or nil,
-		["貨箱裡"] = crate_inside,
 		["通則"] = guide_lines,
 		["查到的通則"] = st.guide_recent and #st.guide_recent > 0 and st.guide_recent or nil,
 		["方位"] = places,
@@ -2544,7 +2495,7 @@ island_actors.ACT.pick_up = function(st, intent)
 		end
 		local p = at
 		-- 拆一件多久寫在構件的資料裡（SPEC §4.5「拆除得回」；island_items 照配方填 _dismantle_s）。
-		-- 整個拿得起來的（草蓆、木箱、竹籃、火把、油燈；方塊資料 _portable）：拿回來的是它自己，跟撿東西一樣快
+		-- 整個拿得起來的（草蓆、貨箱、木箱、竹籃、火把、油燈；方塊資料 _portable）：拿回來的是它自己，跟撿東西一樣快
 		local hdef = core.registered_nodes[island_nodes.ripen(p)]
 		if not hdef then
 			return idle(st, S.gone(item, q.A.undone))
@@ -2592,7 +2543,7 @@ island_actors.ACT.pick_up = function(st, intent)
 	if item.kind == "cart" then
 		return idle(st, island_refs.name(item) .. "太重，搬不動，" .. q.A.undone)
 	end
-	-- 其餘（身上的、長著的、水、火、活的動物、開局的貨箱…）不是拿得起來的東西
+	-- 其餘（身上的、長著的、水、火、活的動物…）不是拿得起來的東西
 	return q:wrong(item)
 end
 

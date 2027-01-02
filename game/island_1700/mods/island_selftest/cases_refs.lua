@@ -40,9 +40,8 @@ end
 
 local COORD = "%(%-?%d+, %-?%d+, %-?%d+%)$"
 
-case("快照每一行都有編號與座標：看到、貨箱裡、身上、方位、遠處、自己、地勢；印出來的號都登記了、登記的號都印出來了", function()
+case("快照每一行都有編號與座標：看到（含同一行裡接著講的貨箱內容）、身上、方位、遠處、自己、地勢；印出來的號都登記了、登記的號都印出來了", function()
 	local g, a, b, at = scene(-300, -120)
-	a.crate = at(4, 0, 0)
 	local snap = island_actors.snapshot(a)
 	local printed = {}
 	local function numbered(col, need_coord)
@@ -52,8 +51,11 @@ case("快照每一行都有編號與座標：看到、貨箱裡、身上、方�
 			local bare = line == "（無）" or line == "（空的）" or line:find("附近還有另外", 1, true)
 			T.check(no or bare, col .. "欄這一行沒有編號：" .. line)
 			if no then
-				printed[tonumber(no)] = line
-				T.check(a.refs_seen[tonumber(no)], col .. "欄印出來的號有登記：" .. line)
+				-- 同一行裡接著講的容器內容（「裡面有：[301] 米×5、…」）每一樣也是印出來的號
+				for inner in line:gmatch("%[(%d+)%] ") do
+					printed[tonumber(inner)] = line
+					T.check(a.refs_seen[tonumber(inner)], col .. "欄印出來的號有登記：[" .. inner .. "] " .. line)
+				end
 				if need_coord then
 					T.check(line:find(COORD), col .. "欄這一行最後要有座標：" .. line)
 				end
@@ -63,10 +65,17 @@ case("快照每一行都有編號與座標：看到、貨箱裡、身上、方�
 	numbered("看到", true)
 	numbered("方位", true)
 	numbered("遠處", true)
-	numbered("貨箱裡", false)
 	numbered("身上", false)
 	T.check(#snap["看到"] >= 4, "貨箱、枝柴、竹牆、乙某都看得到：" .. txt(snap["看到"]))
-	T.check(snap["貨箱裡"] and #snap["貨箱裡"] == 2, "貨箱裡兩行：" .. txt(snap["貨箱裡"]))
+	T.eq(snap["貨箱裡"], nil, "沒有另外的「貨箱裡」一欄：貨箱跟別的箱籃架櫃一樣，裡面的東西接在看到欄那一行")
+	local crate_line
+	for _, line in ipairs(snap["看到"]) do
+		if line:find("一個貨箱（", 1, true) then
+			crate_line = line
+		end
+	end
+	T.check(crate_line and select(2, crate_line:gsub("%[%d+%] ", "")) == 3 and crate_line:find("裡面有：", 1, true),
+		"貨箱那一行：它自己的號＋裡面兩樣各一個號：" .. tostring(crate_line))
 	T.check(#snap["身上"] == 2, "身上兩行：" .. txt(snap["身上"]))
 	-- 自己欄第一行：自己的號＋腳下那一格
 	local me = snap["自己"][1]
@@ -186,10 +195,12 @@ case("存檔重開號不變：把記憶體裡的對照丟掉、從存檔讀回�
 	T.eq(T.no(a, "斧頭", "身上"), axe, "撿回來還是那個號")
 	T.act(a, { action = "put_down", target = { "斧頭", col = "身上" }, to = "貨箱", count = "1" })
 	local in_crate = {}
-	for _, line in ipairs(island_actors.snapshot(a)["貨箱裡"]) do
-		in_crate[#in_crate + 1] = line
+	for _, line in ipairs(island_actors.snapshot(a)["看到"]) do
+		if line:find("一個貨箱（", 1, true) then
+			in_crate[#in_crate + 1] = line
+		end
 	end
-	T.check(txt(in_crate):find(axe .. " 斧頭（", 1, true), "放進貨箱還是那個號，跟箱裡沒用過的斧頭分開一行：" .. txt(in_crate))
+	T.check(txt(in_crate):find(axe .. " 斧頭（", 1, true), "放進貨箱還是那個號，跟箱裡沒用過的斧頭分開列：" .. txt(in_crate))
 	T.remove(a)
 end)
 
@@ -224,7 +235,7 @@ end)
 
 case("走路的目的地：寫編號走到那樣東西旁邊、寫座標走到那一格、方位詞只認方位字；沒寫、寫名字＝不動；拿、給用編號指的就是那一樣", function()
 	local g, a, b, at = scene(-300, 180)
-	a.obj:set_pos(at(-8, 0, 8))
+	a.obj:set_pos(at(-2, 0, 6)) -- 離貨箱 8.5 m：構件一個一個列的範圍（10 m）裡
 	T.sleep(1)
 	T.go(a, "貨箱")
 	T.check(vector.distance(a.obj:get_pos(), at(4, 0, 0)) < island_actors.NEAR_M, "走到貨箱旁邊（伸手搆得到）")
@@ -315,7 +326,7 @@ case("搆不搆得到照同一把尺（island_refs.query）：就在旁邊做得
 	R.adopt(a) -- 他照的是剛剛那一份快照
 	local q = R.query(a, { target = crate }, "pick_up")
 	local c = q:target()
-	T.check(c and c.kind == "crate", "target 解成貨箱")
+	T.check(c and c.kind == "part" and c.zh == "貨箱", "target 解成貨箱（跟別的箱籃架櫃一樣是構件）")
 	T.check(not q:reach(c), "貨箱在 4 公尺外：搆不到")
 	local cp = vector.round(at(4, 0, 0))
 	T.eq(q.err, ("%s 貨箱在東 4 公尺外 (%d, %d, %d)，伸手搆不到，沒拿"):format(crate, cp.x, cp.y, cp.z), "R5")

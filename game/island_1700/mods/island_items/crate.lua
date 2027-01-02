@@ -1,47 +1,32 @@
--- 貨箱（SPEC §8.3）：上岸時一船一個，船上帶來的東西都裝在裡面。
--- 搬不動、挖不掉、沒有鎖：誰走到旁邊都拿得到、放得進去。
+-- 放得了東西的方塊（SPEC §3.5.1「存放」）：開局的貨箱、自己做的箱籃袋架櫃（island_nodes/furnishing.lua）、牛車。
+-- 凡是 crate 群組的方塊都放得進、拿得出東西，規則只認這個群組和方塊上的 _store 資料，不比名字：
+--   _store.kg   最多放多重（公斤）；沒寫＝不限（資料上只有開局的貨箱這一列）
+--   _store.on   東西是擺在「上面」（架子）不是「裡面」
+-- 沒有鎖：誰走到旁邊都拿得到、放得進去。
 -- 內容存在節點的 meta（跟著世界存檔）；照裝進去的順序。一筆＝{ name, count, used }：
 -- 沒用過的同種疊成一筆，用過的工具一件一筆、記著用掉多少（island_items/wear.lua）。
---
--- 自己做的箱、籃、袋、架、櫃（island_nodes/furnishing.lua）走同一套：
--- 凡是 crate 群組的方塊都放得進、拿得出東西，規則只認這個群組和方塊上的 _store 資料，不比名字。
---   _store.kg   最多放多重（公斤）；沒寫＝不限（開局的貨箱）
---   _store.on   東西是擺在「上面」（架子）不是「裡面」
 -- 曬魚曬肉不走這裡：那是「放著等」的加工（island_nodes.register_process、island_items/food.lua 的 PROCESSES）
 
 island_crate = {}
 
-local NODE = "island_items:crate"
+-- 開局裝船貨的那一種（island_opening 放的是它）。方塊本身跟木箱定義在同一張表：island_nodes/furnishing.lua
+local NODE = island_nodes.CARGO_CRATE
 island_crate.NODE = NODE
-
-core.register_node(NODE, {
-	description = "貨箱",
-	tiles = { "island_crate.png" },
-	groups = { crate = 1 }, -- 沒有任何可挖的群組：徒手、工具都挖不掉
-	_fuel = "plank", -- 跟木箱同一套燃料數字會燒（SPEC §3.5.4）
-	diggable = false,
-	on_blast = function() end,
-})
 
 local function def_at(pos)
 	return core.registered_nodes[core.get_node(pos).name]
 end
 
--- 這一格放得了東西嗎（開局的貨箱、自己做的箱籃架櫃都算）
+-- 這一格放得了東西嗎
 function island_crate.is_crate(pos)
 	local def = def_at(pos)
 	return def ~= nil and def.groups ~= nil and (def.groups.crate or 0) > 0
 end
 
--- 是不是開局那一種貨箱（遠遠看得到、「我們的貨箱」指的是它）
-function island_crate.is_ship(pos)
-	return core.get_node(pos).name == NODE
-end
-
 -- 叫什麼、東西是在它「裡」還是「上」（回報與快照用）
 function island_crate.zh(pos)
 	local def = def_at(pos)
-	return def and def.description or "貨箱"
+	return def and def.description or "容器"
 end
 function island_crate.inside_zh(pos)
 	local def = def_at(pos)
@@ -97,8 +82,8 @@ function island_crate.kg(pos)
 	return kg
 end
 
--- 在 pos 放一個貨箱，裝進 items（{ {name=, count=}, ... }）。
--- node＝放別的放得了東西的方塊（{ name=, param2= }；延燒澆熄時把原本的木箱、竹籃放回去）；不給＝開局的貨箱
+-- 在 pos 放一個放得了東西的方塊，裝進 items（{ {name=, count=}, ... }）。
+-- node＝哪一種（{ name=, param2= }；延燒澆熄時把原本的木箱、竹籃放回去）；不給＝開局的貨箱
 function island_crate.place(pos, items, node)
 	core.set_node(pos, node or { name = NODE })
 	save(pos, items)
@@ -166,11 +151,7 @@ function island_crate.room_kg(pos)
 	if not cap then
 		return nil
 	end
-	local used = 0
-	for _, it in ipairs(load(pos)) do
-		used = used + island_items.kg(it.name) * it.count
-	end
-	return math.max(0, cap - used)
+	return math.max(0, cap - island_crate.kg(pos))
 end
 
 -- 這樣東西還放得下幾個（不限＝math.huge）
@@ -223,7 +204,7 @@ function island_crate.all_near(pos, r, want)
 	return list
 end
 
--- r 公尺內最近的那一個（貨箱、木箱、竹籃…都算）；可以給 want(pos) 只挑符合條件的
+-- r 公尺內最近的那一個；可以給 want(pos) 只挑符合條件的
 function island_crate.near(pos, r, want)
 	local best, bd
 	for _, p in ipairs(core.find_nodes_in_area(

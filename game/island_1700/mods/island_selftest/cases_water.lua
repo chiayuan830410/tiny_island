@@ -308,18 +308,25 @@ case("看到：成堆的大東西遠遠看得到，零散的要走近；腳下�
 	T.remove(st)
 end)
 
-case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人也開得了、走遠了知道箱子在哪；寫得不對照實講、什麼都不動", function()
+case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人也開得了；走遠了快照不再提它，照自己記的座標走得回來；寫得不對照實講、什麼都不動", function()
 	local g = T.flat(300, 360, 80)
 	T.set_day(1)
 	island_clock.advance(6 * 3600) -- 正午
 	local cpos = vector.offset(g, 0, 0, 0)
 	island_crate.place(cpos, { { name = "island_items:waterskin_full", count = 4 }, { name = "island_items:rice", count = 300 } })
-	local st = T.actor(vector.offset(g, 12, 0, 0), {}, { weight = 58 }) -- 背得動 29 公斤
-	st.crate = cpos
+	local st = T.actor(vector.offset(g, 8, 0, 0), {}, { weight = 58 }) -- 背得動 29 公斤
+	-- 貨箱跟別的箱籃架櫃一樣是構件：身邊 10 m 內一個一個列，6 m 內才看得到裡面；方位欄不講它在哪（SPEC §4.2 貨箱）
+	local function seen_crate(snap)
+		for _, s in ipairs(snap["看到"]) do
+			if T.bare(s):find("一個貨箱（", 1, true) == 1 then
+				return T.bare(s)
+			end
+		end
+	end
 	local snap = island_actors.snapshot(st)
-	T.check(table.concat(snap["看到"], "｜"):find("一個貨箱（西", 1, true), "十二公尺外看得到貨箱：" .. table.concat(snap["看到"], "｜"))
-	T.eq(snap["貨箱裡"], nil, "離遠了看不到裡面")
-	T.eq(T.bare(snap["方位"][1]), "我們的貨箱在西，不遠處", "方位欄講得出貨箱在哪")
+	T.eq(seen_crate(snap), "一個貨箱（西幾步外）", "八公尺外看得到貨箱、看不到裡面：" .. table.concat(snap["看到"], "｜"))
+	T.eq(snap["貨箱裡"], nil, "沒有另外的「貨箱裡」一欄")
+	T.check(not T.bare(snap["方位"] or {}):find("貨箱", 1, true), "方位欄不講貨箱在哪")
 
 	-- 離遠了看不到箱裡有什麼，也就寫不出裡面那一行的編號：自己先走到箱邊（D70：世界不替他走過去）
 	T.go(st, "貨箱", "看到", 60)
@@ -332,9 +339,9 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	T.check(T.bare(wake) == "從貨箱拿了 水囊（滿） 1 個" and wake:find("^從貨箱拿了 %[%d+%] "), "回報帶他寫的那一行的編號：" .. tostring(wake))
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "從箱裡拿到一個水囊（剛剛：" .. tostring(wake) .. "）")
 	snap = island_actors.snapshot(st)
-	local inside = table.concat(snap["貨箱裡"], "｜")
-	T.check(inside:find("水囊（滿）×3", 1, true) and inside:find("×300", 1, true), "走近看得到裡面還剩什麼：" .. inside)
-	T.eq(T.bare(snap["方位"][1]), "我們的貨箱就在旁邊", "在箱邊不給方向")
+	local inside = seen_crate(snap)
+	T.check(inside:find("裡面有：", 1, true) and inside:find("水囊（滿）×3", 1, true) and inside:find("×300", 1, true),
+		"走近看得到裡面還剩什麼：" .. inside)
 
 	-- 拿得動多少拿多少：米一斤 0.6 公斤，背不動三百斤
 	T.act(st, { action = "pick_up", target = { "米（一斤裝）", col = "貨箱裡" }, count = "300" }, 60)
@@ -373,40 +380,37 @@ case("貨箱：走近才看得到裡面、從箱裡拿、放回箱裡、別人�
 	wake = T.intent(st, { action = "pick_up", target = skin_row, count = "1" }, 60)
 	T.check(wake:find(skin_row, 1, true) == 1 and wake:find("已經不在", 1, true), "箱裡沒有了照實講：" .. tostring(wake))
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "箱裡沒有了就拿不到（剛剛：" .. tostring(wake) .. "）")
-	T.check(not table.concat(island_actors.snapshot(st)["貨箱裡"], "｜"):find("水囊", 1, true), "看得出箱裡沒有水囊了")
+	T.check(not seen_crate(island_actors.snapshot(st)):find("水囊", 1, true), "看得出箱裡沒有水囊了")
 
-	-- 走遠了還是知道箱子在哪，說「貨箱」就走得回來
+	-- 走遠了：快照不再提貨箱（看到欄沒有、方位欄也沒有），世界不替他記著它在哪
+	local crate_no = T.no(st, "貨箱", "看到")
 	st.obj:set_pos(vector.offset(g, 35, 0.5, 0))
 	T.sleep(1)
-	T.eq(T.bare(island_actors.snapshot(st)["方位"][1]), "我們的貨箱在西，幾十步外", "走遠了方位欄還是講得出來")
-	-- 放進幾十步外的貨箱：回報箱子在哪（R5），不替他走回去，身上的米不動
+	snap = island_actors.snapshot(st)
+	T.eq(seen_crate(snap), nil, "三十五公尺外看到欄沒有貨箱")
+	T.check(not T.bare(snap["方位"] or {}):find("貨箱", 1, true), "走遠了方位欄也不講貨箱在哪：" .. T.bare(snap["方位"] or {}))
+	-- 照先前看到的號放進去：那個號不在這一次的輸入裡（R3），不替他走回去，身上的米不動
 	local rice_now = T.count(st, "island_items:rice")
-	local far = T.act(st, { action = "put_down", target = { "米（一斤裝）", col = "身上" }, count = "1", to = { "貨箱", col = "方位" } }, 20)
-	T.check(far:find("伸手搆不到，沒放下$"), "貨箱不在手邊：" .. far)
+	local far = T.act(st, { action = "put_down", target = { "米（一斤裝）", col = "身上" }, count = "1", to = crate_no }, 20)
+	T.eq(far, "這一次的輸入裡沒有 " .. crate_no .. "，沒放下", "貨箱不在這一次的輸入裡")
 	T.eq(T.count(st, "island_items:rice"), rice_now, "米沒放")
 	T.check(vector.distance(st.obj:get_pos(), vector.offset(g, 35, 0, 0)) < 1.5, "人沒有走回去")
-	T.go(st, "貨箱", "方位", 120)
-	T.check(vector.distance(st.obj:get_pos(), cpos) < 3, "走回箱邊（還差 " .. vector.distance(st.obj:get_pos(), cpos) .. "）")
-	-- 認得的地方一路走到：七十公尺外寫一次方位欄貨箱那一行的編號就走回來，不必一段一段問
-	st.obj:set_pos(vector.offset(g, -70, 0.5, 0))
-	T.sleep(1)
-	T.go(st, "貨箱", "方位", 240)
-	T.check(vector.distance(st.obj:get_pos(), cpos) < 3, "寫一次就走到箱邊（還差 "
-		.. vector.distance(st.obj:get_pos(), cpos) .. "，剛剛：" .. tostring(st.wake) .. "）")
+	-- 他自己記得的座標（先前那一行後面印的）：walk 寫座標走得回箱邊
+	T.intent(st, { action = "walk", target = T.at(cpos) }, 120)
+	T.check(vector.distance(st.obj:get_pos(), cpos) < 3, "照座標走回箱邊（還差 " .. vector.distance(st.obj:get_pos(), cpos)
+		.. "，剛剛：" .. tostring(st.wake) .. "）")
 	-- 寫名字：世界不替他在箱裡、地上找（D70），照實講
 	T.eq(T.intent(st, { action = "pick_up", target = "神像", count = "1" }, 30), "對象寫的是「神像」，沒有編號，沒拿", "寫了名字")
 	T.remove(st)
 	T.remove(other)
 end)
 
-case("貨箱：「看到」欄和「方位」欄對同一個貨箱講的遠近一樣（就在旁邊＝3 m）；就在旁邊寫去貨箱不用走", function()
+case("貨箱：「看到」欄講的遠近照距離（就在旁邊＝3 m），6 m 內接著講裡面；就在旁邊寫去貨箱不用走", function()
 	local g = T.flat(380, -230, 14)
 	core.set_timeofday(0.5) -- 正午：看得清楚
 	local cpos = vector.offset(g, 0, 0, 0)
 	island_crate.place(cpos, { { name = "island_items:rice", count = 1 } })
 	local st = T.actor(vector.offset(g, 9, 0, 0), {})
-	st.crate = cpos
-	-- 以前方位欄 10 m 內都講就在旁邊，「看到」欄 3 m 外就講幾步外：同一份快照兩種說法
 	for _, dx in ipairs({ 1.5, 2.6, 3.4, 5, 9 }) do
 		st.obj:set_pos(vector.offset(g, dx, 0.5, 0))
 		T.sleep(1)
@@ -421,12 +425,10 @@ case("貨箱：「看到」欄和「方位」欄對同一個貨箱講的遠近�
 			end
 		end
 		local tag = ("（離貨箱 %.1f m）"):format(d)
-		T.eq(entry, "一個貨箱（西，" .. w .. "）", "看到欄" .. tag)
-		T.eq(T.bare(snap["方位"][1]), d < island_actors.NEAR_M and "我們的貨箱就在旁邊" or ("我們的貨箱在西，" .. w), "方位欄" .. tag)
-		T.eq(entry:find("就在旁邊", 1, true) ~= nil, snap["方位"][1]:find("就在旁邊", 1, true) ~= nil, "兩欄說法一致" .. tag)
-		if dx == 5 then
-			T.eq(T.bare(snap["方位"][1]), "我們的貨箱在西，幾步外", "5 m 是幾步外，不是就在旁邊")
-		end
+		-- 跟別的箱籃架櫃同一個寫法：方位、遠近，6 m 內接著講裡面有什麼
+		T.eq(entry, "一個貨箱（西" .. w .. (dx <= 5 and "，裡面有：米（一斤裝）×1" or "") .. "）", "看到欄" .. tag)
+		T.eq(w == "就在旁邊", d < island_actors.NEAR_M, "就在旁邊＝伸手搆得到" .. tag)
+		T.check(not T.bare(snap["方位"] or {}):find("貨箱", 1, true), "方位欄不講貨箱" .. tag)
 		if d < island_actors.NEAR_M then
 			T.eq(T.bare(T.go(st, "貨箱", "看到", 20)), "貨箱就在旁邊", "就在旁邊寫去貨箱" .. tag)
 		end
@@ -477,8 +479,6 @@ case("走路：方向帶遠近、寫地上東西的編號、邊說邊走；拿�
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "到了就撿得到")
 
 	-- 拿不到：寫名字＝照實講他寫了什麼（R2）；世界不替他找、也不替他想貨箱在哪（D70）
-	local here = st.obj:get_pos()
-	st.crate = { x = here.x, y = here.y, z = here.z - 90 }
 	wake = T.intent(st, { action = "pick_up", target = "斧頭", count = "1" }, 30)
 	T.eq(wake, "對象寫的是「斧頭」，沒有編號，沒拿", "寫了名字：不多講貨箱在哪")
 	T.remove(st)
@@ -696,19 +696,18 @@ case("看過流水的地方認得路：走遠了 walk 寫方位欄那一行的�
 	T.remove(st2)
 end)
 
-case("貨箱在幾十步外：箱裡有什麼看不到、寫不出編號，世界不替他走回去；自己走到箱邊才拿得到", function()
+case("貨箱在幾十步外：快照裡沒有它、寫不出編號，世界不替他走回去；自己照座標走到箱邊才拿得到", function()
 	local g = T.flat(-330, -120, 6)
 	local far = T.flat(-330, -150, 6) -- 30 公尺外
 	island_crate.place(g, { { name = "island_items:waterskin_full", count = 2 } })
 	local st = T.actor(far, {})
-	st.crate = g
 	T.sleep(1)
-	T.eq(island_actors.snapshot(st)["貨箱裡"], nil, "幾十步外看不到箱裡有什麼")
+	T.check(not T.bare(island_actors.snapshot(st)["看到"]):find("貨箱（", 1, true), "幾十步外看到欄沒有貨箱")
 	-- 寫名字：照實回報，不替他走回去找（D70）
 	T.eq(T.intent(st, { action = "pick_up", target = "水囊（滿）", count = "1" }, 20), "對象寫的是「水囊（滿）」，沒有編號，沒拿", "寫了名字")
 	T.check(vector.distance(st.obj:get_pos(), far) < 1.5, "人沒有走回去")
-	-- 自己走回箱邊（walk 寫方位欄貨箱那一行的編號），看到裡面了再拿
-	T.go(st, "貨箱", "方位", 120)
+	-- 自己走回箱邊（walk 寫他記得的座標），看到裡面了再拿
+	T.intent(st, { action = "walk", target = T.at(g) }, 120)
 	local said = T.act(st, { action = "pick_up", target = { "水囊（滿）", col = "貨箱裡" }, count = "1" }, 20)
 	T.eq(T.bare(said), "從貨箱拿了 水囊（滿） 1 個", "走回貨箱拿到了")
 	T.eq(T.count(st, "island_items:waterskin_full"), 1, "水囊在身上")

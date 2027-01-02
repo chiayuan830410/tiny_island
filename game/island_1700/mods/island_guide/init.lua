@@ -212,8 +212,6 @@ local function world_elements()
 			.. "人在火裡或緊貼著火會燒傷，燒傷重了會死；動物會躲開火；"
 			.. "把火弄熄（put_out）：with 寫裝著水的容器是潑水，寫枝柴或布是拍；貼地的矮火拍得熄、燒得猛的拍不熄",
 			{ "野火", "火燒", "延燒", "焦地", "火災" } },
-		{ "crate", "貨箱", "裝東西的大木箱，搬不動，誰都打得開；走近才看得到裡面；放進去（put_down，to 寫貨箱的編號）、拿出來（pick_up，target 寫「貨箱裡」那一行的編號）",
-			{ "箱子", "箱" } },
 		{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件；茅草頂、竹搭的、木頭的會燒，土牆、夯土牆、石砌牆不會",
 			{ "構件", "屋頂", "遮蔽" } },
 		-- 受傷（SPEC §4.1 受傷與失血）：數字從受傷模型的資料印
@@ -249,7 +247,7 @@ local function remains_entry()
 end
 
 -- 世界裡每一種方塊在通則的哪一條（key）；false＝不列，後面寫理由。
--- 方塊定義寫了 _guide 的照它；構件、作物、田、遺體、貨箱、礦點、屍體照群組或定義對應（node_key）；
+-- 方塊定義寫了 _guide 的照它；構件（含貨箱）、作物、田、遺體、礦點、屍體照群組或定義對應（node_key）；
 -- 物品表裡有的方塊（柴堆、石灰堆）就是它自己那一條。新加的方塊沒對應，自動測試會抓到
 local NODE_ENTRY = {
 	["island_nodes:dirt"] = "dirt", ["island_nodes:sand"] = "sand",
@@ -298,8 +296,6 @@ function island_guide.node_key(name)
 		return "field"
 	elseif (g.remains or 0) > 0 then
 		return "remains"
-	elseif (g.crate or 0) > 0 then
-		return "crate"
 	elseif island_items.KG[name] then
 		return name
 	end

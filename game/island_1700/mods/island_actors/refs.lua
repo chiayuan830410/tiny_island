@@ -77,7 +77,7 @@ local DROP_FIND_M = 0.9             -- 地上那一堆還在不在：登記的�
 local ABOVE_M = 1.5                 -- 水平這麼近、卻搆不到＝高低差的問題（公尺；回報講「在上面／在下面」）
 
 -- 走到那樣東西旁邊時停在離它多遠（公尺；走路 walk 用）。比 NEAR_M 近，走到了一定搆得到
-local STANDOFF = { default = 1.2, water = 1.3, fire = 1.3, crate = 1.4, person = 1.4 }
+local STANDOFF = { default = 1.2, water = 1.3, fire = 1.3, cart = 1.4, person = 1.4 }
 
 -- 東西的種類（資料；不比名字）。
 --   moves＝位置要重新查；standoff＝走到旁邊停多遠；on＝「在…」怎麼講（R7）
@@ -89,9 +89,8 @@ R.KIND = {
 	animal = { moves = true },
 	carcass = {},
 	tree = {}, bush = {}, ore = {}, field = {},
-	part = {},                                  -- 搭起來的構件（含門、木牌、床、灶、窯、爐、箱籃架櫃）
-	crate = { standoff = STANDOFF.crate },      -- 開局的貨箱
-	cart = { standoff = STANDOFF.crate, moves = true },
+	part = {},                                  -- 搭起來的構件（含門、木牌、床、灶、窯、爐、貨箱、箱籃架櫃）
+	cart = { standoff = STANDOFF.cart, moves = true },
 	site = {},                                  -- 晾著的坯、柴堆、灰堆
 	drop = {},                                  -- 地上的一堆東西
 	held = { on = "身上" },                     -- 某個人身上的一行
@@ -235,7 +234,6 @@ end
 local CELL_CLASS = {
 	{ group = "cart", cls = "cart" },
 	{ group = "buildpart", cls = "part" },
-	{ group = "crate", cls = "crate" },
 	{ group = "tree", cls = "tree" }, { group = "bamboo", cls = "tree" },
 	{ group = "bush", cls = "bush" },
 	{ group = "well_water", cls = "well" }, { group = "well_pit", cls = "well" },
@@ -429,7 +427,7 @@ function R.add(reg, thing)
 		local x, y, z = cell(thing.pos)
 		thing.pos = { x = x, y = y, z = z }
 	end
-	-- 同一個號在這一份快照裡出現不只一行（「看到」欄的貨箱和「方位」欄的「我們的貨箱」）：
+	-- 同一個號在這一份快照裡出現不只一行（燒著的灶：構件那一行和火那一行）：
 	-- 後登記的那一筆算數，先前那幾行記在 thing.lines（{ {col=, line=}, … }；測試用名字查號時每一行都找得到）
 	local old = reg[thing.no]
 	-- 同一格既是搭起來的構件、又是火（燒著的灶、窯、爐：構件那一行和火那一行同一個號）：
@@ -691,7 +689,7 @@ function R.where_zh(st, from, thing)
 		end
 		return "在別人身上"
 	elseif thing.kind == "stored" then
-		return "在" .. (thing.store_zh or "貨箱") .. (thing.on or "裡")
+		return "在" .. (thing.store_zh or "容器") .. (thing.on or "裡")
 	end
 	local p = R.where(thing) or thing.pos
 	return p and ("在" .. far_zh(from, p)) or "不知道在哪裡"

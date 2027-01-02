@@ -704,8 +704,6 @@ case("對象欄寫了在場但不是這一類的東西、寫了名字、或沒�
 	local crab = T.animal("crab", vector.offset(g, 4, 0.5, 4))
 	T.sleep(1)
 	local start = st.obj:get_pos()
-	-- 貨箱在三十步外：拿取認不出的東西不先走回貨箱
-	st.crate = vector.offset(g, 0, 0, 30)
 
 	-- 每一條都記下來最後一起報，修之前才看得出是哪幾個動作都有這個問題
 	local bad = {}
@@ -800,7 +798,6 @@ case("對象欄寫了在場但不是這一類的東西、寫了名字、或沒�
 	refused("gather", "", "沒寫要採哪一樣，沒採", "", { action = "gather", with = T.method("gather:fruit") })
 	refused("butcher", "", "沒寫要解體哪一具，沒動手", "", { action = "butcher" })
 	T.check(#bad == 0, table.concat(bad, "｜"))
-	st.crate = nil
 	T.remove(st)
 	island_animals.remove(crab)
 	core.remove_node(ripe)

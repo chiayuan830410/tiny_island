@@ -834,12 +834,14 @@ core.register_node("island_nodes:ox_cart", {
 for fuel, names in pairs({
 	bamboo_build = { "ladder", "scaffold", "fence_gate", "fence_gate_open", "bamboo_bed", "basket", "bamboo_shelf" },
 	plank = { "plank_wall", "plank_door", "plank_door_open", "table", "stool", "sign", "wooden_chest", "cabinet",
-		"loom", "ox_cart" },
+		"loom", "ox_cart", island_nodes.CARGO_CRATE },
 	woven = { "straw_mat", "cloth_sack", "flag" },
 }) do
 	for _, name in ipairs(names) do
-		assert(core.registered_nodes["island_nodes:" .. name], "延燒燃料表列了不存在的構件：" .. name)
-		core.override_item("island_nodes:" .. name, { _fuel = fuel })
+		-- 名字裡已經有「:」＝照寫的名字（開局的貨箱，跟 furnishing.lua 的 part() 同一個慣例）
+		local node = name:find(":", 1, true) and name or ("island_nodes:" .. name)
+		assert(core.registered_nodes[node], "延燒燃料表列了不存在的構件：" .. name)
+		core.override_item(node, { _fuel = fuel })
 	end
 end
 dofile(core.get_modpath("island_nodes") .. "/texture_pending.lua")

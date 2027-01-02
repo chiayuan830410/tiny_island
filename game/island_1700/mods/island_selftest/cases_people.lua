@@ -277,7 +277,7 @@ case("一路走下去：有人指名叫他就停下來；別人隨口說話不�
 	T.remove(b)
 end)
 
-case("觀察只停一下；從貨箱拿東西：寫「貨箱裡」那一行的編號與幾個；沒寫幾個、寫得不對、不在手邊＝照實回報、不拿", function()
+case("觀察只停一下；從貨箱拿東西：寫箱裡那一樣的編號與幾個；沒寫幾個、寫得不對、不在手邊＝照實回報、不拿", function()
 	local g = T.flat(140, -310)
 	local st = T.actor(g, {})
 	local t0 = core.get_us_time()
@@ -883,7 +883,7 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	local bush = at(0, 0, -9)
 	core.set_node(bush, { name = "island_nodes:bush_alpinia" })
 	core.add_item(at(3, 0.5, -3), "island_items:log 1")
-	island_crate.place(at(0, 0, 11), {})
+	island_crate.place(at(0, 0, 8), {}) -- 構件一個一個列的範圍（10 m）裡
 	core.set_node(at(10, -1, -2), { name = "island_farm:field" })
 	core.set_node(at(-10, 0, 0), { name = "island_nodes:bamboo_wall" })
 	for dz = -1, 1 do
@@ -942,8 +942,7 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 		T.check(seen:find(want, 1, true), "場景裡的東西看得到（" .. want .. "）：" .. seen)
 	end
 
-	-- 走到 45 m 外：看不到的東西換到「方位」欄（貨箱、流水、井、認得的人、豬、火）
-	st.crate = at(0, 0, 11)
+	-- 走到 45 m 外：看不到的東西換到「方位」欄（流水、井、認得的人、豬、火）；貨箱跟別的箱籃架櫃一樣，方位欄不講
 	core.remove_node(fire)
 	island_animals.remove(pig)
 	T.remove(mate)
@@ -951,7 +950,8 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	st.obj:set_pos(far)
 	T.sleep(1)
 	local where = txt(every_line("方位", "走遠了："))
-	for _, want in ipairs({ "我們的貨箱在", "看過流水的地方在", "看過井的地方在", "最後看到丁某", "最後看到豬", "最後看到火" }) do
+	T.check(not where:find("貨箱", 1, true), "方位欄不講貨箱在哪：" .. where)
+	for _, want in ipairs({ "看過流水的地方在", "看過井的地方在", "最後看到丁某", "最後看到豬", "最後看到火" }) do
 		T.check(where:find(want, 1, true), "方位欄記得（" .. want .. "）：" .. where)
 	end
 	every_line("看到", "走遠了：")

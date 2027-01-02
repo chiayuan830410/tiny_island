@@ -864,8 +864,10 @@ function island_actors.step(st, dt, real_dt, first)
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
 			elseif a.crate then
+				-- 容器還在＝那樣東西被別人拿走了；容器不在了（被搬走、拆掉）＝照實講那一行不在了（R4），不一律叫「貨箱」
 				st.wake = island_crate.is_crate(a.crate)
-					and (island_crate.zh(a.crate) .. island_crate.inside_zh(a.crate) .. "沒有那樣東西了") or "貨箱裡沒有那樣東西了"
+					and (island_crate.zh(a.crate) .. island_crate.inside_zh(a.crate) .. "沒有那樣東西了")
+					or ((a.line.tag or island_actors.item_zh(a.want)) .. "已經不在那裡了，" .. island_refs.ACTIONS.pick_up.undone)
 			else
 				st.wake = "地上沒撿到什麼"
 			end
