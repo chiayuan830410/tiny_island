@@ -90,7 +90,8 @@
     { "pattern": "^\\[\\d+\\] .+已經不在( \\(-?\\d+, -?\\d+, -?\\d+\\) |那裡)了，", "category": "wrong_thing" },
     { "pattern": "，可是(它|牠|他|她)不是.+，", "category": "wrong_thing" },
     { "pattern": "，不在身上，", "category": "wrong_thing" },
-    { "pattern": "\\) 那一格有.+，", "category": "wrong_thing" },
+    { "pattern": "\\) 那一格(有|是實心的).+，", "category": "wrong_thing" },
+    { "pattern": "\\) 那一格(底下 .+沒有支撐，擺不住|是空的，它正上方 .+立不起來)", "category": "wrong_thing" },
     { "pattern": "只有 \\d+ 個，count 寫的是 ", "category": "wrong_thing" },
     { "pattern": "不是這個動作用得上的東西，", "category": "wrong_thing" },
 

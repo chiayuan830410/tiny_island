@@ -244,6 +244,18 @@ local function terrain(pos, range)
 		return def and def.description ~= "" and def.description or nil
 	end
 	local underfoot = kind_at(px, h0, pz)
+	-- 腳真正踩著的那一格（SPEC §4.2「地勢」欄）：找地面時跳過的東西（樹、竹、貨箱、牛車；is_ground）人站得上去——
+	-- 站在貨箱上卻講「腳下是草地」，座標比自己低兩格，照它算落點就錯（實局 116 次）。
+	-- 腳的位置是踩著的那一格的頂面，所以腳所在的格子往下一格就是它
+	local stand_y = math.floor(pos.y + 0.5) - 1
+	local stand
+	if stand_y > h0 then
+		local def = core.registered_nodes[core.get_node({ x = px, y = stand_y, z = pz }).name]
+		local zh = def and def.walkable and kind_at(px, stand_y, pz)
+		if zh then
+			stand = { pos = { x = px, y = stand_y, z = pz }, zh = zh }
+		end
+	end
 	local kinds, kind_list = {}, {} -- 別種地面：名稱 → { 距離, 方位 }
 	local out, flat = {}, 0
 	local out_at = {} -- out 的第幾句講的是哪一格（深水、陡升、陡降才有；坡度那幾句講的是一個方向，不是一格地）
@@ -271,7 +283,8 @@ local function terrain(pos, range)
 				break
 			end
 			local kind = kind_at(x, h, z)
-			if kind and kind ~= underfoot and (not kinds[kind] or d < kinds[kind][1]) then
+			-- 站在東西上時，它底下那種地不是腳下的，照別種地面列
+			if kind and (stand or kind ~= underfoot) and (not kinds[kind] or d < kinds[kind][1]) then
 				if not kinds[kind] then
 					kind_list[#kind_list + 1] = kind
 				end
@@ -299,10 +312,13 @@ local function terrain(pos, range)
 	end
 	-- 地面是什麼：腳下一句，別種地面由近到遠
 	table.sort(kind_list, function(a, b) return kinds[a][1] < kinds[b][1] end)
-	-- marks＝第三個回傳值：哪幾句講的是一格地（{ i＝ground 的第幾句, pos＝那一格地面, zh＝叫法 }）——快照替它們編號、附座標
+	-- marks＝第三個回傳值：哪幾句講的是一格地（{ i＝ground 的第幾句, pos＝那一格地面, zh＝叫法 }）——快照替它們編號、附座標。
+	-- own＝那一格是一樣東西、不是地（腳下踩的貨箱、樹）：號用它自己的
 	local marks = {}
-	local ground = { underfoot and ("腳下是" .. underfoot) or nil }
-	if underfoot then
+	local ground = { (stand or underfoot) and ("腳下是" .. (stand and stand.zh or underfoot)) or nil }
+	if stand then
+		marks[1] = { i = 1, pos = stand.pos, zh = stand.zh, own = true }
+	elseif underfoot then
 		marks[1] = { i = 1, pos = { x = px, y = h0, z = pz }, zh = underfoot }
 	end
 	for i = 1, math.min(#kind_list, GROUND_KINDS_MAX) do
@@ -1769,8 +1785,12 @@ function island_actors.snapshot(st)
 	end
 	-- 地勢欄講到的每一格地（腳下、別種地面、深水、陡升、陡降）：號＝那一帶的那種地（SPEC §4.2「編號」），座標是地面那一格
 	for _, m in ipairs(ground_marks or {}) do
-		local t = Rf.add(reg, thing("ground", Rf.no(Rf.key.ground(m.zh, m.pos)), m.zh, m.pos,
-			{ col = "地勢", line = ground_txt[m.i], recalled = true }))
+		-- 腳下踩的是佔一格的東西（貨箱、樹幹）：印它自己的號。這一份輸入已經登記了它（「看到」欄那一行）就不再登記——
+		-- 再登記一筆「地」會蓋掉那一筆，寫這個號去拿貨箱裡的東西就認不得了
+		local own_no = m.own and Rf.class_at(m.pos) and Rf.built_no(m.pos) or nil
+		local t = own_no and reg[own_no] and { no = own_no, pos = m.pos }
+			or Rf.add(reg, thing("ground", own_no or Rf.no(Rf.key.ground(m.zh, m.pos)), m.zh, m.pos,
+				{ col = "地勢", line = ground_txt[m.i], recalled = true }))
 		ground_txt[m.i] = Rf.line(t, ground_txt[m.i])
 	end
 	st.refs_seen = reg

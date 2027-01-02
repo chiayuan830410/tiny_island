@@ -45,7 +45,7 @@
 --   q:reach(thing, reach_m)                → true／false。reach_m 不給＝這個動作在 R.ACTIONS 的 reach_m
 --   q:reach_at(pos, reach_m)               → true／false。落點（at）搆不搆得到（R12）
 --   q:on_me(thing)                         → true／false。要在自己身上的（R7）
---   q:wrong(thing)／q:blocked(pos, 什麼)    → 寫好回報並 fail（R6／R12「那一格有…」）
+--   q:wrong(thing)                         → 寫好回報並 fail（R6）。落點擺不擺得下（R12a–c）問 island_actors.cell_problem
 --   q:undone(text)                         → 換掉這一次回報句尾的「沒做成」（「[240] 枝柴沒添進去」）
 --   q:fail()                               → st.wake＝回報句、st.act＝idle；回傳 nil
 --   q.err                                  → 最近一次失敗的回報句（不想 fail 的呼叫端自己拿）
@@ -111,6 +111,7 @@ R.ACTIONS = {
 	pick_up = { ask = { target = "要拿哪一樣" }, undone = "沒拿", reach_m = R.NEAR_M, verb = "拿",
 		kind_zh = "擺在地上、容器裡的東西或搭起來的構件" },
 	put_down = { ask = { target = "要放下哪一樣", at = "沒燒過的坯要擺在哪一格晾" }, undone = "沒放下", reach_m = R.NEAR_M, verb = "放",
+		empty_zh = "坯要擺在空的格子裡",
 		kind_zh = "身上帶著的東西" },
 	give = { ask = { target = "要給哪一樣", to = "要給誰" }, undone = "東西沒給出去", reach_m = R.NEAR_M, verb = "給",
 		kind_zh = "身上帶著的東西" },
@@ -119,6 +120,7 @@ R.ACTIONS = {
 	fill_waterskin = { ask = { target = "要裝哪一個容器", with = "水從哪裡來" }, undone = "沒裝", reach_m = R.NEAR_M,
 		kind_zh = "裝水的容器" },
 	start_fire = { ask = { target = "火生在哪裡", at = "火生在哪裡", with = "用什麼生火" }, undone = "沒生火",
+		empty_zh = "火要生在空的格子裡",
 		reach_m = R.NEAR_M, kind_zh = "灶、窯、爐、火把或油燈" },
 	add_fuel = { ask = { target = "要添哪一堆火", with = "用哪一樣柴" }, undone = "沒添柴", reach_m = R.NEAR_M,
 		kind_zh = "燒著的火" },
@@ -129,8 +131,9 @@ R.ACTIONS = {
 	bellows = { ask = { target = "要鼓哪一座爐", with = "用哪一個風箱" }, undone = "沒鼓風", reach_m = R.NEAR_M,
 		kind_zh = "燒著的煉爐" },
 	craft = { ask = { method = "要做哪一條做法", target = "要做哪一條做法", with = "用哪些材料和工具", at = "做在哪一格" },
-		undone = "什麼也沒做", reach_m = R.NEAR_M },
+		undone = "什麼也沒做", reach_m = R.NEAR_M, empty_zh = "要做在空的格子裡" },
 	place = { ask = { target = "要擺哪一個構件", at = "擺在哪一格" }, undone = "沒擺", reach_m = R.NEAR_M,
+		empty_zh = "要擺在空的格子裡",
 		kind_zh = "能搭起來的構件或土堆" },
 	open = { ask = { target = "要開哪一扇門" }, undone = "沒開", reach_m = R.NEAR_M, kind_zh = "門" },
 	close = { ask = { target = "要關哪一扇門" }, undone = "沒關", reach_m = R.NEAR_M, kind_zh = "門" },
@@ -655,9 +658,32 @@ end
 function S.at_far(p, from, undone)
 	return R.xyz(p) .. " 離這裡 " .. math.floor(vector.distance(from, p) + 0.5) .. " 公尺，伸手搆不到，" .. undone
 end
--- R12 落點不是空的：「(-4, 6, 446) 那一格有一叢月桃，沒生火」
+-- 落點有人的身體佔著：「(-4, 6, 446) 那一格有人躺著，沒生火」
 function S.at_taken(p, what, undone)
 	return R.xyz(p) .. " 那一格有" .. what .. "，" .. undone
+end
+-- R12a 落點不是空的，把事實講全（SPEC §4.3）：那一格是什麼、這個動作要的是空的格子、它正上方那一格是什麼。
+-- 只講「那一格有草地」時模型看不出錯在寫了地面那一格（一局 83 次生火 0 次成功），所以連正上方那一格一起講；
+-- 講的是事實，換不換一格是他的事。
+--   state＝那一格的狀況（「是實心的草地」「有一叢月桃」）；need＝R.ACTIONS[動作].empty_zh；
+--   up＝{ pos＝正上方那一格, state＝它的狀況 }（那一格撐不住東西＝nil，不講）
+-- 「(445, 2, 0) 那一格是實心的草地，火要生在空的格子裡，它正上方 (445, 3, 0) 是空的，沒生火」
+-- 一句回報裡不用「；」：「剛剛」欄用它隔開兩件事，報告工具（tools/playreport）也照它切句
+function S.at_not_empty(p, state, need, up, undone)
+	return R.xyz(p) .. " 那一格" .. state .. "，" .. need
+		.. (up and ("，它正上方 " .. R.xyz(up.pos) .. " " .. up.state) or "") .. "，" .. undone
+end
+-- R12b 落點是空的、沒有支撐：底下那一格是什麼；sides＝這個動作旁邊的構件也撐得住（構件）＝多講一句旁邊也沒有；
+-- floor＝{ pos＝往下第一個實心的格子, zh＝叫法 }（伸手搆不到＝nil，不講）
+-- 「(484, 2, 10) 那一格底下 (484, 1, 10) 是空的，前後左右也沒有搭起來的構件，沒有支撐，擺不住，往下第一個實心的是 (484, 0, 10) 的沙，沒生火」
+function S.at_unsupported(p, down, sides, floor, undone)
+	return R.xyz(p) .. " 那一格底下 " .. R.xyz(down.pos) .. " " .. down.state .. "，"
+		.. (sides and "前後左右也沒有搭起來的構件，" or "") .. "沒有支撐，擺不住"
+		.. (floor and ("，往下第一個實心的是 " .. R.xyz(floor.pos) .. " 的" .. floor.zh) or "") .. "，" .. undone
+end
+-- R12c 兩格高的構件：落點是空的、正上方不是：「(2, 6, 445) 那一格是空的，它正上方 (2, 7, 445) 是實心的竹頂，上面的空間不夠，立不起來，沒擺」
+function S.at_no_headroom(p, up, undone)
+	return R.xyz(p) .. " 那一格是空的，它正上方 " .. R.xyz(up.pos) .. " " .. up.state .. "，上面的空間不夠，立不起來，" .. undone
 end
 -- R13 做法編號不存在：「通則裡沒有「做#999」這個做法，什麼也沒做」
 function S.no_method(text, undone)
@@ -1079,11 +1105,6 @@ function Q:wrong(thing, kind_zh)
 	return self:fail()
 end
 
-function Q:blocked(p, what)
-	self.err = S.at_taken(p, what, undone_of(self))
-	return self:fail()
-end
-
 function Q:fail()
 	self.st.wake = self.err or undone_of(self)
 	self.st.act = { kind = "idle" }
@@ -1242,7 +1263,7 @@ function Q:unused(thing)
 	return nil
 end
 
--- 那一格現在有什麼（R12「那一格有…」）：方塊的叫法；門這類兩格高的，上面那一格講的是下面那個構件
+-- 那一格現在有什麼（R12a「那一格是實心的…／有…」）：方塊的叫法；門這類兩格高的，上面那一格講的是下面那個構件
 function R.cell_zh(p)
 	local def = core.registered_nodes[core.get_node(p).name]
 	if def and def.description and def.description ~= "" and core.get_node(p).name ~= "air" then

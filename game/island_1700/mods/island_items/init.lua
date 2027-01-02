@@ -774,8 +774,15 @@ item("egg", "雞蛋", "island_item_egg.png", 60)
 island_items.KG["island_items:egg"] = 0.04
 table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, ill_p = 0.02, done = "吃了一顆雞蛋" })
 
+-- 通則裡「擺構件怎麼寫」那一句，每一條能擺出來的東西共用這一份（SPEC 附錄 G「講到欄位怎麼寫的句子」）。
+-- 只述事實：at 指的是東西自己佔的那一格——實局裡 at 都被寫成地面那一格實心的地。verb＝「擺」（不給）或「搭」（屋頂）
+function island_items.place_at(verb)
+	return ("（place，at 寫%s在哪一格——它要佔的那一格，要是空的格子）"):format(verb or "擺")
+end
+local PLACE_AT, ROOF_AT = island_items.place_at(), island_items.place_at("搭")
+
 -- 兩種屋頂同一套規則（place 的支撐檢查：at 寫的那一格的前後左右要有構件）
-local ROOF_USE = "可以搭在高處當屋頂（place，at 寫搭在哪一格）；那一格的旁邊要先有搭好的構件撐著"
+local ROOF_USE = "可以搭在高處當屋頂" .. ROOF_AT .. "；那一格的旁邊要先有搭好的構件撐著"
 	.. "（柱子、牆疊到那麼高，或另一片屋頂），不然擺不住；頭上有它就淋不到雨，底下的火也不會被雨澆熄"
 
 -- 鹽與石灰（SPEC §3.4、§3.5.1、附錄 B）。
@@ -864,9 +871,9 @@ island_items.USE = {
 	["island_items:cloth_strip"] = "背帶織機織出來的窄幅布，22 幅疊起來就是一匹布的份量；能縫成布衣",
 	["island_items:clothes"] = "穿上（put_on）才算數，帶在身上沒穿的不保暖；穿著、身上是乾的時候比只穿自己原本那身單薄衣褲暖一些，濕透了就不保暖；脫下用 take_off",
 	["island_items:net_panel"] = "苧麻線結成的一片網；八片加上石塊當網墜就是一張漁網",
-	["island_nodes:loom"] = "背帶織布機：挖空的圓木槽加竹木桿；可以擺在地上（place，at 寫擺在哪一格）；人坐在它旁邊才能把苧麻線織成布條",
+	["island_nodes:loom"] = "背帶織布機：挖空的圓木槽加竹木桿；可以擺在地上" .. PLACE_AT .. "；人坐在它旁邊才能把苧麻線織成布條",
 	["island_items:mortar"] = "舂米的工具",
-	["island_items:dirt_pile"] = "挖地得到（dig；土、草地、沙地、碎石地都挖得起來）；放下去變成一格土（place，at 寫擺在哪一格）",
+	["island_items:dirt_pile"] = "挖地得到（dig；土、草地、沙地、碎石地都挖得起來）；放下去變成一格土" .. PLACE_AT,
 	["island_items:fish_raw"] = "捕魚得到（fish）",
 	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子；能當火絨",
 	["island_items:rattan"] = "從黃藤採來（gather）；兩條做得成一條繩子（藤繩）",
@@ -885,15 +892,15 @@ island_items.USE = {
 	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨",
 	["island_items:rammer"] = "築夯土牆的工具",
-	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，at 寫擺在哪一格）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
-	["island_nodes:door"] = "可以立在門口（place，at 寫擺在哪一格）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
+	["island_nodes:bamboo_fence"] = "可以立起來當籬笆" .. PLACE_AT .. "；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
+	["island_nodes:door"] = "可以立在門口" .. PLACE_AT .. "；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
 	["island_nodes:stove"] = ("石塊和泥就地砌成的爐；在沒生火的灶裡生火（start_fire，target 寫灶的編號），一根柴燒得了 %d 個小時，"
 		.. "是露天火堆的 %d 倍久；灶裡燒著火時可以往裡面添柴（add_fuel）；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風")
 		:format(core.registered_nodes["island_nodes:stove_lit"]._burn_s / 3600,
 			core.registered_nodes["island_nodes:stove_lit"]._burn_s / core.registered_nodes["island_nodes:campfire"]._burn_s),
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到；可以生吃，也可以在火邊煨熟",
-	["island_nodes:wooden_post"] = "可以立在地上（place，at 寫擺在哪一格）；一根疊得上另一根的頂上",
-	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，at 寫擺在哪一格）；一片疊得上另一片的頂上；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:wooden_post"] = "可以立在地上" .. PLACE_AT .. "；一根疊得上另一根的頂上",
+	["island_nodes:bamboo_wall"] = "可以搭起來當牆" .. PLACE_AT .. "；一片疊得上另一片的頂上；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = ROOF_USE,
 }
 

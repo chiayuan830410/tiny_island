@@ -365,7 +365,7 @@ local function build()
 				end
 				-- 每一條做法前面印它的做法編號（D70）：同一個成品有好幾條做法就各印各的號，寫哪一條做哪一條
 				more[#more + 1] = r.pit and charcoal_line(r) or r.in_place
-					and ("做法 " .. recipe_tag(r) .. " " .. r.zh .. "（craft；就地砌：at 寫砌在哪一格，做好就立在那裡；材料放在腳邊的地上也算）："
+					and ("做法 " .. recipe_tag(r) .. " " .. r.zh .. "（craft；就地砌：at 寫砌在哪一格——它要佔的那一格，要是空的格子，做好就立在那裡；材料放在腳邊的地上也算）："
 						.. recipe_line(r))
 					or ("做法 " .. recipe_tag(r) .. " " .. r.zh .. "（craft）：" .. recipe_line(r))
 			end
@@ -621,7 +621,9 @@ local function build()
 	end
 	-- D70：用哪一樣取火、哪一樣柴是他寫的，世界不照表上的先後替他挑
 	by_key.fire.more[#by_key.fire.more + 1] = "生火（start_fire）用的取火的東西、柴、火絨都寫在 with；拿燒著的火、點著的火把或油燈引火，with 寫的是它的編號；"
-		.. "火生在哪裡：at 寫一格地是在那一格生一堆營火，target 寫灶、窯、柴堆、煉爐、鍛爐、火把、油燈的編號是把那一樣點著"
+		.. "火生在哪裡：at 寫一格地是在那一格生一堆營火，target 寫灶、窯、柴堆、煉爐、鍛爐、火把、油燈的編號是把那一樣點著；"
+		-- 只述事實：at 指的是哪一格（一局 83 次生火都把 at 寫成地面那一格實心的地；SPEC §4.2「座標指的是哪一格」）
+		.. "at 寫的是火要佔的那一格，要是空的格子——地面那一格是實心的，生在地上的火佔的是地面正上方那一格"
 	-- 井：數字從「挖到一半的井」的定義印
 	local well = core.registered_nodes["island_nodes:well_pit"]._well
 	-- 井水比溪水乾淨多少：從身體模型的水源表印（SPEC §4.1）

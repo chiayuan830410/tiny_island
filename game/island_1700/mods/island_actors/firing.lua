@@ -241,16 +241,13 @@ function M.put_down(st, entry, n, t, at, item)
 			return true
 		end
 	else
-		-- 那一格已經有一攤晾著的＝擺在一起；空的、底下站得住＝新擺一攤；其餘照實講那一格有什麼
+		-- 那一格已經有一攤晾著的＝擺在一起；空的、底下撐得住＝新擺一攤；其餘照實講那一格是什麼
+		-- （跟擺構件、生營火同一份判斷與回報句，SPEC §4.3 R12a／R12b）
 		p = at
 		if not site_at(p) then
-			local below = def_at(vector.offset(p, 0, -1, 0))
-			if core.get_node(p).name ~= "air" then
-				st.wake = island_refs.say.at_taken(p, island_refs.cell_zh(p), undone)
-				st.act = { kind = "idle" }
-				return true
-			elseif not (below and below.walkable) then
-				st.wake = island_refs.say.at_fact(p, "底下是空的，擺不住", undone)
+			local why = island_actors.cell_problem(st, "put_down", p, { floor_only = true })
+			if why then
+				st.wake = why
 				st.act = { kind = "idle" }
 				return true
 			end

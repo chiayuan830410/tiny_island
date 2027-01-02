@@ -173,7 +173,7 @@ for _, w in ipairs(island_items.WARES) do
 	U[w.fired] = (U[w.fired] and (U[w.fired] .. "；") or "")
 		.. ("%s坯晾乾以後，在柴堆或窯裡燒成的"):format(w.zh)
 		.. (U[w.fired] and "" or "；目前沒有派得上用場的地方")
-	U[w.raw] = ("黏土捏成的%s，還是濕的；放下（put_down，at 寫擺在哪一格）就是擺在地上晾，擺滿 %d 天乾透，拿起來再放下要從頭算；"
+	U[w.raw] = ("黏土捏成的%s，還是濕的；放下（put_down，at 寫擺在哪一格——坯要佔的那一格，地面正上方那一格空的格子）就是擺在地上晾，擺滿 %d 天乾透，拿起來再放下要從頭算；"
 		.. "也可以放進沒生火的窯裡晾（put_down，to 寫窯的編號）；沒乾透就放進火裡燒會炸裂；頭上沒有遮蔽的話淋到雨會化回黏土")
 		:format(w.zh, island_items.DRY_DAYS)
 	U[w.dry] = ("晾乾了的%s坯，還沒燒，一樣怕雨；放進堆好的柴堆或還沒生火的窯裡（put_down，to 寫柴堆或窯的編號），生火（start_fire，target 寫那個柴堆或窯的編號）燒過就是%s")
@@ -186,4 +186,4 @@ U["island_nodes:kiln"] = ("黏土和石塊就地砌成的窯，有頂，裡面�
 	.. "生火（start_fire，target 寫窯的編號）燒一輪要%s×%d（放在腳邊的地上也算），%s；窯裡的火雨澆不熄；"
 	.. "火熄了窯還在，可以再燒；東西從窯裡拿（pick_up）"):format(num(S.kiln.cap_kg), zh(S.kiln.fuel.item), S.kiln.fuel.n, burn_line(S.kiln))
 U["island_nodes:brick_wall"] = "磚用泥漿就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；不怕雨"
-U["island_nodes:tile_roof"] = "可以搭在高處當屋頂（place，at 寫搭在哪一格）；那一格的旁邊要先有柱子或牆撐著；頭上有它就淋不到雨"
+U["island_nodes:tile_roof"] = "可以搭在高處當屋頂" .. island_items.place_at("搭") .. "；那一格的旁邊要先有柱子或牆撐著；頭上有它就淋不到雨"

@@ -188,8 +188,8 @@ case("存放：竹架的東西在「上面」；拆掉架子東西落在地上�
 	T.eq(T.craft(st, "cabinet"), "沒寫做在哪一格，什麼也沒做", "沒寫 at")
 	T.check(T.craft(st, "cabinet", { at = vector.offset(east, 8, 0, 0) }):find("伸手搆不到，什麼也沒做$"), "那一格太遠：" .. tostring(st.wake))
 	local ground = vector.offset(east, 0, -1, 0)
-	T.check(T.craft(st, "cabinet", { at = ground }):find("^" .. T.at(ground):gsub("%p", "%%%0") .. " 那一格有.+，什麼也沒做$"),
-		"那一格有東西：不換一格、不往上疊：" .. tostring(st.wake))
+	T.eq(T.craft(st, "cabinet", { at = ground }), T.at(ground) .. " 那一格是實心的" .. island_refs.cell_zh(ground)
+		.. "，要做在空的格子裡，它正上方 " .. T.at(east) .. " 是空的，什麼也沒做", "那一格是地：不換一格、不往上疊")
 	T.eq(T.count(st, "island_items:plank"), 6, "三次都沒做，木板沒動")
 	local made = T.craft(st, "cabinet", { at = east })
 	T.check(made:find("^做好了：木櫃，立在 " .. T.at(east):gsub("%p", "%%%0") .. "，是 %[%d+%]$"), "木櫃就地做：" .. made)
@@ -245,7 +245,7 @@ case("竹梯：立在牆前面那一格、往上接；人站在梯子那一格�
 	local low, high = vector.offset(base, 0, 0, -1), vector.offset(base, 0, 1, -1)
 	T.check(placed(put(st, LADDER, low), "竹梯", low), "第一架：" .. tostring(st.wake))
 	-- 同一格再擺一次：那一格有東西＝照實講，世界不替他往上疊（R12）
-	T.eq(put(st, LADDER, low), T.at(low) .. " 那一格有竹梯，沒擺", "同一格不往上疊")
+	T.eq(put(st, LADDER, low), T.at(low) .. " 那一格有竹梯，要擺在空的格子裡，它正上方 " .. T.at(high) .. " 是空的，沒擺", "同一格不往上疊")
 	T.eq(T.count(st, LADDER), 1, "第二架還在身上")
 	T.check(placed(put(st, LADDER, high), "竹梯", high), "第二架寫上面那一格：" .. tostring(st.wake))
 	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, LADDER, "牆前面那一格是梯子")
