@@ -185,9 +185,13 @@ def build_people(calls, t_from, t_to):
         except ValueError:
             snap = {}
         it = c['intent']
+        # with／at／count 是 D70 之後才有的欄位，舊紀錄沒有就是空的；gloss＝遊戲端送來的編號對照
+        # （[301]→[301] 流水，只進紀錄），舊紀錄也沒有，那就照原樣顯示
         people.setdefault((c.get('ship') or '?', c['name']), []).append({
             't_req': c['t'] - (c.get('dur_ms') or 0) / 1000, 't': c['t'],
             'action': it.get('action'), 'target': it.get('target') or '', 'to': it.get('to') or '',
+            'with': it.get('with') or '', 'at': it.get('at') or '', 'count': it.get('count') or '',
+            'gloss': c.get('gloss') or {},
             'just': snap.get('剛剛', ''), 'body': body_list(snap),
         })
     for ds in people.values():
@@ -196,6 +200,19 @@ def build_people(calls, t_from, t_to):
             # 第 i 個決定的結果＝同一人下一次快照的「剛剛」；最後一個決定還沒看到結果
             d['outcome'] = ds[i + 1]['just'] if i + 1 < len(ds) else None
     return people
+
+
+INTENT_FIELDS = (('target', ' → '), ('to', '｜對 '), ('with', '｜用 '), ('at', '｜在 '), ('count', '｜數量 '))
+
+
+def intent_text(d):
+    """一個決定給人看的寫法：drink → [301] 流水。有編號對照就補名字，沒有（舊紀錄）照原樣。"""
+    out = d['action'] or '?'
+    for f, sep in INTENT_FIELDS:
+        v = d.get('gloss', {}).get(f) or d.get(f)
+        if v:
+            out += sep + v
+    return out
 
 
 def judge(ds, rules):
@@ -216,13 +233,15 @@ def judge(ds, rules):
             else:
                 cats.add(cat)
                 ms.extend(m)
-        key = (d['action'], d['target'] or d['to'])
+        # 編號固定，同一個對象同一個號；target 寫座標、at 不同時不是同一件事，所以鍵帶上 at
+        key = (d['action'], d['target'] or d['to'], d.get('at', ''))
         run_len = run_len + 1 if key == run_key else 1
         run_key = key
         went_ok = bool(cats & {'ok', 'progress'})
         if (run_len >= th['repeat_min_count'] and d['action'] not in th['repeat_exempt_actions']
                 and (not went_ok or d['action'] in th['repeat_even_if_ok_actions'])):
             cats.add('repeat')
+            d['repeat_text'] = intent_text(d)
         if d['action'] == 'sleep' and any(w in b for b in d['body'] for w in th['severe_body']):
             cats.add('sleep_severe')
         d['cats'], d['milestones'] = cats, ms
@@ -327,6 +346,15 @@ def analyze(calls, log, rules, t_from, t_to):
         for u in judge(ds, rules):
             unknown[u] = unknown.get(u, 0) + 1
     th = rules['thresholds']
+    rep = {}
+    for key, ds in people.items():
+        for d in ds:
+            if d.get('repeat_text'):
+                e = rep.setdefault(d['repeat_text'], {'n': 0, 'who': set()})
+                e['n'] += 1
+                e['who'].add(label[key])
+    repeats = [{'text': t, 'n': e['n'], 'who': sorted(e['who'])}
+               for t, e in sorted(rep.items(), key=lambda x: (-x[1]['n'], x[0]))][:th['top_repeats']]
 
     persons = []
     for key in sorted(people, key=lambda k: (list(ships).index(k[0]) if k[0] in ships else 9, k[1])):
@@ -407,7 +435,7 @@ def analyze(calls, log, rules, t_from, t_to):
         top[c] = ranked[:th['top_people']]
 
     return {'from': t_from, 'to': t_to, 'summary': summary, 'persons': persons, 'totals': tot,
-            'categories': cat_tot, 'top': top, 'milestones': ms_tot, 'actions': actions,
+            'categories': cat_tot, 'top': top, 'repeats': repeats, 'milestones': ms_tot, 'actions': actions,
             'unknown': unknown, 'n_decisions': n_dec, 'n_judged': n_judged, 'n_wasted': n_wasted,
             'latency': {'median': summary['模型延遲中位數（秒）'], 'p90': summary['模型延遲 p90（秒）'],
                         'n': len(dur)},
@@ -497,6 +525,12 @@ def render(r, rules, tz, compare=None):
         w('| %s | %s | %d | %s | %s |' % (c['label'], '是' if c['wasted'] else '否', n,
                                         pct(n, r['n_judged']), who or '—'))
     w('')
+    if r['repeats']:
+        w('重複最多的決定（動作 → 對象，編號後面是當時的名字；舊紀錄沒有名字對照就只有編號）：')
+        w('')
+        for e in r['repeats']:
+            w('- %s × %d（%s）' % (e['text'], e['n'], '、'.join(e['who'])))
+        w('')
     w('| 人 | 決定數 | 白做 | 白做 % |')
     w('|---|---|---|---|')
     for p in r['persons']:
@@ -505,10 +539,13 @@ def render(r, rules, tz, compare=None):
     th = rules['thresholds']
     w('**算法**：第 n 個決定的結果＝同一人第 n+1 次快照的「剛剛」欄。「剛剛」用「；」切成句，'
       '每句照 `tools/playreport/rules.json` 的 outcomes 表（regex → 類別）歸類。另外兩類看前後文：'
-      '**重複**＝同一人連續第 %d 次起做同一個動作＋同一個對象（%s 不算；其他動作要那次結果不是「成了」或「走了一段」才算——一路往東走、每段都到了是在趕路——但 %s 就算成了也算）；'
+      '**重複**＝同一人連續第 %d 次起做同一個動作＋同一個對象（編號相同才算同一個；`at` 不同算不同件事）（%s 不算；其他動作要那次結果不是「成了」或「走了一段」才算——一路往東走、每段都到了是在趕路——但 %s 就算成了也算）；'
       '**渴餓嚴重時去睡**＝選 sleep 時「身體」欄有 %s。'
       % (th['repeat_min_count'], '、'.join(th['repeat_exempt_actions']),
          '、'.join(th['repeat_even_if_ok_actions']), '／'.join(th['severe_body'])))
+    w('')
+    w('**編號三類**（D70，量模型多久學會寫編號、分辨搆不搆得到）：「沒寫編號」「伸手搆不到」「寫的號不是這個動作用的東西」對的是 '
+      '`island_actors/refs.lua` 的回報句（R1–R13）；這是編號制之後才有的句型，舊紀錄這三類都是 0，不是模型做得好。')
     w('')
 
     # 3
@@ -607,7 +644,7 @@ def main(argv=None):
     if a.out:
         write_text(a.out, md)
         data = {k: r[k] for k in ('from', 'to', 'summary', 'totals', 'categories', 'milestones', 'actions',
-                                  'unknown', 'latency', 'cost', 'persons')}
+                                  'unknown', 'latency', 'cost', 'persons', 'repeats')}
         write_text(re.sub(r'\.md$', '', a.out) + '.json', json.dumps(data, ensure_ascii=False, indent=1, default=list))
     else:
         sys.stdout.write(md)

@@ -10,15 +10,13 @@ local SPEAK_S_PER_CHAR = 0.4 -- 說話每個字多久（模擬秒；SPEC §5 對
 local SPEAK_MIN_S = 1.5     -- 再短的話也要這麼久（模擬秒）
 local ADD_FUEL_S = 60       -- 添柴：把一根柴放進燒著的火（模擬秒；1 分鐘）【假設】
 local COOK_S = 1800         -- 煮一鍋飯（模擬秒；30 分鐘）【假設】
-local CRAFT_FAIL_S = 1440   -- 對不上配方、白忙一場（模擬秒；24 分鐘）【假設】
 local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 安一件 18 分鐘）【假設】
-local PLACE_S = 1080        -- 安一個構件（模擬秒；18 分鐘；SPEC §4.3 每件數十分鐘）【假設】
 local PLACE_LOOSE_S = 60     -- 擺一件整個拿得起來的東西（草蓆、籃子、火把…，方塊資料 _portable；模擬秒）【假設】：放下而已，不是安裝
 local DIG_S = 720           -- 挖一格土（模擬秒；12 分鐘）【假設】
 island_actors.HANDOVER_S = 1.5  -- 遞東西、放進箱子（模擬秒）
 
 local short_zh = island_actors.short_zh
-local FIT_IN = island_actors.FIT_IN
+local Rf = island_refs -- 編號與回報句（SPEC §4.2、§4.3，D70）
 
 function island_actors.attach_body(st, weight, age)
 	-- 編號當亂數身分：同一個人每次擲骰各自獨立，不同人不共用一條亂數（SPEC §7）
@@ -86,7 +84,7 @@ local function die(st, cause)
 	end
 	local pos = st.obj:get_pos()
 	for _, it in ipairs(st.held) do
-		island_items.drop(pos, it.name, it.count or 1, it.used, it.hw)
+		island_items.drop(pos, it.name, it.count or 1, it.used, it.hw, it.no)
 	end
 	if st.carcass then -- 扛著的屍體落在原地（SPEC §3.6）
 		island_carcass.place(pos, st.carcass)
@@ -207,7 +205,7 @@ island_actors.EFFORT = EFFORT
 -- 動作上沒寫 effort 的狀態（狀態本身就說明了在做什麼）
 local KIND_EFFORT = {
 	idle = EFFORT.wait, sleep = EFFORT.sleep, walk = EFFORT.walk, chop = EFFORT.chop_tree,
-	hunt = EFFORT.hunt, pickup = EFFORT.pick_up, drinkarrive = EFFORT.drink,
+	hunt = EFFORT.hunt, pickup = EFFORT.pick_up,
 	down = EFFORT.rest, -- 倒在地上不省人事（受傷分支）：照躺著歇算
 }
 -- 泡在水裡時換成這一級的狀態：在水裡「走」＝划水
@@ -250,6 +248,11 @@ island_clock.on_tick(function(dt)
 				env.light = island_actors.light_at(st.obj:get_pos())
 				-- 延燒的火焰有多近（SPEC §4.1 燒傷）
 				env.heat = island_fire and island_fire.heat_at(st.obj:get_pos()) or nil
+				-- 身體佔著一格燒著的火（營火、灶、火焰）＝人在火裡，用同一個數字（SPEC §4.1 燒傷）
+				st.in_fire = island_actors.body_in_fire(st)
+				if st.in_fire then
+					env.heat = "flame"
+				end
 				env.clo_extra = island_items.extra_clo(st.held) -- 身上帶著的衣服（SPEC §4.1）
 				env.bed_c = island_actors.bed_warm_at(st.obj:get_pos())
 			end
@@ -315,7 +318,9 @@ island_clock.on_tick(function(dt)
 					st.heat_alerted = heat
 				elseif heat and st.heat_alerted ~= heat then
 					st.heat_alerted = heat
-					st.wake = heat == "flame" and "火燒到身上了" or "火燒到身邊了，熱得皮膚發痛"
+					-- 壓到的是哪一堆火講得出來就講（他睡在營火上，醒來要知道燒他的是腳邊那堆營火）
+					st.wake = heat == "flame" and ((st.in_fire and ("身體碰到" .. st.in_fire .. "，") or "") .. "火燒到身上了")
+						or "火燒到身邊了，熱得皮膚發痛"
 					if k ~= "idle" then
 						st.act = { kind = "idle" }
 						st.obj:set_properties({ nametag = island_actors.label(st) })
@@ -459,7 +464,7 @@ function island_actors.take_units(st, itemname, count)
 			return name == itemname
 		end, true)
 		local n = math.min(count, it.count or 1)
-		out[#out + 1] = { count = n, used = it.used, hw = it.hw }
+		out[#out + 1] = { count = n, used = it.used, hw = it.hw, no = it.no }
 		it.count = (it.count or 1) - n
 		if it.count <= 0 then
 			drop_entry(st, it)
@@ -526,7 +531,8 @@ function island_actors.fits(st, itemname)
 end
 
 -- used＝那一件用掉多少、hw＝柄用掉幾成（用過的工具一件一筆，不跟別的疊）
-local function add_raw(st, itemname, count, used, hw)
+-- no＝用過的工具那一件的編號（SPEC §4.2「編號」，D70）：換手、撿起來都帶著
+local function add_raw(st, itemname, count, used, hw, no)
 	if island_items.fresh(used, hw) then
 		for _, it in ipairs(st.held) do
 			if it.name == itemname and island_items.fresh(it.used, it.hw) and not it.worn then
@@ -534,9 +540,9 @@ local function add_raw(st, itemname, count, used, hw)
 				return
 			end
 		end
-		used, hw = nil, nil
+		used, hw, no = nil, nil, nil
 	end
-	st.held[#st.held + 1] = { name = itemname, count = count, used = used, hw = hw }
+	st.held[#st.held + 1] = { name = itemname, count = count, used = used, hw = hw, no = no }
 end
 island_actors.add_raw = add_raw
 
@@ -545,26 +551,35 @@ function island_actors.add_note(st, text)
 	st.note = st.note and (st.note .. "；" .. text) or text
 end
 
--- 東西入手。拿不動的部分落在腳邊（東西不會憑空消失，也不會憑空背得動）
-function island_actors.add_to_held(st, itemname, count, used, hw)
+-- 東西入手。拿不動的部分落在腳邊（東西不會憑空消失，也不會憑空背得動）；
+-- 回報只述事實：落下的是什麼、幾個、落在哪一格、那一堆的編號（SPEC §3.5.1 負重，D70）。
+-- 一個動作裡同一堆落了好幾次（收成一格一格入手）：合成一句、個數加起來
+function island_actors.add_to_held(st, itemname, count, used, hw, no)
 	local fit = math.min(count, island_actors.fits(st, itemname))
 	if fit > 0 then
-		add_raw(st, itemname, fit, used, hw)
+		add_raw(st, itemname, fit, used, hw, no)
 	end
 	if fit < count then
 		local pos = st.obj and st.obj:get_pos()
-		if pos then
-			island_items.drop(pos, itemname, count - fit, used, hw)
+		local zh = island_actors.item_zh(itemname):gsub("（.*）", "")
+		if not pos then
+			island_actors.add_note(st, "身上拿不動了，多的" .. zh .. "落在腳邊")
+			return
 		end
-		island_actors.add_note(st, "身上拿不動了，多的" .. island_actors.item_zh(itemname):gsub("（.*）", "") .. "落在腳邊")
-	end
-end
-
--- 同一件東西換個樣子（水囊滿↔空）：還是那一件，磨損跟著走
-local function swap_held(st, from, to)
-	local got = island_actors.take_units(st, from, 1)
-	if got then
-		island_actors.add_to_held(st, to, 1, got[1].used, got[1].hw)
+		local obj = island_items.drop(pos, itemname, count - fit, used, hw, no)
+		local pile_no = Rf.dropped_no(obj, pos, itemname, not island_items.fresh(used, hw) and no or nil)
+		local key = itemname .. "@" .. Rf.xyz(pos) .. "#" .. tostring(pile_no)
+		local was = st.fell and st.fell[key]
+		local at = was and st.note and st.note:find(was.text, 1, true)
+		local n = (at and was.n or 0) + (count - fit)
+		local text = Rf.say.heavy(zh, n, pos, pile_no)
+		if at then
+			st.note = st.note:sub(1, at - 1) .. text .. st.note:sub(at + #was.text)
+		else
+			island_actors.add_note(st, text)
+		end
+		st.fell = st.fell or {}
+		st.fell[key] = { n = n, text = text }
 	end
 end
 
@@ -662,69 +677,147 @@ local function at_hand(pos, kinds)
 end
 island_actors.at_hand = at_hand
 
--- 身上的裝水容器（SPEC §3.5.1，認容器表、不比名字）。
--- held_water：身上裝著水的（生水、燒開過的都算）；held_fillable：還裝得下的（空的，或鍋裡沒滿）。
--- 對象裡寫了哪一種就用那一種，沒寫照容器表的順序。keep(c)＝只看哪些容器。
--- 回傳 容器, 那一樣物品的名字
-local function held_pick(st, target, match, keep)
-	local first_c, first_name
-	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		if not keep or keep(c) then
-			for _, it in ipairs(st.held) do
-				if match(c, it.name) then
-					if target and target ~= "" and (target:find(c.zh, 1, true)
-						or (c.short and target:find(c.short, 1, true))) then
-						return c, it.name
-					end
-					first_c, first_name = first_c or c, first_name or it.name
+-- ------------------------------------------------------------------
+-- 編號（SPEC §4.2「編號與座標」、§4.3「對象怎麼寫」，D70）：這個檔的每個動作都是
+-- 「用 island_refs.query 把欄位解成東西 → 量搆不搆得到 → 做，或照 island_refs.say 回報」。
+-- 世界不挑對象、不補步驟、不走過去、不換來源；回報句只在 refs.lua 組。下面是幾個動作共用的小工具
+-- ------------------------------------------------------------------
+
+-- 身上、容器裡、地上的一行是哪一種物品（不是物品的東西＝nil）
+local function item_of(thing)
+	return (thing.kind == "held" or thing.kind == "stored" or thing.kind == "drop") and thing.name or nil
+end
+local function in_group(name, group)
+	local def = name and core.registered_items[name]
+	return def ~= nil and def.groups ~= nil and (def.groups[group] or 0) > 0
+end
+-- 那樣東西現在那一格的方塊：位置, 方塊名, 方塊定義（不在了＝nil）
+local function node_of(thing)
+	local p = Rf.where(thing)
+	if not p or item_of(thing) then
+		return nil
+	end
+	local name = core.get_node(p).name
+	return p, name, core.registered_nodes[name]
+end
+-- 對象該是燒著的火、卻不是：那一格沒了＝R4；快照上燒著的灶、窯、爐現在熄了＝照實講它熄了
+-- （一堆火自己熄了在 island_refs 解編號時就講了）；本來就不是火＝R6
+local function not_burning(q, fire, at, kind_zh)
+	if fire.kind == "fire" and not at then
+		q.err = Rf.say.gone(fire, q:undone_zh())
+		return q:fail()
+	elseif fire.fire and at and core.get_item_group(core.get_node(at).name, "fire") == 0 then
+		q.err = Rf.say.fire_out(fire, q:undone_zh())
+		return q:fail()
+	end
+	return q:wrong(fire, kind_zh)
+end
+-- 方塊符不符合 spec（"group:fire" 或方塊名；配方的場所欄就是這樣寫的）
+local function node_is(name, spec)
+	local g = spec:match("^group:(.+)$")
+	if g then
+		return core.get_item_group(name, g) > 0
+	end
+	return name == spec
+end
+
+-- 從指定的那一筆拿走 n 個（那一筆不夠＝nil）。回傳 { count=, used=, hw=, no= }
+local function take_n(st, entry, n)
+	if not entry or (entry.count or 1) < n or entry.worn then
+		return nil
+	end
+	local out = { count = n, used = entry.used, hw = entry.hw, no = entry.no }
+	entry.count = (entry.count or 1) - n
+	if entry.count <= 0 then
+		drop_entry(st, entry)
+	end
+	return out
+end
+island_actors.take_n = take_n
+
+-- 指定的那一筆換個樣子（水囊滿↔空）：還是那一件，磨損與編號跟著走
+local function swap_entry(st, entry, to)
+	local got = take_n(st, entry, 1)
+	if got then
+		island_actors.add_to_held(st, to, 1, got.used, got.hw, got.no)
+	end
+end
+
+-- with 欄照角色分（同 q:with；多一樣：many＝這個角色可以寫好幾行，例如同一種材料身上一行、地上一堆）。
+-- roles＝{ { id=, zh=, is=function(thing), optional=, many= }, … }；每個編號給第一個對得上、還沒滿的角色。
+-- 回傳 { id = thing 或 { thing, … } }；寫了用不上的、少了必要的一類＝nil（q.err 是回報句）
+local function with_roles(q, roles)
+	local list = q:with_all()
+	if not list then
+		return nil
+	end
+	local got = {}
+	for _, thing in ipairs(list) do
+		local placed = false
+		for _, role in ipairs(roles) do
+			if (role.many or not got[role.id]) and role.is(thing) then
+				if role.many then
+					got[role.id] = got[role.id] or {}
+					table.insert(got[role.id], thing)
+				else
+					got[role.id] = thing
 				end
+				placed = true
+				break
 			end
 		end
-	end
-	return first_c, first_name
-end
-
--- 對象指名了哪一種裝水的容器（認法同 names.lua；要寫出完整的名字才算——「喝水」的「水」不算指名水囊）。
--- 回傳那一種容器（容器表的一列）或 nil
-function island_actors.container_named(text)
-	local keys, of = {}, {}
-	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		keys[#keys + 1], of[c.empty] = c.empty, c
-	end
-	local i = island_actors.pick_named(text or "", island_actors.entries_of(keys), keys,
-		{ strict = true, extra = island_actors.item_vocab() })
-	return i and of[keys[i]]
-end
-
--- 對象欄講到了哪一種裝水的容器：完整的名字，或回報裡的簡稱（「鍋」，容器表的 short）
-function island_actors.container_mentioned(text)
-	if island_actors.container_named(text) then
-		return true
-	end
-	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		if c.short and next(island_actors.mentions(text or "", { { key = 1, names = { c.short } } }, island_actors.item_vocab())) then
-			return true
+		if not placed then
+			return q:unused(thing)
 		end
 	end
-	return false
+	for _, role in ipairs(roles) do
+		if not got[role.id] and not role.optional then
+			return q:lacks(role.zh, role.is)
+		end
+	end
+	return got
 end
 
-function island_actors.held_water(st, target, keep)
-	return held_pick(st, target, function(c, name)
-		local w = island_items.WATER_ITEM[name]
-		return w and w.c == c
-	end, keep)
+-- with 只寫一樣的動作（柴、撲火的東西、刻字的刀）：沒寫＝R9（列出身上那一類，不替他挑）；
+-- 寫的不是那一類＝R6。回傳那一樣；不成＝nil（q.err 是回報句）
+local function with_one(q, role_zh, is, kind_zh)
+	if not tostring(q.intent.with or ""):match("%S") then
+		return q:lacks(role_zh, is)
+	end
+	local t = q:one("with")
+	if t and not is(t) then
+		q:wrong(t, kind_zh or role_zh)
+		return nil
+	end
+	return t
 end
 
-function island_actors.held_fillable(st, target, keep)
-	return held_pick(st, target, function(c, name)
-		local w = island_items.WATER_ITEM[name]
-		return name == c.empty or (w and w.c == c and w.n < c.steps)
-	end, keep)
+-- ------------------------------------------------------------------
+-- 水：喝、裝、倒（SPEC §4.3 喝水／裝水、§3.5.1 倒水）
+-- ------------------------------------------------------------------
+-- 這一樣物品是哪一種裝水的容器：容器表的一列, 裡面的水（{ n, l, boiled }；空的＝nil）。不是容器＝nil
+local function container_of(name)
+	local w = island_items.WATER_ITEM[name]
+	if w then
+		return w.c, w
+	end
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if c.empty == name then
+			return c, nil
+		end
+	end
 end
+island_actors.container_of = container_of
 
--- 把一個容器裡的東西換成另一樣（空的、第幾格、生的或燒開過的）：還是同一件，磨損跟著走（SPEC §4.6）
-local swap = swap_held
+-- 水那一行（流水、大海、井）現在是哪一種水："fresh"／"sea"／"well"；那一格已經不是水＝nil
+local function water_kind(thing)
+	local p = Rf.where(thing)
+	local name = p and core.get_node(p).name
+	if not name then
+		return nil
+	end
+	return FRESH[name] and "fresh" or SEAW[name] and "sea" or WELL[name] and "well" or nil
+end
 
 local HAND_DRINK_L = 1.2 -- 蹲在溪邊、井邊捧水喝，一次喝多少（公升）
 local SEA_DRINK_L = 1.0  -- 捧海水喝，一次喝多少（公升）；回報照這個數講
@@ -756,12 +849,14 @@ local function drink_timed(st, litres, source, hand, wake_of)
 		end }
 end
 
--- 喝掉一格：回報講明喝的是哪一樣、燒開過沒有、喝完還渴不渴、還剩多少（一筒竹筒不夠很渴的人喝）。
+-- 喝掉 entry 那一筆容器裡的一格：回報講明喝的是哪一樣、燒開過沒有、喝完還渴不渴、還剩多少（一筒竹筒不夠很渴的人喝）。
 -- 那一格一開始就從容器倒出來（容器一格一格記，記不了半囊；被打斷沒喝完的算灑了，SPEC §4.3）
-local function drink_container(st, c, name)
+local function drink_container(st, entry)
+	local name = entry.name
 	local w = island_items.WATER_ITEM[name]
+	local c = w.c
 	local left = w.n - 1
-	swap(st, name, island_items.water_item(c, left, w.boiled))
+	swap_entry(st, entry, island_items.water_item(c, left, w.boiled))
 	local l = c.step_l or c.water_l
 	local kind = w.boiled and "燒開過的水" or "水"
 	local short = (c.short or c.zh) -- 「鐵鍋」講成「鍋」
@@ -776,242 +871,198 @@ local function drink_container(st, c, name)
 	end)
 end
 
--- 用掉身上某個容器裡的一格水（拿去餵孩子；SPEC §4.7）。回傳 容器, 幾公升, 燒開過沒有
-function island_actors.use_water(st, name)
-	local w = island_items.WATER_ITEM[name]
+-- 用掉 entry 那一筆容器裡的一格水（拿去餵孩子；SPEC §4.7）。回傳 容器, 幾公升, 燒開過沒有
+function island_actors.use_water(st, entry)
+	local w = island_items.WATER_ITEM[entry.name]
 	local c = w.c
-	swap(st, name, island_items.water_item(c, w.n - 1, w.boiled))
+	swap_entry(st, entry, island_items.water_item(c, w.n - 1, w.boiled))
 	return c, c.step_l or c.water_l, w.boiled
 end
 
--- 喝水。回饋必須講明來源（溪水／水囊、竹筒、鍋／海水），不然角色會把帳記錯
--- （陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
-function island_actors.do_drink(st, target)
-	local pos = st.obj:get_pos()
-	st.act = { kind = "idle" } -- 喝得到的分支會換成「正在喝」（SPEC §4.3 喝水照量算時間）
-	-- 對象指名了哪一種容器（要寫出完整的名字）：就喝那個容器裡的，不因為旁邊有溪水就改喝溪水（SPEC §4.3「對象怎麼認」）
-	local only = island_actors.container_named(target)
-	local fw = not only and at_hand(pos, FRESH)
-	local well = not only and at_hand(pos, WELL)
-	local sw = not only and at_hand(pos, SEAW)
-	local c, name = island_actors.held_water(st, target, only and function(x) return x == only end)
-	if fw then
-		drink_timed(st, HAND_DRINK_L, "stream", nil, function(st2) return "捧起溪水喝了，" .. thirst_after(st2) end)
-	elseif well then
-		drink_timed(st, HAND_DRINK_L, "well", nil, function(st2) return "打起井水喝了，" .. thirst_after(st2) end)
-	elseif c then
-		-- 附近沒淡水：喝身上容器裡的水
-		drink_container(st, c, name)
-	elseif sw then
+-- 喝水：喝的就是 target 寫的那一樣（SPEC §4.3 喝水，D70）。回饋必須講明來源（溪水／水囊、竹筒、鍋／海水），
+-- 不然角色會把帳記錯（陳石事件：在海邊喝到海水，誤以為水囊是鹹的，抱著滿水囊渴死）。
+island_actors.ACT.drink = function(st, intent)
+	local q = Rf.query(st, intent, "drink")
+	local src = q:target()
+	if not src then
+		return q:fail()
+	end
+	if item_of(src) then
+		if not container_of(src.name) then
+			return q:wrong(src)
+		end
+		if not q:on_me(src) then
+			return q:fail()
+		end
+		local entry = Rf.entry(st, src)
+		if not island_items.WATER_ITEM[entry.name] then
+			return q:wrong(src) -- 空的容器：不是裝著水的容器
+		end
+		drink_container(st, entry)
+		return
+	end
+	if src.kind ~= "water" and src.kind ~= "well" then
+		return q:wrong(src)
+	end
+	if not q:reach(src) then
+		return q:fail()
+	end
+	local kind = water_kind(src)
+	if src.kind == "well" and not kind then
+		return q:wrong(src) -- 還沒挖到水的井
+	elseif not kind then
+		q.err = Rf.say.gone(src, q:undone_zh())
+		return q:fail()
+	end
+	if kind == "sea" then
 		drink_timed(st, SEA_DRINK_L, "sea", nil, function()
 			return ("捧起海水喝了約 %s 公升，又鹹又苦，更渴了"):format(island_items.fmt_l(SEA_DRINK_L))
 		end)
 		island_actors.remember(st, "海水又鹹又苦，喝了更渴")
-	elseif only then
-		st.wake = island_actors.held_fillable(st, nil, function(x) return x == only end)
-			and (only.zh .. "是空的") or ("身上沒有" .. only.zh)
+	elseif kind == "well" then
+		drink_timed(st, HAND_DRINK_L, "well", nil, function(st2) return "打起井水喝了，" .. thirst_after(st2) end)
 	else
-		st.wake = "身邊沒有水，身上也沒有水"
+		drink_timed(st, HAND_DRINK_L, "stream", nil, function(st2) return "捧起溪水喝了，" .. thirst_after(st2) end)
 	end
 end
 
--- 倒水（SPEC §3.5.1「倒水」）：把 src 這種容器裡的水倒進 dst 這種容器。帳面以整公升記（容器表的 pour_l）：
--- 一格的容器（水囊、竹筒）整個倒空、整個倒滿；鍋一公升一公升算。兩邊對不齊就湊整數個
--- （兩筒竹筒倒滿一個水囊、一個水囊倒滿兩個竹筒）。dst＝nil：照 target 挑一個空的閉口容器（從鍋裡倒的舊寫法）
-local function gcd(a, b)
-	while b > 0 do
-		a, b = b, a % b
+-- 倒水（SPEC §3.5.1「倒水」）：把 src 那一筆容器裡的水倒進 dst 那一筆容器——就是這一個倒進那一個，
+-- 倒到滿或倒完為止，世界不替他湊整數個。帳面以整公升記（容器表的 pour_l）；
+-- 一格的容器（水囊、竹筒）只有滿和空：倒不滿、倒不完的＝照實講、沒倒（容器記不了零頭，SPEC §3.5.1）
+local function pour(st, q, src_t, dst_t)
+	q:undone("沒倒")
+	local se, de = Rf.entry(st, src_t), Rf.entry(st, dst_t)
+	local src, w = container_of(se.name)
+	local dst, dw = container_of(de.name)
+	if not w then
+		return q:fact(src_t, "是空的，沒有水可以倒")
 	end
-	return a
-end
-local function pour(st, src, dst, target)
-	local function only(c)
-		return function(x) return x == c end
+	local room = dst.steps > 1 and (dst.steps - (dw and dw.n or 0)) * dst.pour_l or (dw and 0 or dst.pour_l)
+	if room <= 0 then
+		return q:fact(dst_t, "已經是滿的，倒不進去")
 	end
-	local sshort = src.short or src.zh
-	local _, src_name = island_actors.held_water(st, nil, only(src))
-	if not src_name then
-		return island_actors.held_fillable(st, nil, only(src)) and (sshort .. "是空的，沒有水可以倒")
-			or ("身上沒有" .. src.zh)
+	local sshort, dshort = src.short or src.zh, dst.short or dst.zh
+	if sshort == dshort then
+		-- 兩口都叫「鍋」：講全名才分得出哪一口（鐵鍋、陶鍋）；同一種的兩口，倒進去的那一口叫「另一口」
+		sshort, dshort = src.zh, dst.zh == src.zh and ("另一口" .. dst.zh) or dst.zh
 	end
-	local w = island_items.WATER_ITEM[src_name]
-	local dst_name
-	if dst then
-		local want = dst
-		dst, dst_name = island_actors.held_fillable(st, nil, only(want))
-		if not dst then
-			return island_actors.held_water(st, nil, only(want)) and (want.zh .. "已經是滿的，倒不進去")
-				or ("身上沒有" .. want.zh)
-		end
-	else
-		dst, dst_name = island_actors.held_fillable(st, target, function(c)
-			return c ~= src and not c.open_top
-		end)
-		if not dst then
-			return "身上沒有空的" .. island_items.water_container_names("、", island_items.closed_container)
-		end
+	local have = src.steps > 1 and w.n * src.pour_l or src.pour_l
+	-- 這一次倒幾公升：倒到滿或倒完為止，而且兩邊都要是整格（帳面整公升，容器記不了零頭）；
+	-- 一格的容器（水囊、竹筒、玻璃瓶）只能整個倒空、整個倒滿
+	local unit = src.pour_l
+	while unit % dst.pour_l ~= 0 do
+		unit = unit + src.pour_l -- 兩邊一格的公升數的最小公倍數
 	end
-	local dshort = dst.short or dst.zh
-	local dw = island_items.WATER_ITEM[dst_name] -- 目的容器裡原有的水（一格的容器一定是空的＝nil）
-	-- 來源有幾公升（帳面）、目的還裝得下幾公升；一格的容器幾個一起算
-	local have = src.steps > 1 and w.n * src.pour_l or held_count(st, src_name) * src.pour_l
-	local room = dst.steps > 1 and (dst.steps - (dw and dw.n or 0)) * dst.pour_l
-		or held_count(st, dst.empty) * dst.pour_l
-	-- 這一次倒幾公升：兩邊都是整數個的最小量；鍋倒鍋＝倒得下多少倒多少
-	local l = src.pour_l * dst.pour_l / gcd(src.pour_l, dst.pour_l)
-	if src.steps > 1 and dst.steps > 1 then
-		l = math.min(have, room)
+	local l = math.floor(math.min(have, room) / unit + 1e-9) * unit
+	if dst.steps == 1 and l ~= dst.pour_l then
+		return q:plain(src.steps > 1 and have < dst.pour_l and (sshort .. "裡的水不夠倒滿一個" .. dst.zh)
+			or src.pour_l > dst.pour_l and (src.steps > 1
+				and ("一個%s裝不下%s的一格水（一格 %s 公升）"):format(dst.zh, sshort, island_items.fmt_l(src.pour_l))
+				or ("一個%s裝不下一個%s的水"):format(dst.zh, src.zh))
+			or ("一個%s的水倒不滿%s"):format(src.zh, dst.zh))
+	end
+	if src.steps == 1 and l ~= src.pour_l then
+		return q:plain(room < src.pour_l
+			and ("%s裡只裝得下 %s 公升，一個%s的水倒不完"):format(dshort, island_items.fmt_l(room), src.zh)
+			or ("一個%s的水湊不滿%s的一格（一格 %s 公升）"):format(src.zh, dshort, island_items.fmt_l(dst.pour_l)))
+	end
+	if l <= 0 then
+		return q:plain(("%s一格 %s 公升、%s一格 %s 公升，湊不成整格"):format(sshort, island_items.fmt_l(src.pour_l),
+			dshort, island_items.fmt_l(dst.pour_l)))
 	end
 	local n_src, n_dst = l / src.pour_l, l / dst.pour_l
-	if have < l then
-		return src.steps > 1 and (sshort .. "裡的水不夠倒滿一個" .. dst.zh)
-			or ("一個%s的水倒不滿%s，要 %d 個裝著水的%s"):format(src.zh, dst.zh, n_src, src.zh)
-	end
-	if room < l then
-		return dst.steps > 1
-			and ("%s裡只裝得下 %s 公升，一個%s的水倒不完，沒倒"):format(dshort, island_items.fmt_l(room), src.zh)
-			or ("一個%s的水要 %d 個空的%s才裝得完，身上空的不夠，沒倒"):format(src.zh, n_dst, dst.zh)
-	end
 	-- 生水和燒開過的水混在一起算生水；倒進空容器跟著來源
 	local boiled = w.boiled and (not dw or dw.boiled)
 	local mixed = dw and dw.boiled ~= w.boiled
-	if src.steps > 1 then
-		swap(st, src_name, island_items.water_item(src, w.n - n_src, w.boiled))
-	else
-		for _ = 1, n_src do
-			swap(st, src_name, src.empty)
-		end
-	end
+	local left = src.steps > 1 and w.n - n_src or 0
+	swap_entry(st, se, src.steps > 1 and island_items.water_item(src, left, w.boiled) or src.empty)
+	-- 來源那一筆換過樣子之後，目的那一筆重新找（同一行只剩一個時那一筆已經換了位置）
+	de = Rf.entry(st, dst_t)
 	local said = ("把%s裡的%s倒進%s"):format(sshort, w.boiled and "燒開過的水" or "水", dshort)
 	if dst.steps > 1 then
 		local n = (dw and dw.n or 0) + n_dst
-		swap(st, dst_name, island_items.water_item(dst, n, boiled))
-		said = said .. ("，%s裡現在有 %s 公升%s"):format(dshort, island_items.fmt_l(n * dst.step_l),
+		swap_entry(st, de, island_items.water_item(dst, n, boiled))
+		said = said .. ("，倒了 %s 公升，%s裡現在有 %s 公升%s"):format(island_items.fmt_l(l), dshort,
+			island_items.fmt_l(n * dst.step_l),
 			mixed and "水（生水和燒開過的水混在一起，算生水）" or boiled and "燒開過的水" or "水")
 	else
-		for _ = 1, n_dst do
-			swap(st, dst.empty, island_items.water_item(dst, 1, boiled))
-		end
+		swap_entry(st, de, island_items.water_item(dst, 1, boiled))
 		-- 實際倒出來的比裝進去的多（鍋 2 公升倒滿 1.8 公升的水囊）：多的灑了
-		local out_l = src.steps > 1 and l or n_src * src.water_l
-		said = said .. (n_dst > 1 and ("，%d 個%s都裝滿了"):format(n_dst, dst.zh) or ("，" .. dst.zh .. "裝滿了"))
-			.. (out_l > n_dst * dst.water_l + 1e-9 and "，倒的時候灑了一點" or "")
+		local out_l = src.steps > 1 and l or src.water_l
+		said = said .. "，" .. dst.zh .. "裝滿了" .. (out_l > dst.water_l + 1e-9 and "，倒的時候灑了一點" or "")
 	end
-	local left = src.steps > 1 and w.n - n_src or 0
-	return said .. "；" .. (left > 0 and (sshort .. "裡還有 " .. island_items.fmt_l(left * src.step_l) .. " 公升")
-		or n_src > 1 and ("%d 個%s都空了"):format(n_src, src.zh) or (sshort .. "空了"))
-end
-
--- 對象裡寫到的容器，照出現的先後（「水囊的水倒進鍋」→ 水囊、鐵鍋）。回傳 { { c＝容器, at＝位置, stop＝名字結束的位置 } }
-local function containers_in(text, st)
-	local out, full = {}, {}
-	-- 完整的名字先認
-	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		local at, stop = text:find(c.zh, 1, true)
-		if at then
-			out[#out + 1] = { c = c, at = at, stop = stop }
-			full[c] = true
-		end
-	end
-	-- 簡稱（「鍋」）：鐵鍋、陶鍋共用一個簡稱，而且簡稱就是完整名字的一部分——
-	-- 「鐵鍋」裡的「鍋」不是另外講了一口陶鍋（以前「倒進鐵鍋，用竹筒的水」被讀成鐵鍋倒進陶鍋）。
-	-- 只認沒被完整名字包住的那個字；一個簡稱只算一樣：身上有的那一種先，不然照容器表的順序
-	local function inside_full(at, stop)
-		for _, e in ipairs(out) do
-			if full[e.c] and at >= e.at and stop <= e.stop then
-				return true
-			end
-		end
-	end
-	local function holds(c)
-		for _, it in ipairs(st and st.held or {}) do
-			local w = island_items.WATER_ITEM[it.name]
-			if it.name == c.empty or (w and w.c == c) then
-				return true
-			end
-		end
-	end
-	local done = {}
-	for _, c in ipairs(island_items.WATER_CONTAINERS) do
-		if c.short and not done[c.short] then
-			done[c.short] = true
-			local at, stop = text:find(c.short, 1, true)
-			while at and inside_full(at, stop) do
-				at, stop = text:find(c.short, stop + 1, true)
-			end
-			local pick
-			for _, c2 in ipairs(at and island_items.WATER_CONTAINERS or {}) do
-				if c2.short == c.short and not full[c2] then
-					pick = pick or c2
-					if holds(c2) then
-						pick = c2
-						break
-					end
-				end
-			end
-			if pick then
-				out[#out + 1] = { c = pick, at = at, stop = stop }
-			end
-		end
-	end
-	table.sort(out, function(x, y) return x.at < y.at end)
-	return out
-end
--- 寫了兩樣容器：哪一樣倒進哪一樣。名字前面緊接著「進、入、到、給、滿」的是倒進去的那一樣，
--- 緊接著「從、用」的是倒出來的那一樣；都沒寫＝先寫的倒進後寫的。回傳 來源, 目的
-local POUR_INTO = { "進", "入", "到", "給", "滿" }
-local POUR_FROM = { "從", "用" }
-local function pour_direction(text, a, b)
-	local function before(x, words)
-		for _, wd in ipairs(words) do
-			if x.at > #wd and text:sub(x.at - #wd, x.at - 1) == wd then
-				return true
-			end
-		end
-	end
-	if before(a, POUR_INTO) or before(b, POUR_FROM) then
-		return b.c, a.c
-	end
-	return a.c, b.c
-end
-
--- 裝水（動作名沿用 fill_waterskin）：在淡水邊把一個容器裝滿；對象寫了兩樣容器＝把一樣的水倒進另一樣；
--- 身邊沒淡水、身上有裝著水的鍋＝從鍋裡倒滿一個空的水囊或竹筒
-function island_actors.do_fill_skin(st, target)
-	local pos = st.obj:get_pos()
-	local fresh = at_hand(pos, FRESH) or at_hand(pos, WELL) -- 井水也裝得（SPEC §4.5 井）
-	local named = containers_in(target or "", st)
-	-- 站在淡水邊寫了兩樣容器：有寫「倒」才是倒水，沒寫照原本的在水邊裝（「水囊和竹筒」不是要互倒）
-	if #named >= 2 and (not fresh or target:find("倒", 1, true)) then
-		st.wake = pour(st, pour_direction(target, named[1], named[2]))
-		st.act = { kind = "idle" }
-		return
-	end
-	local src = not fresh and island_actors.held_water(st, target, function(c) return c.open_top end)
-	if src then
-		st.wake = pour(st, src, nil, target)
-		st.act = { kind = "idle" }
-		return
-	end
-	local c, name = island_actors.held_fillable(st, target)
-	if not c then
-		st.wake = island_actors.report(st, "fill_waterskin", target,
-			"身上沒有空的" .. island_items.water_container_names("、"))
-	elseif fresh then
-		-- 裝一次水算用一次（磨損表上寫了 fill 的容器才算，SPEC §4.6）；裝到裂了就是沒裝成
-		local w = island_items.WEAR[name]
-		if not (w and w.fill and island_actors.wear_tool(st, island_actors.entry_by_name(st, name))) then
-			swap(st, name, c.full)
-			st.wake = c.zh .. "裝滿了"
-		end
-	elseif at_hand(pos, SEAW) then
-		st.wake = "這水又鹹又苦，沒裝"
-	else
-		st.wake = "身邊沒有水"
-	end
+	st.wake = said .. "；" .. (left > 0 and (sshort .. "裡還有 " .. island_items.fmt_l(left * src.step_l) .. " 公升")
+		or (sshort .. "空了"))
 	st.act = { kind = "idle" }
 end
-island_actors.containers_in = containers_in
+
+-- 裝水（動作名沿用 fill_waterskin）：target＝要裝的那個容器，with＝水從哪裡來（流水、井，或身上另一個裝著水的容器＝倒水）。
+-- 沒寫 with 不替他改成從鍋裡倒、不替他走到水邊（SPEC §4.3 裝水，D70）
+island_actors.ACT.fill_waterskin = function(st, intent)
+	local q = Rf.query(st, intent, "fill_waterskin")
+	local dst = q:target()
+	if not dst then
+		return q:fail()
+	end
+	if not (item_of(dst) and container_of(dst.name)) then
+		return q:wrong(dst)
+	end
+	if not q:on_me(dst) then
+		return q:fail()
+	end
+	local src = q:one("with")
+	if not src then
+		return q:fail()
+	end
+	local WATER_ZH = "流水、井或裝著水的容器"
+	if item_of(src) then
+		if not container_of(src.name) then
+			return q:wrong(src, WATER_ZH)
+		end
+		if not q:on_me(src) then
+			return q:fail()
+		end
+		if src.no == dst.no then
+			return q:wrong(src, "另一個裝著水的容器")
+		end
+		return pour(st, q, src, dst)
+	end
+	if src.kind ~= "water" and src.kind ~= "well" then
+		return q:wrong(src, WATER_ZH)
+	end
+	if not q:reach(src) then
+		return q:fail()
+	end
+	local kind = water_kind(src)
+	if kind == "sea" or (src.kind == "well" and not kind) then
+		-- 大海：容器裡的水現在記不了是淡水還是海水（物品只有生水、燒開過兩種），裝不成；照 R6 回報【假設：待 Ken 過目】
+		return q:wrong(src, WATER_ZH)
+	elseif not kind then
+		q.err = Rf.say.gone(src, q:undone_zh())
+		return q:fail()
+	end
+	local entry = Rf.entry(st, dst)
+	local c, w = container_of(entry.name)
+	if w and w.n >= c.steps then
+		return q:fact(dst, "已經是滿的")
+	end
+	st.act = { kind = "idle" }
+	-- 裝一次水算用一次（磨損表上寫了 fill 的容器才算，SPEC §4.6）；裝到裂了就是沒裝成
+	local wear = island_items.WEAR[entry.name]
+	if wear and wear.fill then
+		if (entry.count or 1) > 1 then
+			-- 一疊沒用過的：先分出這一個來裝（磨損記在這一個上）
+			entry.count = entry.count - 1
+			entry = { name = entry.name, count = 1 }
+			st.held[#st.held + 1] = entry
+		end
+		if island_actors.wear_tool(st, entry) then
+			return
+		end
+	end
+	swap_entry(st, entry, c.full)
+	st.wake = c.zh .. "裝滿了"
+end
 
 -- 身上裝著水的開口容器（鍋）：回傳那一種容器（容器表的一列），沒有＝nil
 function island_actors.open_water_held(st)
@@ -1058,7 +1109,7 @@ function island_actors.carry_check(st, mode)
 		local c = island_items.WATER_ITEM[name].c
 		-- 水灑了，容器還是那一件：磨損跟著走（SPEC §4.6）
 		for _, u in ipairs(island_actors.take_units(st, name, held_count(st, name)) or {}) do
-			island_actors.add_raw(st, c.empty, u.count, u.used, u.hw)
+			island_actors.add_raw(st, c.empty, u.count, u.used, u.hw, u.no)
 		end
 		island_actors.add_note(st, e.zh .. "，" .. (c.short or c.zh) .. "裡的水灑光了")
 		island_actors.log_event(st, c.zh .. "裡的水灑光了（" .. e.zh .. "）")
@@ -1066,72 +1117,56 @@ function island_actors.carry_check(st, mode)
 	return true
 end
 
--- 對象欄寫了、認不出要用哪一樣：照實講、什麼都不做（identify.lua 的 unresolved）。回傳 true＝已經講了
-local function refused(st, act, target, fallback)
-	local said = island_actors.unresolved(st, act, target, fallback)
-	if said then
-		st.wake = said
-		st.act = { kind = "idle" }
-	end
-	return said ~= nil
-end
-island_actors.refused = refused
-
-function island_actors.do_eat(st, target)
-	-- 吃是看得見的過程，手上拿著正在吃的東西。
-	-- 指名了就吃指名的；指名的身上沒有、或認不出是哪一樣，就照實說，不拿別的頂替。
-	-- 沒寫照食物表的順序拿。身上沒有能直接吃的就照實說，不替他喝身上容器裡的水（「吃 水囊」也一樣）：
-	-- 吃和喝是兩個動作，要不要喝由他自己決定（SPEC §4.3「吃東西可以指名」，2027-01-01 Ken 裁示）
-	local food_of, can = {}, {}
-	for _, f in ipairs(island_items.FOOD) do
-		if island_actors.holds(st, f.name) then
-			food_of[f.name] = f
-			can[#can + 1] = f.name
+-- 吃：吃的就是 target 寫的那一行、一份（SPEC §4.3「吃就是吃，不替他喝」）。吃是看得見的過程，手上拿著正在吃的東西
+local FOOD_OF
+local function food_of(name)
+	if not FOOD_OF then
+		FOOD_OF = {}
+		for _, f in ipairs(island_items.FOOD) do
+			FOOD_OF[f.name] = f
 		end
 	end
-	local pick = can[1]
-	local i, named = island_actors.pick_named(target or "", island_actors.item_entries(), can)
-	if i then
-		pick = can[i]
-	elseif named then
-		local held = island_actors.pick_held(st, target)
-		-- 指名的東西在場（在身上但不能吃、還結在樹上、在地上）：講它在哪、是不是能吃的（identify.lua）；哪裡都沒有＝身上沒有
-		st.wake = island_actors.report(st, "eat", target, held and (short_zh(held) .. "不能直接吃") or ("身上沒有" .. named))
-		st.act = { kind = "idle" }
-		return
-	elseif refused(st, "eat", target) then
-		return
+	return FOOD_OF[name]
+end
+island_actors.ACT.eat = function(st, intent)
+	local q = Rf.query(st, intent, "eat")
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
-	local f = pick and food_of[pick]
-	if f then
-		st.act = { kind = "busy", effort = island_actors.EFFORT.eat, left = EAT_S, hand = f.name, done = function(st2)
-			if island_actors.take_from_held(st2, f.name, 1) then
-				island_body.eat(st2.body, f.kcal, f.ill_p, f.toxin_units)
-				if f.water_l then
-					-- 粥裡的水是煮開過的；椰子水封在果殼裡
-					island_body.drink(st2.body, f.water_l, f.water_boiled and "boiled" or "nut")
-				end
-				if f.leaves then -- 裝奶、裝酒的竹筒：喝完容器還在
-					island_actors.add_to_held(st2, f.leaves, 1)
-				end
-				st2.wake = f.done
+	local f = item_of(t) and food_of(t.name)
+	if not f then
+		return q:wrong(t)
+	end
+	if not q:on_me(t) then
+		return q:fail()
+	end
+	st.act = { kind = "busy", effort = island_actors.EFFORT.eat, left = EAT_S, hand = f.name, done = function(st2)
+		if take_n(st2, Rf.entry(st2, t), 1) then
+			island_body.eat(st2.body, f.kcal, f.ill_p, f.toxin_units)
+			if f.water_l then
+				-- 粥裡的水是煮開過的；椰子水封在果殼裡
+				island_body.drink(st2.body, f.water_l, f.water_boiled and "boiled" or "nut")
 			end
-		end }
-		return
-	end
-	st.wake = island_actors.report(st, "eat", target, "身上沒有能直接吃的東西")
-	st.act = { kind = "idle" }
+			if f.leaves then -- 裝奶、裝酒的竹筒：喝完容器還在
+				island_actors.add_to_held(st2, f.leaves, 1)
+			end
+			st2.wake = f.done
+		else
+			st2.wake = Rf.say.gone(t, q:undone_zh())
+		end
+	end }
 end
 
--- 說話。claimed＝這句話裡自報的稱呼（可以不報；報什麼世界不驗證——
+-- 說話。listener＝被指名的那個人（分派已經照 to 欄的編號解好；沒有指名＝nil）；
+-- claimed＝這句話裡自報的稱呼（可以不報；報什麼世界不驗證——
 -- 聽的人記住的就是那串字，真名假名是他們之間的事，SPEC §4.2）。
 -- 回傳：聽到的人數、聽到的人（id → true）
 island_actors.HEAR_M = 15 -- 說話聽得到多遠（公尺）
-function island_actors.do_speak(st, text, to_name, claimed)
+function island_actors.do_speak(st, text, listener, claimed)
 	local pos = st.obj:get_pos()
 	local n, who = 0, {}
-	-- 被叫到的是誰：跟走向人、給東西同一套認法（稱呼互相包含時取最長的）
-	local callee = to_name and island_actors.find_person(st, to_name)
+	local callee = listener
 	island_actors.say(st, text)
 	island_actors.remember(st, "我說：「" .. text .. "」")
 	core.chat_send_all(island_actors.tag(st) .. "：「" .. text .. "」") -- 觀察者字幕（單向，顯示真名與編號）
@@ -1165,9 +1200,11 @@ function island_actors.do_speak(st, text, to_name, claimed)
 	return n, who
 end
 
--- 把東西遞給身邊的人（SPEC §4.3 給）。對方拿得動多少給多少
-function island_actors.do_give(st, other, itemname, count)
+-- 把 entry 那一筆裡的 n 個遞給身邊的 other（SPEC §4.3 給）。哪一筆、幾個、給誰，分派都已經解好；
+-- 對方拿得動多少給多少。item、who＝他寫的那兩樣（回報照編號講，D70）
+function island_actors.do_give(st, entry, n, other, item, who)
 	st.act = { kind = "idle" }
+	local itemname = entry.name
 	local label = st.known[other.id] or "那個人"
 	local zh = island_actors.item_zh(itemname)
 	local pos, op = st.obj:get_pos(), island_actors.pos_of(other)
@@ -1180,157 +1217,28 @@ function island_actors.do_give(st, other, itemname, count)
 		st.wake = label .. "睡著了，東西沒給出去"
 		return
 	end
-	local have = held_count(st, itemname)
-	local n = math.min(count, have, island_actors.fits(other, itemname))
-	if n < 1 then
-		st.wake = have < 1 and (island_actors.worn_refusal(st, itemname, "東西沒給出去") or "身上沒有那樣東西")
-			or (label .. "身上的東西已經重得拿不動了，東西沒給出去")
+	if entry.worn then
+		st.wake = island_actors.worn_refusal(st, itemname, "東西沒給出去")
 		return
 	end
-	-- 用過的工具換手，磨損跟著那一件走（SPEC §4.6）
-	for _, u in ipairs(island_actors.take_units(st, itemname, n) or {}) do
-		island_actors.add_raw(other, itemname, u.count, u.used, u.hw)
+	local fit = math.min(n, entry.count or 1, island_actors.fits(other, itemname))
+	if fit < 1 then
+		st.wake = label .. "身上的東西已經重得拿不動了，東西沒給出去"
+		return
 	end
-	st.wake = ("把%s %d 個給了%s"):format(zh, n, label)
+	-- 用過的工具換手，磨損與編號跟著那一件走（SPEC §4.6）
+	local u = take_n(st, entry, fit)
+	island_actors.add_raw(other, itemname, u.count, u.used, u.hw, u.no)
+	st.wake = ("把 %s %d 個給了 %s"):format(Rf.name(item), fit, Rf.name(who))
 	-- 收到的人知道誰給了什麼
 	local from = other.known[st.id] or "一個陌生人"
-	island_actors.remember(other, ("%s給了我%s %d 個"):format(from, zh, n))
-	island_actors.log_event(st, ("給 %s：%s %d"):format(other.name, zh, n))
+	island_actors.remember(other, ("%s給了我%s %d 個"):format(from, zh, fit))
+	island_actors.log_event(st, ("給 %s：%s %d"):format(other.name, zh, fit))
 end
 
-local HEARTH = { ["group:hearth"] = true } -- 還沒生火的灶（認群組，不比名字）
-
--- 點火把、油燈（SPEC §3.5.1 照明）。對象裡寫了身邊哪一樣點得著的東西（lightable 群組）的名字才走這裡。
--- 點得了點不了照取火表：身邊有燒著的火、點著的火把或油燈就引火，不然用身上取得了火的東西
-local function lamp_def(p)
-	return core.registered_nodes[core.get_node(p).name]
-end
-local lightable_zh -- 點得著的東西叫什麼（照方塊資料列，不寫死名字）
-local function lightable_named(st, target)
-	if not lightable_zh then
-		lightable_zh = {}
-		for _, def in pairs(core.registered_nodes) do
-			if def.groups and (def.groups.lightable or 0) > 0 then
-				lightable_zh[#lightable_zh + 1] = def.description
-			end
-		end
-	end
-	-- 對象沒提到任何一種：是一般的生火，不必去找身邊有沒有火把
-	local named = false
-	for _, zh in ipairs(lightable_zh) do
-		named = named or (target or ""):find(zh, 1, true) ~= nil
-	end
-	if not named then
-		return nil
-	end
-	local pos = st.obj:get_pos()
-	local best, bd
-	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -2, -NEAR_M),
-		vector.offset(pos, NEAR_M, 2, NEAR_M), { "group:lightable" })) do
-		local d = vector.distance(pos, p)
-		if (target or ""):find(core.registered_nodes[core.get_node(p).name].description, 1, true) and (not bd or d < bd) then
-			best, bd = p, d
-		end
-	end
-	return best
-end
--- 身邊有沒有現成的火苗可以引：燒著的火，或點著的火把、油燈（lamp 群組）
-local function flame_beside(st)
-	return island_actors.fire_beside(st)
-		or core.find_node_near(st.obj:get_pos(), NEAR_M, { "group:lamp" }) ~= nil
-end
-local function light_lamp(st, at)
-	local def = lamp_def(at)
-	local zh = def.description
-	-- 點得了點不了、要多久：取火表（SPEC §3.5.1「取火」，跟生火同一個判斷）
-	local ig, no_fire = island_items.can_kindle(st.held, flame_beside(st))
-	if not ig then
-		st.wake = zh .. "點不著：" .. no_fire
-		st.act = { kind = "idle" }
-		return
-	end
-	-- 要添油的（油燈）：燈裡沒有上次剩的油，就要身上有一份燈油
-	local function oil_held(st2)
-		for _, name in ipairs(def._oil or {}) do
-			if island_actors.holds(st2, name) then
-				return name
-			end
-		end
-	end
-	local needs_oil = def._oil and not island_nodes.lamp_has_fuel(at)
-	if needs_oil and not oil_held(st) then
-		st.wake = zh .. "裡沒有油，身上也沒有燈油"
-		st.act = { kind = "idle" }
-		return
-	end
-	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item, done = function(st2)
-			local now = lamp_def(at)
-			if not (now and (now.groups.lightable or 0) > 0) then
-				st2.wake = zh .. "不在那裡了"
-				return
-			end
-			if now._oil and not island_nodes.lamp_has_fuel(at) and not oil_held(st2) then
-				st2.wake = "身上沒有燈油了"
-				return
-			end
-			-- 身邊還有現成的火苗就是引火；沒有才用身上的東西試一次（器具照耗、成不成看天氣）
-			if not flame_beside(st2) then
-				local lit, why = island_actors.kindle(st2)
-				if not lit then
-					st2.wake = zh .. "沒點著：" .. why
-					return
-				end
-			end
-			if now._oil and not island_nodes.lamp_has_fuel(at) then
-				island_actors.take_from_held(st2, oil_held(st2), 1)
-			end
-			island_nodes.light_lamp(at)
-			st2.wake = "把" .. zh .. "點著了"
-		end }
-end
-
--- 身上的柴裡挑一根（SPEC §4.3 對象怎麼認）：指名了哪一種就用那一種（指名的身上沒有、或認不出是哪一種，就照實說，不拿別的頂替）；
--- 沒指名照柴表的順序。ok(f)＝這個動作用得上的那幾種（生火不認點不著的原木）。
--- 一次要用掉幾個照柴表的 per_fire（木炭一次放一把）；不夠一份的不算有。
--- 回傳 柴表的一筆；或 nil, 回報的話
-local function pick_fuel(st, act, target, ok)
-	local have, fuel_of, kinds, short = {}, {}, {}, {}
-	for _, f in ipairs(island_items.FUEL) do
-		kinds[#kinds + 1] = f.name
-		local n = held_count(st, f.name)
-		if n >= (f.per_fire or 1) then
-			have[#have + 1], fuel_of[f.name] = f.name, f
-		elseif n > 0 then
-			short[#short + 1] = f
-		end
-	end
-	local i, named = island_actors.pick_named(target or "", island_actors.entries_of(kinds), have,
-		{ extra = island_actors.item_vocab() })
-	if i then
-		return fuel_of[have[i]]
-	elseif named then
-		local fit = island_actors.mentions(target or "", island_actors.entries_of(kinds), island_actors.item_vocab())
-		for _, f in ipairs(short) do
-			if fit[f.name] and fit[f.name].tier >= FIT_IN then
-				return nil, (act == "add_fuel" and "身上的%s不夠添一次（一次要 %d 個）" or "身上的%s不夠生一堆火（一堆要 %d 個）")
-					:format(short_zh(f.name), f.per_fire)
-			end
-		end
-		return nil, island_actors.report(st, act, target, "身上沒有" .. named)
-	end
-	-- 對象欄寫了、卻不是柴（在場但不是這一類、或認不出的字）：照實講，不拿身上的柴頂替（SPEC §4.3 對象怎麼認）
-	local said = island_actors.unresolved(st, act, target)
-	if said then
-		return nil, said
-	end
-	for _, name in ipairs(have) do
-		if ok(fuel_of[name]) then
-			return fuel_of[name]
-		end
-	end
-	return nil, island_actors.report(st, act, target, "手邊沒有柴（" .. island_items.fuel_names("、", "或") .. "）")
-end
-
+-- ------------------------------------------------------------------
+-- 火：取火、生火、點燈、添柴、撲滅、煮飯（SPEC §4.3 生火/煮食、§3.5.1 取火）
+-- ------------------------------------------------------------------
 -- 生火的地方現在有多濕（取火表 IGNITERS 的 p 用的三種天氣；SPEC §3.5.1「取火」）：
 -- rain＝淋著雨；damp＝下著雨但頭上有遮蔽，或當天有雨；dry＝其餘
 local function fire_weather(pos)
@@ -1359,33 +1267,228 @@ local function fire_beside(st)
 	return pos and at_hand(pos, FIRE) ~= nil or false
 end
 
--- 點一次火（炭坑、窯、爐這些「要點得著」的地方共用；SPEC §3.5.1「對外的判斷」）：照取火表當下用得上的
--- 第一種法子試一次，跟 start_fire 同一套——器具試一次耗一次、成不成看天氣、火絨生著了才用掉。
--- 回傳 true；點不著回傳 false, 照實講的話
-function island_actors.kindle(st)
-	local ig, why = island_items.can_kindle(st.held, fire_beside(st))
-	if not ig then
-		return false, why
+-- 取火的東西寫在 with（D70：一律寫編號）。取火表（island_items.IGNITERS）不動：把 with 寫的那幾筆組成 held 清單
+-- 傳給 island_items.igniters_for，它就只會在那幾樣裡判斷。角色（資料，不比名字）：
+--   igniter＝取火表上的器具（火石、石英、火鑽），或一堆燒著的火、點著的火把或油燈（拿它引火）
+--   steel  ＝石英要配的鐵器（取火表的 with_group）
+--   tinder ＝火絨（island_items.TINDER）
+local IGNITER_ITEM, PARTNER_GROUP, TINDER_ITEM = {}, {}, {}
+for _, ig in ipairs(island_items.IGNITERS) do
+	if ig.item then
+		IGNITER_ITEM[ig.item] = true
 	end
+	if ig.with_group then
+		PARTNER_GROUP[ig.with_group] = true
+	end
+end
+for _, name in ipairs(island_items.TINDER) do
+	TINDER_ITEM[name] = true
+end
+-- 燒著的火（營火、灶裡的火、延燒的火）、點著的火把或油燈
+local function is_flame(thing)
+	if item_of(thing) then
+		return false
+	end
+	if thing.kind == "fire" then
+		return true
+	end
+	local _, name = node_of(thing)
+	return name ~= nil and (core.get_item_group(name, "fire") > 0 or core.get_item_group(name, "lamp") > 0)
+end
+local function is_partner(thing)
+	for g in pairs(PARTNER_GROUP) do
+		if in_group(item_of(thing), g) then
+			return true
+		end
+	end
+	return false
+end
+local function is_tinder(thing)
+	return TINDER_ITEM[item_of(thing) or ""] == true
+end
+local function is_fuel(thing)
+	return island_items.fuel_def(item_of(thing) or "") ~= nil
+end
+local KINDLE_ROLES = {
+	{ id = "igniter", zh = "取火的東西", is = function(t) return IGNITER_ITEM[item_of(t) or ""] == true or is_flame(t) end },
+	{ id = "tinder", zh = "火絨", is = is_tinder, optional = true },
+	{ id = "steel", zh = "配著敲的鐵器", is = is_partner, optional = true },
+}
+-- 別的檔（窯、爐：子任務 3）生火時拿同一組角色去分 with
+island_actors.KINDLE_ROLES = KINDLE_ROLES
+
+-- with 寫的那幾樣現在湊不湊得成一種取火的法子。回傳
+--   取火表的一筆, 器具那一筆（引火＝nil）, 火絨那一筆；湊不成＝nil, 缺哪一類（"gone"／"steel"／"tinder"）
+local function kindle_kit(st, got)
+	local held, near = {}, false
+	local tool, tinder
+	if is_flame(got.igniter) then
+		local p = Rf.where(got.igniter)
+		near = p ~= nil and vector.distance(st.obj:get_pos(), p) < NEAR_M
+	else
+		tool = Rf.entry(st, got.igniter)
+		held[#held + 1] = tool
+	end
+	held[#held + 1] = got.steel and Rf.entry(st, got.steel) or nil
+	tinder = got.tinder and Rf.entry(st, got.tinder) or nil
+	held[#held + 1] = tinder
+	local ready, lacking = island_items.igniters_for(held, near)
+	local ig = ready[1]
+	if not ig then
+		return nil, lacking and "steel" or "gone"
+	end
+	if ig.tinder and not tinder then
+		return nil, "tinder"
+	end
+	return ig, tool, tinder
+end
+
+-- 開工前：with 的取火那幾樣在不在身上（火＝搆不搆得到）、湊不湊得成一種法子。
+-- 回傳取火表的那一筆；不成＝nil（q.err 是回報句：R5／R7／R9）
+local function kindle_plan(q, got)
+	local ign = got.igniter
+	if not ign then
+		-- 窯、爐、炭坑自己分 with 的角色，沒寫取火的東西會走到這裡：跟一般生火同一句（R9），不從身上拿
+		return q:lacks(KINDLE_ROLES[1].zh, KINDLE_ROLES[1].is)
+	end
+	if is_flame(ign) then
+		if not q:reach(ign) then
+			return nil
+		end
+	elseif not q:on_me(ign) then
+		return nil
+	end
+	for _, id in ipairs({ "steel", "tinder" }) do
+		if got[id] and not q:on_me(got[id]) then
+			return nil
+		end
+	end
+	local ig, why = kindle_kit(q.st, got)
+	if ig then
+		return ig
+	elseif why == "steel" then
+		return q:lacks("配著敲的鐵器", is_partner)
+	elseif why == "tinder" then
+		return q:lacks("火絨", is_tinder)
+	end
+	q.err = Rf.say.gone(ign, q:undone_zh())
+	return nil
+end
+island_actors.kindle_plan = kindle_plan
+
+-- 點一次火（生火、點燈、炭坑、石灰堆、窯、爐共用；SPEC §3.5.1「對外的判斷」）：用 with 寫的那幾樣試一次——
+-- 器具試一次耗一次、成不成看天氣、火絨生著了才用掉。got＝with 分好角色的那幾樣（KINDLE_ROLES）。
+-- 回傳 true；點不著回傳 false, 照實講的話
+function island_actors.kindle(st, got)
+	local ig, tool, tinder = kindle_kit(st, got)
+	if not ig then
+		local why = tool -- kindle_kit 的第二個回傳
+		return false, why == "tinder" and "手邊沒有火絨了"
+			or is_flame(got.igniter) and "身邊的火熄了，沒引著火"
+			or (short_zh(got.igniter.name) .. "不在手上了，生不了火")
+	end
+	-- 成不成：看當下的天氣，擲一次固定種子的亂數（世界時鐘的秒數＋這個人；不做個人熟練度）
 	local wet = fire_weather(st.obj:get_pos())
 	local lit = island_clock.rand(math.floor(island_clock.now()), who_salt(st)) < ig.p[wet]
-	island_actors.wear_tool(st, ig.item and island_actors.entry_by_name(st, ig.item))
+	island_actors.wear_tool(st, tool) -- 試一次算用一次；引火沒有器具
 	if not lit then
 		return false, wet == "rain" and ig.fail_rain or ig.fail
 	end
 	if ig.tinder then
-		island_actors.take_from_held(st, island_items.tinder_held(st.held), 1)
+		take_n(st, Rf.entry(st, got.tinder), 1)
 	end
 	return true
 end
 
-island_actors.fire_beside = fire_beside
+-- 窯、爐、開爐、重打這些「料由那邊的規則算」的動作：with 裡取火、工具、場所以外的每一樣物品
+-- （身上的一行、地上的一堆）都收進 got.load，原樣交給那邊
+local LOAD_ROLE = { id = "load", zh = "料", many = true, optional = true, is = function(t) return item_of(t) ~= nil end }
+-- 那幾樣料在不在手邊：身上的要在身上（R7），地上的要伸手搆得到（R5）
+local function load_at_hand(q, load)
+	for _, t in ipairs(load or {}) do
+		if t.kind == "drop" then
+			if not q:reach(t) then
+				return false
+			end
+		elseif not q:on_me(t) then
+			return false
+		end
+	end
+	return true
+end
 
--- 點身上的火繩，或點身邊擺著的火藥包、火藥桶、爆竹（SPEC §3.5.1「火藥與鳥槍」）。
--- 對象沒寫這些＝不是這條路，回傳 false，讓原本的生火接著做。
--- 認 island_items.POWDER_FIRE 那張表，不拿名字的一段去套
+-- 點火把、油燈（SPEC §3.5.1 照明）：target 寫那一樣的編號；with 寫取火的東西，燈裡沒有油的再加一份燈油
+local function light_lamp(st, q, lamp_t, at)
+	local def = core.registered_nodes[core.get_node(at).name]
+	local function is_oil(t)
+		for _, name in ipairs(def._oil or {}) do
+			if item_of(t) == name then
+				return true
+			end
+		end
+		return false
+	end
+	local roles = { KINDLE_ROLES[1], KINDLE_ROLES[2], KINDLE_ROLES[3],
+		{ id = "oil", zh = "燈油", is = is_oil, optional = true } }
+	local got = with_roles(q, roles)
+	if not got then
+		return q:fail()
+	end
+	local ig = kindle_plan(q, got)
+	if not ig then
+		return q:fail()
+	end
+	-- 要添油的（油燈）：燈裡沒有上次剩的油，就要 with 寫一份燈油
+	local needs_oil = def._oil and not island_nodes.lamp_has_fuel(at)
+	if needs_oil then
+		if not got.oil then
+			q:lacks("燈油", is_oil)
+			return q:fail()
+		elseif not q:on_me(got.oil) then
+			return q:fail()
+		end
+	end
+	local zh = def.description
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item, done = function(st2)
+		local now = core.registered_nodes[core.get_node(at).name]
+		if not (now and (now.groups.lightable or 0) > 0) then
+			st2.wake = Rf.say.gone(lamp_t, q:undone_zh())
+			return
+		end
+		local oil = now._oil and not island_nodes.lamp_has_fuel(at) and (got.oil and Rf.entry(st2, got.oil))
+		if now._oil and not island_nodes.lamp_has_fuel(at) and not oil then
+			st2.wake = "身上沒有燈油了"
+			return
+		end
+		local lit, why = island_actors.kindle(st2, got)
+		if not lit then
+			st2.wake = zh .. "沒點著：" .. why
+			return
+		end
+		if oil then
+			take_n(st2, oil, 1)
+		end
+		island_nodes.light_lamp(at)
+		st2.wake = "把" .. zh .. "點著了"
+	end }
+end
+
+-- 火繩、火藥包、火藥桶、爆竹（SPEC §3.5.1「火藥與鳥槍」）。target 寫的那一樣是不是這幾種，
+-- 照 island_items.POWDER_FIRE 的物品、方塊 id 查（D70：對象是編號，是什麼由編號查得到），不看叫法。
 -- 火繩的物品 id 讀 POWDER_FIRE，不在這裡另寫一份名字
 local MATCHCORD, MATCHCORD_LIT = island_items.POWDER_FIRE[1].items[1], island_items.POWDER_FIRE[1].items[2]
+local CORD_ITEM, POWDER_ROW = {}, {}
+for _, row in ipairs(island_items.POWDER_FIRE) do
+	for _, id in ipairs(row.items or {}) do
+		CORD_ITEM[id] = true
+	end
+	if row.node then
+		POWDER_ROW[row.node] = row
+	end
+end
+local function is_cord(thing)
+	return CORD_ITEM[item_of(thing) or ""] == true
+end
 
 -- 點引信花的時間跟身邊有火時引火同一條：讀取火表，不另抄一份
 local function fuse_mins()
@@ -1396,128 +1499,65 @@ local function fuse_mins()
 	end
 end
 
--- 對象寫了 POWDER_FIRE 裡的哪幾列。寫了好幾樣＝回傳 nil, true（不隨便挑）
--- 認出叫法之後還剩字＝回傳 nil, false, true：沒點，也不改去生營火
--- 只認對象寫出那一樣的叫法：FIT_PART 會把「火」認成「火繩」裡的一段字，不能用
-local function powder_named(target)
-	target = target or ""
-	if target == "" then
-		return nil
+-- 點身上的火繩：target＝身上那一行火繩；with＝取火的東西（跟點火把同一套取火表）
+local function light_cord(st, q, cord_t)
+	if not q:on_me(cord_t) then
+		return q:fail()
 	end
-	local entries = {}
-	for i, row in ipairs(island_items.POWDER_FIRE) do
-		entries[i] = { key = i, names = row.names }
+	if item_of(cord_t) == MATCHCORD_LIT then
+		st.wake = "火繩已經點著了"
+		st.act = { kind = "idle" }
+		return
 	end
-	local fit = island_actors.mentions(target, entries, island_actors.item_vocab())
-	local hits = {}
-	for i, row in ipairs(island_items.POWDER_FIRE) do
-		local f = fit[i]
-		if f and f.tier >= island_actors.FIT_IN then
-			hits[#hits + 1] = { row = row, name = f.name }
-		end
+	local got = with_roles(q, { KINDLE_ROLES[1], KINDLE_ROLES[2], KINDLE_ROLES[3] })
+	if not got then
+		return q:fail()
 	end
-	if #hits == 0 then
-		return nil
+	local ig = kindle_plan(q, got)
+	if not ig then
+		return q:fail()
 	end
-	-- 叫法夾在另一句話裡（「枯枝，用火繩引火」「北邊的火藥包」）＝對象沒寫清楚，不能當成沒寫火藥
-	local rest = target
-	table.sort(hits, function(a, b)
-		return #a.name > #b.name
-	end)
-	for _, h in ipairs(hits) do
-		rest = rest:gsub(h.name:gsub("(%W)", "%%%1"), "")
-	end
-	rest = rest:gsub("[%s，,、。．；;：:]", "")
-	if rest ~= "" then
-		return nil, false, true
-	end
-	if #hits > 1 then
-		return nil, true
-	end
-	return hits[1].row
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item,
+		done = function(st2)
+			local cord = Rf.entry(st2, cord_t)
+			if not cord then
+				st2.wake = "身上沒有火繩了"
+				return
+			end
+			local lit, why = island_actors.kindle(st2, got)
+			if not lit then
+				st2.wake = "火繩沒點著：" .. why
+				return
+			end
+			swap_entry(st2, cord, MATCHCORD_LIT)
+			st2.wake = "把火繩點著了"
+		end }
 end
 
-function island_actors.try_powder_fire(st, target)
-	local row, many, unclear = powder_named(target)
-	if unclear then
-		st.wake = "對象沒寫清楚，沒點"
-		st.act = { kind = "idle" }
-		return true
+-- 點擺著的火藥包、火藥桶、爆竹：target＝擺著的那一個；with＝身上點著的火繩那一行。
+-- 火繩沒點著＝照實講，什麼也不做
+local function light_fuse(st, q, at, node)
+	local row = POWDER_ROW[node]
+	local got = with_roles(q, { { id = "cord", zh = "火繩", is = is_cord } })
+	if not got then
+		return q:fail()
 	end
-	if many then
-		st.wake = "對象寫了好幾樣，沒點"
-		st.act = { kind = "idle" }
-		return true
+	if not q:on_me(got.cord) then
+		return q:fail()
 	end
-	if not row then
-		return false
-	end
-	local lighting_cord = row.kind == "cord"
-	local blast_zh, blast_node = row.zh, row.node
-	if lighting_cord then
-		if island_actors.holds(st, MATCHCORD_LIT) and not island_actors.holds(st, MATCHCORD) then
-			st.wake = "火繩已經點著了"
-			st.act = { kind = "idle" }
-			return true
-		end
-		if not island_actors.holds(st, MATCHCORD) then
-			st.wake = "身上沒有火繩"
-			st.act = { kind = "idle" }
-			return true
-		end
-		-- 成不成走取火表（跟點火把同一套）
-		local ig, no_fire = island_items.can_kindle(st.held, flame_beside(st))
-		if not ig then
-			st.wake = "火繩點不著：" .. no_fire
-			st.act = { kind = "idle" }
-			return true
-		end
-		st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item,
-			done = function(st2)
-				if not island_actors.holds(st2, MATCHCORD) then
-					st2.wake = "身上沒有火繩了"
-					return
-				end
-				if not flame_beside(st2) then
-					local lit, why = island_actors.kindle(st2)
-					if not lit then
-						st2.wake = "火繩沒點著：" .. why
-						return
-					end
-				end
-				swap_held(st2, MATCHCORD, MATCHCORD_LIT)
-				st2.wake = "把火繩點著了"
-			end }
-		return true
-	end
-	-- 點擺著的火藥包、火藥桶、爆竹：要身上有點著的火繩；沒點著＝照實講，什麼也不做
-	if not island_actors.holds(st, MATCHCORD_LIT) then
+	if item_of(got.cord) ~= MATCHCORD_LIT then
 		st.wake = "火繩沒點著"
 		st.act = { kind = "idle" }
-		return true
+		return
 	end
-	local pos = st.obj:get_pos()
-	local best, bd
-	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -2, -NEAR_M),
-		vector.offset(pos, NEAR_M, 2, NEAR_M), { blast_node })) do
-		local d = vector.distance(pos, p)
-		if not bd or d < bd then
-			best, bd = p, d
-		end
-	end
-	if not best then
-		st.wake = "身邊沒有" .. blast_zh
-		st.act = { kind = "idle" }
-		return true
-	end
-	local at, node = best, blast_node
+	local blast_zh = row.zh
 	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = fuse_mins() * 60, done = function(st2)
 		if core.get_node(at).name ~= node then
 			st2.wake = blast_zh .. "不在那裡了"
 			return
 		end
 		-- 點著的火繩不扣。這一版 start_fire 做完＝引信燒完，沒有另外的倒數
-		if not island_actors.holds(st2, MATCHCORD_LIT) then
+		if not Rf.entry(st2, got.cord) then
 			st2.wake = "火繩沒點著"
 			return
 		end
@@ -1536,7 +1576,15 @@ function island_actors.try_powder_fire(st, target)
 			st2.wake = blast_zh .. "炸了"
 		end
 	end }
-	return true
+end
+
+-- 點著的那一件換回沒點著的（淋雨；不是角色選的東西，照種類換）：還是那一件，磨損與編號跟著走
+local function douse_one(st)
+	local got = island_actors.take_units(st, MATCHCORD_LIT, 1)
+	if got then
+		island_actors.add_to_held(st, MATCHCORD, 1, got[1].used, got[1].hw, got[1].no)
+	end
+	return got ~= nil
 end
 
 -- 點著的火繩淋到雨、頭上沒有遮蔽就滅，跟火把一樣（SPEC §3.5.1）。這一期不計它自己燒完
@@ -1547,8 +1595,7 @@ function island_actors.douse_held_matchcord(st, pos)
 	if island_weather.rain_rate() < island_nodes.LAMP.douse_mm_h or island_weather.sheltered(pos) then
 		return
 	end
-	while island_actors.holds(st, MATCHCORD_LIT) do
-		swap_held(st, MATCHCORD_LIT, MATCHCORD)
+	while island_actors.holds(st, MATCHCORD_LIT) and douse_one(st) do
 	end
 end
 
@@ -1572,130 +1619,142 @@ function island_actors.douse_dropped_matchcord()
 	end
 end
 
--- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火；身邊有燒著的火＝拿它引火，沒有就要身上有取火的東西。
--- 往燒著的火裡加柴是另一個動作（do_add_fuel）。誰點得了火、缺什麼：island_items 的取火表與
--- igniters_for／kindle_lack（炭坑、窯共用同一套，SPEC §3.5.1「對外的判斷」）
-function island_actors.do_start_fire(st, target)
-	-- 身邊有堆好的柴堆、窯：火生在那裡，燒的是它自己的柴（SPEC §4.5「黏土、陶與燒製」）
-	if island_firing.start_fire(st, target) then
-		return
+-- 一格地擺不擺得下東西、撐不撐得住（放置、就地砌、生營火共用；SPEC §4.5）。part＝要擺的是哪一種方塊（可省）。
+-- 不行＝false（q.err 是回報句：那一格有什麼、上面不夠高、沒有支撐）
+local cell_ok -- 定義在下面「建造」一節
+
+-- 營火的落點有人的身體佔著（站著的腳那一格、躺著的從腳到頭）＝那一格不是空的，不生火（SPEC §4.3 生火）。
+-- 回傳回報句；沒人＝nil
+local function body_taken(st, at, undone)
+	local who = island_actors.body_at(at)
+	if not who then
+		return nil
+	elseif who == st then
+		return Rf.say.at_fact(at, "是自己站的地方", undone)
 	end
-	-- 對象寫了身邊擺著的火把、油燈：點的是它（SPEC §3.5.1 照明）
-	local lamp = lightable_named(st, target)
-	if lamp then
-		light_lamp(st, lamp)
-		return
+	return Rf.say.at_taken(at, who.lying and "人躺著" or "人站著", undone)
+end
+
+-- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火。with＝取火的東西＋柴（＋火絨）；
+-- 落點＝at 寫一格地（營火），或 target 寫灶、窯、柴堆、爐、火把、油燈的編號。那一格有東西＝回報那一格有什麼，
+-- 世界不換一格、不清地（D70 Q12）。往燒著的火裡加柴是另一個動作（add_fuel）
+island_actors.ACT.start_fire = function(st, intent)
+	local q = Rf.query(st, intent, "start_fire")
+	local site = q:target({ optional = true })
+	if not site and q.err then
+		return q:fail()
 	end
-	-- 對象寫「火繩」＝點身上的火繩；寫「火藥包」「火藥桶」「爆竹」「煙火」＝點身邊擺著的那一樣
-	-- （SPEC §3.5.1「火藥與鳥槍」）。要趕在挑柴之前，不然會被當成不是柴
-	if island_actors.try_powder_fire(st, target) then
-		return
-	end
-	local ready, lacking = island_items.igniters_for(st.held, fire_beside(st))
-	-- 對象寫了哪一種取火的東西就用那一種；沒寫（或寫的那一種用不上）照表的順序
-	local ig = ready[1]
-	do
-		local items, of = {}, {}
-		for _, r in ipairs(ready) do
-			if r.item then
-				items[#items + 1], of[r.item] = r.item, r
-			end
+	local at, hearth
+	if site then
+		-- 身上那一行火繩：點的是它（SPEC §3.5.1「火藥與鳥槍」）
+		if CORD_ITEM[item_of(site) or ""] then
+			return light_cord(st, q, site)
 		end
-		local i = island_actors.pick_named(target or "", island_actors.entries_of(items), items,
-			{ extra = island_actors.item_vocab() })
-		ig = i and of[items[i]] or ig
+		local p, name, def = node_of(site)
+		if not p then
+			return q:wrong(site) -- 拿在身上的火把、不是一格東西的
+		end
+		if not q:reach(site) then
+			return q:fail()
+		end
+		if POWDER_ROW[name] then
+			return light_fuse(st, q, p, name)
+		elseif core.get_item_group(name, "lamp") > 0 then
+			return q:fact(site, "已經點著了")
+		elseif core.get_item_group(name, "fire") > 0 then
+			return q:fact(site, "已經燒著火了")
+		elseif core.get_item_group(name, "kiln_hearth") > 0 or def._furnace then
+			-- 窯、堆好的柴堆：火生在那裡，燒的是它自己的柴（firing.lua）；煉爐、鍛爐：爐裡生火（smelt.lua）。
+			-- with 除了取火的東西，還寫這一輪要的柴、礦、木炭（got.load；要哪些、夠不夠由那邊的規則算，SPEC §4.6.1）
+			local got = with_roles(q, { KINDLE_ROLES[1], KINDLE_ROLES[2], KINDLE_ROLES[3], LOAD_ROLE })
+			if not got or not kindle_plan(q, got) or not load_at_hand(q, got.load) then
+				return q:fail()
+			end
+			if not island_firing.start_fire(st, site, got) then
+				return q:wrong(site)
+			end
+			return
+		elseif core.get_item_group(name, "lightable") > 0 then
+			return light_lamp(st, q, site, p)
+		elseif core.get_item_group(name, "hearth") == 0 then
+			return q:wrong(site)
+		end
+		-- 灶上站著人（踩在矮灶上的人，腳那一格就是灶）：不在他腳下生火
+		if island_actors.body_at(p) then
+			return q:fact(site, "上有人")
+		end
+		at, hearth = p, true
+	else
+		at = q:at()
+		if not at or not q:reach_at(at) or not cell_ok(q, at) then
+			return q:fail()
+		end
+		local taken = body_taken(st, at, q:undone_zh())
+		if taken then
+			q.err = taken
+			return q:fail()
+		end
 	end
-	local lack = island_items.kindle_lack(st.held, ig, lacking)
-	if lack then
-		st.wake = lack
-		st.act = { kind = "idle" }
-		return
+	local roles = { KINDLE_ROLES[1], { id = "fuel", zh = "柴", is = is_fuel }, KINDLE_ROLES[2], KINDLE_ROLES[3] }
+	local got = with_roles(q, roles)
+	if not got then
+		return q:fail()
 	end
-	local pos = st.obj and st.obj:get_pos()
-	-- 對象寫了灶、身邊的灶卻都已經燒著：照實講，不另生一堆（灶的叫法看方塊資料的 description）
-	-- 「身邊」＝就在旁邊（NEAR_M，跟火生在灶裡的判斷同一把尺）
-	if pos and not at_hand(pos, HEARTH) then
-		for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -NEAR_M, -NEAR_M),
-			vector.offset(pos, NEAR_M, NEAR_M, NEAR_M), { "group:fire" }) or {}) do
-			local ldef = core.registered_nodes[core.get_node(p).name]
-			if vector.distance(pos, p) < NEAR_M and ldef and ldef._unlit and (target or ""):find(ldef.description, 1, true) then
-				st.wake = ("這%s%s已經燒著火了"):format(ldef._measure or "個", ldef.description)
-				st.act = { kind = "idle" }
+	local ig = kindle_plan(q, got)
+	if not ig or not q:on_me(got.fuel) then
+		return q:fail()
+	end
+	local fuel = island_items.fuel_def(got.fuel.name)
+	local per = fuel.per_fire or 1
+	if fuel.kindle == false then
+		return q:fact(got.fuel, "整根點不著火")
+	elseif Rf.have(st, got.fuel) < per then
+		return q:fact(got.fuel, ("不夠生一堆火（一堆要 %d 個）"):format(per))
+	end
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item, done = function(st2)
+		-- 做的這段時間裡那一格可能被占了、灶可能被別人生了火
+		local name = core.get_node(at).name
+		local fire
+		if hearth then
+			fire = core.get_item_group(name, "hearth") > 0 and core.registered_nodes[name]._lit or nil
+		else
+			fire = name == "air" and "island_nodes:campfire" or nil
+			-- 打火的那幾分鐘裡有人躺到那一格上：一樣不生
+			local taken = fire and body_taken(st2, at, q:undone_zh())
+			if taken then
+				st2.wake = taken
 				return
 			end
 		end
-	end
-	local fuel, why = pick_fuel(st, "start_fire", target, function(f) return f.kindle ~= false end)
-	if fuel and fuel.kindle == false then
-		why = "整根" .. short_zh(fuel.name) .. "點不著火"
-		fuel = nil
-	end
-	if not fuel then
-		st.wake = why
-		st.act = { kind = "idle" }
-		return
-	end
-	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item, done = function(st2)
-		local pos = st2.obj:get_pos()
-		-- 身邊（就在旁邊）有還沒生火的灶：火生在灶裡；沒有才在旁邊的空地上生一堆
-		local at = at_hand(pos, HEARTH)
-		local fire = at and core.registered_nodes[core.get_node(at).name]._lit
-		if not at then
-			-- 身邊四格裡找一格「空的、底下有地」的放火堆。腳的高度常常剛好落在兩格交界，
-			-- 只看四捨五入的那一格會時有時無（平地上也回報「沒地方生火」）
-			for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
-				for _, dy in ipairs({ 0.3, 1.3, -0.7 }) do
-					local p = vector.round(vector.offset(pos, d[1], dy, d[2]))
-					local below = core.registered_nodes[core.get_node(vector.offset(p, 0, -1, 0)).name]
-					if not at and core.get_node(p).name == "air" and below and below.walkable then
-						at = p
-					end
-				end
-			end
-			at = at or vector.round(pos)
-			fire = core.get_node(at).name == "air" and "island_nodes:campfire" or nil
+		if not fire then
+			st2.wake = hearth and Rf.say.fact(site, "已經不是剛才那個樣子了", q:undone_zh())
+				or Rf.say.at_taken(at, Rf.cell_zh(at), q:undone_zh())
+			return
 		end
-		local tool = ig.item and island_actors.entry_by_name(st2, ig.item)
-		local tinder = ig.tinder and island_items.tinder_held(st2.held)
-		-- 做的這段時間裡東西可能被放下、火可能熄了：做完那一刻這個法子還用不用得上
-		local still = false
-		for _, r in ipairs(island_items.igniters_for(st2.held, fire_beside(st2))) do
-			still = still or r == ig
-		end
-		-- 成不成：看當下的天氣，擲一次固定種子的亂數（世界時鐘的秒數＋這個人；不做個人熟練度）
-		local wet = fire_weather(pos)
-		local lit = island_clock.rand(math.floor(island_clock.now()), who_salt(st2)) < ig.p[wet]
-		if fire and not still then
-			st2.wake = ig.gone or (short_zh(ig.item) .. "不在手上了，生不了火")
-		elseif fire and ig.tinder and not tinder then
-			st2.wake = "手邊沒有火絨了"
-		elseif fire and held_count(st2, fuel.name) < (fuel.per_fire or 1) then
+		local fuel_e = Rf.entry(st2, got.fuel)
+		if not fuel_e or (fuel_e.count or 1) < per then
 			st2.wake = "手邊沒有柴了"
-		elseif fire and not lit then
-			-- 沒生起來：工夫照花、取火的器具照耗，柴和火絨還在
-			st2.wake = wet == "rain" and ig.fail_rain or ig.fail
-			island_actors.wear_tool(st2, tool)
-		elseif fire then
-			island_actors.take_from_held(st2, fuel.name, fuel.per_fire or 1)
-			if tinder then
-				island_actors.take_from_held(st2, tinder, 1)
-			end
-			island_actors.wear_tool(st2, tool) -- 試一次算用一次；這一次生著了才壞也算生起來
-			core.set_node(at, { name = fire })
-			-- 燒多久＝那種火燒一根完好的柴的時間（灶比露天的火堆久）× 這根柴還剩幾成；
-			-- 用的是哪種柴記在火上，熄的時候才算得出還剩多少、留下什麼
-			island_nodes.light_fire(at, core.registered_nodes[fire]._burn_s * fuel.frac, fuel.frac, fuel.name)
-			local in_stove = fire ~= "island_nodes:campfire"
-			st2.wake = in_stove and "灶裡的火生起來了" or "火生起來了"
-			island_actors.remember(st2, in_stove and "我在灶裡生了火" or "我生了一堆火")
-		else
-			st2.wake = "這裡沒地方生火"
+			return
 		end
+		-- 沒生起來：工夫照花、取火的器具照耗，柴和火絨還在（island_actors.kindle）
+		local lit, why = island_actors.kindle(st2, got)
+		if not lit then
+			st2.wake = why
+			return
+		end
+		take_n(st2, Rf.entry(st2, got.fuel), per)
+		core.set_node(at, { name = fire })
+		-- 燒多久＝那種火燒一根完好的柴的時間（灶比露天的火堆久）× 這根柴還剩幾成；
+		-- 用的是哪種柴記在火上，熄的時候才算得出還剩多少、留下什麼
+		island_nodes.light_fire(at, core.registered_nodes[fire]._burn_s * fuel.frac, fuel.frac, fuel.name)
+		st2.wake = (hearth and "灶裡的火生起來了" or "火生起來了") .. Rf.say.now_at(at, Rf.cell_no(at))
+		island_actors.remember(st2, hearth and "我在灶裡生了火" or "我生了一堆火")
 	end }
 end
 
 -- ------------------------------------------------------------------
--- 撲滅（SPEC §4.3）：身上有水就潑水，沒有水就拿枝柴或布拍打。數字的單位寫在旁邊
+-- 撲滅（SPEC §4.3）：target＝那堆火；with＝裝著水的容器（潑水）或枝柴、布（拍）。做哪一種看 with 那樣東西的資料，
+-- 世界不替他換。數字的單位寫在旁邊
 -- ------------------------------------------------------------------
 local PUT_OUT = {
 	reach_m = NEAR_M,  -- 搆得到多遠的火（公尺；跟「就在旁邊」同一把尺）
@@ -1711,67 +1770,91 @@ local function flames_at_hand(pos)
 	return island_fire and island_fire.near(vector.offset(pos, 0, 0.8, 0), PUT_OUT.reach_m) or {}
 end
 
+-- 延燒的那一片火還剩多少在燒（裁定 3：回報撲了幾格、那一片還剩多少）：只講搆得到的範圍裡看得到的
 local function fire_left(pos)
-	return (#flames_at_hand(pos) > 0 or at_hand(pos, FIRE)) and "旁邊還有火在燒" or "身邊的火都熄了"
+	local n = #flames_at_hand(pos)
+	return n > 0 and ("伸手搆得到的地方還有 " .. n .. " 處在燒") or "伸手搆得到的地方沒有火在燒了"
 end
 
-function island_actors.do_put_out(st, target)
+island_actors.ACT.put_out = function(st, intent)
+	local q = Rf.query(st, intent, "put_out")
+	local fire = q:target()
+	if not fire then
+		return q:fail()
+	end
+	-- 延燒的一片火（一帶一個號，不是一格方塊）／一堆顧著的火（營火、灶裡的火：fire 群組的方塊）
+	local wild = fire.kind == "fire" and not fire.cls and not fire.far_fire and not fire.recalled
+	local camp_at
+	if not wild then
+		local p, name = node_of(fire)
+		if not p or core.get_item_group(name, "fire") == 0 then
+			return q:wrong(fire)
+		end
+		camp_at = p
+	end
 	local pos = st.obj:get_pos()
-	local flames = flames_at_hand(pos)
-	if #flames == 0 and not at_hand(pos, FIRE) then
-		st.wake = "身邊沒有燒著的火"
-		st.act = { kind = "idle" }
-		return
+	if wild and #flames_at_hand(pos) == 0 then
+		-- 那一片裡沒有一格搆得到：照登記的那一格講它在哪
+		if not q:reach(fire) then
+			return q:fail()
+		end
+		q.err = Rf.say.gone(fire, q:undone_zh())
+		return q:fail()
+	elseif not wild and not q:reach(fire) then
+		return q:fail()
 	end
-	-- 對象欄寫了、卻不是裝水的容器或拍火的東西：照實講，不拿別的頂替（SPEC §4.3 對象怎麼認）
-	if refused(st, "put_out", target) then
-		return
+	local function is_water(t)
+		return island_items.WATER_ITEM[item_of(t) or ""] ~= nil
 	end
-	if island_actors.held_water(st, target) then
+	local function is_beater(t)
+		return in_group(item_of(t), "beater")
+	end
+	-- 沒寫用什麼撲＝R9（列出身上潑得了、拍得了的）；寫的不是那一類＝R6
+	local tool = with_one(q, "撲火的東西", function(t) return is_water(t) or is_beater(t) end, "裝著水的容器、枝柴或布")
+	if not tool or not q:on_me(tool) then
+		return q:fail()
+	end
+	if is_water(tool) then
 		st.act = { kind = "busy", effort = island_actors.EFFORT.put_out, fights_fire = true, left = PUT_OUT.splash_s, done = function(st2)
-			local c, name = island_actors.held_water(st2, target)
-			if not c then
+			local entry = Rf.entry(st2, tool)
+			if not entry then
 				st2.wake = "身上沒有水了"
 				return
 			end
-			local w = island_items.WATER_ITEM[name]
+			local w = island_items.WATER_ITEM[entry.name]
+			local c = w.c
 			local l = c.step_l or c.water_l
-			swap_held(st2, name, island_items.water_item(c, w.n - 1, w.boiled))
+			swap_entry(st2, entry, island_items.water_item(c, w.n - 1, w.boiled))
 			local p2 = st2.obj:get_pos()
-			local n, want = 0, math.max(1, math.floor(l * PUT_OUT.cells_per_l + 0.5))
-			for _, hit in ipairs(flames_at_hand(p2)) do
-				if n < want and island_fire.put_out(hit.cell) then
-					n = n + 1
-				end
-			end
 			local short = c.short or c.zh
 			local rest = w.n - 1 > 0 and (short .. "裡還有 " .. island_items.fmt_l((w.n - 1) * c.step_l) .. " 公升")
 				or (short .. "空了")
-			local camp = n == 0 and at_hand(p2, FIRE)
-			if camp and l >= PUT_OUT.campfire_l then
+			if wild then
+				-- 搆得到的那幾格，離他最近的先（裁定 3）
+				local n, want = 0, math.max(1, math.floor(l * PUT_OUT.cells_per_l + 0.5))
+				for _, hit in ipairs(flames_at_hand(p2)) do
+					if n < want and island_fire.put_out(hit.cell) then
+						n = n + 1
+					end
+				end
+				st2.wake = n > 0 and ("把%s裡的水潑在火上，澆熄了 %d 處；%s；%s"):format(short, n, fire_left(p2), rest)
+					or ("把%s裡的水潑了出去，沒潑到火；%s"):format(short, rest)
+			elseif core.get_item_group(core.get_node(camp_at).name, "fire") == 0 then
+				st2.wake = ("把%s裡的水潑了出去，那堆火已經熄了；%s"):format(short, rest)
+			elseif l >= PUT_OUT.campfire_l then
 				-- 一堆顧著的火（營火、灶裡的火）：跟被雨澆熄一樣，沒燒完的柴留在原地
-				island_nodes.fire_out(camp, true)
-				st2.wake = ("把%s裡的水潑在火上，火熄了；%s；%s"):format(short, fire_left(p2), rest)
-			elseif n > 0 then
-				st2.wake = ("把%s裡的水潑在火上，澆熄了 %d 處；%s；%s"):format(short, n, fire_left(p2), rest)
+				island_nodes.fire_out(camp_at, true)
+				st2.wake = ("把%s裡的水潑在火上，火熄了；%s"):format(short, rest)
 			else
-				st2.wake = ("把%s裡的水潑了出去，沒潑到火；%s"):format(short, rest)
+				st2.wake = ("把%s裡的水潑在火上，水太少，火沒熄；%s"):format(short, rest)
 			end
 		end }
 		return
 	end
-	local tool = island_actors.entry_by_group(st, "beater")
-	if not tool then
-		st.wake = "身上沒有水，也沒有能拿來拍火的東西（枝柴、布）"
-		st.act = { kind = "idle" }
-		return
+	if not wild then
+		return q:fact(fire, "是一堆燒著的柴，用" .. tool.zh .. "拍不熄")
 	end
-	if #flames == 0 then
-		st.wake = "身上沒有水；一堆燒著的柴拍不熄"
-		st.act = { kind = "idle" }
-		return
-	end
-	local rounds = math.min(PUT_OUT.beat_max, #flames)
+	local rounds = math.min(PUT_OUT.beat_max, #flames_at_hand(pos))
 	st.act = { kind = "busy", effort = island_actors.EFFORT.put_out, fights_fire = true, left = PUT_OUT.beat_s * rounds, hand = tool.name, done = function(st2)
 		local p2 = st2.obj:get_pos()
 		local F, ros_max = island_fire.model.FUELS, island_fire.model.CFG.beat_ros_max
@@ -1794,139 +1877,117 @@ function island_actors.do_put_out(st, target)
 		elseif other then
 			st2.wake = "燒著的是" .. other .. "，用" .. tool_zh .. "拍不熄"
 		else
-			st2.wake = "身邊的火已經熄了"
+			st2.wake = "伸手搆得到的地方沒有火在燒了"
 		end
 	end }
 end
 
--- 火不在身邊：看得到、記得的火就先走過去，到了火邊再做 redo（SPEC §4.3 生火/添柴、「自動走過去」）。
--- 記得的、遠處的火光和煙：走一段就再 redo 一次（近了看得出是一堆火才走到火邊）。看不到也不記得回傳 false
-local function go_to_fire(st, pos, redo)
-	local where = island_actors.known_spot(st, pos, "fire")
-	if not where then
-		return false
+-- 添柴（SPEC §3.5.1 添柴、§4.3 添柴）：target＝那堆燒著的火，with＝身上那一行柴（一次一根、一份）。
+-- 火不在手邊＝回報它在哪，不走過去；不替他生火
+island_actors.ACT.add_fuel = function(st, intent)
+	local q = Rf.query(st, intent, "add_fuel")
+	local fire = q:target()
+	if not fire then
+		return q:fail()
 	end
-	island_actors.go_known(st, pos, where, FIRE, "火", { kind = "busy", effort = island_actors.EFFORT.wait, left = 0, done = redo }, redo)
-	return true
-end
-
--- 添柴（SPEC §3.5.1 添柴、§4.3 添柴）：把身上的一根柴添進身邊燒著的火，不用火石。
--- 對象寫了方位＝那一邊最近的那一堆；沒寫＝最近的那一堆。火不在身邊、看得到＝先走過去；看不到＝照實講，不替他生火
-function island_actors.do_add_fuel(st, target)
-	local fuel, why = pick_fuel(st, "add_fuel", target, function() return true end)
-	if not fuel then
-		st.wake = why
-		st.act = { kind = "idle" }
-		return
+	local got = { fuel = with_one(q, "柴", is_fuel) }
+	if not got.fuel then
+		return q:fail()
 	end
-	local pos = st.obj:get_pos()
-	local dir = island_actors.dir_of(target)
-	local best, bd
-	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -NEAR_M, -NEAR_M),
-		vector.offset(pos, NEAR_M, NEAR_M, NEAR_M), { "group:fire" })) do
-		local d = vector.distance(pos, p)
-		local side = not dir or ((p.x - pos.x) * dir[1] + (p.z - pos.z) * dir[2] > 0)
-		-- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆：方塊上沒寫一根柴燒多久）添不了柴
-		local addable = core.registered_nodes[core.get_node(p).name]._burn_s
-		if addable and d < NEAR_M and side and (not bd or d < bd) then
-			best, bd = p, d
-		end
+	local fuel = island_items.fuel_def(got.fuel.name)
+	local per = fuel.per_fire or 1
+	local fzh = short_zh(fuel.name)
+	q:undone("柴沒添進去")
+	local at, name, def = node_of(fire)
+	-- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆：方塊上沒寫一根柴燒多久）添不了柴
+	if not at or core.get_item_group(name, "fire") == 0 or not def._burn_s then
+		return not_burning(q, fire, at, fire.kind == "fire" and "添得了柴的火" or nil)
 	end
-	if not best then
-		if dir and at_hand(pos, FIRE) then
-			st.wake = "那一邊沒有燒著的火"
-			st.act = { kind = "idle" }
-		elseif not go_to_fire(st, pos, function(st2) island_actors.do_add_fuel(st2, target) end) then
-			st.wake = "附近沒有燒著的火"
-			st.act = { kind = "idle" }
-		end
-		return
+	if not q:reach(fire) or not q:on_me(got.fuel) then
+		return q:fail()
 	end
-	local at = best
-	local function refused(why2, f)
-		return why2 == "full" and ("火上的柴已經堆滿了，放不下這根" .. short_zh(f.name))
-			or ("火不夠大，整根" .. short_zh(f.name) .. "燒不起來")
+	if Rf.have(st, got.fuel) < per then
+		return q:fact(got.fuel, ("不夠添一次（一次要 %d 個）"):format(per))
+	end
+	local function no_room(why)
+		return why == "full" and ("火上的柴已經堆滿了，放不下這根" .. fzh)
+			or ("火不夠大，整根" .. fzh .. "燒不起來")
 	end
 	local no = island_nodes.cannot_add(at, fuel)
 	if no then
-		st.wake = refused(no, fuel)
-		st.act = { kind = "idle" }
-		return
+		return q:plain(no_room(no))
 	end
 	-- 熄了會變回爐子的（_unlit，灶）＝生在爐裡的火；不比名字
-	local where = core.registered_nodes[core.get_node(at).name]._unlit and "灶裡的火" or "火裡"
+	local where = def._unlit and "灶裡的火" or "火裡"
 	st.act = { kind = "busy", effort = island_actors.EFFORT.add_fuel, left = ADD_FUEL_S, hand = fuel.name, done = function(st2)
+		local entry = Rf.entry(st2, got.fuel)
 		if not island_core.fires.is_fire(core.get_node(at).name) then
 			st2.wake = "火已經熄了，柴沒添進去"
-		elseif held_count(st2, fuel.name) < (fuel.per_fire or 1) then
+		elseif not entry or (entry.count or 1) < per then
 			st2.wake = "手邊沒有柴了"
 		else
 			local no2 = island_nodes.add_fuel(at, fuel)
 			if no2 then
-				st2.wake = refused(no2, fuel)
+				st2.wake = no_room(no2)
 			else
-				island_actors.take_from_held(st2, fuel.name, fuel.per_fire or 1)
-				st2.wake = ("把%s添進了%s，%s"):format(short_zh(fuel.name), where, island_nodes.fire_size_zh(at))
+				take_n(st2, entry, per)
+				st2.wake = ("把%s添進了%s，%s"):format(fzh, where, island_nodes.fire_size_zh(at))
 				island_actors.remember(st2, "我往火裡添了柴")
 			end
 		end
 	end }
 end
 
--- 煮飯：鍋（容器表上 on_fire 的那一種）裡要有水，一斤米要 COOK_WATER_L 公升（SPEC §4.3 煮飯）
-function island_actors.do_cook(st, target)
-	local pos = st.obj:get_pos()
-	-- 對象欄寫了、卻不是米或鍋：照實講，不拿身上的米來煮
-	if not next(island_actors.mentions(target or "", island_actors.entries_of(island_actors.COOK_USES), island_actors.item_vocab()))
-		and refused(st, "cook_rice", target) then
-		return
+-- 煮飯（SPEC §4.3 煮飯）：target＝那堆燒著的火，with＝鍋（容器表上 on_fire 的那一種）和米那兩行。
+-- 鍋裡要有水，一斤米要 COOK_WATER_L 公升；一次煮一斤（動作的定義，不是數量預設）
+local RICE = "island_items:rice" -- 煮得成飯的那一樣（物品 id；食譜只有這一種，island_items.COOK_RICE 照水量分飯與粥）
+island_actors.ACT.cook_rice = function(st, intent)
+	local q = Rf.query(st, intent, "cook_rice")
+	local fire = q:target()
+	if not fire then
+		return q:fail()
 	end
-	local function is_pot(c)
-		return c.on_fire
+	local got = with_roles(q, {
+		{ id = "pot", zh = "鍋", is = function(t)
+			local c = item_of(t) and container_of(t.name)
+			return c ~= nil and c.on_fire == true
+		end },
+		{ id = "rice", zh = "米", is = function(t) return item_of(t) == RICE end },
+	})
+	if not got then
+		return q:fail()
 	end
-	-- 沒鍋、沒米、鍋裡沒水先講：不白走一趟火邊
-	local pot, pot_name = island_actors.held_water(st, nil, is_pot)
-	local empty_pot = island_actors.held_fillable(st, nil, is_pot)
-	local said
-	if not pot and not empty_pot then
-		said = island_actors.report(st, "cook_rice", target, "沒有鍋")
-	elseif not island_actors.holds(st, "island_items:rice") then
-		said = island_actors.report(st, "cook_rice", target, "沒有米")
-	elseif not pot then
-		said = "鍋裡沒有水，沒煮"
-	elseif island_items.WATER_ITEM[pot_name].l < island_items.COOK_WATER_L - 1e-9 then
-		said = ("鍋裡的水不夠煮一斤米（要 %s 公升），沒煮"):format(island_items.fmt_l(island_items.COOK_WATER_L))
+	local at, name = node_of(fire)
+	if not at or core.get_item_group(name, "fire") == 0 then
+		return not_burning(q, fire, at)
 	end
-	if said then
-		st.wake = said
-		st.act = { kind = "idle" }
-		return
+	if not q:on_me(got.pot) or not q:on_me(got.rice) or not q:reach(fire) then
+		return q:fail()
 	end
-	if not at_hand(pos, FIRE) then
-		if not go_to_fire(st, pos, function(st2) island_actors.do_cook(st2, target) end) then
-			st.wake = "附近沒有燒著的火"
-			st.act = { kind = "idle" }
-		end
-		return
+	local w = island_items.WATER_ITEM[Rf.entry(st, got.pot).name]
+	if not w then
+		return q:fact(got.pot, "裡沒有水")
+	elseif w.l < island_items.COOK_WATER_L - 1e-9 then
+		return q:fact(got.pot, ("裡的水不夠煮一斤米（要 %s 公升）"):format(island_items.fmt_l(island_items.COOK_WATER_L)))
 	end
-	st.act = { kind = "busy", effort = island_actors.EFFORT.cook_rice, left = COOK_S, hand = pot.empty, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.cook_rice, left = COOK_S, hand = w.c.empty, done = function(st2)
 		-- 煮的這段時間裡鍋可能被放下、水可能灑了：做完那一刻再看一次
-		local _, now_name = island_actors.held_water(st2, nil, is_pot)
-		local w = now_name and island_items.WATER_ITEM[now_name]
-		if not w or w.l < island_items.COOK_WATER_L - 1e-9 then
-			st2.wake = island_actors.held_fillable(st2, nil, is_pot) and "鍋裡的水沒了，沒煮成" or "鍋不在手上了，沒煮成"
+		local pot = Rf.entry(st2, got.pot)
+		local w2 = pot and island_items.WATER_ITEM[pot.name]
+		if not w2 or w2.l < island_items.COOK_WATER_L - 1e-9 then
+			st2.wake = "鍋不在手上了，或鍋裡的水沒了，沒煮成"
 			return
 		end
-		if not island_actors.take_from_held(st2, "island_items:rice", 1) then
+		if not take_n(st2, Rf.entry(st2, got.rice), 1) then
 			st2.wake = "米不在手上了，沒煮成"
 			return
 		end
 		-- 煮一鍋算用一次；這一鍋煮好了才壞。水煮進飯裡、煮乾了：鍋空了（還是那一口鍋，磨損跟著走）
-		if not island_actors.wear_tool(st2, island_actors.entry_by_name(st2, now_name)) then
-			swap(st2, now_name, w.c.empty)
+		if not island_actors.wear_tool(st2, pot) then
+			swap_entry(st2, pot, w2.c.empty)
 		end
 		-- 水少是飯、水多是粥（island_items.COOK_RICE）；一斤糙米約 2,100 大卡，煮成什麼總熱量都一樣
-		local r = island_items.cook_result(w.l)
+		local r = island_items.cook_result(w2.l)
 		island_actors.add_to_held(st2, r.product, r.n)
 		if r.min_l > island_items.COOK_WATER_L then
 			st2.wake = ("鍋裡的水多，煮出來是%s：%d %s；鍋空了"):format(r.zh, r.n, r.unit)
@@ -1937,365 +1998,269 @@ function island_actors.do_cook(st, target)
 	end }
 end
 
--- 加工（SPEC §4.3.1、D30）：查封閉配方表（做法全部公開在通則）；對不上配方＝白忙一場，花時間、什麼也沒做出來。
--- 就地砌的東西（配方 in_place）：腳邊（就在旁邊，NEAR_M）地上的材料也算數。
--- 一擔土 20 公斤、人最多背體重的一半：兩擔以上的土不可能全拿在手上
+-- ------------------------------------------------------------------
+-- 加工（SPEC §4.3.1、D30、D70）：target＝做法編號（做#n），with＝這一次用到的每一樣材料、每一件工具
+-- （身上的；就地砌、標 ground 的做法也可以是腳邊地上那一堆），火邊、爐邊、機旁的做法再加那堆火、那樣東西；
+-- 就地砌的 at＝砌在哪一格。用的就是寫的那幾行；世界不從身上替他找、不替他挑湊得齊的另一條、不走到火邊。
+-- 一擔土 20 公斤、人最多背體重的一半：兩擔以上的土不可能全拿在手上，所以地上的也算
+-- ------------------------------------------------------------------
 
--- 腳邊地上的某一種東西：總數、每一堆 { 實體, 個數 }
-local function ground_stacks(pos, itemname)
-	local total, stacks = 0, {}
-	for _, o in ipairs(island_actors.objects_at_hand(pos)) do
-		local le = o:get_luaentity()
-		local iname, cnt = nil, nil
-		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
-			iname, cnt = island_items.parse_stack(le.itemstring)
-		end
-		if iname == itemname then
-			total = total + cnt
-			stacks[#stacks + 1] = { le, cnt }
-		end
-	end
-	return total, stacks
-end
+island_actors.CRAFT_SPECIAL = {} -- 配方的 special 欄 → fn(st, recipe, got)（smelt.lua 填；got＝with 欄解出來的每一樣）
 
--- 材料夠不夠（with_ground＝腳邊地上的也算）
-local function has_material(st, itemname, count, with_ground)
-	local n = held_count(st, itemname)
-	if n < count and with_ground then
-		n = n + ground_stacks(st.obj:get_pos(), itemname)
-	end
-	return n >= count
-end
-
--- 用掉材料：先用手上的，不夠再用腳邊地上的
-local function use_material(st, itemname, count, with_ground)
-	local from_hand = math.min(count, held_count(st, itemname))
-	if from_hand > 0 then
-		island_actors.take_from_held(st, itemname, from_hand)
-	end
-	local need = count - from_hand
-	if need > 0 and with_ground then
-		local _, stacks = ground_stacks(st.obj:get_pos(), itemname)
-		for _, s in ipairs(stacks) do
-			local take = math.min(need, s[2])
-			if take >= s[2] then
-				s[1].object:remove()
-			else
-				s[1]:set_item(itemname .. " " .. (s[2] - take))
-			end
-			need = need - take
-			if need <= 0 then
-				break
-			end
-		end
-	end
-end
-
-island_actors.has_material, island_actors.use_material = has_material, use_material
-
-local place_cell -- 定義在下面「建造」一節；就地砌的配方也用同一套落點規則
-
--- 認成品（SPEC §4.3.1「成品和材料分開認」）
-local UTF8_CHAR = "[\1-\127\194-\244][\128-\191]*"
-local CRAFT_USING = { ["用"] = true, ["拿"] = true } -- 後面接的是材料
-local CRAFT_VERBS = {} -- 材料那一段到這些字為止（「用纖維搓繩」＝材料是纖維、要做的是繩）
-for _, ch in ipairs({ "做", "製", "編", "搓", "削", "打", "綁", "烤", "舂", "磨", "蓋", "紮", "成", "砍", "鑿", "敲", "搭", "燒", "悶",
-	"：", ":", "，", ",", "；", ";", "。" }) do
-	CRAFT_VERBS[ch] = true
-end
-local CRAFT_MAKE = { "做", "製" } -- 這兩個字後面寫的東西＝要做的東西
-
-local function without_materials(text)
-	local out, skipping = {}, false
-	for ch in text:gmatch(UTF8_CHAR) do
-		if CRAFT_USING[ch] then
-			skipping = true
-		elseif not skipping or CRAFT_VERBS[ch] then
-			skipping = false
-			out[#out + 1] = ch
-		end
-	end
-	return table.concat(out)
-end
-
--- 配方的叫法＝配方名稱、平常的叫法、成品的名字
-local recipe_entry_list, recipe_related
-table.insert(island_items.on_recipes_changed, function()
-	recipe_entry_list = nil
-end)
-local function recipe_entries()
-	if recipe_entry_list then
-		return recipe_entry_list, recipe_related
-	end
-	recipe_entry_list, recipe_related = {}, {}
-	local tool_groups = {}
-	for i, r in ipairs(island_items.RECIPES) do
-		-- 沒有固定成品的做法（開爐、重打）只有配方自己的叫法
-		local names = r.product and { r.zh, island_actors.item_zh(r.product), short_zh(r.product) } or { r.zh }
-		for _, a in ipairs(r.also or {}) do
-			names[#names + 1] = a
-		end
-		recipe_entry_list[i] = { key = i, names = names }
-		if r.product then
-			recipe_related[r.product] = true
-		end
-		for iname in pairs(r.ingredients) do
-			recipe_related[iname] = true
-		end
-		for _, t in ipairs(island_items.recipe_tools(r)) do
-			if t.item then
-				recipe_related[t.item] = true
-			else
-				tool_groups[t.group] = true
-			end
-		end
-	end
-	for name, def in pairs(core.registered_items) do
-		for g in pairs(tool_groups) do
+-- 工具群組在回報裡怎麼叫（R9）：從物品的群組資料列（「刀或尖石」），不手寫名單
+local group_zh_cache = {}
+local function group_zh(g)
+	if not group_zh_cache[g] then
+		local names = {}
+		for name, def in pairs(core.registered_items) do
 			if def.groups and (def.groups[g] or 0) > 0 then
-				recipe_related[name] = true
+				names[#names + 1] = short_zh(name)
 			end
 		end
+		table.sort(names)
+		group_zh_cache[g] = #names > 0 and table.concat(names, "或") or g
 	end
-	return recipe_entry_list, recipe_related
+	return group_zh_cache[g]
+end
+-- 場所在回報裡怎麼叫（R9）：配方的場所欄寫的是群組或方塊名
+local PLACE_ZH = { ["group:fire"] = "燒著的火", ["group:loom"] = "織布機", ["group:anvil"] = "石砧", ["group:sea"] = "海水" }
+local function place_zh(spec)
+	local def = core.registered_nodes[spec]
+	return PLACE_ZH[spec] or (def and def.description) or "做這個的場所"
+end
+-- 材料在回報裡怎麼叫：裝著水的容器講清楚要的是裝著水的（不然身上明明有空鍋卻說缺鐵鍋）
+local function material_zh(iname)
+	local w = island_items.WATER_ITEM[iname]
+	return w and ("裝著水的" .. w.c.zh) or short_zh(iname)
 end
 
--- 對象文字指的是哪一條配方：配方｜false＝寫了要做的東西但沒有做法（試做）｜nil＝一樣東西都認不出來
-local function craft_recipe(text)
-	local entries, related = recipe_entries()
-	local items = island_actors.item_entries()
-	local plain = without_materials(text)
-	local part = plain
-	for _, w in ipairs(CRAFT_MAKE) do
-		local p, last = 0, nil
-		while true do
-			p = plain:find(w, p + 1, true)
-			if not p then
-				break
-			end
-			last = p
-		end
-		local rest = last and plain:sub(last + #w)
-		if rest and rest ~= "" and (next(island_actors.mentions(rest, entries, island_actors.item_vocab()))
-			or next(island_actors.mentions(rest, items))) then
-			part = rest
-		end
+-- 那幾行（身上的、地上的）現在共有幾個
+local function rows_have(st, rows)
+	local n = 0
+	for _, t in ipairs(rows or {}) do
+		n = n + Rf.have(st, t)
 	end
-	-- 最先出現的配方名稱（「石斧：綁上木柄」＝石斧，不是木柄）；同一個位置取長的
-	local fit = island_actors.mentions(part, entries, island_actors.item_vocab())
-	local best, bf
-	for i, r in ipairs(island_items.RECIPES) do
-		local f = fit[i]
-		if f and f.tier >= FIT_IN and (not bf or f.tier > bf.tier
-			or (f.tier == bf.tier and (f.pos < bf.pos or (f.pos == bf.pos and f.len > bf.len)))) then
-			best, bf = r, f
-		end
-	end
-	if best then
-		return best
-	end
-	-- 寫的是跟任何配方都無關的東西（不是哪條配方的成品、材料、工具）＝要做的東西沒有做法
-	for key, f in pairs(island_actors.mentions(part, items)) do
-		if f.tier >= FIT_IN and not related[key] then
-			return false
-		end
-	end
-	-- 成品沒寫，但把某一條配方的材料全部點到了（「把竹竿削尖」）
-	local named = island_actors.mentions(text, items)
-	for _, r in ipairs(island_items.RECIPES) do
-		local all = next(r.ingredients) ~= nil -- 不用材料的做法（開爐）不能這樣認：什麼都沒點到也算「全部點到」
-		for iname in pairs(r.ingredients) do
-			if not (named[iname] and named[iname].tier >= FIT_IN) then
-				all = false
-				break
-			end
-		end
-		if all then
-			return r
-		end
-	end
-	if next(named) then
-		return false
-	end
-	return nil
+	return n
 end
-
-island_actors.craft_recipe = craft_recipe
-
--- 這條配方要的每一件工具在 who 身上的那一筆（照配方寫的順序）；少任何一件＝nil
-function island_actors.recipe_tool_entries(who, recipe)
-	local out = {}
-	for _, t in ipairs(island_items.recipe_tools(recipe)) do
-		-- 換柄：要換柄的那一件不能同時拿來削柄（keep_wear）
-		local e = t.item and island_actors.entry_by_name(who, t.item) or (t.group and island_actors.held_entry(who, function(name)
-			local def = core.registered_craftitems[name]
-			return name ~= recipe.keep_wear and def and def.groups and (def.groups[t.group] or 0) > 0
-		end))
-		if not e then
-			return nil
+-- 從那幾行用掉 n 個（照他寫的先後；身上的從那一筆扣，地上的從那一堆扣）
+local function rows_take(st, rows, n)
+	for _, t in ipairs(rows) do
+		if n <= 0 then
+			break
 		end
-		out[#out + 1] = e
-	end
-	return out
-end
-
-island_actors.CRAFT_SPECIAL = {} -- 配方的 special 欄 → fn(st, recipe, target, reason)（smelt.lua 填）
-
-function island_actors.do_craft(st, target, reason)
-	-- 對象欄一樣東西都認不出來才看理由欄
-	local recipe = craft_recipe(target or "")
-	if recipe == nil then
-		recipe = craft_recipe(reason or "")
-	end
-	if not recipe then
-		-- 試做：世界不解釋，只給外觀級結果（探索的成本是時間）
-		st.act = { kind = "busy", effort = island_actors.EFFORT.craft, left = CRAFT_FAIL_S, done_wake = "弄了半天，不成個樣子" }
-		return
-	end
-	-- 結果不是「材料換成固定的成品」的做法（開爐、重打）：各有自己的規則（smelt.lua）
-	if recipe.special then
-		return island_actors.CRAFT_SPECIAL[recipe.special](st, recipe, target, reason)
-	end
-	-- 燒炭：一種木頭一條、同名。對象或理由寫了用哪一種木頭（「用竹竿燒炭」）就用那一條
-	local picked -- 指名了用哪一種木頭：材料不夠就照實講缺什麼，不換成別種木頭
-	if recipe.pit then
-		local named = island_actors.mentions((target or "") .. " " .. (reason or ""), island_actors.item_entries())
-		for _, r in ipairs(island_items.RECIPES) do
-			local wood = r.pit and r.zh == recipe.zh and island_items.CHARCOAL.load_by_id(r.pit).item
-			if wood and named[wood] and named[wood].tier >= FIT_IN then
-				recipe, picked = r, true
-				break
+		if t.kind == "held" then
+			local e = Rf.entry(st, t)
+			local take = math.min(n, e and (e.count or 1) or 0)
+			if take > 0 then
+				take_n(st, e, take)
+				n = n - take
 			end
-		end
-	end
-	-- 同名的配方（燒開水：鍋裡有幾公升各一條）：挑身上材料湊得齊的那一條
-	local function has_all(r)
-		for iname, cnt in pairs(r.ingredients) do
-			if not has_material(st, iname, cnt, r.in_place or r.pit or r.ground) then
-				return false
-			end
-		end
-		return true
-	end
-	if not picked and not has_all(recipe) then
-		for _, r in ipairs(island_items.RECIPES) do
-			if (r.zh == recipe.zh or (r.product and r.product == recipe.product)) and has_all(r) then
-				recipe = r
-				break
-			end
-		end
-	end
-	-- 燒炭要在挖好的空炭坑旁邊：先看身邊的坑，再看材料——坑已經蓋上土在悶燒，
-	-- 材料自然早就堆進去了，講「缺原木」「缺土堆」是答非所問（SPEC §3.5.3「燒炭」第 2 步）
-	local pit
-	if recipe.pit then
-		local pos = st.obj:get_pos()
-		local PIT = island_items.CHARCOAL
-		pit = core.find_node_near(pos, PIT.reach_m, { PIT.pit })
-		if not pit then
-			st.wake = core.find_node_near(pos, PIT.reach_m, { PIT.pit_lit }) and "身邊的炭坑已經蓋上土在悶燒了"
-				or "身邊沒有挖好的炭坑"
-			st.act = { kind = "idle" }
-			return
-		end
-	end
-	for iname, cnt in pairs(recipe.ingredients) do
-		if not has_material(st, iname, cnt, recipe.in_place or recipe.pit or recipe.ground) then
-			-- 材料是「裝著水的容器」時講清楚缺的是水，不然身上明明有空鍋卻說缺鐵鍋
-			local w = island_items.WATER_ITEM[iname]
-			st.wake = "材料不夠，缺" .. (w and ("裝著水的" .. w.c.zh) or island_actors.item_zh(iname):gsub("（.*）", ""))
-			for _, bn in ipairs(w and w.boiled == false and w.c.boiled or {}) do
-				if island_actors.holds(st, bn) then
-					st.wake = w.c.zh .. "裡的水已經燒開過了"
+		else
+			for _, le in ipairs(Rf.heap(t)) do
+				local name, cnt, used, hw, no = island_items.parse_stack(le.itemstring)
+				local take = math.min(n, cnt)
+				if take >= cnt then
+					le.object:remove()
+				else
+					le:set_item(island_items.make_stack(name, cnt - take, used, hw, no))
+				end
+				n = n - take
+				if n <= 0 then
+					break
 				end
 			end
-			st.act = { kind = "idle" }
-			return
 		end
 	end
-	-- 配方要的工具（可以不只一件：打鐵要鎚、夾、風箱）現在是不是都在手上
-	-- （做完那一刻再找一次：做的這段時間裡可能被用壞、被放下）。少一件＝nil
-	local start_tools = island_actors.recipe_tool_entries(st, recipe)
-	if not start_tools then
-		st.wake = "沒有趁手的工具，做不了"
-		st.act = { kind = "idle" }
-		return
+end
+
+-- 配方表沒寫場所、可是要對著一座爐做的做法（special 欄）：with 要寫哪一種爐（方塊資料的 _furnace）
+local SPECIAL_SITE = { open_furnace = { zh = "煉爐", furnace = "bloomery" } }
+
+island_actors.ACT.craft = function(st, intent)
+	local q = Rf.query(st, intent, "craft")
+	local m = q:method()
+	if not m then
+		return q:fail()
 	end
-	-- 第一個場所先看（SPEC §4.3.1「兩個場所條件」：沒有火講的是火，走到火邊才輪到第二個）
-	if recipe.near_node and not at_hand(st.obj:get_pos(), { [recipe.near_node] = true }) then
-		-- 場所是火邊、看得到火：材料工具都齊了，先走到火邊再做（SPEC §4.3.1）
-		local walking = FIRE[recipe.near_node]
-			and go_to_fire(st, st.obj:get_pos(), function(st2)
-				island_actors.do_craft(st2, target, reason)
-			end)
-		if not walking then
-			st.wake = "這裡做不了——" .. (recipe.near_zh or "少了合適的場所")
-			st.act = { kind = "idle" }
+	local recipe = m.recipe
+	if not recipe then
+		return q:plain(("做#%d %s不是加工的做法"):format(m.no, m.zh))
+	end
+	local C = island_items.CHARCOAL
+	local ground_ok = recipe.in_place or recipe.pit or recipe.ground
+	-- with 的角色：場所（火、爐、砧、機、海）、炭坑、取火的東西、工具、材料
+	local roles, places, tool_ids, mats = {}, {}, {}, {}
+	for _, spec in ipairs({ recipe.near_node or false, recipe.near_also or false }) do
+		if spec then
+			local id = "place:" .. spec
+			places[#places + 1] = id
+			roles[#roles + 1] = { id = id, zh = place_zh(spec), is = function(t)
+				local _, name = node_of(t)
+				return name ~= nil and node_is(name, spec)
+			end }
 		end
-		return
 	end
-	-- 第二個場所（打鐵：鍛爐之外還要石砧；煎鹽：火邊之外身邊還要有海水）。
-	-- 不自己走過去：兩個場所都要在身邊，世界不替人挑地方
-	if recipe.near_also and not at_hand(st.obj:get_pos(), { [recipe.near_also] = true }) then
-		st.wake = "這裡做不了——" .. (recipe.near_also_zh or "少了合適的場所")
-		st.act = { kind = "idle" }
-		return
+	if recipe.pit then
+		roles[#roles + 1] = { id = "pit", zh = "炭坑", is = function(t)
+			local _, name = node_of(t)
+			return name == C.pit or name == C.pit_lit
+		end }
 	end
-	-- 就地砌的（土牆、夯土牆、石砌牆、灶）：做完直接立在那一格，不經過手上
+	local kindles = recipe.pit ~= nil or recipe.kindle_zh ~= nil
+	for i, tl in ipairs(island_items.recipe_tools(recipe)) do
+		local id = "tool:" .. i
+		tool_ids[#tool_ids + 1] = id
+		-- 換柄：要換柄的那一件不能同時拿來削柄（keep_wear）
+		roles[#roles + 1] = { id = id, zh = tl.item and short_zh(tl.item) or group_zh(tl.group), is = function(t)
+			local n = item_of(t)
+			return n ~= nil and n ~= recipe.keep_wear and (n == tl.item or (tl.group ~= nil and in_group(n, tl.group)))
+		end }
+	end
+	-- 結果不是「材料換成固定的成品」的做法（開爐、重打）：各有自己的規則（smelt.lua）。
+	-- 這裡只管場所寫了沒、搆不搆得到，工具寫了沒、在不在身上；其餘寫的物品（got.load）原樣交過去
+	if recipe.special then
+		local site = SPECIAL_SITE[recipe.special]
+		if site then
+			places[#places + 1] = "site"
+			roles[#roles + 1] = { id = "site", zh = site.zh, is = function(t)
+				local _, _, def = node_of(t)
+				return def ~= nil and def._furnace == site.furnace
+			end }
+		end
+		roles[#roles + 1] = LOAD_ROLE
+		local got = with_roles(q, roles)
+		if not got then
+			return q:fail()
+		end
+		for _, id in ipairs(places) do
+			if not q:reach(got[id]) then
+				return q:fail()
+			end
+		end
+		for _, id in ipairs(tool_ids) do
+			if not q:on_me(got[id]) then
+				return q:fail()
+			end
+		end
+		if not load_at_hand(q, got.load) then
+			return q:fail()
+		end
+		return island_actors.CRAFT_SPECIAL[recipe.special](st, recipe, got)
+	end
+	for iname in pairs(recipe.ingredients) do
+		mats[#mats + 1] = iname
+	end
+	table.sort(mats)
+	for _, iname in ipairs(mats) do
+		-- 同一種材料可以寫好幾行（身上一行、地上一堆）；要換柄的那一件只能是一件
+		roles[#roles + 1] = { id = "mat:" .. iname, zh = material_zh(iname), many = iname ~= recipe.keep_wear,
+			is = function(t) return item_of(t) == iname end }
+	end
+	-- 取火的東西排在工具、材料後面：同一樣東西既是材料又能當火絨時，算材料
+	if kindles then
+		for _, role in ipairs(KINDLE_ROLES) do
+			roles[#roles + 1] = role
+		end
+	end
+	local got = with_roles(q, roles)
+	if not got then
+		return q:fail()
+	end
+	-- 場所：要伸手搆得到，不走過去
+	for _, id in ipairs(places) do
+		if not q:reach(got[id]) then
+			return q:fail()
+		end
+	end
+	local pit
+	if recipe.pit then
+		if not q:reach(got.pit) then
+			return q:fail()
+		end
+		pit = Rf.where(got.pit)
+		if core.get_node(pit).name ~= C.pit then
+			return q:fact(got.pit, "已經蓋上土在悶燒了")
+		end
+	end
+	-- 工具：要在身上
+	local tools = {}
+	for i, id in ipairs(tool_ids) do
+		if not q:on_me(got[id]) then
+			return q:fail()
+		end
+		tools[i] = got[id]
+	end
+	-- 材料：身上的；就地砌、標 ground 的做法，腳邊地上的那一堆也算（要搆得到）
+	for _, iname in ipairs(mats) do
+		local rows = got["mat:" .. iname]
+		if rows.no then
+			rows = { rows } -- 不是 many 的角色是單一樣
+			got["mat:" .. iname] = rows
+		end
+		for _, t in ipairs(rows) do
+			if t.kind == "drop" and ground_ok then
+				if not q:reach(t) then
+					return q:fail()
+				end
+			elseif not q:on_me(t) then
+				return q:fail()
+			end
+		end
+		if rows_have(st, rows) < recipe.ingredients[iname] then
+			return q:plain("材料不夠，缺" .. material_zh(iname))
+		end
+	end
+	-- 就地砌的（土牆、夯土牆、石砌牆、灶）：做完直接立在 at 那一格，不經過手上
 	local cell
 	if recipe.in_place then
-		local why
-		cell, why = place_cell(st, target, reason, recipe.product)
-		if not cell then
-			st.wake = why
-			st.act = { kind = "idle" }
-			return
+		cell = q:at()
+		if not cell or not q:reach_at(cell) or not cell_ok(q, cell, recipe.product) then
+			return q:fail()
 		end
 	end
-	-- 燒炭：要點得著火（取火表的任何一種法子，SPEC §3.5.1「取火」）；坑在上面材料之前就找好了
-	local C = island_items.CHARCOAL
-	if pit then
-		local _, no_fire = island_items.can_kindle(st.held, fire_beside(st))
-		if no_fire then
-			st.wake = "炭坑點不著：" .. no_fire
-			st.act = { kind = "idle" }
-			return
-		end
+	-- 燒炭、石灰堆：要點得著火，用 with 寫的那幾樣
+	if kindles and not kindle_plan(q, got) then
+		return q:fail()
 	end
-	-- 堆好就點著的（石灰堆）：要點得著火，跟炭坑同一個判斷；kindle_zh＝回報裡怎麼叫它
-	if recipe.kindle_zh then
-		local _, no_fire = island_items.can_kindle(st.held, fire_beside(st))
-		if no_fire then
-			st.wake = recipe.kindle_zh .. "點不著：" .. no_fire
-			st.act = { kind = "idle" }
-			return
-		end
-	end
-	-- 用石器做要幾倍的時間（SPEC §4.6）；照開工那一刻手上的工具算
-	local first_tool = start_tools[1]
+	-- 用石器做要幾倍的時間（SPEC §4.6）；照 with 寫的那件工具算
+	local first_tool = tools[1]
 	local mins = recipe.mins * (first_tool and island_items.work_x(first_tool.name) or 1)
 	st.act = { kind = "busy", effort = recipe.effort or island_actors.EFFORT.craft, left = mins * 60,
 		hand = recipe.tool or (first_tool and first_tool.name) or next(recipe.ingredients), done = function(st2)
-		if pit then
-			-- 做的這段時間裡坑被占了、材料被人拿走了、火石不見了：沒做成，材料不扣
-			if core.get_node(pit).name ~= C.pit then
-				st2.wake = "那個炭坑已經不是空的了"
+		-- 做的這段時間裡材料可能被拿走、工具可能被放下、那一格可能被占了：沒做成，材料不扣
+		if pit and core.get_node(pit).name ~= C.pit then
+			st2.wake = "那個炭坑已經不是空的了"
+			return
+		end
+		if cell and core.get_node(cell).name ~= "air" then
+			st2.wake = Rf.say.at_taken(cell, Rf.cell_zh(cell), q:undone_zh())
+			return
+		end
+		for _, iname in ipairs(mats) do
+			if rows_have(st2, got["mat:" .. iname]) < recipe.ingredients[iname] then
+				st2.wake = "材料不見了，沒做成"
 				return
 			end
-			for iname, cnt in pairs(recipe.ingredients) do
-				if not has_material(st2, iname, cnt, true) then
-					st2.wake = "材料不見了，沒做成"
-					return
-				end
+		end
+		local tool_entries = {}
+		for i, t in ipairs(tools) do
+			tool_entries[i] = Rf.entry(st2, t)
+			if not tool_entries[i] then
+				st2.wake = "工具不在手上了，沒做成"
+				return
 			end
-			-- 沒點著：木頭和土都還在，取火的器具照耗
-			local lit, no_fire = island_actors.kindle(st2)
+		end
+		-- 沒點著：材料都還在，取火的器具照耗（island_actors.kindle）
+		if kindles then
+			local lit, no_fire = island_actors.kindle(st2, got)
 			if not lit then
-				st2.wake = "炭坑沒點著：" .. no_fire
+				st2.wake = (recipe.kindle_zh or "炭坑") .. "沒點著：" .. no_fire
 				return
 			end
-			for iname, cnt in pairs(recipe.ingredients) do
-				use_material(st2, iname, cnt, true)
+		end
+		if pit then
+			for _, iname in ipairs(mats) do
+				rows_take(st2, got["mat:" .. iname], recipe.ingredients[iname])
 			end
 			-- 點火的時刻、裝的是哪一種木頭、這一坑的種子記在坑上；之後誰來看、誰來開都照這幾個數算
 			local now = island_clock.now()
@@ -2309,72 +2274,44 @@ function island_actors.do_craft(st, target, reason)
 			island_actors.log_event(st2, "燒炭（" .. recipe.pit .. "）")
 			return
 		end
-		if cell and core.get_node(cell).name ~= "air" then
-			-- 做的這段時間裡，那一格被占了：沒做成，材料不扣
-			st2.wake = "那裡已經有東西了，擺不下"
-			return
-		end
-		if cell or recipe.ground then
-			-- 地上的材料這段時間裡可能被人拿走：沒做成，材料不扣
-			for iname, cnt in pairs(recipe.ingredients) do
-				if not has_material(st2, iname, cnt, true) then
-					st2.wake = "材料不見了，沒做成"
-					return
-				end
-			end
-		end
-		local tools = island_actors.recipe_tool_entries(st2, recipe)
-		if not tools then
-			st2.wake = "工具不在手上了，沒做成"
-			return
-		end
-		-- 沒點著：材料都還在，取火的器具照耗（island_actors.kindle）
-		if recipe.kindle_zh then
-			local lit, no_fire = island_actors.kindle(st2)
-			if not lit then
-				st2.wake = recipe.kindle_zh .. "沒點著：" .. no_fire
-				return
-			end
-		end
 		-- 燒開水這類「同一個容器換個樣子」的配方：還是那一件，磨損跟著走（SPEC §4.6），不當成用掉一件、新做一件
 		local wp, same = island_items.WATER_ITEM[recipe.product], nil
-		for iname in pairs(recipe.ingredients) do
+		for _, iname in ipairs(mats) do
 			local wi = island_items.WATER_ITEM[iname]
 			same = same or (wp and wi and wi.c == wp.c and iname)
 		end
 		-- 換柄（keep_wear＝鐵頭或還裝著柄的那件工具）：成品接著記那一件用掉多少，鐵頭的新舊不歸零；
-		-- 柄的新舊＝裝上去的那支木柄（身上最新的那一支）；拆下來的舊柄帶著它的幾成留在身上（SPEC §4.6 換柄）
+		-- 柄的新舊＝裝上去的那支木柄（with 寫的那一支）；拆下來的舊柄帶著它的幾成留在身上（SPEC §4.6 換柄）
 		local kept, new_hw, old_handle
 		if not same and recipe.keep_wear then
-			local got = island_actors.take_units(st2, recipe.keep_wear, 1)[1]
-			kept = got.used
+			local old = take_n(st2, Rf.entry(st2, got["mat:" .. recipe.keep_wear][1]), 1)
+			kept = old.used
 			if island_items.WEAR[recipe.keep_wear] then
-				old_handle = island_items.handle_wear(recipe.keep_wear, got.used, got.hw)
+				old_handle = island_items.handle_wear(recipe.keep_wear, old.used, old.hw)
 			end
-			local h = island_actors.freshest(st2, island_items.HANDLE)
+			local h = take_n(st2, Rf.entry(st2, got["mat:" .. island_items.HANDLE][1]), 1)
 			new_hw = h.hw or 0
-			island_actors.take_entry(st2, h)
 		end
 		if not same then
-			for iname, cnt in pairs(recipe.ingredients) do
+			for _, iname in ipairs(mats) do
 				if iname ~= recipe.keep_wear and not (recipe.keep_wear and iname == island_items.HANDLE) then
-					use_material(st2, iname, cnt, recipe.in_place or recipe.ground)
+					rows_take(st2, got["mat:" .. iname], recipe.ingredients[iname])
 				end
 			end
 		end
 		-- 工具照這件東西的工時磨損；做到最後才壞的，東西還是做出來了
-		for _, tool in ipairs(tools) do
-			island_actors.wear_tool(st2, tool, mins)
+		for _, entry in ipairs(tool_entries) do
+			island_actors.wear_tool(st2, entry, mins)
 		end
 		if same then
-			swap_held(st2, same, recipe.product)
+			swap_entry(st2, Rf.entry(st2, got["mat:" .. same][1]), recipe.product)
 			st2.wake = "做好了：" .. recipe.zh
 		elseif cell then
 			core.set_node(cell, { name = recipe.product })
 			if recipe.on_built then
 				recipe.on_built(cell) -- 石灰堆：堆好就點著
 			end
-			st2.wake = "做好了：" .. recipe.zh .. "，就立在那裡"
+			st2.wake = "做好了：" .. recipe.zh .. "，立" .. Rf.say.now_at(cell, Rf.built_no(cell)):sub(#"，" + 1)
 		else
 			island_actors.add_to_held(st2, recipe.product, recipe.count, kept, new_hw)
 			if old_handle then
@@ -2394,20 +2331,7 @@ local PLACE_DIRS = {
 	["北"] = { 0, -1 }, ["南"] = { 0, 1 }, ["東"] = { 1, 0 }, ["西"] = { -1, 0 },
 }
 
--- 文字裡「最先出現」的那個方位字（「東邊，因為北邊放過了」＝東）。
--- 不能用 pairs 逐字找：順序不固定，會把牆擺到理由裡提到的另一邊。
-function island_actors.dir_of(text)
-	local best, bp
-	for w, v in pairs(PLACE_DIRS) do
-		local p = (text or ""):find(w, 1, true)
-		if p and (not bp or p < bp) then
-			best, bp = v, p
-		end
-	end
-	return best
-end
-
--- 走路用：可以是斜向（「東南邊」＝東＋南）
+-- 走路用：方位詞可以是斜向（「東南邊」＝東＋南）。擺、挖、整地的落點一律寫 at 座標，不認方位詞（D70）
 function island_actors.dir_vec(text)
 	local dx, dz = 0, 0
 	for w, v in pairs(PLACE_DIRS) do
@@ -2419,16 +2343,6 @@ function island_actors.dir_vec(text)
 		return dx, dz
 	end
 end
-
--- 對象欄優先；對象欄沒講清楚才退回去看理由欄
-local function pick(target, reason, fn)
-	local r = fn(target or "")
-	if r ~= nil then
-		return r
-	end
-	return fn(reason or "")
-end
-island_actors.pick_from = pick
 
 local function def_at(pos)
 	return core.registered_nodes[core.get_node(pos).name]
@@ -2472,84 +2386,58 @@ function island_actors.placeable(itemname)
 	return core.registered_nodes[itemname] ~= nil or itemname == "island_items:dirt_pile"
 end
 
--- 構件要落在哪一格（放置和就地砌共用）：對象欄的方位＝身旁那格，那格有東西就往上疊；
--- 「上面」＝頭頂上方。講不清楚、擺不下、沒支撐：回傳 nil 和原因。part＝要擺的是哪一種方塊
-function place_cell(st, target_text, reason_text, part)
-	local up = pick(target_text, reason_text, function(text)
-		if text:find("上面", 1, true) or text:find("頭頂", 1, true) then
-			return true
-		end
-		if island_actors.dir_of(text) then
-			return false
-		end
-	end)
-	local pos = vector.round(st.obj:get_pos())
-	local target
-	if up then
-		target = vector.offset(pos, 0, 2, 0)
-	else
-		local d = pick(target_text, reason_text, island_actors.dir_of)
-		if not d then
-			return nil, "要說清楚擺哪邊（北、南、東、西，或上面）"
-		end
-		target = { x = pos.x + d[1], y = pos.y, z = pos.z + d[2] }
-		for _ = 1, 5 do -- 該格有東西就往上疊
-			if not solid_at(target) then
-				break
-			end
-			target = vector.offset(target, 0, 1, 0)
-		end
-	end
-	if not free_at(target) then
-		return nil, "那裡已經有東西了，擺不下"
+-- 構件要落的那一格（放置、就地砌、生營火共用）：要是空的、擺得下、撐得住。
+-- 那一格有東西＝回報那一格有什麼（R12）；世界不往上疊、不換一格（D70）。part＝要擺的是哪一種方塊（可省）
+cell_ok = function(q, at, part)
+	if not free_at(at) then
+		q.err = Rf.say.at_taken(at, Rf.cell_zh(at), q:undone_zh())
+		return false
 	end
 	local pdef = part and core.registered_nodes[part]
-	if pdef and (pdef.groups.tall or 0) > 0 and not free_at(vector.offset(target, 0, 1, 0)) then
-		return nil, "上面的空間不夠，立不起來"
+	if pdef and (pdef.groups.tall or 0) > 0 and not free_at(vector.offset(at, 0, 1, 0)) then
+		q.err = Rf.say.at_fact(at, "上面的空間不夠，立不起來", q:undone_zh())
+		return false
 	end
-	if not has_support(target) then
-		return nil, "那裡沒有支撐，擺不住"
+	if not has_support(at) then
+		q.err = Rf.say.at_fact(at, "沒有支撐，擺不住", q:undone_zh())
+		return false
 	end
-	return target
+	return true
 end
 
-function island_actors.do_place(st, target_text, reason_text)
-	-- 對象欄指名了就只看對象欄（理由欄常提到別的構件）；對象欄沒提到任何東西才看理由欄
-	local part, named = island_actors.pick_held(st, target_text or "", island_actors.placeable)
-	if not part and not named then
-		part = island_actors.pick_held(st, reason_text or "", island_actors.placeable)
+-- 安一個構件（SPEC §4.3 建造）：target＝身上那個構件（或土堆）那一行，at＝擺在哪一格。一次安一件
+island_actors.ACT.place = function(st, intent)
+	local q = Rf.query(st, intent, "place")
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
-	if not part and named and not island_actors.pick_held(st, target_text) then
-		st.wake = island_actors.report(st, "place", target_text, "手上沒有" .. named)
-		st.act = { kind = "idle" }
-		return
+	local part = item_of(t)
+	if not (part and island_actors.placeable(part)) then
+		return q:wrong(t)
 	end
-	if not part then
-		st.wake = island_actors.report(st, "place", target_text, island_actors.ACTS_ON.place.unknown)
-		st.act = { kind = "idle" }
-		return
+	if not q:on_me(t) then
+		return q:fail()
 	end
-	local target, why = place_cell(st, target_text, reason_text, part)
-	if not target then
-		st.wake = why
-		st.act = { kind = "idle" }
-		return
+	local at = q:at()
+	if not at or not q:reach_at(at) or not cell_ok(q, at, part) then
+		return q:fail()
 	end
 	local node_name = (part == "island_items:dirt_pile") and "island_nodes:dirt" or part
 	local zh = island_actors.item_zh(part)
 	local pdef = core.registered_nodes[part]
 	st.act = { kind = "busy", effort = island_actors.EFFORT.place, left = (pdef and pdef._portable) and PLACE_LOOSE_S or PLACE_S, hand = part, done = function(st2)
-		if core.get_node(target).name ~= "air" then
-			st2.wake = "那裡已經有東西了，擺不下"
+		if core.get_node(at).name ~= "air" then
+			st2.wake = Rf.say.at_taken(at, Rf.cell_zh(at), q:undone_zh())
 			return
 		end
-		if island_actors.take_from_held(st2, part, 1) then
-			core.set_node(target, { name = node_name })
+		if take_n(st2, Rf.entry(st2, t), 1) then
+			core.set_node(at, { name = node_name })
 			-- 擺下去的當下周圍已有火焰：火藥包、火藥桶立刻炸（SPEC §3.5.1）
 			local placed = core.registered_nodes[node_name]
 			local blasted = false
 			if placed and placed._blast_j and island_fire and island_fire.maybe_blast_placed then
-				blasted = island_fire.maybe_blast_placed(target)
+				blasted = island_fire.maybe_blast_placed(at)
 			end
 			if blasted then
 				-- 回報只講發生的事：東西已經炸了，不能再說安好了。倒下或死了時，這一炸留下的句子不要蓋掉
@@ -2560,17 +2448,16 @@ function island_actors.do_place(st, target_text, reason_text)
 				end
 				island_actors.log_event(st2, zh .. "炸了")
 			else
-				st2.wake = "把" .. zh .. "安好了"
+				st2.wake = "把" .. zh .. "安好了" .. Rf.say.now_at(at, Rf.built_no(at))
 				island_actors.log_event(st2, "放了" .. zh)
 			end
 		else
-			st2.wake = "手上沒有那樣東西了"
+			st2.wake = Rf.say.gone(t, q:undone_zh())
 		end
 	end }
 end
 
--- 開門、關門（SPEC §4.3）：身邊（就在旁邊）最近的、還不是那個樣子的一扇門
-local DOORS = { ["group:door"] = true }
+-- 開門、關門（SPEC §4.3）：target＝那扇門的編號
 local DOOR_S = 3       -- 開、關一次花多久（模擬秒；SPEC §4.3「幾秒」）
 
 -- 門口有沒有人或牲口站著（掉在地上的東西不算；觀察者沒有實體，不會擋）
@@ -2586,41 +2473,41 @@ local function doorway_blocked(p)
 	return false
 end
 
-function island_actors.do_door(st, want_open)
-	local pos = st.obj:get_pos()
-	local doors = island_actors.all_at_hand(pos, DOORS)
-	if #doors == 0 then
-		st.wake = "身邊沒有門"
-		st.act = { kind = "idle" }
-		return
-	end
+local function door_act(want_open)
 	local from = want_open and 1 or 2 -- door 群組的值：1 關著、2 開著
-	local door
-	for _, p in ipairs(doors) do
-		if def_at(p).groups.door == from then
-			door = p
-			break
+	return function(st, intent)
+		local q = Rf.query(st, intent, want_open and "open" or "close")
+		local t = q:target()
+		if not t then
+			return q:fail()
 		end
-	end
-	if not door then
-		st.wake = (def_at(doors[1])._door_zh or "門") .. (want_open and "本來就開著" or "本來就關著")
-		st.act = { kind = "idle" }
-		return
-	end
-	st.act = { kind = "busy", effort = island_actors.EFFORT.door, left = DOOR_S, done = function(st2)
-		local def = def_at(door)
-		if not (def and def.groups.door == from) then
-			st2.wake = "門已經不是剛才那個樣子了"
-		elseif not want_open and doorway_blocked(door) then
-			st2.wake = "門口有東西擋著，關不上"
-		else
-			core.swap_node(door, { name = def._toggle })
-			-- 叫法照方塊資料（籬笆門）；沒寫的就是「門」
-			st2.wake = "把" .. (def._door_zh or "門") .. (want_open and "打開了" or "關上了")
-			island_actors.log_event(st2, want_open and "開了門" or "關了門")
+		local door, name, def = node_of(t)
+		if not door or core.get_item_group(name, "door") == 0 then
+			return q:wrong(t)
 		end
-	end }
+		if not q:reach(t) then
+			return q:fail()
+		end
+		if def.groups.door ~= from then
+			return q:fact(t, want_open and "本來就開著" or "本來就關著", true)
+		end
+		st.act = { kind = "busy", effort = island_actors.EFFORT.door, left = DOOR_S, done = function(st2)
+			local now = def_at(door)
+			if not (now and now.groups.door == from) then
+				st2.wake = Rf.say.fact(t, "已經不是剛才那個樣子了", q:undone_zh())
+			elseif not want_open and doorway_blocked(door) then
+				st2.wake = "門口有東西擋著，關不上"
+			else
+				core.swap_node(door, { name = now._toggle })
+				-- 叫法照方塊資料（籬笆門）；沒寫的就是「門」
+				st2.wake = "把" .. (now._door_zh or "門") .. (want_open and "打開了" or "關上了")
+				island_actors.log_event(st2, want_open and "開了門" or "關了門")
+			end
+		end }
+	end
 end
+island_actors.ACT.open = door_act(true)
+island_actors.ACT.close = door_act(false)
 
 -- 可挖的地表 → 挖起來變什麼（土方守恆）
 -- { 物品, 幾個, 回報 }。一格挖起來都是 20 公斤上下【假設：一擔，不照一立方公尺的真實重量】；
@@ -2637,150 +2524,221 @@ local DIGGABLE = {
 	["island_nodes:clay_ground"] = { "island_items:clay", 20, "挖起了一堆黏土" },
 }
 
--- dig 的對象寫了這些字＝挖炭坑／開炭坑（SPEC §3.5.3 燒炭）
-local PIT_WORDS = { "炭坑", "炭窯", "木炭", "燒炭" }
+-- 挖（SPEC §4.3 挖掘）：
+--   at＝要挖的那一格（土、沙、黏土；那一格是礦或石頭地就照礦的挖法）
+--   target＝礦點的編號（挖那一格）、挖到一半的井的編號（接著挖）、蓋著土的炭坑的編號（扒開取炭）
+--   target＝開井、挖炭坑的做法編號（做#n）＋at＝開在哪一格
+--   with＝用什麼挖（鎬）；不寫＝空手（他寫的，不是世界挑的；回報照實講是空手）
+local dig_well, dig_pit, open_pit -- 定義在檔尾「挖井」「炭坑」兩節
 
-function island_actors.do_dig(st, target_text, reason_text)
-	if (target_text or ""):find("井", 1, true) then
-		return island_actors.do_dig_well(st, target_text, reason_text)
-	end
-	for _, w in ipairs(PIT_WORDS) do
-		if (target_text or ""):find(w, 1, true) then
-			return island_actors.do_dig_pit(st, target_text, reason_text)
-		end
-	end
-	-- 對象寫了礦或石頭地的叫法：挖看得到的最近那一格（SPEC §3.5.4；mine.lua）
-	if island_actors.mine_named(st, target_text) then
-		return
-	end
-	local pos = vector.round(st.obj:get_pos())
-	local cand = {}
-	local v = pick(target_text, reason_text, island_actors.dir_of)
-	if v then
-		cand[#cand + 1] = { x = pos.x + v[1], y = pos.y, z = pos.z + v[2] }
-		cand[#cand + 1] = { x = pos.x + v[1], y = pos.y - 1, z = pos.z + v[2] }
-	end
-	cand[#cand + 1] = vector.offset(pos, 0, -1, 0) -- 腳邊
-	for _, tp in ipairs(cand) do
-		-- 那一格是礦或石頭地：照它自己的挖法（要不要鎬、挖多久、得到什麼）
-		local m = island_actors.minable_at(tp)
-		if m then
-			island_actors.mine_cell(st, m, tp)
-			return
-		end
-		if DIGGABLE[core.get_node(tp).name] then
-			st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = DIG_S, done = function(st2)
-				local got = DIGGABLE[core.get_node(tp).name]
-				if got then
-					core.remove_node(tp)
-					island_actors.add_to_held(st2, got[1], got[2])
-					st2.wake = got[3]
-					island_actors.log_event(st2, "挖了一格土")
-				end
-			end }
-			return
-		end
-	end
-	st.wake = "這附近沒有好挖的土"
-	st.act = { kind = "idle" }
+local function is_pick(t)
+	return in_group(item_of(t), "pick")
 end
 
--- 把身上的東西放進貨箱（人已經站在箱邊）
--- 牛車也走這裡（SPEC §3.5.4）：多一條載重上限，放得上多少放多少
-function island_actors.do_put_in_crate(st, crate_pos, itemname, count)
-	if not island_crate.is_crate(crate_pos) then
-		st.wake = "貨箱不在那裡了"
+-- at 寫的那一格是空的（人站的那一層）＝指的是它正下方那一格地：人自己那一行的座標是腳下那一格空氣，
+-- 地面在它下面一格；兩種寫法講的是同一塊地（挖、整地、開井、開炭坑共用）
+local function ground_of(at)
+	if core.get_node(at).name == "air" then
+		return vector.offset(at, 0, -1, 0)
+	end
+	return at
+end
+
+island_actors.ACT.dig = function(st, intent)
+	local q = Rf.query(st, intent, "dig")
+	local got = with_roles(q, { { id = "pick", zh = "鎬", is = is_pick, optional = true } })
+	if not got or (got.pick and not q:on_me(got.pick)) then
+		return q:fail()
+	end
+	local pick = got.pick and Rf.entry(st, got.pick) or nil
+	-- target 寫做法編號：開井、挖炭坑（還不存在的東西沒有編號可寫，Q4）
+	local m = q:method({ optional = true })
+	if not m and q.err then
+		return q:fail()
+	end
+	if m then
+		if m.id ~= "dig:well" and m.id ~= "dig:charcoal_pit" then
+			return q:plain(("做#%d %s不是開在一格地上的做法"):format(m.no, m.zh))
+		end
+		local at = q:at()
+		if not at or not q:reach_at(at) then
+			return q:fail()
+		end
+		return (m.id == "dig:well" and dig_well or dig_pit)(st, q, at, nil)
+	end
+	local t = q:target({ optional = true })
+	if not t and q.err then
+		return q:fail()
+	end
+	if t then
+		local p, name = node_of(t)
+		if not p then
+			return q:wrong(t, "礦點、挖到一半的井或悶著炭的炭坑")
+		end
+		if not q:reach(t) then
+			return q:fail()
+		end
+		if core.get_item_group(name, "well_pit") > 0 then
+			return dig_well(st, q, p, t)
+		elseif name == island_items.CHARCOAL.pit_lit then
+			return open_pit(st, q, p, t)
+		elseif name == island_items.CHARCOAL.pit then
+			return q:fact(t, "是空的，裡面沒有炭")
+		elseif island_actors.minable_at(p) then
+			return island_actors.mine_cell(st, p, pick)
+		end
+		return q:wrong(t, "礦點、挖到一半的井或悶著炭的炭坑")
+	end
+	local at = q:at()
+	if not at or not q:reach_at(at) then
+		return q:fail()
+	end
+	at = ground_of(at)
+	-- 那一格是礦或石頭地：照它自己的挖法（要不要鎬、挖多久、得到什麼；mine.lua）
+	if island_actors.minable_at(at) then
+		return island_actors.mine_cell(st, at, pick)
+	end
+	if not DIGGABLE[core.get_node(at).name] then
+		return q:at_fact(at, "是" .. Rf.cell_zh(at) .. "，不是挖得動的土")
+	end
+	st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = DIG_S, done = function(st2)
+		local dug = DIGGABLE[core.get_node(at).name]
+		if dug then
+			core.remove_node(at)
+			island_actors.add_to_held(st2, dug[1], dug[2])
+			st2.wake = dug[3]
+			island_actors.log_event(st2, "挖了一格土")
+		else
+			st2.wake = Rf.say.at_fact(at, "已經不是剛才的土了", q:undone_zh())
+		end
+	end }
+end
+
+-- 把 entry 那一筆裡的 n 個放進 store 那個容器（貨箱、箱籃架櫃、牛車；人已經在旁邊）。
+-- 哪一筆、幾個、哪個容器，分派都已經解好。牛車多一條載重上限，放得下多少放多少
+function island_actors.do_put_in_crate(st, entry, n, store, item)
+	local crate_pos = Rf.where(store)
+	if not crate_pos or not island_crate.is_crate(crate_pos) then
+		-- 彎腰的這一下裡容器被搬走、拆掉了（R4）：叫它的名字，不一律叫「貨箱」
+		st.wake = Rf.say.gone(store, Rf.ACTIONS.put_down.undone)
 		return
 	end
-	local have = held_count(st, itemname)
-	if have == 0 then
-		st.wake = island_actors.worn_refusal(st, itemname, "沒放進去") or "身上沒有那樣東西"
+	local itemname = entry.name
+	if entry.worn then
+		st.wake = island_actors.worn_refusal(st, itemname, "沒放進去")
 		return
 	end
-	-- 自己做的箱籃架櫃、牛車放得下多重是有限的（方塊資料 _store.kg，SPEC §3.5.1 存放、§3.5.4 牛車）；開局的貨箱不限
+	-- 放得下多重寫在方塊資料上（_store.kg，SPEC §3.5.1 存放、§3.5.4 牛車）：貨箱、箱籃架櫃、牛車同一個算法；貨箱那一列沒寫 kg＝不限
 	local zh = island_crate.zh(crate_pos)
-	local want = math.min(count or have, have)
-	local n = math.min(want, island_crate.fits(crate_pos, itemname))
-	if n < 1 then
+	local want = math.min(n, entry.count or 1)
+	local fit = math.min(want, island_crate.fits(crate_pos, itemname))
+	if fit < 1 then
 		st.wake = zh .. (island_crate.inside_zh(crate_pos) == "上" and "上擺不下了" or "裝不下了")
 		return
 	end
-	for _, c in ipairs(island_actors.take_units(st, itemname, n)) do
-		island_crate.put(crate_pos, itemname, c.count, c.used, c.hw)
-	end
-	st.wake = "把" .. island_actors.item_zh(itemname)
-		.. (island_crate.inside_zh(crate_pos) == "上" and ("放到了" .. zh .. "上") or ("放進了" .. zh))
-		.. (n < want and ("，只放得下 " .. n .. " 個") or "")
+	local c = take_n(st, entry, fit)
+	island_crate.put(crate_pos, itemname, c.count, c.used, c.hw, c.no)
+	st.wake = "把 " .. Rf.name(item)
+		.. (island_crate.inside_zh(crate_pos) == "上" and ("放到了 " .. Rf.name(store) .. "上") or ("放進了 " .. Rf.name(store)))
+		.. (fit < want and ("，只放得下 " .. fit .. " 個") or "")
 end
 
-function island_actors.do_put_down(st, itemname, count)
-	local have = held_count(st, itemname)
+-- 把 entry 那一筆裡的 n 個放在腳邊。回報講哪一行（item＝他寫的那一行）、幾個、落在哪一格、地上那一堆的編號
+function island_actors.do_put_down(st, entry, n, item)
 	st.act = { kind = "idle" }
-	if have == 0 then
-		st.wake = island_actors.worn_refusal(st, itemname, "沒放下") or "身上沒有那樣東西"
+	local itemname = entry.name
+	if entry.worn then
+		st.wake = island_actors.worn_refusal(st, itemname, "沒放下")
 		return
 	end
-	for _, c in ipairs(island_actors.take_units(st, itemname, math.min(count or have, have))) do
-		island_items.drop(st.obj:get_pos(), itemname, c.count, c.used, c.hw)
-	end
-	st.wake = "放下了" .. island_actors.item_zh(itemname)
-end
-
--- 身邊空著的草蓆、床（bed 群組）裡最近的一張；自己已經在上面、或身邊沒有＝nil
-local BED_SPOT_M = 0.7 -- 別人離床心這麼近就算那張床有人（公尺）
-local function free_bed_near(st)
+	local c = take_n(st, entry, math.min(n, entry.count or 1))
 	local pos = st.obj:get_pos()
-	if island_actors.bed_warm_at(pos) > 0 then
-		return nil
-	end
-	local beds = core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -1, -NEAR_M), vector.offset(pos, NEAR_M, 1, NEAR_M),
-		{ "group:bed" })
-	table.sort(beds, function(a, b)
-		return vector.distance(pos, a) < vector.distance(pos, b)
-	end)
-	for _, b in ipairs(beds) do
-		local taken = false
-		for _, other in pairs(island_actors.all()) do
-			local op = other.id ~= st.id and not other.dead and island_actors.pos_of(other)
-			taken = taken or (op and math.abs(op.x - b.x) < BED_SPOT_M and math.abs(op.z - b.z) < BED_SPOT_M
-				and math.abs(op.y - b.y) < 1.5)
-		end
-		if not taken and vector.distance(pos, b) < NEAR_M then
-			return b
-		end
-	end
+	local obj = island_items.drop(pos, itemname, c.count, c.used, c.hw, c.no)
+	st.wake = "放下了 " .. Rf.name(item) .. " " .. c.count .. " 個" .. Rf.say.now_at(pos, Rf.dropped_no(obj, pos, itemname, c.no))
 end
 
--- on_bed＝已經走到床邊了（只走這一趟，不再找床）
-function island_actors.do_sleep(st, on_bed)
+-- 睡（SPEC §4.3 休息/睡）：原地躺下。什麼時候都可以躺，不夠睏就睡不著。
+-- 頭朝哪邊是世界擺的：避開火、實心的東西、水，四邊都躺不下＝不睡、照實回報（island_actors.lie_down）。
+-- forced＝不是他選的（還沒接上模型的嬰幼兒睏了就睡）：躺不下也照樣躺
+function island_actors.do_sleep(st, forced)
 	if st.body and st.body.fatigue <= island_body.sleep_wake_at(island_actors.light_at(st.obj:get_pos())) then
 		st.wake = "不夠睏，躺下也睡不著"
 		st.act = { kind = "idle" }
 		return
 	end
-	-- 身邊有空著的草蓆、床：躺到上面去睡（SPEC §4.3 休息/睡）
-	local bed = not on_bed and free_bed_near(st)
-	if bed then
-		island_actors.walk_to(st, { x = bed.x, y = st.obj:get_pos().y, z = bed.z },
-			{ kind = "busy", effort = island_actors.EFFORT.rest, left = 0, done = function(st2)
-				island_actors.do_sleep(st2, true)
-			end })
+	-- 躺平（臉朝上）；醒來由 step() 恢復站姿
+	local ok, why = island_actors.lie_down(st, forced)
+	if not ok then
+		st.wake = Rf.say.plain(why, Rf.ACTIONS.sleep.undone)
+		st.act = { kind = "idle" }
 		return
 	end
 	st.act = { kind = "sleep" }
-	-- 人躺平了，點選範圍也要跟著躺平，不然觀察者點不到睡著的人
+	-- 人躺平了，點選範圍也要跟著躺平，不然觀察者點不到睡著的人（pose 裡換）
 	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）" })
-	island_actors.pose(st, true) -- 躺平（臉朝上）；醒來由 step() 恢復站姿
+end
+
+-- target 寫了空著的草蓆、床（bed 群組）＝躺到上面去睡；沒寫＝原地躺下。世界不替他找床（D70）
+local BED_SPOT_M = 0.7 -- 別人離床心這麼近就算那張床有人（公尺）
+island_actors.ACT.sleep = function(st, intent)
+	local q = Rf.query(st, intent, "sleep")
+	local t = q:target({ optional = true })
+	if not t then
+		if q.err then
+			return q:fail()
+		end
+		return island_actors.do_sleep(st)
+	end
+	local b, name = node_of(t)
+	if not b or core.get_item_group(name, "bed") == 0 then
+		return q:wrong(t)
+	end
+	if not q:reach(t) then
+		return q:fail()
+	end
+	for _, other in pairs(island_actors.all()) do
+		local op = other.id ~= st.id and not other.dead and island_actors.pos_of(other)
+		if op and math.abs(op.x - b.x) < BED_SPOT_M and math.abs(op.z - b.z) < BED_SPOT_M and math.abs(op.y - b.y) < 1.5 then
+			return q:fact(t, "上已經有人躺著")
+		end
+	end
+	if st.body and st.body.fatigue <= island_body.sleep_wake_at(island_actors.light_at(st.obj:get_pos())) then
+		return q:plain("不夠睏，躺下也睡不著")
+	end
+	-- 躺到那一張上面：伸手搆得到的那一兩步是這個動作本身
+	island_actors.walk_to(st, { x = b.x, y = st.obj:get_pos().y, z = b.z },
+		{ kind = "busy", effort = island_actors.EFFORT.rest, left = 0, done = function(st2)
+			island_actors.do_sleep(st2)
+		end })
 end
 
 -- ------------------------------------------------------------------
--- 生產鏈（SPEC §4.3：整地／播種／收成／捕魚）。都是一格一格、看得見的活。
+-- 農事、捕魚（SPEC §4.3、§3.5.2）
 -- ------------------------------------------------------------------
-
-
 -- 模擬分鐘 → 模擬秒
 local function sim_min(m)
 	return m * 60
+end
+
+-- 一個動作分好幾步用同一件工具（整地一格一格、捕魚一網一網）：沒用過的工具用了第一步就成了「用過的那一件」，
+-- 再拿快照那一行（沒用過的那一疊）去找就找不到了。所以第一步用那一行找，之後認動作上記的那一筆（還在身上才算）
+local function tool_now(st, a, thing)
+	if a.tool_e == nil then
+		return Rf.entry(st, thing)
+	end
+	for _, it in ipairs(st.held) do
+		if it == a.tool_e then
+			return it
+		end
+	end
+	return nil
+end
+-- 磨損一步並記下用的是哪一筆（從一疊裡分出來用的那一件是 wear_tool 新加在身上最後的那一筆）。回傳 true＝用壞了
+local function tool_wear(st, a, entry, minutes)
+	local stack = (entry.count or 1) > 1
+	local broke = island_actors.wear_tool(st, entry, minutes)
+	a.tool_e = stack and st.held[#st.held] or entry
+	return broke
 end
 
 local REACH_TILL = 3  -- 站著不動，鋤頭構得到的半徑（格）
@@ -2813,29 +2771,36 @@ local function cells_around(center, r, test, max)
 	return list
 end
 
-function island_actors.do_till(st, target_text, reason_text)
-	local pos = vector.round(st.obj:get_pos())
-	-- 指了方位就往那邊挪一個鋤頭的距離（不用走過去也能把田往外擴）
-	local d = pick(target_text, reason_text, island_actors.dir_of)
-	local center = d and { x = pos.x + d[1] * REACH_TILL, y = pos.y, z = pos.z + d[2] * REACH_TILL } or pos
+
+-- 整地（SPEC §4.3 耕作）：at＝從哪一格整起（要伸手搆得到），由近到遠整鋤頭搆得到的那一塊；
+-- with＝鋤頭那一行；不寫＝空手（他寫的，不是世界挑的——身上有鋤頭也不替他用；回報照實講是空手）
+island_actors.ACT.till = function(st, intent)
+	local q = Rf.query(st, intent, "till")
+	local got = with_roles(q, { { id = "hoe", zh = "鋤頭", is = function(t) return in_group(item_of(t), "hoe") end, optional = true } })
+	if not got or (got.hoe and not q:on_me(got.hoe)) then
+		return q:fail()
+	end
+	local at = q:at()
+	if not at or not q:reach_at(at) then
+		return q:fail()
+	end
+	local center = ground_of(at)
 	local todo = cells_around(center, REACH_TILL, island_farm.can_till, TILL_MAX)
 	if #todo == 0 then
-		st.wake = "這附近沒有能整成田的地"
-		st.act = { kind = "idle" }
-		return
+		return q:at_fact(at, "一帶沒有能整成田的地")
 	end
-	local has_hoe = island_actors.holds_group(st, "hoe")
-	local per = sim_min(island_farm.TILL_MIN_PER_M2) * (has_hoe and 1 or island_farm.TILL_NO_HOE_FACTOR)
-	local cell_min = has_hoe and island_farm.TILL_MIN_PER_M2 -- 鋤頭每整一格磨損這麼多分鐘的工
+	local hoe = got.hoe
+	local per = sim_min(island_farm.TILL_MIN_PER_M2) * (hoe and 1 or island_farm.TILL_NO_HOE_FACTOR)
+	local cell_min = hoe and island_farm.TILL_MIN_PER_M2 -- 鋤頭每整一格磨損這麼多分鐘的工
 	st.act = {
 		kind = "work", effort = island_actors.EFFORT.till, zh = "在翻土整地", todo = todo, i = 1, per = per, left = per, n = 0,
-		hand = has_hoe and "island_items:hoe" or nil,
+		hand = hoe and hoe.name or nil,
 		each = function(st2, p, a)
 			if island_farm.till(p) then
 				a.n = a.n + 1
 				-- 鋤頭用壞了（或不在手上了）就停在這裡，整好的留著
-				local hoe = has_hoe and island_actors.entry_by_group(st2, "hoe")
-				if has_hoe and (not hoe or island_actors.wear_tool(st2, hoe, cell_min)) then
+				local entry = hoe and tool_now(st2, a, hoe)
+				if hoe and (not entry or tool_wear(st2, a, entry, cell_min)) then
 					a.stopped, a.i = true, #a.todo
 				end
 			end
@@ -2843,53 +2808,60 @@ function island_actors.do_till(st, target_text, reason_text)
 		finish = function(st2, a)
 			island_actors.log_event(st2, "整了 " .. a.n .. " 格地")
 			island_core.event("till", { who = st2.name, n = a.n })
-			return a.stopped and "把身邊的地翻鬆了一部分，沒有整完"
-				or has_hoe and "把身邊這一塊地翻鬆、整成田了"
-				or "沒有鋤頭，用手和樹枝把身邊這一塊地勉強翻鬆了，費了很大的勁"
+			local where = Rf.xyz(at) .. " 一帶"
+			return a.stopped and ("把" .. where .. "的地翻鬆了一部分（" .. a.n .. " 格），沒有整完")
+				or hoe and ("用鋤頭把" .. where .. "的地翻鬆、整成田了（" .. a.n .. " 格）")
+				or ("空手把" .. where .. "的地翻鬆、整成田了（" .. a.n .. " 格），費了很大的勁")
 		end,
 	}
 end
 
-function island_actors.do_sow(st, target_text, reason_text)
-	-- 種什麼：對象欄指名的；對象欄寫了、卻認不出是哪一種種子＝照實講，不拿身上的種子來種；
-	-- 沒寫（或只寫了「田」這類不算指名的字）才看理由欄，再沒有就看身上帶著哪一種種子
-	-- （以前拿作物名的第一個字也算，「這塊地」的「地」被認成地瓜）
-	local crop_id = island_actors.crop_named(target_text or "")
-	if not crop_id then
-		if refused(st, "sow", target_text) then
-			return
-		end
-		crop_id = island_actors.crop_named(reason_text or "")
-	end
-	if not crop_id then
-		for _, e in ipairs(island_actors.crop_entries()) do
-			if island_actors.holds(st, island_farm.CROPS[e.key].seed) then
-				crop_id = e.key
-				break
-			end
+-- 種子那一樣物品 → 種的是哪一種作物（island_farm.CROPS 的 seed 欄）
+local CROP_OF_SEED
+local function crop_of_seed(name)
+	if not CROP_OF_SEED then
+		CROP_OF_SEED = {}
+		for id, crop in pairs(island_farm.CROPS) do
+			CROP_OF_SEED[crop.seed] = id
 		end
 	end
-	local crop = crop_id and island_farm.CROPS[crop_id]
-	if crop and not island_actors.holds(st, crop.seed) then
-		st.wake = island_actors.report(st, "sow", target_text, "身上沒有" .. short_zh(crop.seed))
-		st.act = { kind = "idle" }
-		return
+	return CROP_OF_SEED[name]
+end
+
+-- 種（SPEC §4.3 耕作）：target＝身上那一行種子（一份），to＝整好的空田那一行（要伸手搆得到）。
+-- 世界不從身上替他挑一種來種
+island_actors.ACT.sow = function(st, intent)
+	local q = Rf.query(st, intent, "sow")
+	local seed = q:target()
+	if not seed then
+		return q:fail()
 	end
-	if not crop then
-		st.wake = island_actors.report(st, "sow", target_text, "身上沒有能拿來種的東西")
-		st.act = { kind = "idle" }
-		return
+	local crop_id = item_of(seed) and crop_of_seed(seed.name)
+	if not crop_id then
+		return q:wrong(seed)
 	end
-	local pos = vector.round(st.obj:get_pos())
-	local todo = cells_around(pos, REACH_FIELD, island_farm.can_sow, crop.m2_per_seed)
-	if #todo == 0 then
-		st.wake = "附近沒有整好的空田"
-		st.act = { kind = "idle" }
-		return
+	if not q:on_me(seed) then
+		return q:fail()
 	end
-	-- 一斤種子撒這一片；地不夠大就是撒得密，不會多收
-	island_actors.take_from_held(st, crop.seed, 1)
+	local crop = island_farm.CROPS[crop_id]
+	local field = q:to()
+	if not field then
+		if not q.err or not tostring(intent.to or ""):match("%S") then
+			q:empty("to")
+		end
+		return q:fail()
+	end
+	local fp = field.kind == "field" and Rf.where(field)
+	if not fp or not island_farm.can_sow(fp) then
+		return q:wrong(field, "整好的空田")
+	end
+	if not q:reach(field) then
+		return q:fail()
+	end
+	local todo = cells_around(fp, REACH_FIELD, island_farm.can_sow, crop.m2_per_seed)
 	local per = sim_min(island_farm.SOW_MIN_PER_M2)
+	-- 一份種子撒這一片；地不夠大就是撒得密，不會多收
+	take_n(st, Rf.entry(st, seed), 1)
 	st.act = {
 		kind = "work", effort = island_actors.EFFORT.sow, zh = "在田裡下種", todo = todo, i = 1, per = per, left = per, n = 0,
 		hand = crop.seed,
@@ -2907,24 +2879,31 @@ function island_actors.do_sow(st, target_text, reason_text)
 	}
 end
 
-function island_actors.do_harvest(st, target)
-	local pos = vector.round(st.obj:get_pos())
-	local unripe = false
-	-- 指名了哪一種就只收那一種（SPEC §4.3「對象怎麼認」）；寫了、卻認不出是哪一種作物＝照實講，
-	-- 不把身邊熟了的收下來；沒寫＝身邊熟了的全收
-	local want = island_actors.crop_named(target)
-	if not want and refused(st, "harvest", target) then
-		return
+-- 收成（SPEC §4.3 耕作）：target＝田裡的作物那一行（要伸手搆得到）；收的就是那一行的那一種
+-- （枯死的作物那一行＝拔掉枯的），世界不把身邊別種熟了的一起收
+island_actors.ACT.harvest = function(st, intent)
+	local q = Rf.query(st, intent, "harvest")
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
-	local todo = cells_around(pos, REACH_FIELD, function(p)
-		local name = core.get_node(p).name
-		local def = core.registered_nodes[name]
+	local fp = t.kind == "field" and Rf.where(t)
+	local first = fp and core.registered_nodes[island_farm.update(fp)]
+	if not (first and (first.groups.crop or 0) > 0) then
+		return q:wrong(t)
+	end
+	if not q:reach(t) then
+		return q:fail()
+	end
+	local want = first._crop -- 枯死的作物沒有 _crop
+	local unripe = false
+	local todo = cells_around(fp, REACH_FIELD, function(p)
+		local def = core.registered_nodes[core.get_node(p).name]
 		if not (def and def.groups and (def.groups.crop or 0) > 0) then
 			return false
 		end
-		name = island_farm.update(p)
-		def = core.registered_nodes[name]
-		if want and def._crop ~= want then
+		def = core.registered_nodes[island_farm.update(p)]
+		if def._crop ~= want then
 			return false
 		end
 		if def._stage == 4 or def._stage == 0 then -- 熟了的要收，枯了的要拔
@@ -2934,14 +2913,9 @@ function island_actors.do_harvest(st, target)
 		return false
 	end, HARVEST_MAX)
 	if #todo == 0 then
-		local zh = want and island_farm.CROPS[want].zh
-		st.wake = unripe and ("田裡的" .. (zh or "") .. "還沒熟，收不得")
-			or island_actors.report(st, "harvest", target, zh and ("附近沒有能收的" .. zh) or "附近沒有能收的作物")
-		st.act = { kind = "idle" }
-		return
+		return q:fact(t, unripe and "還沒熟，收不得" or "沒有能收的")
 	end
-	local first = core.registered_nodes[core.get_node(todo[1]).name]
-	local crop = first._crop and island_farm.CROPS[first._crop]
+	local crop = want and island_farm.CROPS[want]
 	local per = sim_min(crop and crop.harvest_min_per_m2 or 1)
 	st.harvest_frac = st.harvest_frac or {}
 	st.act = {
@@ -2970,7 +2944,7 @@ function island_actors.do_harvest(st, target)
 			if a.n == 0 then
 				return "把枯掉的都拔乾淨了，什麼也沒收到"
 			end
-			local c = island_farm.CROPS[a.crop or first._crop]
+			local c = island_farm.CROPS[a.crop or want]
 			local zh = c.zh
 			island_actors.log_event(st2, ("收了%s %d 格，得%s %d %s"):format(zh, a.n,
 				a.got_item and short_zh(a.got_item) or "", a.got, c.unit or "斤"))
@@ -2981,102 +2955,120 @@ function island_actors.do_harvest(st, target)
 	}
 end
 
--- 捕魚：站在水邊或淺水裡，對著看得到的魚群下手。撈到多少看那群魚還有多少、
--- 用什麼傢伙、做了多久（SPEC §4.3「漁獲量連動近岸魚群」）
+-- 捕魚（SPEC §4.3）：target＝看得到的那一群魚（10 m 內，island_refs 的數）；with＝漁網或尖竹竿那一行，不寫＝徒手
+-- （他寫的，不是世界挑的）。撈到多少看那群魚還有多少、用什麼傢伙、做了多久（「漁獲量連動近岸魚群」）
 local FISH_CAST_MIN = 5   -- 一次下網／出手幾分鐘
 local FISH_CASTS = 6      -- 一輪幾次（共半小時），之後停下來重新想
-local FISH_REACH = 10     -- 魚群要在幾公尺內
 local FISH_KG_EACH = 0.6  -- 一條（一斤）
+local FISH_WATER_M = 3    -- 人離水幾格內才下得了手（公尺；魚群搆得到、人卻站在離水遠的岸上＝下不了網）
+local FISH_GONE_KG = 0.01 -- 那一群剩不到這麼多＝撈光了（公斤；跟 island_animals.school_near 同一條線）
+-- 那一隻是不是魚群（物種資料的 school 欄）
+local function is_school(le)
+	local sp = island_animals.SPECIES[le._sp or ""]
+	return sp ~= nil and sp.school ~= nil
+end
+-- 傢伙的群組 → 算漁獲用哪一種方法（island_animals 的 school.q 的鍵）、做的時候觀察者看到什麼
+local FISH_GEAR = {
+	{ group = "net", method = "net", zh = "在水邊撒網" },
+	{ group = "spear", method = "spear", zh = "拿著尖竹竿在水邊刺魚" },
+}
 
-function island_actors.do_fish(st)
-	local pos = st.obj:get_pos()
-	if not (water_near(pos, 3, FRESH) or water_near(pos, 3, SEAW)) then
-		st.wake = "這裡沒有水，捕不了魚"
-		st.act = { kind = "idle" }
-		return
+island_actors.ACT.fish = function(st, intent)
+	local q = Rf.query(st, intent, "fish")
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
-	if not island_animals.school_near(pos, FISH_REACH) then
-		st.wake = island_animals.school_near(pos, FISH_REACH * 3) and "魚群離岸太遠，搆不到" or "水裡沒看到魚"
-		st.act = { kind = "idle" }
-		return
+	local school = Rf.animal(t)
+	if not (school and is_school(school)) then
+		return q:wrong(t)
 	end
-	local method, hand, tool_group = "hand", nil, nil
-	if island_actors.holds_group(st, "net") then
-		method, hand, tool_group = "net", "island_items:fishing_net", "net"
-	elseif island_actors.holds_group(st, "spear") then
-		method, hand, tool_group = "spear", "island_items:sharp_bamboo", "spear"
+	local got = with_roles(q, { { id = "gear", zh = "漁網或尖竹竿", optional = true, is = function(th)
+		for _, g in ipairs(FISH_GEAR) do
+			if in_group(item_of(th), g.group) then
+				return true
+			end
+		end
+		return false
+	end } })
+	if not got or (got.gear and not q:on_me(got.gear)) or not q:reach(t) then
+		return q:fail()
+	end
+	local here = st.obj:get_pos()
+	if not (water_near(here, FISH_WATER_M, FRESH) or water_near(here, FISH_WATER_M, SEAW)) then
+		return q:plain(("身邊 %d 公尺內沒有水"):format(FISH_WATER_M))
+	end
+	local gear = got.gear
+	local how = { method = "hand", zh = "在水裡徒手摸魚" }
+	for _, g in ipairs(FISH_GEAR) do
+		if gear and in_group(gear.name, g.group) then
+			how = g
+			break
+		end
 	end
 	local todo = {}
 	for i = 1, FISH_CASTS do
 		todo[i] = {}
 	end
 	local per = sim_min(FISH_CAST_MIN)
+	local reach_m = q.A.reach_m
 	st.fish_frac = st.fish_frac or 0
 	st.act = {
-		kind = "work", effort = island_actors.EFFORT.fish, todo = todo, i = 1, per = per, left = per, got = 0, hand = hand,
-		zh = method == "net" and "在水邊撒網" or method == "spear" and "拿著尖竹竿在水邊刺魚" or "在水裡徒手摸魚",
+		kind = "work", effort = island_actors.EFFORT.fish, todo = todo, i = 1, per = per, left = per, got = 0,
+		hand = gear and gear.name or nil, zh = how.zh,
 		each = function(st2, _, a)
-			local school = island_animals.school_near(st2.obj:get_pos(), FISH_REACH)
-			if not school then
+			-- 只撈寫的那一群：游遠了、撈光了，這一輪就到這裡（不換另一群）
+			local le = Rf.animal(t)
+			local sp = le and le.object:get_pos()
+			if not sp or vector.distance(st2.obj:get_pos(), sp) >= reach_m or (le._kg or 0) <= FISH_GONE_KG then
+				a.away, a.i = true, #a.todo
 				return
 			end
 			-- 網、尖竹竿每出手一次磨損一次的工時；用壞了（或不在手上了）這一輪就到這裡
-			local gear = tool_group and island_actors.entry_by_group(st2, tool_group)
-			if tool_group and not gear then
+			local entry = gear and tool_now(st2, a, gear)
+			if gear and not entry then
 				a.i = #a.todo
 				return
 			end
-			st2.fish_frac = st2.fish_frac + island_animals.fish(school, method,
-				FISH_CAST_MIN / 60)
+			st2.fish_frac = st2.fish_frac + island_animals.fish(le, how.method, FISH_CAST_MIN / 60)
 			local n = math.floor(st2.fish_frac / FISH_KG_EACH + 1e-9)
 			if n > 0 then
 				st2.fish_frac = st2.fish_frac - n * FISH_KG_EACH
 				island_actors.add_to_held(st2, "island_items:fish_raw", n)
 				a.got = a.got + n
 			end
-			if island_actors.wear_tool(st2, gear, FISH_CAST_MIN) then
+			if entry and tool_wear(st2, a, entry, FISH_CAST_MIN) then
 				a.i = #a.todo
 			end
 		end,
 		finish = function(st2, a)
-			island_core.event("fish", { who = st2.name, method = method, n = a.got })
+			island_core.event("fish", { who = st2.name, method = how.method, n = a.got })
+			local by = gear and ("用" .. short_zh(gear.name)) or "空手"
+			local away = a.away and "，那群魚游遠了" or ""
 			if a.got > 0 then
 				island_actors.log_event(st2, "捕到魚 " .. a.got .. " 條")
-				return "忙了半天，捕到了魚"
+				return by .. "忙了半天，捕到了魚 " .. a.got .. " 條" .. away
 			end
-			return "忙了半天，一條也沒捕到"
+			return by .. "忙了半天，一條也沒捕到" .. away
 		end,
 	}
 end
 
 -- ------------------------------------------------------------------
 -- 挖井（SPEC §4.5 第二批）：一輪一輪往下挖，進度記在那一格上；挖到見水的深度就是一口井。
--- 深度、工時、一輪多久都在 island_nodes:well_pit 的 _well 裡
+-- 深度、工時、一輪多久都在 island_nodes:well_pit 的 _well 裡。
+-- dig 的 target 寫開井的做法編號＋at＝在那一格的地面開挖；target 寫挖到一半的井的編號＝接著挖那一口
 -- ------------------------------------------------------------------
-local WELL_PIT = { ["group:well_pit"] = true } -- 身邊（就在旁邊）有挖到一半的井，就接著挖那一口
-
-function island_actors.do_dig_well(st, target_text, reason_text)
-	local fpos = st.obj:get_pos()
-	local cell = at_hand(fpos, WELL_PIT)
-	if not cell then
-		local d = pick(target_text, reason_text, island_actors.dir_of)
-		if not d then
-			st.wake = "要說清楚井挖在哪邊（北、南、東、西）"
-			st.act = { kind = "idle" }
-			return
-		end
-		local pos = vector.round(fpos)
-		cell = { x = pos.x + d[1], y = pos.y - 1, z = pos.z + d[2] }
+dig_well = function(st, q, at, pit_t)
+	local cell = at
+	if not pit_t then
+		cell = ground_of(at)
 		local name = core.get_node(cell).name
 		if WELL[name] then
-			st.wake = "那裡已經是一口出水的井了"
-			st.act = { kind = "idle" }
-			return
-		end
-		if not DIGGABLE[name] or solid_at(vector.offset(cell, 0, 1, 0)) then
-			st.wake = "那裡不是好挖的土，挖不了井"
-			st.act = { kind = "idle" }
-			return
+			return q:at_fact(at, "已經是一口出水的井了")
+		elseif core.get_item_group(name, "well_pit") == 0
+			and (not DIGGABLE[name] or solid_at(vector.offset(cell, 0, 1, 0))) then
+			return q:at_fact(at, "不是好挖的土，挖不了井")
 		end
 	end
 	local cfg = core.registered_nodes["island_nodes:well_pit"]._well
@@ -3116,131 +3108,113 @@ function island_actors.do_dig_well(st, target_text, reason_text)
 		end,
 		finish = function(st2, a)
 			island_actors.log_event(st2, a.water and "井挖到水了" or "挖了一陣井")
-			return a.water and "挖到水了，井底滲出清水"
+			local tail = Rf.say.now_at(cell, Rf.cell_no(cell))
+			return a.water and ("挖到水了，井底滲出清水" .. tail)
 				or a.gone and "那口挖到一半的井不在了"
-				or "往下挖了一陣，還沒見到水"
+				or ("往下挖了一陣，還沒見到水" .. tail)
 		end,
 	}
 end
 
 -- ------------------------------------------------------------------
--- 炭坑（SPEC §3.5.3 燒炭）：dig 的對象寫「炭坑」。
---   身邊有蓋著土的炭坑＝扒開取炭（燒滿時數、沒被雨沖開＝整坑的炭；太早開、被雨沖開過＝只剩燒成的那幾成）
---   否則＝在身旁那一格挖一個炭坑（要寫方位；挖出來的一擔土到手上，蓋坑就用它）
--- 數字都在 island_items.CHARCOAL
+-- 炭坑（SPEC §3.5.3 燒炭）。數字都在 island_items.CHARCOAL
+--   dig 的 target 寫挖炭坑的做法編號＋at＝在那一格的地面挖一個炭坑（挖出來的一擔土到手上，蓋坑就用它）
+--   dig 的 target 寫蓋著土的炭坑的編號＝扒開取炭（燒滿時數、沒被雨沖開＝整坑的炭；太早開、被雨沖開過＝只剩燒成的那幾成）
 -- ------------------------------------------------------------------
-function island_actors.do_dig_pit(st, target_text, reason_text)
+dig_pit = function(st, q, at)
 	local C = island_items.CHARCOAL
-	local fpos = st.obj:get_pos()
-	local lit = core.find_node_near(fpos, C.reach_m, { C.pit_lit })
-	if lit then
-		st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = sim_min(C.open_min), done = function(st2)
-			if core.get_node(lit).name ~= C.pit_lit then
-				st2.wake = "那個炭坑已經被人扒開了"
-				return
-			end
-			local s = C.state(lit)
-			local n = s.load and C.yield_jin(s.load, s.seed, s.progress) or 0
-			core.set_node(lit, { name = C.pit }) -- 坑還在，可以再燒
-			island_actors.add_to_held(st2, C.cover, 1) -- 蓋坑的土扒回來（土方守恆）
-			if n > 0 then
-				island_actors.add_to_held(st2, C.item, n)
-			end
-			local got = n > 0 and ("取出了木炭 " .. n .. " 斤") or "一點炭也沒有，只剩灰"
-			if s.washed then
-				-- 蓋的土被雨沖開、空氣跑進去：還沒燒成炭的、已經燒成的一部分都燒成了灰（FAO 41 Ch.5：進氣太多燒成灰）
-				st2.wake = "扒開了炭坑，蓋的土被雨沖開過，裡面大半燒成了灰，" .. got
-			elseif not s.burned then
-				-- 還沒燒透就扒開：一見風，沒燒成炭的木頭整個燒起來（FAO 41 Ch.5：開小坑可能要潑水才不會起火）
-				st2.wake = "扒開了炭坑，裡面還沒燒透，一見風就燒起來，燒成了灰，" .. got
-			else
-				st2.wake = "扒開了炭坑，" .. got
-			end
-			island_actors.remember(st2, "我扒開炭坑，" .. got)
-			island_actors.log_event(st2, "開炭坑：木炭 " .. n .. " 斤")
-			island_core.event("charcoal", { who = st2.name, jin = n, burned = s.burned, washed = s.washed })
-		end }
-		return
-	end
-	local d = pick(target_text, reason_text, island_actors.dir_of)
-	if not d then
-		st.wake = core.find_node_near(fpos, C.reach_m, { C.pit }) and "身邊已經有一個挖好的炭坑了"
-			or "要說清楚炭坑挖在哪邊（北、南、東、西）"
-		st.act = { kind = "idle" }
-		return
-	end
-	local pos = vector.round(fpos)
-	local cell = { x = pos.x + d[1], y = pos.y - 1, z = pos.z + d[2] }
-	if not DIGGABLE[core.get_node(cell).name] or solid_at(vector.offset(cell, 0, 1, 0)) then
-		st.wake = "那裡不是好挖的土，挖不了炭坑"
-		st.act = { kind = "idle" }
-		return
+	local cell = ground_of(at)
+	local name = core.get_node(cell).name
+	if name == C.pit or name == C.pit_lit then
+		return q:at_fact(at, "已經是一個炭坑了")
+	elseif not DIGGABLE[name] or solid_at(vector.offset(cell, 0, 1, 0)) then
+		return q:at_fact(at, "不是好挖的土，挖不了炭坑")
 	end
 	-- 一立方公尺的坑跟挖一格土一樣算工
 	st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = DIG_S, done = function(st2)
-		local got = DIGGABLE[core.get_node(cell).name]
-		if not got then
-			st2.wake = "那裡已經挖不了了"
+		if not DIGGABLE[core.get_node(cell).name] then
+			st2.wake = Rf.say.at_fact(at, "已經挖不了了", q:undone_zh())
 			return
 		end
 		core.set_node(cell, { name = C.pit })
 		-- 挖坑挖出來的是蓋坑用的那一擔土（不管那一格原本是沙還是黏土：SPEC §3.5.3 燒炭）
 		island_actors.add_to_held(st2, C.cover, 1)
-		st2.wake = "挖好了一個炭坑"
+		st2.wake = "挖好了一個炭坑" .. Rf.say.now_at(cell, Rf.cell_no(cell))
 		island_actors.log_event(st2, "挖了炭坑")
 	end }
 end
 
+open_pit = function(st, _, lit)
+	local C = island_items.CHARCOAL
+	st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = sim_min(C.open_min), done = function(st2)
+		if core.get_node(lit).name ~= C.pit_lit then
+			st2.wake = "那個炭坑已經被人扒開了"
+			return
+		end
+		local s = C.state(lit)
+		local n = s.load and C.yield_jin(s.load, s.seed, s.progress) or 0
+		core.set_node(lit, { name = C.pit }) -- 坑還在，可以再燒
+		island_actors.add_to_held(st2, C.cover, 1) -- 蓋坑的土扒回來（土方守恆）
+		if n > 0 then
+			island_actors.add_to_held(st2, C.item, n)
+		end
+		local got = n > 0 and ("取出了木炭 " .. n .. " 斤") or "一點炭也沒有，只剩灰"
+		if s.washed then
+			-- 蓋的土被雨沖開、空氣跑進去：還沒燒成炭的、已經燒成的一部分都燒成了灰（FAO 41 Ch.5：進氣太多燒成灰）
+			st2.wake = "扒開了炭坑，蓋的土被雨沖開過，裡面大半燒成了灰，" .. got
+		elseif not s.burned then
+			-- 還沒燒透就扒開：一見風，沒燒成炭的木頭整個燒起來（FAO 41 Ch.5：開小坑可能要潑水才不會起火）
+			st2.wake = "扒開了炭坑，裡面還沒燒透，一見風就燒起來，燒成了灰，" .. got
+		else
+			st2.wake = "扒開了炭坑，" .. got
+		end
+		island_actors.remember(st2, "我扒開炭坑，" .. got)
+		island_actors.log_event(st2, "開炭坑：木炭 " .. n .. " 斤")
+		island_core.event("charcoal", { who = st2.name, jin = n, burned = s.burned, washed = s.washed })
+	end }
+end
+
 -- ------------------------------------------------------------------
--- 刻字（write，SPEC §4.3）：用刀或斧頭在身邊的木牌上刻字。刻什麼由角色決定（D23），世界只照刻、照實回報
+-- 刻字（write，SPEC §4.3）：target＝那塊木牌的編號，with＝刀或斧頭那一行，text＝要刻的字。
+-- 刻什麼由角色決定（D23），世界只照刻、照實回報；世界不替他找另一塊空白的木牌
 -- ------------------------------------------------------------------
-function island_actors.do_write(st, text)
+island_actors.ACT.write = function(st, intent)
 	local SG = island_nodes.SIGN
-	st.act = { kind = "idle" }
+	local q = Rf.query(st, intent, "write")
+	local t = q:target()
+	if not t then
+		return q:fail()
+	end
+	local at, name = node_of(t)
+	if not at or core.get_item_group(name, "sign") == 0 then
+		return q:wrong(t)
+	end
+	local got = { blade = with_one(q, "刀或斧頭", function(th) return in_group(item_of(th), "blade") end) }
+	if not got.blade or not q:on_me(got.blade) or not q:reach(t) then
+		return q:fail()
+	end
 	-- 前後的空白、引號不算字
-	text = (text or ""):gsub("^[%s「『\"]+", ""):gsub("[%s」』\"]+$", "")
-	local pos = st.obj:get_pos()
-	local signs = core.find_nodes_in_area(vector.offset(pos, -NEAR_M, -2, -NEAR_M), vector.offset(pos, NEAR_M, 2, NEAR_M),
-		{ "group:sign" })
-	table.sort(signs, function(a, b)
-		return vector.distance(pos, a) < vector.distance(pos, b)
-	end)
-	if #signs == 0 then
-		st.wake = "身邊沒有立著的木牌"
-		return
-	end
-	-- 刻過的改不掉：找最近一塊還沒刻字的
-	local at
-	for _, p in ipairs(signs) do
-		at = at or (core.get_meta(p):get_string("text") == "" and p)
-	end
-	if not at then
-		st.wake = "身邊的木牌已經刻了字，刻了就改不掉"
-		return
-	end
+	local text = Rf.strip(tostring(intent.text or ""), { "「", "」", "『", "』", "\"" })
 	if text == "" then
-		st.wake = "沒說要刻什麼字"
-		return
+		q:empty("text")
+		return q:fail()
 	end
-	local tool = island_actors.entry_by_group(st, "blade")
-	if not tool then
-		st.wake = "手上沒有刀或斧頭，刻不了字"
-		return
+	if core.get_meta(at):get_string("text") ~= "" then
+		return q:fact(t, "已經刻了字，刻了就改不掉")
 	end
 	local n = utf8_len(text)
 	if n > SG.max_chars then
-		st.wake = ("一塊木牌刻不下這麼多字（最多 %d 個字，這句有 %d 個）"):format(SG.max_chars, n)
-		return
+		return q:fact(t, ("刻不下這麼多字（最多 %d 個字，這句有 %d 個）"):format(SG.max_chars, n))
 	end
-	st.act = { kind = "busy", effort = island_actors.EFFORT.write, left = n * SG.mins_per_char * 60, hand = tool.name, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.write, left = n * SG.mins_per_char * 60, hand = got.blade.name, done = function(st2)
 		local def = def_at(at)
-		local blade = island_actors.entry_by_group(st2, "blade")
+		local blade = Rf.entry(st2, got.blade)
 		if not (def and (def.groups.sign or 0) > 0) then
-			st2.wake = "木牌不在那裡了"
+			st2.wake = Rf.say.gone(t, q:undone_zh())
 		elseif core.get_meta(at):get_string("text") ~= "" then
-			st2.wake = "木牌已經被人刻了字"
+			st2.wake = Rf.say.fact(t, "已經被人刻了字", q:undone_zh())
 		elseif not blade then
-			st2.wake = "刀不在手上了，字沒刻成"
+			st2.wake = Rf.say.gone(got.blade, q:undone_zh())
 		else
 			island_actors.wear_tool(st2, blade)
 			local meta = core.get_meta(at)

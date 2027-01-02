@@ -18,7 +18,9 @@
     "restart_readback_s": 60,
     "restart_readback_s_單位": "秒：遊戲重啟後「讀檔：N 人放回原地」在開機後這麼久內出現，停機區間延到那一行",
     "top_people": 3,
-    "top_people_單位": "人：每一類列前幾名"
+    "top_people_單位": "人：每一類列前幾名",
+    "top_repeats": 8,
+    "top_repeats_單位": "種：報告列「重複最多的決定」前幾種（帶名字，看是哪個對象一直卡住）"
   },
 
   "ships": { "east": "東", "west": "西", "south": "南", "north": "北" },
@@ -38,11 +40,14 @@
     { "id": "repeat",          "label": "連續重複同一個動作與對象",     "wasted": true },
     { "id": "sleep_severe",    "label": "渴或餓到嚴重時去睡",           "wasted": true },
     { "id": "other_fail",      "label": "其他失敗（缺材料、做不成…）",  "wasted": true },
+    { "id": "no_number",       "label": "沒寫編號／寫得不對（沒寫、寫名字、號不在這次輸入、沒寫幾個、at 不是位置、做法編號不對）", "wasted": true },
+    { "id": "out_of_reach",    "label": "伸手搆不到（東西在幾公尺外、太高太低、落點太遠）", "wasted": true },
+    { "id": "wrong_thing",     "label": "寫的號不是這個動作用的東西（不是水、不在身上、已經不在了、那一格有東西）", "wasted": true },
     { "id": "side_unheard",    "label": "附帶的話沒人聽到（動作本身不算白做）", "wasted": false },
     { "id": "interrupted",     "label": "被打斷（有人叫、身體不適）",   "wasted": false },
     { "id": "progress",        "label": "走了一段（有進展、還沒到）",   "wasted": false },
     { "id": "ok",              "label": "成了",                         "wasted": false },
-    { "id": "start",           "label": "剛上岸（不是決定的結果）",     "wasted": false }
+    { "id": "start",           "label": "剛下船（不是決定的結果）",     "wasted": false }
   ],
 
   "milestones": [
@@ -65,7 +70,37 @@
   ],
 
   "outcomes": [
-    { "pattern": "^船靠了岸", "category": "start" },
+    { "pattern": "^(船靠了岸|剛下了船)", "category": "start" },
+
+    { "pattern": "^沒寫(?!要查通則)", "category": "no_number", "說明": "D70 回報句型 R1–R13（island_actors/refs.lua 的 say；句尾的「沒做成」每個動作不同，所以只比對句子中段）。這一段必須排在舊句型前面：第一條對上的算數" },
+    { "pattern": "^with 沒寫", "category": "no_number" },
+    { "pattern": "^身上的.+有 \\[\\d+\\] ", "category": "no_number" },
+    { "pattern": "寫的是「.*」，沒有(做法)?編號，", "category": "no_number" },
+    { "pattern": "^這一次的輸入裡沒有 \\[\\d+\\]，", "category": "no_number" },
+    { "pattern": "寫了 \\d+ 個編號（.+），沒寫清楚是哪一個，", "category": "no_number" },
+    { "pattern": "有 \\d+ 個，沒寫幾個，", "category": "no_number" },
+    { "pattern": "^count 寫的是「.*」，不是數字，", "category": "no_number" },
+    { "pattern": "^at 寫的是「.*」，不是位置，", "category": "no_number" },
+    { "pattern": "^通則裡沒有「做#\\d+」這個做法，", "category": "no_number" },
+
+    { "pattern": "，伸手搆不到(，|$)", "category": "out_of_reach" },
+    { "pattern": "在(上面，太高了|下面，太低了)，搆不到，", "category": "out_of_reach" },
+
+    { "pattern": "^\\[\\d+\\] .+已經熄了，", "category": "wrong_thing" },
+    { "pattern": "^\\[\\d+\\] .+已經不在( \\(-?\\d+, -?\\d+, -?\\d+\\) |那裡)了，", "category": "wrong_thing" },
+    { "pattern": "，可是(它|牠|他|她)不是.+，", "category": "wrong_thing" },
+    { "pattern": "，不在身上，", "category": "wrong_thing" },
+    { "pattern": "\\) 那一格有.+，", "category": "wrong_thing" },
+    { "pattern": "只有 \\d+ 個，count 寫的是 ", "category": "wrong_thing" },
+    { "pattern": "不是這個動作用得上的東西，", "category": "wrong_thing" },
+
+    { "說明": "新動作 tether／release／yoke／unyoke 的失敗句（SPEC §4.3 動作表那四列）；成功句在下面拿放牽拴那幾條",
+      "pattern": "^手上已經牽著 \\[\\d+\\] .+了，沒牽", "category": "other_fail" },
+    { "pattern": "^\\[\\d+\\] .+走開了，沒碰到牠", "category": "other_fail" },
+    { "pattern": "身上沒有繩子，沒放開$", "category": "other_fail" },
+    { "pattern": "拉不了車，沒套車$", "category": "other_fail" },
+    { "pattern": "還沒長成，拉不動車，沒套車$", "category": "other_fail" },
+    { "pattern": "牛車沒有套牛，沒卸車$", "category": "other_fail" },
 
     { "pattern": "^剛才那句話附近沒有人聽到$", "category": "side_unheard" },
     { "pattern": "^附近沒有人聽到$", "category": "unheard" },
@@ -109,7 +144,6 @@
     { "pattern": "^附近沒看到", "category": "not_found" },
     { "pattern": "^那具屍體不在", "category": "not_found" },
     { "pattern": "^.+(裡|上)沒有那樣東西了$", "category": "not_found" },
-    { "pattern": "^貨箱不在那裡了", "category": "not_found" },
     { "pattern": "^地上沒撿到什麼", "category": "not_found" },
     { "pattern": "^通則裡沒有「", "category": "not_found" },
     { "pattern": "^通則裡叫「.+」的有 \\d+ 條：", "category": "not_found" },
@@ -201,8 +235,8 @@
     { "pattern": "^(身上沒有(火藥|彈丸|石英)|火繩沒點著|淋著雨，火繩點不著|沒打著火)，沒(放|射出)$", "category": "other_fail" },
     { "pattern": "^(火繩沒點著|淋著雨，火繩點不著)，停手了$", "category": "other_fail" },
     { "pattern": "^.+離得太遠，放不到，沒放$", "category": "other_fail" },
-    { "pattern": "^(火繩沒點著|身上沒有火繩|火繩已經點著了|身邊沒有(火藥包|火藥桶|爆竹)|對象寫了好幾樣，沒點)$", "category": "other_fail" },
-    { "pattern": "^火繩點不著：", "category": "other_fail" },
+    { "pattern": "^(火繩沒點著|火繩已經點著了|身上沒有火繩了|(火藥包|火藥桶|爆竹)不在那裡了)$", "category": "other_fail" },
+    { "pattern": "^火繩沒點著：", "category": "other_fail" },
     { "pattern": "^材料不見了", "category": "other_fail" },
     { "pattern": "不在手上了(，.+)?$", "category": "other_fail" },
     { "pattern": "^火一燒起來，還沒乾透的爐壁就裂開、垮了$", "category": "other_fail" },
@@ -342,7 +376,7 @@
     { "pattern": "^.+(收不回來|只剩 \\d+ 個能用)$", "category": "ok" },
     { "pattern": "^把.+倒進.+，", "category": "ok" },
     { "pattern": "^(把.+從車上卸下來了，牛車停在這裡|把.+套上了牛車，牽在手上|.+還牽在手上)$", "category": "ok" },
-    { "pattern": "^(把.+拴在旁邊的.+上了|把.+身上的繩子解下來，放開了|(拿起.+身上的繩子|用繩子繫住了.+)，牽在手上)$", "category": "ok" },
+    { "pattern": "^(把.+拴在.+上了|把.+身上的繩子解下來，放開了|(拿起.+身上的繩子|用繩子繫住了.+)，牽在手上)$", "category": "ok" },
     { "pattern": "^(跟.+同房了|向.+表示了想同房|他還沒有同樣表示)$", "category": "ok" },
     { "pattern": "^(把.+抱了起來|把.+放在腳邊的地上)$", "category": "ok" },
     { "pattern": "^餵.+(喝了|吃了)", "category": "ok" },
@@ -364,7 +398,8 @@
     { "pattern": "^(\\d+ 個)?(水囊|竹筒|鐵鍋|陶鍋|鍋|陶罐|玻璃瓶|木提桶)都?空了$", "category": "ok" },
     { "pattern": "^(水囊|竹筒|鐵鍋|陶鍋|鍋|陶罐|玻璃瓶|木提桶)裡還有 .+ 公升$", "category": "ok" },
     { "pattern": "^從.+拿(了|出來了)", "category": "ok" },
-    { "pattern": "^撿起了地上的東西$", "category": "ok" },
+    { "pattern": "^撿起了(地上的東西$| \\[\\d+\\] )", "category": "ok" },
+    { "pattern": "^把 \\[\\d+\\] .+擺在地上晾，在 \\(.+\\)，是 \\[\\d+\\]$", "category": "ok" },
     { "pattern": "^放下了", "category": "ok" },
     { "pattern": "^拿了拿得動的份量", "category": "ok" },
     { "pattern": "^身上只拿得動", "category": "ok" },

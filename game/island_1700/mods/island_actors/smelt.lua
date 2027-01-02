@@ -29,29 +29,6 @@ local function become(pos, name)
 	core.get_meta(pos):from_table(saved)
 end
 
--- 身邊最近的一座爐（kind＝"bloomery"／"forge"）：位置, 方塊定義
-local furnace_names = {}
-local function furnace_near(pos, kind)
-	if not furnace_names[kind] then
-		furnace_names[kind] = {}
-		for name, def in pairs(core.registered_nodes) do
-			if def._furnace == kind then
-				table.insert(furnace_names[kind], name)
-			end
-		end
-	end
-	local r = M.reach_m
-	local found = core.find_nodes_in_area(vector.offset(pos, -r, -r, -r), vector.offset(pos, r, r, r), furnace_names[kind])
-	table.sort(found, function(a, b)
-		return vector.distance(pos, a) < vector.distance(pos, b)
-	end)
-	for _, p in ipairs(found) do
-		if vector.distance(pos, p) <= r then
-			return p, node_def(p)
-		end
-	end
-end
-
 local function smelt_of(pos)
 	return island_items.smelt(core.get_meta(pos):get_string("smelt"))
 end
@@ -135,12 +112,9 @@ island_nodes.furnace_hooks.timer = function(pos)
 end
 
 -- 生火 ------------------------------------------------------------------
+-- D70：爐是 target 寫的那一座、料和取火的東西是 with 寫的那幾樣；世界不找最近的爐、不從身上另外挑料
 
--- 點不點得著：跟生火、炭坑、窯同一個判斷（取火表 island_items.can_kindle；SPEC §3.5.1「對外的判斷」）。
--- 點得了＝那一筆取火的法子；點不了＝nil, 照實講的原因
-local function can_light(st)
-	return island_items.can_kindle(st.held, island_actors.fire_beside(st))
-end
+local Rf = island_refs
 
 local function idle(st, wake)
 	st.wake = wake
@@ -152,187 +126,194 @@ local function bare(itemname)
 	return island_actors.short_zh(itemname)
 end
 
--- 這一爐的料（charge：物品 → 個數）缺哪一樣；手上的、腳邊地上的都算。不缺＝nil
-local function missing(st, charge)
-	local names = {}
-	for iname in pairs(charge) do
-		names[#names + 1] = iname
-	end
-	table.sort(names)
-	for _, iname in ipairs(names) do
-		if not island_actors.has_material(st, iname, charge[iname], true) then
+-- 這一格是哪一種爐（方塊資料的 _furnace：bloomery／forge；不是爐＝nil）
+local function furnace_kind(p)
+	local def = p and node_def(p)
+	return def and def._furnace
+end
+
+-- 一種冶煉的礦（一爐的料裡，不是每一種冶煉都要的那一樣＝分得出是哪一種冶煉的那一樣）
+local function ore_of(sm)
+	for iname in pairs(sm.charge) do
+		local shared = true
+		for _, other in ipairs(island_items.SMELTS) do
+			shared = shared and (other.charge or {})[iname] ~= nil
+		end
+		if not shared then
 			return iname
 		end
 	end
 end
 
--- 對象指的是哪一種冶煉：寫了哪一種的叫法就是那一種；沒寫＝料湊得齊的第一種；都湊不齊＝表上第一種（拿來回報缺什麼）
-local function pick_smelt(st, text)
-	local ready, first
+-- with 寫的東西裡有哪一種冶煉的礦：那就是這一爐煉的（資料決定；沒寫礦＝nil）
+local function smelt_by_ore(things)
 	for _, sm in ipairs(island_items.SMELTS) do
-		if sm.charge then -- 礦石還沒登記的那幾種沒有 charge（island_items.metal_hookup）
-			for _, n in ipairs(sm.names) do
-				if (text or ""):find(n, 1, true) then
-					return sm
-				end
+		local ore = sm.charge and ore_of(sm)
+		for _, t in ipairs(things) do
+			if ore and t.name == ore then
+				return sm
 			end
-			first = first or sm
-			ready = ready or (not missing(st, sm.charge) and sm)
 		end
 	end
-	return ready or first
 end
 
-local function light_bloomery(st, target)
-	local pos = st.obj:get_pos()
-	local at = furnace_near(pos, "bloomery")
-	if not at then
-		return idle(st, "身邊沒有煉爐")
+-- 點爐共用：搆得到（R5）→ 料夠（R9／不夠）→ 取火的東西點得了；過了＝busy，done 裡試一次點火
+local function light_at(st, t, got, things, need, spec)
+	local undone = Rf.ACTIONS.start_fire.undone
+	local q = Rf.query(st, {}, "start_fire")
+	if not q:reach(t) then
+		return q:fail() or true
 	end
-	if update(at) then
-		return idle(st, "煉爐已經燒著了")
-	elseif core.get_node(at).name == "island_nodes:bloomery_cold" then
-		return idle(st, "煉爐裡上一爐的東西還沒敲出來")
-	end
-	local sm = pick_smelt(st, target)
-	if not sm then
-		return idle(st, "沒有能放進煉爐煉的東西")
-	end
-	local lack = missing(st, sm.charge)
+	local lack = Rf.materials(st, things, need, undone)
 	if lack then
-		return idle(st, "材料不夠，缺" .. bare(lack))
+		return idle(st, lack)
 	end
-	local ig = can_light(st)
-	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = M.light_min * MIN, hand = ig.item, done = function(st2)
-		local lit, no_fire
-		if core.get_node(at).name ~= "island_nodes:bloomery" then
-			st2.wake = "煉爐已經不是剛才那個樣子了"
+	local ig = island_actors.kindle_plan(q, got)
+	if not ig then
+		return q:fail() or true
+	end
+	local at = Rf.where(t)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = spec.mins * MIN, hand = ig.item, done = function(st2)
+		if core.get_node(at).name ~= spec.node then
+			st2.wake = Rf.name(t) .. "已經不是剛才那個樣子了，" .. undone
 			return
-		elseif missing(st2, sm.charge) then
-			st2.wake = "材料不見了，沒裝成爐"
+		elseif Rf.materials(st2, things, need, undone) then
+			st2.wake = "料不見了，" .. undone
 			return
 		end
 		-- 試一次：器具照耗、成不成看天氣；沒點著料還在
-		lit, no_fire = island_actors.kindle(st2)
+		local lit, why = island_actors.kindle(st2, got)
 		if not lit then
-			st2.wake = "煉爐沒點著：" .. no_fire
-		elseif not dry(at) then
+			st2.wake = Rf.name(t) .. "沒點著：" .. why
+			return
+		end
+		spec.lit(st2, at)
+	end }
+	return true
+end
+
+local function light_bloomery(st, t, got, things)
+	local at = Rf.where(t)
+	if update(at) then
+		return idle(st, Rf.name(t) .. "已經燒著了，" .. Rf.ACTIONS.start_fire.undone)
+	elseif core.get_node(at).name == "island_nodes:bloomery_cold" then
+		return idle(st, Rf.name(t) .. "裡上一爐的東西還沒敲出來，" .. Rf.ACTIONS.start_fire.undone)
+	end
+	local sm = smelt_by_ore(things)
+	if not sm then
+		-- R9：with 沒寫礦（列出身上有的、煉得了的礦）
+		local mine = {}
+		for _, h in pairs(st.refs or {}) do
+			for _, s2 in ipairs(island_items.SMELTS) do
+				if h.kind == "held" and h.owner == st.id and s2.charge and h.name == ore_of(s2) then
+					mine[#mine + 1] = h
+				end
+			end
+		end
+		table.sort(mine, function(x, y) return x.no < y.no end)
+		return idle(st, Rf.say.role_missing("要煉的礦", mine, Rf.ACTIONS.start_fire.undone))
+	end
+	return light_at(st, t, got, things, sm.charge, { mins = M.light_min, node = "island_nodes:bloomery", lit = function(st2, p)
+		if not dry(p) then
 			-- 泥裡的水一受熱就把爐壁撐裂：爐子毀了，料還沒燒到，留在原地
-			local def = node_def(at)
-			core.remove_node(at)
+			local def = node_def(p)
+			core.remove_node(p)
 			for _, g in ipairs(def._salvage or {}) do
-				island_items.drop(at, g[1], g[2])
+				island_items.drop(p, g[1], g[2])
 			end
 			st2.wake = "火一燒起來，還沒乾透的爐壁就裂開、垮了"
 			island_actors.log_event(st2, "煉爐沒乾透就點火，裂了")
-			island_core.event("furnace_cracked", { who = st2.name, x = at.x, y = at.y, z = at.z })
-		else
-			for iname, cnt in pairs(sm.charge) do
-				island_actors.use_material(st2, iname, cnt, true)
-			end
-			local meta = core.get_meta(at)
-			meta:set_string("smelt", sm.id)
-			meta:set_float("blown_s", 0)
-			meta:set_float("last_blow", now())
-			meta:set_float("lit_at", now())
-			meta:set_float("blow_seen", 0)
-			meta:set_int("dead", 0)
-			become(at, "island_nodes:bloomery_lit")
-			core.get_node_timer(at):start(M.timer_s)
-			st2.wake = "料裝進煉爐，火生起來了"
-			island_actors.remember(st2, "我把煉爐點著了")
-			island_actors.log_event(st2, "點著了煉爐（" .. sm.zh .. "）")
-			island_core.event("furnace_lit", { who = st2.name, smelt = sm.id, x = at.x, y = at.y, z = at.z })
+			island_core.event("furnace_cracked", { who = st2.name, x = p.x, y = p.y, z = p.z })
+			return
 		end
-	end }
-	return true
+		Rf.use_materials(st2, things, sm.charge)
+		local meta = core.get_meta(p)
+		meta:set_string("smelt", sm.id)
+		meta:set_float("blown_s", 0)
+		meta:set_float("last_blow", now())
+		meta:set_float("lit_at", now())
+		meta:set_float("blow_seen", 0)
+		meta:set_int("dead", 0)
+		become(p, "island_nodes:bloomery_lit")
+		core.get_node_timer(p):start(M.timer_s)
+		st2.wake = "料裝進煉爐，火生起來了"
+		island_actors.remember(st2, "我把煉爐點著了")
+		island_actors.log_event(st2, "點著了煉爐（" .. sm.zh .. "）")
+		island_core.event("furnace_lit", { who = st2.name, smelt = sm.id, x = p.x, y = p.y, z = p.z })
+	end })
 end
 
-local function light_forge(st)
-	local pos = st.obj:get_pos()
-	local at = furnace_near(pos, "forge")
-	if not at then
-		return idle(st, "身邊沒有鍛爐")
-	end
+local function light_forge(st, t, got, things)
+	local at = Rf.where(t)
 	if core.get_node(at).name ~= "island_nodes:forge" then
-		return idle(st, "鍛爐已經燒著了")
+		return idle(st, Rf.name(t) .. "已經燒著了，" .. Rf.ACTIONS.start_fire.undone)
 	end
 	local fuel = island_items.forge_fuel()
 	if not fuel then
-		return idle(st, "沒有能在鍛爐裡燒的炭")
+		return idle(st, "沒有能在鍛爐裡燒的炭，" .. Rf.ACTIONS.start_fire.undone)
 	end
-	if missing(st, fuel) then
-		return idle(st, "材料不夠，缺" .. bare(next(fuel)))
-	end
-	local ig = can_light(st)
-	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = M.forge.light_min * MIN, hand = ig.item, done = function(st2)
-		local lit, no_fire
-		if core.get_node(at).name ~= "island_nodes:forge" then
-			st2.wake = "鍛爐已經不是剛才那個樣子了"
-			return
-		elseif missing(st2, fuel) then
-			st2.wake = "材料不見了，沒生成火"
-			return
-		end
-		lit, no_fire = island_actors.kindle(st2)
-		if not lit then
-			st2.wake = "鍛爐沒點著：" .. no_fire
-		else
-			for iname, cnt in pairs(fuel) do
-				island_actors.use_material(st2, iname, cnt, true)
-			end
-			become(at, "island_nodes:forge_lit")
-			-- 燒的是木炭記在火上（island_nodes.fire_fuel）
-			island_nodes.light_fire(at, M.forge.burn_h * 3600, 1, next(fuel))
-			st2.wake = "鍛爐裡的炭火生起來了"
-			island_actors.remember(st2, "我在鍛爐裡生了火")
-			island_actors.log_event(st2, "點著了鍛爐")
-		end
-	end }
-	return true
+	return light_at(st, t, got, things, fuel, { mins = M.forge.light_min, node = "island_nodes:forge", lit = function(st2, p)
+		Rf.use_materials(st2, things, fuel)
+		become(p, "island_nodes:forge_lit")
+		-- 燒的是木炭記在火上（island_nodes.fire_fuel）
+		island_nodes.light_fire(p, M.forge.burn_h * 3600, 1, next(fuel))
+		st2.wake = "鍛爐裡的炭火生起來了"
+		island_actors.remember(st2, "我在鍛爐裡生了火")
+		island_actors.log_event(st2, "點著了鍛爐")
+	end })
 end
 
--- 生火（start_fire）的對象寫了煉爐、鍛爐（或哪一種冶煉的叫法）：在那座爐裡生火。
--- 回傳 true＝這裡處理了；false＝對象講的不是爐子，照原本的生火
-function island_actors.light_furnace(st, target)
-	target = target or ""
-	local which = target:find("鍛爐", 1, true) and "forge" or target:find("煉爐", 1, true) and "bloomery" or nil
-	if not which then
-		for _, sm in ipairs(island_items.SMELTS) do
-			for _, n in ipairs(sm.names) do
-				which = which or (target:find(n, 1, true) and "bloomery")
-			end
-		end
-	end
+-- 在 target 寫的那一座爐裡生火（start_fire 的落地函式，island_firing.start_fire 轉過來）。
+--   t＝那一座爐的 thing；got＝with 解出來的東西（{ 角色 = thing } 或清單）：一爐的料、取火的東西。
+-- 回傳 true＝這裡處理了；false＝那一格不是爐
+function island_actors.light_furnace(st, t, got)
+	local p = Rf.where(t)
+	local which = furnace_kind(p)
 	if not which then
 		return false
 	end
-	local _, no_fire = can_light(st)
-	if no_fire then
-		return idle(st, (which == "forge" and "鍛爐" or "煉爐") .. "點不著：" .. no_fire)
-	end
+	local things = Rf.list_of(got)
 	if which == "forge" then
-		return light_forge(st)
+		return light_forge(st, t, got, things)
 	end
-	return light_bloomery(st, target)
+	return light_bloomery(st, t, got, things)
 end
 
 -- 鼓風 ------------------------------------------------------------------
 
--- 對著身邊燒著的煉爐鼓風：一直鼓到這一爐燒完、爐子熄了、風箱壞了，或身體有事、有人叫他。
--- 爐子只有在有人鼓風的時候才算數；兩個人對同一座爐鼓風不會比較快，但換手不必停
-function island_actors.do_bellows(st)
-	local pos = st.obj:get_pos()
-	if not island_actors.entry_by_group(st, "bellows") then
-		return idle(st, "手上沒有風箱")
+-- 鼓 target 寫的那一座燒著的煉爐，用 with 寫的那一個風箱：一直鼓到這一爐燒完、爐子熄了、風箱壞了，或身體有事、有人叫他。
+-- 爐子只有在有人鼓風的時候才算數；兩個人對同一座爐鼓風不會比較快，但換手不必停。
+-- 風箱壞了、不在手上了就停（不換身上另一個，D70）
+island_actors.ACT.bellows = function(st, intent)
+	local q = Rf.query(st, intent, "bellows")
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
-	local at = furnace_near(pos, "bloomery")
-	if not at or core.get_node(at).name == "island_nodes:bloomery" then
-		return idle(st, "身邊沒有燒著的煉爐")
+	local at = Rf.where(t)
+	if furnace_kind(at) ~= "bloomery" then
+		return q:wrong(t, "煉爐")
+	end
+	local got = q:with({ { id = "bellows", zh = "風箱", is = function(w)
+		local def = w.name and core.registered_items[w.name]
+		return def and def.groups and (def.groups.bellows or 0) > 0
+	end } })
+	if not got then
+		return q:fail()
+	end
+	if not q:on_me(got.bellows) then
+		return q:fail()
+	end
+	if not q:reach(t) then
+		return q:fail()
+	end
+	if core.get_node(at).name == "island_nodes:bloomery" then
+		return idle(st, Rf.name(t) .. "沒有燒著，" .. Rf.ACTIONS.bellows.undone)
 	end
 	if not update(at) then
-		return idle(st, "煉爐的火已經熄了")
+		return idle(st, Rf.name(t) .. "的火已經熄了，" .. Rf.ACTIONS.bellows.undone)
 	end
+	local bellows = Rf.one_of(st, Rf.entry(st, got.bellows))
 	local sm = smelt_of(at)
 	local meta = core.get_meta(at)
 	meta:set_float("last_blow", now()) -- 接上手了：從這一刻起算
@@ -342,7 +323,6 @@ function island_actors.do_bellows(st)
 	for i = 1, math.ceil((need_s(sm) - meta:get_float("blown_s")) / tick_s) + 1 do
 		todo[i] = { x = at.x, z = at.z }
 	end
-	local bellows = island_actors.entry_by_group(st, "bellows")
 	st.act = {
 		kind = "work", effort = island_actors.EFFORT.bellows, zh = "在煉爐邊鼓風", todo = todo, i = 1, per = tick_s, left = tick_s, hand = bellows.name,
 		each = function(st2, _, a)
@@ -354,8 +334,7 @@ function island_actors.do_bellows(st)
 			if not lit(at) then
 				return stop(core.get_meta(at):get_int("dead") == 1 and "dead" or "done")
 			end
-			local tool = island_actors.entry_by_group(st2, "bellows")
-			if not tool then
+			if not Rf.has_entry(st2, bellows) then
 				return stop("notool")
 			end
 			local m = core.get_meta(at)
@@ -368,7 +347,7 @@ function island_actors.do_bellows(st)
 			if not update(at) then
 				return stop("done")
 			end
-			if island_actors.wear_tool(st2, tool, M.blow_tick_min) then
+			if island_actors.wear_tool(st2, bellows, M.blow_tick_min) then
 				return stop("broke")
 			end
 			-- 身體的警報、有人對他說話（這一輪新出現的「剛剛」）：停手回神
@@ -393,7 +372,6 @@ function island_actors.do_bellows(st)
 			return "鼓了一陣風，爐子還在燒"
 		end,
 	}
-	return true
 end
 
 -- 開爐 ------------------------------------------------------------------
@@ -412,39 +390,127 @@ local function list_zh(got)
 	return table.concat(out, "、")
 end
 
-island_actors.CRAFT_SPECIAL.open_furnace = function(st, recipe)
-	if not island_actors.recipe_tool_entries(st, recipe) then
-		return idle(st, "沒有趁手的工具，做不了")
+-- ---- 開爐、重打的共用（D70：爐、砧、工具、要重打的那一件都是 with 寫的那幾樣；世界不找最近的、不從身上挑）
+
+local CRAFT_UNDONE = Rf.ACTIONS.craft.undone
+
+-- 這一格是不是 node 那一種方塊（"group:anvil" 這種寫法照群組看）
+local function is_node(p, node)
+	local name = p and core.get_node(p).name
+	if not name then
+		return false
 	end
-	local at = furnace_near(st.obj:get_pos(), "bloomery")
-	if not at then
-		return idle(st, "這裡做不了——身邊沒有煉爐")
+	if node:sub(1, 6) == "group:" then
+		local def = core.registered_nodes[name]
+		return def ~= nil and (def.groups[node:sub(7)] or 0) > 0
 	end
+	return name == node
+end
+
+-- with 寫的東西裡，是 want(p) 那一種地方的那一個（爐、砧）
+local function place_in(things, want)
+	for _, t in ipairs(things) do
+		if t.kind ~= "held" and want(Rf.where(t)) then
+			return t
+		end
+	end
+end
+
+-- 配方要的工具，一樣一樣對 with 寫的那幾件（skip＝不拿來當工具的那一件：要重打的那一件）。
+-- 齊＝那幾筆（身上的 table）；缺＝nil, R9 回報句（列出身上那一類有哪幾件）
+local function tools_in(st, recipe, things, skip)
+	local out, used = {}, {}
+	for _, need in ipairs(island_items.recipe_tools(recipe)) do
+		local function fits(name)
+			local def = name and core.registered_items[name]
+			return need.item and name == need.item or need.group and def and def.groups and (def.groups[need.group] or 0) > 0
+		end
+		local hit
+		for _, t in ipairs(things) do
+			if not hit and t ~= skip and not used[t] and t.kind == "held" and fits(t.name) then
+				hit = t
+			end
+		end
+		if not hit then
+			local zh = need.item and bare(need.item) or (island_items.GROUP_ZH and island_items.GROUP_ZH[need.group]) or need.group
+			local mine = {}
+			for _, h in pairs(st.refs or {}) do
+				if h.kind == "held" and h.owner == st.id and fits(h.name) then
+					mine[#mine + 1] = h
+				end
+			end
+			table.sort(mine, function(x, y) return x.no < y.no end)
+			return nil, Rf.say.role_missing(zh, mine, CRAFT_UNDONE)
+		end
+		used[hit] = true
+		local e = Rf.entry(st, hit)
+		if not e then
+			return nil, Rf.say.not_on_me(hit, Rf.where_zh(st, st.obj:get_pos(), hit), CRAFT_UNDONE)
+		end
+		out[#out + 1] = e
+	end
+	return out
+end
+
+-- 那幾件還在身上嗎（壞了、給人了＝不在；不換同一種的另一件）
+local function all_held(st, entries)
+	for _, e in ipairs(entries) do
+		if not Rf.has_entry(st, e) then
+			return false
+		end
+	end
+	return true
+end
+
+-- 搆不搆得到那個地方（R5，不走過去）
+local function in_reach(st, t)
+	local q = Rf.query(st, {}, "craft")
+	if q:reach(t) then
+		return true
+	end
+	q:fail()
+	return false
+end
+
+-- 開爐：with 寫火熄了的那一座煉爐和敲爐的鎚。敲下來的那一團拿在手上；沒燒到的料落在爐邊，回報講那一堆的格子與編號
+island_actors.CRAFT_SPECIAL.open_furnace = function(st, recipe, got)
+	local things = Rf.list_of(got)
+	local t = place_in(things, function(p) return furnace_kind(p) == "bloomery" end)
+	if not t then
+		return idle(st, Rf.say.role_missing("煉爐", {}, CRAFT_UNDONE))
+	end
+	if not in_reach(st, t) then
+		return true
+	end
+	local at = Rf.where(t)
 	if update(at) then
-		return idle(st, "煉爐還燒著，開不得")
+		return idle(st, Rf.name(t) .. "還燒著，開不得，" .. CRAFT_UNDONE)
 	elseif core.get_node(at).name ~= "island_nodes:bloomery_cold" then
-		return idle(st, "煉爐裡沒有燒過的東西")
+		return idle(st, Rf.name(t) .. "裡沒有燒過的東西，" .. CRAFT_UNDONE)
+	end
+	local tools, lack = tools_in(st, recipe, things)
+	if not tools then
+		return idle(st, lack)
 	end
 	st.act = { kind = "busy", effort = recipe.effort or island_actors.EFFORT.craft, left = recipe.mins * MIN, hand = recipe.hand, done = function(st2)
-		local tools = island_actors.recipe_tool_entries(st2, recipe)
-		if not tools then
+		if not all_held(st2, tools) then
 			st2.wake = "工具不在手上了，沒做成"
 			return
 		elseif core.get_node(at).name ~= "island_nodes:bloomery_cold" then
-			st2.wake = "煉爐已經被人敲開了"
+			st2.wake = Rf.name(t) .. "已經被人敲開了"
 			return
 		end
 		local meta = core.get_meta(at)
 		local sm = smelt_of(at)
 		local frac = math.min(1, meta:get_float("blown_s") / need_s(sm))
 		local ok = meta:get_int("dead") ~= 1 and frac >= 1
-		local got = {}
+		local out = {}
 		if ok then
 			local kg = sm.yield_kg[1] + (sm.yield_kg[2] - sm.yield_kg[1]) * luck(at, meta)
-			got[1] = { sm.product, math.max(1, math.floor(kg / island_items.kg(sm.product) + 0.5)) }
+			out[1] = { sm.product, math.max(1, math.floor(kg / island_items.kg(sm.product) + 0.5)) }
 		else
 			-- 廢了的一爐：燒掉的料成了一團渣；還沒燒到的料照比例留著
-			got[1] = { M.slag, 1 }
+			out[1] = { M.slag, 1 }
 			local names = {}
 			for iname in pairs(sm.charge) do
 				names[#names + 1] = iname
@@ -453,14 +519,17 @@ island_actors.CRAFT_SPECIAL.open_furnace = function(st, recipe)
 			for _, iname in ipairs(names) do
 				local n = math.floor(sm.charge[iname] * (1 - frac) + 1e-9)
 				if n > 0 then
-					got[#got + 1] = { iname, n }
+					out[#out + 1] = { iname, n }
 				end
 			end
 		end
-		-- 敲下來的那一團拿在手上；沒燒到的料留在爐邊的地上
-		island_actors.add_to_held(st2, got[1][1], got[1][2])
-		for i = 2, #got do
-			island_items.drop(vector.offset(at, 0, 1, 0), got[i][1], got[i][2])
+		-- 敲下來的那一團拿在手上（拿不動的落在腳邊，add_to_held 照實講）；沒燒到的料留在爐邊的地上
+		island_actors.add_to_held(st2, out[1][1], out[1][2])
+		local left = {}
+		for i = 2, #out do
+			local obj = island_items.drop(vector.offset(at, 0, 1, 0), out[i][1], out[i][2])
+			local h = Rf.heap_ref(obj, out[i][1])
+			left[#left + 1] = (h and (Rf.tag(h.no) .. " ") or "") .. list_zh({ out[i] }) .. (h and (" " .. Rf.xyz(h.pos)) or "")
 		end
 		for _, tool in ipairs(tools) do
 			island_actors.wear_tool(st2, tool, recipe.mins)
@@ -468,10 +537,9 @@ island_actors.CRAFT_SPECIAL.open_furnace = function(st, recipe)
 		-- 爐子燒過一爐；燒滿它撐得住的爐數，爐壁就燒穿了
 		local uses = meta:get_int("uses") + 1
 		local def = node_def(at)
-		local said = (ok and "敲開煉爐，得到" or "敲開煉爐，裡面沒有結成塊，只有") .. list_zh({ got[1] })
-		if #got > 1 then
-			table.remove(got, 1)
-			said = said .. "；沒燒到的" .. list_zh(got) .. "留在爐邊"
+		local said = (ok and "敲開煉爐，得到" or "敲開煉爐，裡面沒有結成塊，只有") .. list_zh({ out[1] })
+		if #left > 0 then
+			said = said .. "；沒燒到的" .. table.concat(left, "、") .. "留在爐邊"
 		end
 		if uses >= M.bloomery_smelts then
 			core.remove_node(at)
@@ -494,66 +562,78 @@ end
 -- 重打 ------------------------------------------------------------------
 
 -- 把磨耗了的鐵器在鍛爐裡補上鐵重打：用掉多少就補多少，打完那一件跟新的一樣。
--- 對象寫「重打 斧頭」；沒寫哪一件＝身上磨得最厲害的那一件
-island_actors.CRAFT_SPECIAL.reforge = function(st, recipe, target)
-	local R = island_items.REFORGE
-	local keys = {}
-	for _, it in ipairs(st.held) do
-		if R.kg[it.name] and (it.used or 0) > 0 then
-			keys[#keys + 1] = it.name
+-- 要重打的那一件＝got.target（分派把 target 寫的那一件放在這裡）；沒放＝with 裡唯一一件用舊了、又不是拿來當工具的鐵器。
+-- with 還要寫：燒著的鍛爐、石砧、鎚、夾、風箱、補的鐵料（照那一件磨掉多少）
+island_actors.CRAFT_SPECIAL.reforge = function(st, recipe, got)
+	local RF = island_items.REFORGE
+	local things = Rf.list_of(got)
+	local function worn(t)
+		local e = t and t.kind == "held" and Rf.entry(st, t)
+		return e and RF.kg[e.name] and (e.used or 0) > 0 and e or nil
+	end
+	-- 要重打的那一件：with 裡沒被分去當工具的那幾樣（got.load）裡用舊了的鐵器，要剛好一件（世界不替他挑磨得最厲害的）
+	local cands = {}
+	for _, t in ipairs(got.load or {}) do
+		if worn(t) then
+			cands[#cands + 1] = t
 		end
 	end
-	local i, named = island_actors.pick_named(target or "", island_actors.item_entries(), keys)
-	-- 指名了哪一種就是那一種裡磨得最厲害的一件；沒指名＝全部裡磨得最厲害的一件
-	local entry, worst = nil, 0
-	for _, it in ipairs(st.held) do
-		local frac = R.kg[it.name] and island_items.wear_frac(it.name, it.used) or 0
-		if frac > worst and ((i and it.name == keys[i]) or (not i and not named)) then
-			entry, worst = it, frac
+	if #cands == 0 then
+		return idle(st, Rf.say.empty("要重打哪一件（with 裡沒有用舊了的鐵器）", CRAFT_UNDONE))
+	elseif #cands > 1 then
+		local list = {}
+		for k, t in ipairs(cands) do
+			list[k] = Rf.name(t)
 		end
+		return idle(st, "with 寫了 " .. #cands .. " 件用舊的鐵器（" .. table.concat(list, "、") .. "），重打一次打一件，" .. CRAFT_UNDONE)
 	end
-	if not entry then
-		return idle(st, named and ("身上沒有用舊了的" .. named) or "身上沒有用舊了的鐵器")
+	local item = cands[1]
+	local entry = worn(item)
+	local forge = place_in(things, function(p) return is_node(p, recipe.near_node) end)
+	if not forge then
+		return idle(st, Rf.say.role_missing("燒著的鍛爐", {}, CRAFT_UNDONE))
+	end
+	local anvil = place_in(things, function(p) return is_node(p, recipe.near_also) end)
+	if not anvil then
+		return idle(st, Rf.say.role_missing("石砧", {}, CRAFT_UNDONE))
+	end
+	if not in_reach(st, forge) or not in_reach(st, anvil) then
+		return true
 	end
 	local need = island_items.reforge_need(entry.name, entry.used)
-	for _, iname in ipairs(R.order) do
-		if need[iname] and not island_actors.has_material(st, iname, need[iname], false) then
-			return idle(st, "材料不夠，缺" .. bare(iname))
+	local mats = {}
+	for _, t in ipairs(got.load or {}) do
+		if t ~= item and t.kind == "held" then
+			mats[#mats + 1] = t
 		end
 	end
-	if not island_actors.recipe_tool_entries(st, recipe) then
-		return idle(st, "沒有趁手的工具，做不了")
+	local lack = Rf.materials(st, mats, need, CRAFT_UNDONE)
+	if lack then
+		return idle(st, lack)
 	end
-	local pos = st.obj:get_pos()
-	if not island_actors.at_hand(pos, { [recipe.near_node] = true }) then
-		return idle(st, "這裡做不了——" .. recipe.near_zh)
-	elseif not island_actors.at_hand(pos, { [recipe.near_also] = true }) then
-		return idle(st, "這裡做不了——" .. recipe.near_also_zh)
+	local tools, no_tool = tools_in(st, recipe, things, item)
+	if not tools then
+		return idle(st, no_tool)
 	end
 	local zh = bare(entry.name)
+	local fp, ap = Rf.where(forge), Rf.where(anvil)
 	st.act = { kind = "busy", effort = recipe.effort or island_actors.EFFORT.craft, left = recipe.mins * MIN, hand = entry.name, done = function(st2)
-		local tools = island_actors.recipe_tool_entries(st2, recipe)
-		local still
-		for _, it in ipairs(st2.held) do
-			still = still or it == entry
-		end
-		if not tools then
+		if not all_held(st2, tools) then
 			st2.wake = "工具不在手上了，沒做成"
 			return
-		elseif not still then
+		elseif not Rf.has_entry(st2, entry) then
 			st2.wake = zh .. "不在手上了，沒做成"
 			return
+		elseif not is_node(fp, recipe.near_node) or not is_node(ap, recipe.near_also) then
+			st2.wake = Rf.name(forge) .. "的火熄了，沒做成"
+			return
+		elseif Rf.materials(st2, mats, need, CRAFT_UNDONE) then
+			st2.wake = "材料不見了，沒做成"
+			return
 		end
-		for _, iname in ipairs(R.order) do
-			if need[iname] and not island_actors.has_material(st2, iname, need[iname], false) then
-				st2.wake = "材料不見了，沒做成"
-				return
-			end
-		end
-		for iname, cnt in pairs(need) do
-			island_actors.use_material(st2, iname, cnt, false)
-		end
+		Rf.use_materials(st2, mats, need)
 		entry.used = nil
+		entry.no = nil -- 跟新的一樣的東西沒有自己的號（用過才一件一個號）
 		for _, tool in ipairs(tools) do
 			island_actors.wear_tool(st2, tool, recipe.mins)
 		end

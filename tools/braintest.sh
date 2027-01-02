@@ -3,4 +3,4 @@
 # 在容器裡跑，不動主機。
 cd "$(dirname "$0")/.."
 docker run --rm -v "$PWD/brain":/brain:ro -v "$PWD/tools/playreport":/playreport:ro -e PYTHONDONTWRITEBYTECODE=1 \
-  python:3.12-alpine sh -c 'python /brain/test_server.py && python /playreport/test_playreport.py'
+  python:3.12-alpine sh -c 'python /brain/test_server.py && python /brain/test_gloss.py && python /playreport/test_playreport.py'

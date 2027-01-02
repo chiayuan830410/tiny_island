@@ -1,4 +1,4 @@
--- island_slice：垂直切片（SPEC §13）開局。兩個角色、開局物資、上岸地點、清晨。
+-- island_slice：垂直切片（SPEC §13）開局。兩個角色、開局物資、東灘岸外及腰的海水裡、清晨（SPEC §8.3）。
 -- 這裡只有初始條件；之後每一步都由模型決定（第一原則）。
 
 local LANDING = { x = 450, y = 40, z = 0 } -- 東灘
@@ -19,11 +19,15 @@ local CAST = {
 	} },
 }
 
-local function ground_y(x, z)
-	for y = 120, 1, -1 do
-		local n = core.get_node({ x = x, y = y, z = z }).name
-		if n ~= "air" and n ~= "ignore" then
-			return y + 1
+local SEA_SEARCH_M = 96         -- 從東灘往海找及腰的水，最遠找幾公尺（跟 island_opening 同一個數）
+local SCAN_Y = { -16, 60 }      -- 找的時候要讀的高度範圍（公尺）
+
+-- 東灘往海（+x）第一格站得住、水及腰、頭上露天的地方（island_actors.waist_deep，跟正式開局同一個判斷）
+local function wade_spot(z)
+	for x = LANDING.x + 1, LANDING.x + SEA_SEARCH_M do
+		local pos = island_actors.waist_deep(x, z, SCAN_Y[2] - island_actors.BODY.height - 1, SCAN_Y[2])
+		if pos then
+			return pos
 		end
 	end
 end
@@ -37,18 +41,18 @@ function island_slice_start()
 	core.set_timeofday(0.24) -- 天剛亮
 	local spawned = {}
 	for i, c in ipairs(CAST) do
-		local x, z = LANDING.x, LANDING.z + (i - 1) * 3
-		local y = ground_y(x, z)
-		if not y then
-			return "地還沒長出來，稍後再試"
+		local pos = wade_spot(LANDING.z + (i - 1) * 3)
+		if not pos then
+			return "東灘岸外找不到及腰的水（那一帶還沒長出來，或還沒讀進記憶體），稍後再試"
 		end
-		local st = island_actors.spawn(c.name, { x = x, y = y, z = z }, c.skin)
+		local st = island_actors.spawn(c.name, pos, c.skin)
 		if not st then
 			return c.name .. " spawn 失敗"
 		end
 		island_actors.attach_body(st, c.weight, c.age)
 		st.held = c.held
-		st.wake = "船靠了岸，剛踏上這座島的沙灘"
+		st.wake = "剛下了船，站在及腰的海水裡"
+		st.at_sea = true -- 還沒上過岸：「上岸的地方」等他第一次走到不泡水的地方才記（SPEC §4.2）
 		spawned[#spawned + 1] = st
 	end
 	-- 同船渡海，彼此認得真名（初始事實，不是行為）
@@ -62,8 +66,8 @@ function island_slice_start()
 	for _, st in ipairs(spawned) do
 		island_brain.enable(st, MODEL)
 	end
-	core.log("action", "[island_slice] 開局：" .. #spawned .. " 人上岸，模型 " .. MODEL)
-	return "切片開始：" .. #spawned .. " 人在東灘上岸"
+	core.log("action", "[island_slice] 開局：" .. #spawned .. " 人在東灘岸外下船，模型 " .. MODEL)
+	return "切片開始：" .. #spawned .. " 人站在東灘岸外及腰的海水裡"
 end
 
 -- 無人驗證：island_slice_auto = true 時開機自動開場
@@ -72,7 +76,8 @@ core.after(25, function()
 		return
 	end
 	island_core.emerge(
-		vector.offset(LANDING, -32, -40, -32), vector.offset(LANDING, 32, 60, 32),
+		{ x = LANDING.x - 32, y = SCAN_Y[1], z = LANDING.z - 32 },
+		{ x = LANDING.x + SEA_SEARCH_M, y = SCAN_Y[2], z = LANDING.z + 32 },
 		function()
 			core.log("action", "[island_slice] " .. island_slice_start())
 		end)
@@ -207,7 +212,7 @@ core.after(32, function()
 end)
 
 core.register_chatcommand("slice", {
-	description = "開始垂直切片：兩人清晨在東灘上岸",
+	description = "開始垂直切片：兩人清晨站在東灘岸外及腰的海水裡",
 	privs = { server = true },
 	func = function()
 		return true, island_slice_start()

@@ -9,13 +9,7 @@ local HUNT_GIVE_UP_S = 90    -- 追這麼久還追不上就放棄（模擬秒）
 local HUNT_LOST_M = 50       -- 對方跑到這麼遠就追丟了（公尺）
 local STRIKE_REACH_M = 1.9   -- 這麼近才打得到（公尺）
 local STRIKE_EVERY_S = 1.2   -- 揮一下要多久（模擬秒）
-local ANIMAL_M = 40          -- 這麼近的動物才下得了手（公尺）
 local RAND_SALT = 4800       -- 打中哪裡、傷成怎樣的固定種子亂數用的鹽
--- 動物的統稱：寫這些字＝在場最近的一隻動物（只會是動物，不會落到人身上）
-local GENERIC_ANIMAL = { "獵物", "動物", "野獸" }
--- with 欄寫這些字＝徒手
-local BARE_WORDS = { "徒手", "空手", "拳", "手", "腳" }
-local STRANGER = "陌生人"
 -- times 欄（打幾下）：寫這些字＝一直打到對方倒下
 local UNTIL_DOWN_WORDS = { "倒下", "到倒", "不停", "一直" }
 local NUM_ZH = { ["一"] = 1, ["二"] = 2, ["兩"] = 2, ["三"] = 3, ["四"] = 4, ["五"] = 5,
@@ -34,15 +28,6 @@ island_actors.fight_log = flog
 
 local function who(st)
 	return st.name .. "#" .. st.id
-end
-
-local function is_bare(text)
-	for _, w in ipairs(BARE_WORDS) do
-		if text == w or (#w > 3 and text:find(w, 1, true)) then
-			return true
-		end
-	end
-	return false
 end
 
 -- 火引爆的傷：沒有角色編號，wound_source 會把它當成動物的叫法，所以死因要先認出來
@@ -115,7 +100,8 @@ function island_actors.go_down(st)
 	st.queue = nil
 	if st.obj and st.obj:get_pos() then
 		st.obj:set_properties({ nametag = island_actors.label(st) .. "（倒地）" })
-		island_actors.pose(st, true)
+		-- 倒下不是他選的：朝向照躺下的同一套挑（避開火、牆、水），四邊都不行也照樣倒（SPEC §4.1）
+		island_actors.lie_down(st, true)
 	end
 	island_actors.log_event(st, "倒在地上，不省人事")
 	flog("down", { who = who(st), id = st.id, hurt = island_body.hurt_level(st.body), blood = island_body.blood_frac(st.body) })
@@ -543,10 +529,11 @@ function shoot(st, a, dt, pos, tp, d)
 		stop(st, a, a.label .. "離得太遠，" .. R.verb .. "不到了，停手了")
 		return false
 	end
-	-- 槍：裝填完才檢查火藥、彈丸、點火、淋雨；點不著不扣火藥和彈丸（SPEC §3.5.1）
+	-- 槍：裝填完才檢查火藥、彈丸、點火、淋雨；點不著不扣火藥和彈丸（SPEC §3.5.1）。
+	-- 槍和彈丸用的是 with 寫的那一把、那一行（D70）：壞了、放完了就停手，不拿身上另一把、另一種頂上
 	if R.gun then
-		local gun = island_actors.entry_by_name(st, a.with)
-		if not gun then
+		local gun = a.entry
+		if not island_refs.has_entry(st, gun) then
 			stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
 			return false
 		end
@@ -555,8 +542,8 @@ function shoot(st, a, dt, pos, tp, d)
 			stop(st, a, lack)
 			return false
 		end
-		local ammo = island_actors.entry_by_name(st, a.ammo)
-		if not ammo then
+		local ammo = a.ammo_entry
+		if not island_refs.has_entry(st, ammo) or (ammo.count or 1) < 1 then
 			stop(st, a, "身上沒有" .. (a.ammo_zh or "彈丸") .. "了，停手了")
 			return false
 		end
@@ -580,14 +567,15 @@ function shoot(st, a, dt, pos, tp, d)
 		end
 		return true, w, dead, island_actors.wear_tool(st, gun)
 	end
-	-- 擲的（鏢槍）：出去的就是它自己，沒有另一件「弓」
-	local bow = not R.thrown and island_actors.entry_by_name(st, a.with)
-	if not R.thrown and not bow then
+	-- 擲的（鏢槍）：出去的就是它自己，沒有另一件「弓」。用的是 with 寫的那一把、那一行：
+	-- 壞了、射完了就停手，世界不拿身上同一種的另一把、另一行頂上（D70）
+	local bow = not R.thrown and a.entry
+	if not R.thrown and not island_refs.has_entry(st, bow) then
 		stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
 		return false
 	end
-	local ammo = island_actors.entry_by_name(st, a.ammo)
-	if not ammo then
+	local ammo = a.ammo_entry
+	if not island_refs.has_entry(st, ammo) or (ammo.count or 1) < 1 then
 		stop(st, a, "身上沒有" .. a.ammo_zh .. "了，停手了")
 		return false
 	end
@@ -662,8 +650,8 @@ function island_actors.fight_step(st, a, dt, pos)
 		end
 		a.cool = STRIKE_EVERY_S
 		-- 手上那一樣還在不在（壞了、不見了就停手：世界不替他換一樣）
-		local entry = a.with and island_actors.entry_by_name(st, a.with)
-		if a.with and not entry then
+		local entry = a.entry
+		if entry and not island_refs.has_entry(st, entry) then
 			stop(st, a, "手上沒有" .. a.with_zh .. "了，停手了")
 			return
 		end
@@ -718,7 +706,7 @@ function island_actors.fight_step(st, a, dt, pos)
 		stop(st, a, "牠倒在地上不動了")
 		return
 	end
-	if broke and not island_actors.entry_by_name(st, a.with) then
+	if broke and a.entry and not island_refs.has_entry(st, a.entry) then
 		stop(st, a, standing(a, body) .. "；手上沒有" .. a.with_zh .. "了，停手了")
 		return
 	end
@@ -749,19 +737,6 @@ local function begin(st, a, pos, tp)
 		ammo = a.ammo_zh, times = a.times < math.huge and a.times or "打到倒下" })
 end
 
--- 看得到的、不認識的人裡最近的那位（「陌生人」這個寫法指的人；止血也用）
-function island_actors.nearest_stranger(st, pos)
-	local cond = island_actors.sight_cond()
-	local near, nd
-	for _, other in pairs(island_actors.all()) do
-		local op = other.id ~= st.id and not st.known[other.id] and island_actors.pos_of(other)
-		if op and island_actors.sees_person(st, pos, other, op, cond) and (not nd or vector.distance(pos, op) < nd) then
-			near, nd = other, vector.distance(pos, op)
-		end
-	end
-	return near
-end
-
 -- times 欄寫的是幾下：數字、國字數字；「打到倒下」＝math.huge；沒寫＝一下；看不出來＝nil
 local function parse_times(text)
 	text = tostring(text or "")
@@ -785,146 +760,133 @@ local function parse_times(text)
 end
 island_actors.parse_times = parse_times
 
--- attack 落地。target＝打誰、打什麼（一定要寫）；with＝用身上哪一樣（不寫＝徒手）；times＝打幾下（不寫＝一下）
-function island_actors.do_attack(st, intent, pos)
-	local target, with_txt = intent.target or "", intent.with or ""
-	-- 用什麼打：指名了卻不在身上＝照實講，不改成徒手、不換別的
-	local weapon, ranged, ammo
-	if with_txt ~= "" and not is_bare(with_txt) then
-		local named
-		-- 射的東西先認：with 裡同時寫了弓和箭（「竹弓、鐵鏃箭」）指的是拿弓射，不是拿箭戳
-		weapon = island_actors.pick_held(st, with_txt, function(name)
-			return island_items.RANGED[name] ~= nil
-		end)
-		ranged = weapon and island_items.RANGED[weapon]
-		if not weapon then
-			weapon, named = island_actors.pick_held(st, with_txt)
+-- target 寫的那一個現在是誰：人＝他的狀態、動物＝牠的實體。
+-- 「遠處看不清」的那一行（far）照快照發號時記的那一份找回去（人：p:<id>；動物：a:<編號或實體>）
+local function far_one(st, t)
+	for sub, no in pairs(st.far_nos or {}) do
+		if no == t.no then
+			local pid = sub:match("^p:(.+)$")
+			if pid then
+				return island_actors.get(tonumber(pid) or pid), nil
+			end
+			local aid = sub:match("^a:(.+)$")
+			for _, ent in pairs(core.luaentities) do
+				if aid and (tostring(ent._id) == aid or tostring(ent) == aid) then
+					return nil, ent
+				end
+			end
 		end
-		if not weapon then
-			idle(st, island_actors.report(st, "attack_with", with_txt,
-				(named and ("身上沒有" .. named) or island_actors.ACTS_ON.attack_with.unknown) .. "，沒動手"))
-			return
+	end
+end
+
+-- attack 落地（D70）：target＝打誰、打什麼的編號（一定要寫）；with＝用身上哪一樣（不寫＝徒手；射的要寫弓和箭）；
+-- times＝打幾下（不寫＝一下）。追著打的只追 target 寫的那一個；落地時看不到就照實回報，不走到最後看到的地方
+island_actors.ACT.attack = function(st, intent)
+	local Rf = island_refs
+	local q = Rf.query(st, intent, "attack")
+	local undone = Rf.ACTIONS.attack.undone
+	local t = q:target()
+	if not t then
+		return q:fail()
+	end
+	local pos = st.obj:get_pos()
+	if t.recalled then
+		return idle(st, Rf.name(t) .. "不在看得到的地方（最後看到是在" .. Rf.where_zh(st, pos, t):gsub("^在", "") .. "），" .. undone)
+	end
+	local person, prey
+	if t.kind == "person" then
+		person = Rf.person(t)
+	elseif t.kind == "animal" then
+		prey = Rf.animal(t)
+	elseif t.kind == "far" then
+		person, prey = far_one(st, t)
+	end
+	if person and person.id == st.id or not person and not prey then
+		return q:wrong(t)
+	end
+	local sp = prey and island_animals.SPECIES[(prey.name or ""):match("^island_animals:(%w+)$") or ""]
+	if prey and (not sp or sp.school) then
+		-- 魚群不是一隻一隻打的（那是 fish）
+		return q:wrong(t)
+	end
+	if person and (person.dead or st.dead_seen and st.dead_seen[person.id]) then
+		return idle(st, Rf.name(t) .. "已經死了，" .. undone)
+	end
+	-- 看得到才打得了（跟「看到」欄同一個函式）：看不到照實回報，不走過去找
+	local cond = island_actors.sight_cond()
+	local tp = person and island_actors.pos_of(person) or prey.object:get_pos()
+	local seen = tp and (person and island_actors.sees_person(st, pos, person, tp, cond)
+		or prey and island_actors.animal_seen(pos, prey, cond))
+	if not seen then
+		return idle(st, "看不到 " .. Rf.name(t) .. "了，" .. undone)
+	end
+	-- with：沒寫＝徒手；寫了弓＝要另外寫箭（只寫弓＝R9，世界不從身上挑一種箭）；寫了一樣別的＝拿它打
+	local list = q:with_all()
+	if not list then
+		return q:fail()
+	end
+	local weapon, ammo, ranged
+	for _, w in ipairs(list) do
+		if not weapon and island_items.RANGED[w.name] then
+			weapon, ranged = w, island_items.RANGED[w.name]
 		end
+	end
+	for _, w in ipairs(list) do
+		if ranged and not ranged.thrown and not ammo and w ~= weapon and island_items.is_ammo(w.name, ranged.ammo) then
+			ammo = w
+		end
+	end
+	weapon = weapon or list[1]
+	for _, w in ipairs(list) do
+		if w ~= weapon and w ~= ammo then
+			q.err = Rf.say.role_unused(w, undone)
+			return q:fail()
+		end
+	end
+	if weapon and not q:on_me(weapon) then
+		return q:fail()
+	end
+	if ranged and not ranged.thrown and not ammo then
+		local mine = {}
+		for _, h in pairs(st.refs or {}) do
+			if h.kind == "held" and h.owner == st.id and island_items.is_ammo(h.name, ranged.ammo) then
+				mine[#mine + 1] = h
+			end
+		end
+		table.sort(mine, function(x, y) return x.no < y.no end)
+		return idle(st, Rf.say.role_missing(ranged.ammo_lack or ranged.unit, mine, undone))
+	end
+	if ammo and not q:on_me(ammo) then
+		return q:fail()
 	end
 	-- 要兩手的（弓、弩）：舉著木盾空不出手，世界不替他收盾（SPEC §3.5.1 護甲）
 	local busy, by = island_items.hands_busy(st.held)
 	if ranged and ranged.two_hands and busy > 0 then
-		idle(st, island_items.WEARABLE[by].state .. island_actors.short_zh(by) .. "，空不出兩手，" .. ranged.hold_zh)
-		return
+		return idle(st, island_items.WEARABLE[by].state .. island_actors.short_zh(by) .. "，空不出兩手，" .. ranged.hold_zh)
 	end
-	if ranged and ranged.thrown then
-		ammo = weapon -- 擲的：出去的就是它自己
-	elseif ranged then
-		-- 用哪一種箭：with 裡寫了就用那一種；沒寫＝身上排在最前面的那一種（世界不挑好壞）
-		local function is_ammo(name)
-			return island_items.is_ammo(name, ranged.ammo)
-		end
-		ammo = island_actors.pick_held(st, with_txt, is_ammo)
-		for _, it in ipairs(st.held) do
-			if not ammo and is_ammo(it.name) then
-				ammo = it.name
-			end
-		end
-		if not ammo then
-			idle(st, "身上沒有" .. (ranged.ammo_lack or ranged.unit) .. "，" .. ranged.hold_zh)
-			return
-		end
-		if ranged.gun then
-			local lack = gun_lack(st, ranged, pos, true)
-			if lack then
-				idle(st, lack)
-				return
-			end
+	-- 槍：火藥、點火的東西是「身上要有」的（SPEC §3.5.1），缺了、淋著雨照實講
+	if ranged and ranged.gun then
+		local lack = gun_lack(st, ranged, pos, true)
+		if lack then
+			return idle(st, lack)
 		end
 	end
-	local a = { with = weapon, with_zh = weapon and island_actors.short_zh(weapon) or nil,
-		ranged = ranged, ammo = ammo, ammo_zh = ammo and island_actors.short_zh(ammo) or nil,
-		times = parse_times(intent.times) }
-	if target == "" then
-		idle(st, "沒寫要打誰、打什麼，沒動手")
-		return
+	local times = parse_times(intent.times)
+	if not times then
+		return idle(st, "看不出要打幾下，" .. undone)
 	end
-	if not a.times then
-		idle(st, "看不出要打幾下，沒動手")
-		return
-	end
-	local cond = island_actors.sight_cond()
-	-- 認得的人：寫他的稱呼。看得到＝追上去；看不到＝走到最後看到他的地方（跟走向人、給東西同一套）
-	local person = island_actors.find_person(st, target)
+	local entry = weapon and Rf.entry(st, weapon)
+	-- 近身打的：用的就是那一件（一疊的先分一件出來，磨損落在同一件上）；射的弓、擲的鏢槍同理
+	entry = entry and (ranged and ranged.thrown and entry or Rf.one_of(st, entry))
+	local ammo_entry = ranged and (ranged.thrown and entry or Rf.entry(st, ammo)) or nil
+	local a = { with = weapon and weapon.name, with_zh = weapon and island_actors.short_zh(weapon.name) or nil, entry = entry,
+		ranged = ranged, ammo = ammo_entry and ammo_entry.name, ammo_entry = ammo_entry,
+		ammo_zh = ammo_entry and island_actors.short_zh(ammo_entry.name) or nil, times = times }
 	if person then
-		local label = st.known[person.id]
-		if st.dead_seen and st.dead_seen[person.id] then
-			idle(st, label .. "已經死了，沒動手")
-			return
-		end
-		local op = island_actors.pos_of(person)
-		if op and island_actors.sees_person(st, pos, person, op, cond) then
-			a.victim, a.label, a.pron, a.target_log = person, label, "他", who(person)
-			begin(st, a, pos, op)
-			return
-		end
-		if ranged then
-			-- 射的不追：看不到就不放（要不要走過去找，由他自己決定）
-			idle(st, "看不到" .. label .. "，" .. ranged.hold_zh)
-			return
-		end
-		local how = island_actors.approach(st, pos, person, intent, STRIKE_REACH_M)
-		if how == "lost" then
-			idle(st, "走到最後看到" .. label .. "的地方，沒看到他，沒動手")
-		elseif how == "unknown" then
-			idle(st, "不知道" .. label .. "現在在哪裡，沒動手")
-		end
-		return
+		a.victim, a.label, a.pron, a.target_log = person, st.known[person.id] or "那個陌生人", "他", who(person)
+	else
+		a.prey, a.label, a.pron = prey.object, sp.zh, "牠"
+		a.target_log = a.label
 	end
-	-- 不認識的人：寫「陌生人」＝看得到的裡面最近那位
-	if target:find(STRANGER, 1, true) then
-		local near = island_actors.nearest_stranger(st, pos)
-		if not near then
-			idle(st, "附近沒看到陌生人，沒動手")
-			return
-		end
-		a.victim, a.label, a.pron, a.target_log = near, "那個陌生人", "他", who(near)
-		begin(st, a, pos, island_actors.pos_of(near))
-		return
-	end
-	-- 動物：指名的那一種裡最近的；寫統稱＝最近的一隻。魚群不是一隻一隻打的（那是 fish）
-	local near = {}
-	for _, ent in pairs(core.luaentities) do
-		local id = (ent.name or ""):match("^island_animals:(%w+)$")
-		local sp = id and island_animals.SPECIES[id]
-		local op = sp and not sp.school and ent.object:get_pos()
-		local d = op and vector.distance(pos, op)
-		-- 只追看得到、認得出是哪一種的（跟「看到」欄同一個函式，SPEC §4.2 認出級、§4.3「自動走過去」）
-		if d and d <= ANIMAL_M and island_actors.animal_seen(pos, ent, cond) then
-			near[#near + 1] = { obj = ent.object, id = id, d = d }
-		end
-	end
-	table.sort(near, function(x, y) return x.d < y.d end)
-	local ids = {}
-	for i, n in ipairs(near) do
-		ids[i] = n.id
-	end
-	local i, named = island_actors.pick_named(target, island_actors.animal_entries(), ids,
-		{ extra = island_actors.item_vocab() })
-	if named then
-		idle(st, "附近沒看到" .. named)
-		return
-	end
-	if not i then
-		if next(island_actors.mentions(target, { { key = 1, names = GENERIC_ANIMAL } }, island_actors.item_vocab())) then
-			i = 1
-			if not near[1] then
-				idle(st, "附近沒看到能下手的獵物")
-				return
-			end
-		else
-			-- 寫了、卻不是認得的人也不是哪一種動物：在場的別的東西照實講它在哪，認不出的字也照實講
-			idle(st, island_actors.unresolved(st, "attack", target, nil) or island_actors.ACTS_ON.attack.unknown)
-			return
-		end
-	end
-	local hit = near[i]
-	a.prey, a.label, a.pron = hit.obj, island_animals.SPECIES[hit.id].zh, "牠"
-	a.target_log = a.label
-	begin(st, a, pos, hit.obj:get_pos())
+	begin(st, a, pos, tp)
 end

@@ -1,19 +1,15 @@
 -- 套車、牽著牛車走（SPEC §3.5.4）。車本身的資料與算法在 island_items/cart.lua。
 -- 牽牛是養牲口那一套（husbandry.lua 的 lead：繩子、island_animals.led_by），這裡不另做一種牽法。
--- 套車、卸車也是 lead：對象寫「牛車」＝把手上牽著的那頭長成的役牛套上身邊的牛車；
--- 對象寫「卸下牛車」這類字＝把牛從車上卸下來（牛還牽在手上，車停在原地）。
+-- 套車 yoke：target＝手上牽著的那頭役牛、to＝那輛牛車；卸車 unyoke：target＝那輛套著牛的牛車
+-- （牛還牽在手上，車停在原地）。D70：原本都是 lead、靠對象裡的「牛車」「卸」這些字分，身邊最近的車自己走過去套。
 -- 套著哪一輛車記在 st.lead＝{ cart＝牛車那一格, trail＝剛走過的幾格 }；牛＝island_animals.led_by(st.id)。
 -- 這一欄不存檔：重開機後車停在原地，牛身上的繩子還在，人要再牽、再套一次。
 
 local CART = island_cart.CART
 local BODY = island_actors.BODY
 
-local CART_REACH_M = 16 -- 這麼近、看得到的牛車會自己走過去（公尺；跟貨箱、地上的東西同一個距離）
-local STANDOFF_M = 1.5  -- 走到車旁邊時停在多遠（公尺）
 local TRAIL_MAX = 3     -- 記著剛走過的幾格：牛跟在後一格、車跟在後兩格
 local GRADE_SCAN = 10   -- 量坡度時上下各找幾格（再多就當成過不去的陡坡）
--- 對象欄裡講「卸車」的字（其餘＝套車）
-local UNYOKE_WORDS = { "卸", "放開", "鬆開", "解開", "解下", "放下" }
 
 -- 牽著車的人怎麼走（island_move 的參數）：牛上得去的坎才上得去、水不能比輪軸深、要兩格寬
 local function cart_body(ox)
@@ -62,26 +58,6 @@ local function idle(st, wake)
 	st.act = { kind = "idle" }
 end
 
--- 走到 at 旁邊再做 then_act；已經在旁邊就直接做
-local function go_then(st, pos, at, then_act)
-	local dx, dz = pos.x - at.x, pos.z - at.z
-	local d = math.sqrt(dx * dx + dz * dz)
-	if d <= STANDOFF_M + 0.5 then
-		st.act = then_act
-	else
-		island_actors.walk_to(st, { x = at.x + dx / d * STANDOFF_M, y = pos.y, z = at.z + dz / d * STANDOFF_M }, then_act)
-	end
-end
-
-local function says(text, words)
-	for _, w in ipairs(words) do
-		if text:find(w, 1, true) then
-			return true
-		end
-	end
-	return false
-end
-
 -- 人死了、被拿掉：手上的牲口放開（繩子留在牠身上），車停在原地
 function island_actors.drop_lead(st)
 	st.lead = nil
@@ -91,74 +67,93 @@ function island_actors.drop_lead(st)
 	end
 end
 
--- lead 的對象講的是牛車：套車、卸車（SPEC §3.5.4）。不是在講牛車＝回傳 false（照牽牲口處理）
-function island_actors.lead_cart(st, pos, target)
-	if not (target or ""):find("牛車", 1, true) then
-		return false
-	end
-	local l = island_actors.leading(st)
-	-- 卸車：牛還牽在手上，車停在原地
-	if says(target, UNYOKE_WORDS) then
-		if not l then
-			idle(st, "手上沒有牽著牛車")
-			return true
-		end
-		local zh = zh_of(l.ox)
-		st.act = { kind = "busy", effort = island_actors.EFFORT.lead, left = CART.unyoke_s, done = function(st2)
-			if not island_actors.leading(st2) then
-				st2.wake = "牛車已經不在手上了"
-				return
-			end
-			st2.lead = nil
-			st2.wake = "把" .. zh .. "從車上卸下來了，牛車停在這裡；" .. zh .. "還牽在手上"
-			island_actors.log_event(st2, "卸下牛車")
-		end }
-		return true
-	end
-	-- 套車：手上要牽著一頭長成的役畜（物種資料 draught），身邊要有看得到、沒人牽著的牛車
-	if l then
-		idle(st, "手上已經牽著牛車了")
-		return true
-	end
-	local cond = island_actors.sight_cond()
-	local function seen(p)
-		return island_actors.store_seen(pos, p, cond)
-	end
-	local cpos = island_cart.near(pos, CART_REACH_M, function(p)
-		return seen(p) and not island_actors.cart_pulled(p)
-	end)
-	if not cpos then
-		idle(st, island_cart.near(pos, CART_REACH_M, seen) and "那輛牛車已經有人牽著" or "這附近沒看到牛車")
-		return true
+-- 套車 yoke（SPEC §4.3 套車，D70）：target＝手上牽著的那頭役牛；to＝那輛牛車（要伸手搆得到、還沒套著牛）
+island_actors.ACT.yoke = function(st, intent)
+	local q = island_refs.query(st, intent, "yoke")
+	local undone = island_refs.ACTIONS.yoke.undone
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
 	local ox = island_animals.led_by(st.id)
-	if not ox then
-		idle(st, "手上沒有牽著牛，車套不了")
-		return true
+	if not ox or t.kind ~= "animal" or island_refs.animal(t) ~= ox then
+		return q:wrong(t)
 	end
 	if not island_animals.SPECIES[ox._sp].draught then
-		idle(st, zh_of(ox) .. "拉不了車")
-		return true
+		q.err = island_refs.name(t) .. "拉不了車，" .. undone
+		return q:fail()
 	end
 	if not island_animals.is_adult(ox) then
-		idle(st, zh_of(ox) .. "還沒長成，拉不動車")
-		return true
+		q.err = island_refs.name(t) .. "還沒長成，拉不動車，" .. undone
+		return q:fail()
 	end
-	go_then(st, pos, cpos, { kind = "busy", effort = island_actors.EFFORT.lead, left = CART.yoke_s, done = function(st2)
+	if island_actors.leading(st) then
+		q.err = "手上已經牽著牛車了，" .. undone
+		return q:fail()
+	end
+	local cart = q:to()
+	if not cart then
+		return q:fail()
+	end
+	if cart.kind ~= "cart" then
+		return q:wrong(cart, "牛車")
+	end
+	local cpos = island_refs.where(cart)
+	if island_actors.cart_pulled(cpos) then
+		q.err = island_refs.name(cart) .. "已經套著牛、有人牽著了，" .. undone
+		return q:fail()
+	end
+	if not q:reach(cart) then
+		return q:fail()
+	end
+	st.act = { kind = "busy", effort = island_actors.EFFORT.lead, left = CART.yoke_s, done = function(st2)
 		if not island_cart.is_cart(cpos) or island_actors.cart_pulled(cpos) then
-			st2.wake = "牛車不在那裡了"
+			st2.wake = island_refs.say.gone(cart, undone)
 			return
 		end
-		local ox2 = island_animals.led_by(st2.id)
-		if ox2 ~= ox then
-			st2.wake = "牛已經不在手上了，車沒套成"
+		if island_animals.led_by(st2.id) ~= ox then
+			st2.wake = island_refs.name(t) .. "已經不在手上了，" .. undone
 			return
 		end
 		st2.lead = { cart = cpos, trail = {} }
 		st2.wake = "把" .. zh_of(ox) .. "套上了牛車，牽在手上"
 		island_actors.log_event(st2, "把" .. zh_of(ox) .. "套上牛車")
-	end })
-	return true
+	end }
+end
+
+-- 卸車 unyoke（D70）：target＝那輛套著牛的牛車（要伸手搆得到）。牛還牽在手上，車停在原地
+island_actors.ACT.unyoke = function(st, intent)
+	local q = island_refs.query(st, intent, "unyoke")
+	local undone = island_refs.ACTIONS.unyoke.undone
+	local cart = q:target()
+	if not cart then
+		return q:fail()
+	end
+	if cart.kind ~= "cart" then
+		return q:wrong(cart)
+	end
+	local cpos = island_refs.where(cart)
+	local by = island_actors.cart_pulled(cpos)
+	if not by then
+		q.err = island_refs.name(cart) .. "沒有套牛，" .. undone
+		return q:fail()
+	elseif by ~= st then
+		q.err = island_refs.name(cart) .. "套著的牛在別人手上，" .. undone
+		return q:fail()
+	end
+	if not q:reach(cart) then
+		return q:fail()
+	end
+	local zh = zh_of(island_actors.leading(st).ox)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.lead, left = CART.unyoke_s, done = function(st2)
+		if not island_actors.leading(st2) then
+			st2.wake = island_refs.name(cart) .. "已經不在手上了，" .. undone
+			return
+		end
+		st2.lead = nil
+		st2.wake = "把" .. zh .. "從車上卸下來了，牛車停在這裡；" .. zh .. "還牽在手上"
+		island_actors.log_event(st2, "卸下牛車")
+	end }
 end
 
 -- (x,z) 這一柱的地面（或水面）有多高；從 near_y 上下找。沒載入＝nil；找不到＝±math.huge（高得或深得過不去）

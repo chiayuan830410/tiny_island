@@ -122,7 +122,10 @@ local PART_LEN_M = 1.0
 -- 第二個回傳值＝這樣東西有沒有資料（沒有＝漏填，自動測試會抓）
 function island_items.strike_props(name)
 	local s = island_items.STRIKE[name]
-	if not s and not island_items.SOFT[name] and name:find("^island_nodes:") then
+	-- 構件＝island_nodes 的方塊，或別處註冊、資料上是構件的（開局的貨箱沿用舊名 island_items:crate）
+	local ndef = core.registered_nodes[name]
+	local is_part = name:find("^island_nodes:") or (ndef and (ndef.groups.buildpart or 0) > 0)
+	if not s and not island_items.SOFT[name] and is_part then
 		s = { len = PART_LEN_M }
 	end
 	if s then
@@ -143,5 +146,5 @@ function island_items.strike_line(name)
 	for _, k in ipairs(kinds) do
 		how[#how + 1] = ({ blunt = "鈍的，打出來的是不流血的瘀傷", cut = "有刃，砍出來的是會流血的口子", stab = "有尖，刺出來的是又深又會流血的傷" })[k]
 	end
-	return "拿來打（attack，with 寫它）：" .. table.concat(how, "；")
+	return "拿來打（attack，with 寫它的編號）：" .. table.concat(how, "；")
 end

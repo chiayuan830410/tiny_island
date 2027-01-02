@@ -153,7 +153,7 @@ case("追獵物用跑的：全力跑撐不久，力氣用完只剩小跑，停�
 		prey.object:set_pos({ x = p.x + 12, y = p.y + 0.5, z = p.z })
 		return p.x + shifted
 	end
-	island_actors.apply_intent(st, { action = "attack", target = "梅花鹿" })
+	T.start(st, { action = "attack", target = { "梅花鹿", col = "看到" } })
 	T.eq(st.act.kind, "hunt", "開始追了")
 	local t0, x0 = island_clock.now(), keep_ahead()
 	T.wait(function()
@@ -174,7 +174,7 @@ case("追獵物用跑的：全力跑撐不久，力氣用完只剩小跑，停�
 	T.check(st.wind >= 0 and st.wind < C.run_wind_s * 0.2, "力氣快用完了（剩 " .. st.wind .. " 秒）")
 	-- 沒歇就再追：力氣用完了，只剩小跑
 	st.wind = 0
-	island_actors.apply_intent(st, { action = "attack", target = "梅花鹿" })
+	T.start(st, { action = "attack", target = { "梅花鹿", col = "看到" } })
 	T.eq(st.act.kind, "hunt", "又追了")
 	t0, x0 = island_clock.now(), keep_ahead()
 	T.wait(function()
@@ -251,7 +251,8 @@ case("時鐘：最高倍速走路不穿牆、不掉進水裡、停在目的地",
 	T.check(not st.in_water and st.obj:get_pos().x < g.x + 3.5, "停在岸上（x 差 " .. (st.obj:get_pos().x - g.x) .. "）")
 	T.check(tostring(wake):find("水", 1, true), "回報講到水：" .. tostring(wake))
 	-- 明講要游：下了水是浮著的，頭在水面上
-	T.intent(st, { action = "walk", target = "往東邊游幾步" }, 30)
+	-- 「游」是目的地後面明寫的選項（SPEC §4.3 移動）
+	T.intent(st, { action = "walk", target = "東邊幾步 游" }, 30)
 	T.pass(5)
 	T.check(st.in_water and not st.head_under and not st.on_bottom, "下水後浮著、頭在水面上")
 	T.remove(st)
@@ -260,31 +261,52 @@ end)
 case("時鐘：每一類動作的耗時是模擬秒，換檔位不變", function()
 	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local g = T.flat(200, 450, 14)
-	-- { 意圖, 該花幾個模擬秒, 身上要帶什麼 }；數字出自 SPEC §4.3 動作表
+	-- { 意圖, 該花幾個模擬秒, 身上要帶什麼 }；數字出自 SPEC §4.3 動作表。
+	-- 意圖寫成函式的：對象、工具、落點要寫編號或座標（D70），等人站好了才查得到
+	local function recipe_s(id)
+		for _, r in ipairs(island_items.RECIPES) do
+			if r.id == id then
+				return r.mins * 60
+			end
+		end
+		error("沒有「" .. id .. "」這條配方")
+	end
 	local rows = {
 		{ { action = "observe" }, 8 },
 		{ { action = "speak", say = "一二三四五六七八九十" }, 4 },
-		{ { action = "eat" }, 360, { { name = "island_items:cooked_rice", count = 1 } } },
-		{ { action = "dig" }, 720 },
-		{ { action = "start_fire" }, 864, { { name = "island_items:flint_steel", count = 1 },
-			{ name = "island_items:branches", count = 1 } } },
+		{ function(st) return { action = "eat", target = T.item(st, "island_items:cooked_rice") } end, 360,
+			{ { name = "island_items:cooked_rice", count = 1 } } },
+		-- 挖腳邊（東一格）那一格地：人站的那一層是空氣，地面在下面一格
+		{ function() return { action = "dig", at = T.at(vector.offset(g, 1, -1, 0)) } end, 720 },
+		{ function(st)
+			return { action = "start_fire", with = T.items(st, "island_items:flint_steel", "island_items:branches"),
+				at = T.at(vector.offset(g, 1, 0, 0)) }
+		end, 864, { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } } },
 		{ { action = "rest" }, 2880 },
-		{ { action = "craft", target = "把石頭磨成鏡子" }, 1440 },
-		{ { action = "gather", target = "茅草" }, 1800 },
+		-- 加工的耗時＝配方表的分鐘數（藤繩：不用工具、不用在火邊，量的就是配方本身的時間）
+		{ function(st) return { action = "craft", target = T.method("twine_rattan"), with = T.with(st, "twine_rattan") } end,
+			recipe_s("twine_rattan"), { { name = "island_items:rattan", count = 2 } } },
+		{ function(st)
+			return { action = "gather", target = T.no(st, "草地", "地勢"), with = T.method("gather:thatch") }
+		end, 1800 },
 		-- 喝水照喝的量算：每模擬秒 10 mL（水囊 1.8 L、鍋裡一格 1 L）
-		{ { action = "drink", target = "水囊" }, 180, { { name = "island_items:waterskin_full", count = 1 } } },
-		{ { action = "drink", target = "鐵鍋" }, 100, { { name = "island_items:iron_pot_water_4", count = 1 } } },
+		{ function(st) return { action = "drink", target = T.item(st, "island_items:waterskin_full") } end, 180,
+			{ { name = "island_items:waterskin_full", count = 1 } } },
+		{ function(st) return { action = "drink", target = T.item(st, "island_items:iron_pot_water_4") } end, 100,
+			{ { name = "island_items:iron_pot_water_4", count = 1 } } },
 	}
 	for _, key in ipairs({ "1", "5" }) do
 		T.speed(key)
 		for _, row in ipairs(rows) do
 			local st = T.actor(g, table.copy(row[3] or {})) -- 每次一份新的：吃掉的不能算在下一檔頭上
-			T.intent(st, row[1], 120)
+			local intent = type(row[1]) == "function" and row[1](st) or row[1]
+			island_actors.snapshot(st) -- 他照的是這一份
+			T.intent(st, intent, 120)
 			local rec = st.last_act
-			T.check(rec and rec.action == row[1].action, "有這個動作的紀錄")
+			T.check(rec and rec.action == intent.action, "有這個動作的紀錄")
 			T.check(math.abs(rec.sim_s - row[2]) <= 1.5,
-				("%s 倍 %s：花了 %.1f 模擬秒（應為 %d；結果：%s）"):format(key, row[1].action, rec.sim_s, row[2], tostring(rec.result)))
-			T.remove(st)
+				("%s 倍 %s：花了 %.1f 模擬秒（應為 %d；結果：%s）"):format(key, intent.action, rec.sim_s, row[2], tostring(rec.result)))
+		T.remove(st)
 			-- 生火留下的火、挖出來的坑：鋪回去
 			g = T.flat(200, 450, 14)
 		end
@@ -383,10 +405,12 @@ case("動作紀錄：開始與結束各一行，帶船、編號、身體在做�
 	end
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 30)
 	T.intent(st, { action = "walk", target = "那個地方" }, 30) -- 立刻就有結果的
+	-- 其餘的欄位（to、with、count、at、text）照他寫的原樣記；沒寫的不出現
+	T.intent(st, { action = "give", target = "[99999999]", to = "[99999998]", count = "2" }, 30)
 	st.body.water_deficit = 100
 	T.wait(function() return st.dead end, 30, "渴死")
 	island_actors.act_log = real_log
-	T.eq(#lines, 5, "走路兩行、沒動的兩行、死亡一行")
+	T.eq(#lines, 7, "走路兩行、沒動的兩行、給東西兩行、死亡一行")
 	local a, b = lines[1], lines[2]
 	T.check(a.ev == "start" and a.action == "walk" and a.target == "東邊不遠處" and a.state == "walk", "開始：" .. core.write_json(a))
 	T.check(a.ship == "south" and a.id == st.id and a.name == "同名" and a.speed == "1", "帶船、編號、名字、倍速檔：" .. core.write_json(a))
@@ -394,9 +418,15 @@ case("動作紀錄：開始與結束各一行，帶船、編號、身體在做�
 	T.check(math.abs(b.sim_s - 15 / mps) < 1.1 and math.abs(b.states.walk - b.sim_s) < 1.1,
 		("15 公尺走了 %.1f 模擬秒（應為 %.1f），都在走"):format(b.sim_s, 15 / mps))
 	T.check(lines[3].ev == "start" and lines[3].state == "stand" and lines[4].ev == "end" and lines[4].sim_s == 0
-		and lines[4].result:find("不知道往哪邊走", 1, true), "沒動的那次：" .. core.write_json(lines[4]))
-	T.check(lines[5].ev == "death" and lines[5].cause == "脫水" and lines[5].ship == "south" and lines[5].id == st.id,
-		"死亡：" .. core.write_json(lines[5]))
+		and lines[4].result == "對象寫的是「那個地方」，沒有編號，沒有動", "沒動的那次：" .. core.write_json(lines[4]))
+	T.check(a.to == nil and a.count == nil and a.with == nil and a.at == nil and a.text == nil, "沒寫的欄位不記：" .. core.write_json(a))
+	for i = 5, 6 do
+		local l = lines[i]
+		T.check(l.ev == (i == 5 and "start" or "end") and l.action == "give" and l.target == "[99999999]"
+			and l.to == "[99999998]" and l.count == "2" and l.with == nil, "其餘欄位照原樣記：" .. core.write_json(l))
+	end
+	T.check(lines[7].ev == "death" and lines[7].cause == "脫水" and lines[7].ship == "south" and lines[7].id == st.id,
+		"死亡：" .. core.write_json(lines[7]))
 end)
 
 -- 擋模型亂試的等待（SPEC §5）：數字照 SPEC 寫死，程式改了數字要先改 SPEC
@@ -405,15 +435,22 @@ local OBSERVE_S, OBSERVE_EXTRA_REAL_S = 8, 8
 local REAL_TOL_S = 0.6 -- 伺服器一步約 0.09 真實秒，加上測試輪到的誤差
 
 -- 同一件立刻做不成的事連做三次；回傳第三次多等了幾個真實秒、幾個模擬秒
+-- 做不成的那一件：擺構件沒寫擺哪一個（R1；落點寫了，只缺對象）
+local function no_target_place(st)
+	return { action = "place", at = T.at(vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)) }
+end
+local NO_TARGET_PLACE = "沒寫要擺哪一個構件，沒擺"
+
 local function third_failure(st)
-	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
-	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	local intent = no_target_place(st)
+	island_actors.apply_intent(st, intent)
+	island_actors.apply_intent(st, intent)
 	T.eq(st.act.kind, "idle", "前兩次立刻知道做不成")
 	local t0, s0 = core.get_us_time(), island_clock.now()
-	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	island_actors.apply_intent(st, intent)
 	T.eq(st.act.kind, "busy", "第三次要多等")
 	T.wait(function() return st.act.kind == "idle" end, 30, "等完")
-	T.eq(st.wake, "手上沒有竹牆", "等完仍然知道為什麼做不成")
+	T.eq(st.wake, NO_TARGET_PLACE, "等完仍然知道為什麼做不成")
 	return (core.get_us_time() - t0) / 1e6, island_clock.now() - s0
 end
 
@@ -453,10 +490,12 @@ case("時鐘：世界暫停時，擋模型亂試的等待不倒數、世界不�
 	local g = T.flat(RETRY_SITE[1], RETRY_SITE[2], 14)
 	local st = T.actor(g, {})
 	T.sleep(1)
-	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
-	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	local intent = no_target_place(st)
+	island_actors.apply_intent(st, intent)
+	island_actors.apply_intent(st, intent)
+	T.eq(st.wake, NO_TARGET_PLACE, "立刻知道做不成")
 	local t0 = core.get_us_time()
-	island_actors.apply_intent(st, { action = "place", target = "竹牆 北邊" })
+	island_actors.apply_intent(st, intent)
 	T.eq(st.act.kind, "busy", "第三次要多等")
 	T.sleep(2)
 	island_speed.pause("測試", "test")

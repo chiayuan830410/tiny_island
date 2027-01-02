@@ -8,8 +8,8 @@
 --   collision_box    比一格高＝最多跨一格的牲口過不去（籬笆門，跟竹籬同一個做法）
 --   groups.ladder    梯子：站在它那一格，跨得上去的落差多一格（island_core/move.lua）；同一個方位再放一架會往上接
 --   groups.bed、_bed 睡在上面的效果：warm_c＝躺著時下臨界溫度降幾度（island_body；數字的出處見 SPEC §4.1）
---   groups.crate、_store  能放東西（走貨箱那一套，island_items/crate.lua）：
---                    kg＝最多放多重（公斤；沒寫＝不限）、on=true＝東西是擺在「上面」不是「裡面」
+--   groups.crate、_store  能放東西（island_items/crate.lua）：
+--                    kg＝最多放多重（公斤；沒寫＝不限，只有開局的貨箱）、on=true＝東西是擺在「上面」不是「裡面」
 --   _portable        空著的時候整個拿得起來（pick_up 拿回來的是它自己，不是拆成材料）
 --   groups.lightable、_lit、_burn_s、_oil  點得著的照明：點著變成哪個方塊、點一次燒多久（模擬秒）、
 --                    要不要添油（_oil＝哪些物品算燈油；沒寫＝它自己就是燃料，燒完就沒了）
@@ -32,7 +32,8 @@ local function part(name, def)
 		def.drawtype = "nodebox"
 		def.paramtype = "light" -- 不是整格的東西不該把光整格擋掉
 	end
-	core.register_node("island_nodes:" .. name, def)
+	-- 名字裡已經有「:」＝照寫的名字註冊（開局的貨箱沿用舊名 island_items:crate：存檔的世界裡已經是這個名字）
+	core.register_node(name:find(":", 1, true) and name or ("island_nodes:" .. name), def)
 end
 local function box(...)
 	return { type = "fixed", fixed = { ... } }
@@ -159,9 +160,19 @@ part("flag", {
 })
 
 -- ------------------------------------------------------------------
--- 存放（SPEC §3.5.1 容器）：crate 群組＝放得進、拿得出東西，規則跟開局的貨箱同一套。
+-- 存放（SPEC §3.5.1 容器）：crate 群組＝放得進、拿得出東西；開局的貨箱也是這張表的一列，沒有自己的規則。
 -- 放得下多重是【假設】（沒有文獻；取「一個人搬得動的箱子」「一個背簍」的量級）
 -- ------------------------------------------------------------------
+-- 開局的貨箱（SPEC §8.3）：船上帶來的大木箱，一船的貨全部裝在裡面；放得下多重沿用原本的「不限」（_store 不寫 kg）。
+-- 會燒：燃料種類跟木箱一樣由 init.lua 的延燒燃料表給（木板那一列，SPEC §3.5.4）
+island_nodes.CARGO_CRATE = "island_items:crate"
+part(":" .. island_nodes.CARGO_CRATE, {
+	description = "貨箱",
+	tiles = { "island_crate.png" },
+	groups = { choppy = 2, porous = 1, rain_open = 1, crate = 1 },
+	_measure = "個", _portable = true,
+	_store = {},
+})
 part("wooden_chest", {
 	description = "木箱",
 	tiles = { PLANK_DARK },
@@ -360,7 +371,7 @@ part("firecracker", {
 island_nodes.SIGN = {
 	max_chars = 20,     -- 一塊木牌刻得下幾個字【假設：巴掌大的字、一塊板】
 	mins_per_char = 3,  -- 刻一個字要幾模擬分鐘【假設：工時查無】
-	read_m = 6,         -- 走到這麼近才看得清上面的字（公尺；跟看貨箱裡面同一個距離）
+	read_m = 6,         -- 走到這麼近才看得清上面的字（公尺；跟看箱籃架櫃裡面同一個距離）
 }
 part("sign", {
 	description = "木牌",

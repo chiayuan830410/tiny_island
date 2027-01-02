@@ -15,7 +15,7 @@
 cd "$(dirname "$0")/.."
 
 # 案例分組＝island_selftest/cases_<組名>.lua；新增一組要同時加進那個 mod 的 groups.lua
-GROUPS=(pure building furnishing weather production ecology opening water people body clock wear fight guide vision fire plants mining pottery family metal cart)
+GROUPS=(pure building furnishing weather production ecology opening water people body clock wear fight guide vision fire plants mining pottery family metal cart refs observer)
 
 write_guide=0
 if [[ "$1" == "--guide" ]]; then write_guide=1; shift; fi

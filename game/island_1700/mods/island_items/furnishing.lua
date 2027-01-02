@@ -43,45 +43,50 @@ for name, kg in pairs({
 }) do
 	KG["island_nodes:" .. name] = kg
 end
+-- 開局的貨箱：空箱多重跟木箱同一個數【假設：待 Ken 確認——轉述 Ken「貨箱本身 18 公斤」】
+KG[island_nodes.CARGO_CRATE] = KG["island_nodes:wooden_chest"]
 
 local function store_line(name)
 	local def = core.registered_nodes[name]
 	local s = def._store
 	local where = s.on and "上面" or "裡面"
-	return ("可以擺在地上（place，要寫方位）；%s放得了東西，最多約 %d 公斤：放是 put_down 的對象後面加「%s」，拿是 pick_up；走近才看得到%s有什麼；誰都拿得到")
-		:format(where, s.kg, def.description, where)
+	-- 放得下多重照那一列資料；沒寫 kg（開局的貨箱）就不講上限
+	return ("可以擺在地上（place，at 寫擺在哪一格）；%s放得了東西%s：放（put_down，to 寫它的編號）、拿（pick_up，target 寫%s那一行的編號）；走近才看得到%s有什麼；誰都拿得到")
+		:format(where, s.kg and ("，最多約 %d 公斤"):format(s.kg) or "", where, where)
 		.. (def._portable and "；空的時候整個拿得起來（pick_up）" or "；拆掉的時候上面、裡面的東西落在地上")
 end
-USE["island_nodes:plank_wall"] = "可以搭起來當牆（place，要寫方位）；身邊哪一面有牆，那一面的風就吹不到"
-USE["island_nodes:ladder"] = "可以立在陡坡、岩壁前面那一格（place，要寫方位），同一個方位再放一架會往上接；"
+USE["island_nodes:plank_wall"] = "可以搭起來當牆（place，at 寫擺在哪一格）；身邊哪一面有牆，那一面的風就吹不到"
+USE["island_nodes:ladder"] = "可以立在陡坡、岩壁前面那一格（place，at 寫擺在哪一格）；一架接得上另一架的頂上；"
 	.. "人從梯子那一格往前走，接了幾架就多爬得上幾格高；人走得過，不擋風、不遮雨"
-USE["island_nodes:scaffold"] = "可以立在地上（place，要寫方位），同一個方位再放一座會往上疊；踩得上去、撐得住別的構件；不擋風、不遮雨"
-USE["island_nodes:fence_gate"] = "可以立在籬笆的缺口（place，要寫方位）；一格半高，關著（close）跟竹籬一樣：山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；"
+USE["island_nodes:scaffold"] = "可以立在地上（place，at 寫擺在哪一格）；一座疊得上另一座的頂上；踩得上去、撐得住別的構件；不擋風、不遮雨"
+USE["island_nodes:fence_gate"] = "可以立在籬笆的缺口（place，at 寫擺在哪一格）；一格半高，關著（close）跟竹籬一樣：山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；"
 	.. "開著（open）人和牲口都走得過；不擋風"
-USE["island_nodes:plank_door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；"
+USE["island_nodes:plank_door"] = "可以立在門口（place，at 寫擺在哪一格）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；"
 	.. "開著（open）人和牲口都走得過，不擋風"
-USE["island_nodes:straw_mat"] = ("可以鋪在地上（place，要寫方位）；人走得過；身邊有空著的草蓆或床時躺下睡（sleep），會睡在上面，比直接睡在地上不容易冷；"
+USE["island_nodes:straw_mat"] = ("可以鋪在地上（place，at 寫擺在哪一格）；人走得過；躺在上面睡（sleep，target 寫它的編號）比直接睡在地上不容易冷；"
 	.. "整張拿得起來（pick_up）")
-USE["island_nodes:bamboo_bed"] = "可以擺在地上（place，要寫方位）；人走得過；身邊有空著的床或草蓆時躺下睡（sleep），會睡在上面，離了地，比睡草蓆更不容易冷"
-USE["island_nodes:table"] = "可以擺在地上（place，要寫方位）；占一格，跟一格高的土石一樣要跨上去才過得去；不擋風、不遮雨"
-USE["island_nodes:stool"] = "可以擺在地上（place，要寫方位）；占一格，跟一格高的土石一樣要跨上去才過得去"
-USE["island_nodes:flag"] = "可以插在地上（place，要寫方位）；人走得過"
+USE["island_nodes:bamboo_bed"] = "可以擺在地上（place，at 寫擺在哪一格）；人走得過；躺在上面睡（sleep，target 寫它的編號），離了地，比睡草蓆更不容易冷"
+USE["island_nodes:table"] = "可以擺在地上（place，at 寫擺在哪一格）；占一格，跟一格高的土石一樣要跨上去才過得去；不擋風、不遮雨"
+USE["island_nodes:stool"] = "可以擺在地上（place，at 寫擺在哪一格）；占一格，跟一格高的土石一樣要跨上去才過得去"
+USE["island_nodes:flag"] = "可以插在地上（place，at 寫擺在哪一格）；人走得過"
 for _, name in ipairs({ "wooden_chest", "basket", "cloth_sack", "bamboo_shelf", "cabinet" }) do
 	USE["island_nodes:" .. name] = store_line("island_nodes:" .. name)
 end
-USE["island_nodes:cabinet"] = USE["island_nodes:cabinet"]:gsub("^可以擺在地上（place，要寫方位）", "就地做成的大櫃子")
+-- 貨箱的用法跟別的箱籃同一句（同一個函式，數字照它那一列），前面只多講它是哪來的
+USE[island_nodes.CARGO_CRATE] = "船上帶來的大木箱；" .. store_line(island_nodes.CARGO_CRATE)
+USE["island_nodes:cabinet"] = USE["island_nodes:cabinet"]:gsub("^可以擺在地上（place，at 寫擺在哪一格）", "就地做成的大櫃子")
 do
 	local torch, lamp = core.registered_nodes["island_nodes:torch"], core.registered_nodes["island_nodes:oil_lamp"]
 	local how = "點的時候身邊要有燒著的火、點著的火把或油燈，不然要身上有取得了火的東西（跟生火一樣）"
-	USE["island_nodes:torch"] = ("可以插在地上（place，要寫方位）；插好之後點著（start_fire，對象寫「火把」），%s；"
+	USE["island_nodes:torch"] = ("可以插在地上（place，at 寫擺在哪一格）；插好之後點著（start_fire，target 寫它的編號），%s；"
 		.. "點著有光，約燒 %d 個小時，燒完整支就沒了；只有光，不能取暖、不能煮東西；露天淋到雨會熄；還沒點的整支拿得起來（pick_up）")
 		:format(how, torch._burn_s / 3600)
-	USE["island_nodes:oil_lamp"] = ("可以擺在地上（place，要寫方位）；擺好之後點著（start_fire，對象寫「油燈」），%s，還要身上有一份燈油；"
+	USE["island_nodes:oil_lamp"] = ("可以擺在地上（place，at 寫擺在哪一格）；擺好之後點著（start_fire，target 寫它的編號），%s，還要身上有一份燈油；"
 		.. "點著有光，比火把暗，一份油約燒 %d 個小時，油燒完燈還在；只有光，不能取暖、不能煮東西；露天淋到雨會熄；沒點著的整盞拿得起來（pick_up）")
 		:format(how, lamp._burn_s / 3600)
-	USE["island_items:peanut_oil"] = "油燈的燈油：點油燈（start_fire，對象寫「油燈」）時用掉一份"
+	USE["island_items:peanut_oil"] = "油燈的燈油：點油燈（start_fire）時用掉一份"
 	local sg = island_nodes.SIGN
-	USE["island_nodes:sign"] = ("可以立在地上（place，要寫方位）；立好之後用刀或斧頭在上面刻字（write，對象寫要刻的字），"
+	USE["island_nodes:sign"] = ("可以立在地上（place，at 寫擺在哪一格）；立好之後用刀或斧頭在上面刻字（write，target 寫木牌的編號，text 寫要刻的字），"
 		.. "一塊刻得下 %d 個字，刻一個字約 %d 分鐘，刻了就改不掉；走近的人看得到上面刻了什麼"):format(sg.max_chars, sg.mins_per_char)
 end
 

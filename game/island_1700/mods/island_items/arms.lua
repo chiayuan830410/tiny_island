@@ -127,7 +127,7 @@ function island_items.ranged_line(name)
 		return nil
 	end
 	if r.thrown then
-		return ("拿來%s（attack，with 寫它）：站在原地一%s一%s%s出去，不追上去，%s一%s身上就少一%s；要看得到對方；"
+		return ("拿來%s（attack，with 寫它的編號）：站在原地一%s一%s%s出去，不追上去，%s一%s身上就少一%s；要看得到對方；"
 			.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不%s；%s一%s約 %d 秒；%s中的是刺傷；"
 			.. "%s出去的有的折了，沒折的落在對方那邊的地上，撿得回來")
 			:format(r.verb, r.unit, r.unit, r.verb, r.verb, r.unit, r.unit, r.verb, r.range_m, r.verb,
@@ -138,22 +138,20 @@ function island_items.ranged_line(name)
 		local ignite = r.ignite == "matchcord" and "身上要有點著的火繩" or "身上要有石英"
 		local rain = r.ignite == "matchcord" and "淋著雨、頭上沒有遮蔽不能放"
 			or "淋著雨、頭上沒有遮蔽時有時點不著"
-		return ("拿來%s（attack，with 寫它；身上要有火藥、彈丸，%s）：站在原地一%s一%s放，不追上去；要看得到對方；"
+		return ("拿來%s（attack，with 寫它和彈丸兩個編號；身上要有火藥，%s）：站在原地一%s一%s放，不追上去；要看得到對方；"
 			.. "離得越遠、對方個頭越小越不容易打中，超過約 %d 公尺不放；裝填到放約 %d 秒；"
-			.. "打中的是刺傷；彈丸不掉在地上、撿不回來；身上有好幾種彈丸時，"
-			.. "with 裡也寫了哪一種就用那一種，沒寫就用身上排在最前面的那一種；%s")
+			.. "打中的是刺傷；彈丸不掉在地上、撿不回來；%s")
 			:format(r.verb, ignite, r.unit, r.unit, r.range_m, r.draw_s, rain)
 	end
-	return ("拿來%s（attack，with 寫它；身上要有箭）：站在原地一%s一%s放，不追上去；要看得到對方；"
+	return ("拿來%s（attack，with 寫它和箭兩個編號）：站在原地一%s一%s放，不追上去；要看得到對方；"
 		.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不放；搭一%s、拉開到放出去約 %d 秒；"
-		.. "%s中的是刺傷；%s出去的箭有的折了，沒折的落在對方那邊的地上，撿得回來；身上有好幾種箭時，"
-		.. "with 裡也寫了哪一種就用那一種，沒寫就用身上排在最前面的那一種")
+		.. "%s中的是刺傷；%s出去的箭有的折了，沒折的落在對方那邊的地上，撿得回來")
 		:format(r.verb, r.unit, r.unit, r.verb, r.range_m, r.unit, r.draw_s, r.verb, r.verb)
 end
 
 -- 弓：竹弓身、弓背纏藤、苧麻弦（《臺海使槎錄》卷五〈北路諸羅番二・器用〉、《諸羅縣志》卷八）。重量、長度【假設】
 add("bow", "竹弓", "bamboo_pole", 1, nil, 0.5,
-	"竹子削的弓，弓背纏藤、苧麻線當弦；有箭才射得出去（attack，with 寫它）")
+	"竹子削的弓，弓背纏藤、苧麻線當弦；有箭才射得出去")
 -- 箭：小竹當桿、傅翎（《諸羅縣志》卷八「小竹堅直……用為箭，傅以翎」）。箭鏃的材質就是這支箭的等級——
 -- 利度填在 STRIKE（跟同材質的刀、尖石、骨錐、削尖的竹竿一致）。文獻的鏃只寫「銛利」「如鎗舌」，鏢鏃是鐵；
 -- 骨、石、削尖的竹當鏃在 1700 年臺灣的文獻查無【假設：Ken 定的清單】。
@@ -167,7 +165,7 @@ local ARROWS = {
 island_items.ARROWS = ARROWS
 local ARROW_KG, ARROW_LEN_M = 0.035, 0.8
 for _, a in ipairs(ARROWS) do
-	add(a.id, a.zh, "sharp_bamboo", 60, { arrow = 1 }, ARROW_KG, a.use .. "；搭在弓上射（attack，with 寫弓）")
+	add(a.id, a.zh, "sharp_bamboo", 60, { arrow = 1 }, ARROW_KG, a.use .. "；搭在弓上射（attack，with 寫弓和它兩個編號）")
 	island_items.STRIKE[P .. a.id] = { len = ARROW_LEN_M, point = true, sharp = a.sharp }
 	island_items.FLAMMABLE[P .. a.id] = true
 end
@@ -180,7 +178,7 @@ island_items.FLAMMABLE[P .. "bow"] = true
 island_items.WEAR[P .. "bow"] = { per = "use", life = 2000, broken = "竹弓的弓身裂了，不能用了" }
 -- 弩：木弩身、竹片弓、苧麻弦、鐵打的弩機。重量、長度、壽命【假設】
 add("crossbow", "弩", "bamboo_pole", 1, nil, 2.5,
-	"木頭削的弩身、竹片當弓、苧麻線當弦、鐵打的弩機；有箭才射得出去（attack，with 寫它）")
+	"木頭削的弩身、竹片當弓、苧麻線當弦、鐵打的弩機；有箭才射得出去")
 add("crossbow_trigger", "弩機", "knife_blade", 20, nil, 0.1, "鐵打的弩機，裝在弩身上扣弦、放弦")
 island_items.STRIKE[P .. "crossbow"] = { len = 0.8 }
 island_items.STRIKE[P .. "crossbow_trigger"] = { len = 0.08 }
@@ -188,7 +186,7 @@ island_items.FLAMMABLE[P .. "crossbow"] = true
 island_items.WEAR[P .. "crossbow"] = { per = "use", life = 2000, broken = "弩的弓片裂了，不能用了" }
 -- 鏢槍：竹桿、鐵鏢頭（《東番記》「鏢，竹棅鐵鏃，長五尺有咫，銛甚」）。重量【假設】；
 -- 利度同刀（鐵打的尖）。with 寫它＝擲；不另外記磨損（折了就是沒了）
-add("javelin", "鏢槍", "sharp_bamboo", 20, nil, 0.8, "竹桿裝了鐵鏢頭的鏢槍，擲出去的（attack，with 寫它）")
+add("javelin", "鏢槍", "sharp_bamboo", 20, nil, 0.8, "竹桿裝了鐵鏢頭的鏢槍，擲出去的")
 add("javelin_head", "鐵鏢頭", "knife_blade", 60, nil, 0.1, "鐵打的鏢頭，綁在竹桿上就是鏢槍")
 island_items.STRIKE[P .. "javelin"] = { len = 1.6, point = true, sharp = 0.85 }
 island_items.STRIKE[P .. "javelin_head"] = { len = 0.08, point = true, sharp = 0.85 }
@@ -204,15 +202,15 @@ local CORD_KG = 0.0375 + NITER_KG -- 苧麻線一團＋硝石一份
 local SHOT_KG = 0.02
 add("niter", "硝石", "salt", 60, nil, NITER_KG, "硝土熬出來的；配火藥、做火繩要用")
 add("gunpowder", "火藥", "charcoal", 60, nil, POWDER_KG, "硝石、硫磺、木炭配成的；放槍、裝火藥包、做爆竹要用")
-add("matchcord", "火繩", "rope", 20, nil, CORD_KG, "苧麻線泡過硝石的；點著了才能放火繩槍、點火藥包和爆竹（start_fire，對象寫「火繩」）")
-add("matchcord_lit", "火繩（點著）", "rope", 20, nil, CORD_KG, "點著的火繩；放火繩槍、點引信要用它；淋到雨、頭上沒有遮蔽就滅")
-add("shot_stone", "石丸", "stone", 60, { shot = 1 }, SHOT_KG, "石頭打的彈丸；裝在槍上放（attack，with 寫槍）")
-add("shot_iron", "鐵丸", "scrap_iron", 60, { shot = 1 }, SHOT_KG, "鐵打的彈丸；裝在槍上放（attack，with 寫槍）")
+add("matchcord", "火繩", "rope", 20, nil, CORD_KG, "苧麻線泡過硝石的；點著了才能放火繩槍、點火藥包和爆竹（start_fire，target 寫它的編號，with 寫取火的東西）")
+add("matchcord_lit", "火繩（點著）", "rope", 20, nil, CORD_KG, "點著的火繩；放火繩槍、點引信要用它（start_fire，target 寫擺著的火藥包、火藥桶、爆竹的編號，with 寫它的編號）；淋到雨、頭上沒有遮蔽就滅")
+add("shot_stone", "石丸", "stone", 60, { shot = 1 }, SHOT_KG, "石頭打的彈丸；裝在槍上放（attack，with 寫槍和它兩個編號）")
+add("shot_iron", "鐵丸", "scrap_iron", 60, { shot = 1 }, SHOT_KG, "鐵打的彈丸；裝在槍上放（attack，with 寫槍和它兩個編號）")
 -- 槍的攜帶重量用數字表 3 kg；§4.6.1 那一列的 1.5 kg 是打器物的含鐵量，跟劍同一欄
 add("matchlock", "火繩槍", "bamboo_pole", 1, nil, 3,
-	"鐵打的槍管、木頭槍托；要火藥、彈丸、點著的火繩才放得出去（attack，with 寫它）")
+	"鐵打的槍管、木頭槍托；要火藥、彈丸、點著的火繩才放得出去（attack，with 寫它和彈丸兩個編號）")
 add("quartz_musket", "石英鳥槍", "bamboo_pole", 1, nil, 3,
-	"鐵打的槍管、木頭槍托，火鐮做進槍裡；要火藥、彈丸、石英才放得出去（attack，with 寫它；石英不扣）")
+	"鐵打的槍管、木頭槍托，火鐮做進槍裡；要火藥、彈丸、石英才放得出去（attack，with 寫它和彈丸兩個編號；石英不扣）")
 -- 彈丸利度跟鐵鏃一樣 0.85（SPEC 數字表）；長度【假設：一顆小圓粒】
 island_items.STRIKE[P .. "shot_stone"] = { len = 0.02, point = true, sharp = 0.85 }
 island_items.STRIKE[P .. "shot_iron"] = { len = 0.02, point = true, sharp = 0.85 }
@@ -249,8 +247,7 @@ island_items.FLAMMABLE[PACK] = true
 island_items.FLAMMABLE[BARREL] = true
 island_items.FLAMMABLE[CRACKER] = true
 
--- 生火對象認這張表，不拿「火繩」兩個字去套「火繩槍」（SPEC §3.5.1 點火繩）。
--- 順序固定：對象寫了好幾樣時照這個順序看，不靠 pairs
+-- start_fire 的 target 寫的那一樣是不是火繩、擺著的火藥包／火藥桶／爆竹，查這張表的物品、方塊 id（SPEC §3.5.1 點火繩；D70）
 island_items.POWDER_FIRE = {
 	{ kind = "cord", names = { "火繩", "火繩（點著）" },
 		items = { "island_items:matchcord", "island_items:matchcord_lit" } },
@@ -269,25 +266,15 @@ island_items.POWDER_FIRE_IDS = {
 island_items.POWDER_BLAST_IDS = { [PACK] = true, [BARREL] = true }
 island_items.POWDER_BANG_IDS = { [CRACKER] = true }
 
-function island_items.powder_fire_plain()
-	local out = {}
-	for _, row in ipairs(island_items.POWDER_FIRE) do
-		for _, n in ipairs(row.names) do
-			out[#out + 1] = n
-		end
-	end
-	return out
-end
-
 -- ------------------------------------------------------------------
 -- 劍（Ken：「只做石頭、木頭、鐵、銅的劍」「劍最利，砍人最強」）。石劍在 init.lua／strike.lua
 -- ------------------------------------------------------------------
 -- 利度：鐵 1.0 ＞ 銅 0.95 ＞ 石 0.9（同一種東西鐵的最利）；木劍沒有刃口，是鈍的。
 -- 鐵劍的長度照《皇朝禮器圖式》卷十五的佩刀（刃長二尺二寸，約 0.7 公尺；通長二尺六寸四分）；重量該書沒寫【假設】
 add("iron_sword", "鐵劍", "stone_sword", 1, { cut = 1, steel = 1 }, 1.2,
-	"鐵打的長刃，有刃有尖（attack 的 with 寫它）")
+	"鐵打的長刃，有刃有尖")
 add("copper_sword", "銅劍", "stone_sword", 1, { cut = 1 }, 1.2,
-	"銅打的長刃，有刃有尖（attack 的 with 寫它）")
+	"銅打的長刃，有刃有尖")
 add("wooden_sword", "木劍", "handle", 1, nil, 0.6, "木頭削成劍的樣子，沒有刃口")
 island_items.STRIKE[P .. "iron_sword"] = { len = 0.8, edge = true, point = true, sharp = 1.0 }
 island_items.STRIKE[P .. "copper_sword"] = { len = 0.7, edge = true, point = true, sharp = 0.95 }

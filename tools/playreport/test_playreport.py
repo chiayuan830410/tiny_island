@@ -9,15 +9,22 @@ R = P.load_rules()
 UTC8 = P.tz_from_offset('+0800')
 
 
-def call(t, name, action, just='到了', ship='south', dur=2.0, body=('不渴',), target='', to='', kind='decide', cost=0.01):
+def call(t, name, action, just='到了', ship='south', dur=2.0, body=('不渴',), target='', to='', kind='decide', cost=0.01,
+         with_='', at='', count='', gloss=None):
     snap = {'剛剛': just, '身體': list(body)}
     intent = {'action': action, 'reason': 'x'}
     if target:
         intent['target'] = target
     if to:
         intent['to'] = to
-    return {'t': t, 'kind': kind, 'ship': ship, 'name': name, 'dur_ms': int(dur * 1000), 'cost': cost,
-            'intent': intent, 'input': json.dumps(snap, ensure_ascii=False)}
+    for k, v in (('with', with_), ('at', at), ('count', count)):
+        if v:
+            intent[k] = v
+    rec = {'t': t, 'kind': kind, 'ship': ship, 'name': name, 'dur_ms': int(dur * 1000), 'cost': cost,
+           'intent': intent, 'input': json.dumps(snap, ensure_ascii=False)}
+    if gloss:
+        rec['gloss'] = gloss
+    return rec
 
 
 def logline(epoch, text, level='ACTION'):
@@ -36,6 +43,66 @@ class Rules(unittest.TestCase):
                 self.assertIn(m, mss, o['pattern'])
         for need in ('blocked', 'not_found', 'unheard', 'repeat', 'sleep_severe', 'other_fail'):
             self.assertIn(need, cats)
+
+    def test_numbered_outcomes(self):
+        # D70 回報句型 R1–R13（refs.lua 的 say）＋新動作：分成「沒寫編號」「搆不到」「號不對」三類
+        cases = {
+            '沒寫要喝哪一樣，沒喝': 'no_number',
+            '沒寫要給誰，東西沒給出去': 'no_number',
+            '沒寫要拴在哪裡，沒拴': 'no_number',
+            '沒寫要穿戴哪一件，沒穿上': 'no_number',  # 舊句型也有，穿脫現在是編號：算沒寫
+            '對象寫的是「溪水」，沒有編號，沒喝': 'no_number',
+            '對象寫的是「繩子」，沒有做法編號，什麼也沒做': 'no_number',
+            '這一次的輸入裡沒有 [88]，沒拿': 'no_number',
+            '對象寫了 2 個編號（[10]、[12]），沒寫清楚是哪一個，沒喝': 'no_number',
+            'with 沒寫箭': 'no_number',  # R9 的句子中間有「；」，會被切成兩句
+            '身上的箭有 [260] 竹箭、[261] 鐵鏃箭，沒動手': 'no_number',
+            '[215] 米（一斤裝）有 497 個，沒寫幾個，沒拿': 'no_number',
+            'count 寫的是「很多」，不是數字，沒拿': 'no_number',
+            'at 寫的是「北邊」，不是位置，沒擺': 'no_number',
+            '通則裡沒有「做#999」這個做法，什麼也沒做': 'no_number',
+            '[301] 流水在北偏西 14 公尺外 (-12, 5, 433)，伸手搆不到，沒喝': 'out_of_reach',
+            '[411] 竹頂在上面，太高了，搆不到，沒拿': 'out_of_reach',
+            '(-4, 6, 446) 離這裡 7 公尺，伸手搆不到，沒擺': 'out_of_reach',
+            '[531] 枝柴已經不在 (-1, 6, 440) 了，沒拿': 'wrong_thing',
+            '[502] 月桃在西 12 公尺外 (-15, 6, 442)，可是它不是水或裝著水的容器，沒喝': 'wrong_thing',
+            '[215] 米（一斤裝）在貨箱裡，不在身上，東西沒給出去': 'wrong_thing',
+            '(-4, 6, 446) 那一格有一叢月桃，沒生火': 'wrong_thing',
+            '[215] 米只有 3 個，count 寫的是 5，沒拿': 'wrong_thing',
+            'with 寫的 [502] 月桃不是這個動作用得上的東西，沒生火': 'wrong_thing',
+            # tether／release／yoke／unyoke
+            '手上已經牽著 [470] 水牛了，沒牽': 'other_fail',
+            '[470] 水牛走開了，沒碰到牠': 'other_fail',
+            '[470] 水牛身上沒有繩子，沒放開': 'other_fail',
+            '[471] 山羊拉不了車，沒套車': 'other_fail',
+            '[470] 水牛還沒長成，拉不動車，沒套車': 'other_fail',
+            '[480] 牛車沒有套牛，沒卸車': 'other_fail',
+            '把水牛拴在 [612] 木樁上了': 'ok',
+            '把水牛套上了牛車，牽在手上': 'ok',
+            '把水牛身上的繩子解下來，放開了': 'ok',
+            # 成功的拿、放、給帶編號（Ken 2027-01-02 定）
+            '撿起了 [531] 枝柴 3 個': 'ok',
+            '從貨箱拿了 [215] 米（一斤裝） 20 個': 'ok',
+            '放下了 [230] 米（一斤裝） 2 個，在 (3, 6, 9)': 'ok',
+            '把 [230] 米（一斤裝）放進了 [410] 竹籃，只放得下 3 個': 'ok',
+            '把 [230] 米（一斤裝） 3 個給了 [12] 阿福': 'ok',
+            '把 [240] 陶鍋坯（濕） 1 個擺在地上晾，在 (3, 6, 9)，是 [512]': 'ok',
+            '從窯裡拿了 [615] 陶鍋 1 個': 'ok',
+            '把 [88] 山羌的屍體扛起來了': 'ok',
+            '沒寫沒燒過的坯要擺在哪一格晾，沒放下': 'no_number',
+            '[530] 營火已經熄了，柴沒添進去': 'wrong_thing',
+            # 對聽不到的人照說（Q10）：仍是「對沒人的地方說話」
+            '[12] 黃阿生在北 40 公尺外 (-4, 6, 402)，不在聽得到的地方': 'unheard',
+        }
+        for text, want in cases.items():
+            for clause in P.clauses(text):
+                self.assertEqual(P.classify_clause(clause, R)[0], want, clause)
+
+    def test_old_sentences_unchanged_by_numbered_rules(self):
+        # 舊句型（沒有編號）不能被新規則搶走
+        self.assertEqual(P.classify_clause('沒寫要查通則的哪一條，什麼也沒查', R)[0], 'other_fail')
+        self.assertEqual(P.classify_clause('走到了，可是貨箱在上面，太高了，還搆不到', R)[0], 'blocked')
+        self.assertEqual(P.classify_clause('手上已經牽著水牛了', R)[0], 'other_fail')
 
     def test_consult_outcomes(self):
         # 查通則（consult，SPEC 附錄 G）的每一種回報都對得上一類；查通則算站著
@@ -76,7 +143,7 @@ class Rules(unittest.TestCase):
             '徒手打了梅花鹿 1 下，打中腿，被林阿水用刀砍中身上': ('interrupted', []),
             '被一個陌生人徒手打中頭': ('interrupted', []),
             '睡到一半被打醒了，手臂很痛': ('interrupted', []),
-            '沒寫要打誰、打什麼，沒動手': ('other_fail', []),
+            '沒寫要打誰、打什麼，沒動手': ('no_number', []),
             '按著自己的傷口按了一陣子，血止住了': ('ok', ['bandaged']),
             '用布把林阿水的傷口包起來了，血流得少了，還沒全止住': ('ok', ['bandaged']),
             '按著林阿水的傷口按了一陣子，血還是一直湧出來，止不住': ('other_fail', []),
@@ -136,7 +203,7 @@ class Rules(unittest.TestCase):
             '把黃牛從車上卸下來了，牛車停在這裡': ('ok', []),
             '黃牛還牽在手上': ('ok', []),
             '這段上坡太陡，車上載著東西，牛拉不上去': ('blocked', []),
-            '山羊在東不遠處，可是牠不是養著的牲口，沒牽': ('other_fail', []),
+            '山羊在東不遠處，可是牠不是養著的牲口，沒牽': ('wrong_thing', []),
             '椰子樹在東不遠處，上面現在沒有採得到的東西': ('not_found', []),
             '把山羌的屍體解體完了，還沒取下東西': ('ok', []),
             '挖了褐鐵礦露頭，得到鐵礦石 1': ('ok', []),
@@ -161,10 +228,10 @@ class Rules(unittest.TestCase):
             '舉起了木盾': ('ok', []),
             '脫下了皮甲': ('ok', []),
             '收起了木盾': ('ok', []),
-            '沒寫要穿戴哪一件，沒穿上': ('other_fail', []),
-            '沒寫要脫下哪一件，沒脫下': ('other_fail', []),
+            '沒寫要穿戴哪一件，沒穿上': ('no_number', []),
+            '沒寫要脫下哪一件，沒脫下': ('no_number', []),
             '水囊不是穿戴在身上的東西，沒穿上': ('other_fail', []),
-            '竹竿就在旁邊的地上，可是它不是穿戴在身上的東西，沒穿上': ('other_fail', []),
+            '竹竿就在旁邊的地上，可是它不是穿戴在身上的東西，沒穿上': ('wrong_thing', []),
             '已經穿著皮甲了': ('other_fail', []),
             '身上已經戴著皮帽，鐵盔沒戴上': ('other_fail', []),
             '木盾帶在身上，沒有舉著': ('other_fail', []),
@@ -257,6 +324,35 @@ class Judge(unittest.TestCase):
         P.judge(ds, R)
         self.assertEqual(sum('repeat' in d['cats'] for d in ds), 2)  # 第 n、n+1 個（最後一個沒結果、不算）
         self.assertNotIn('repeat', ds[n - 2]['cats'])
+
+    def test_repeat_key_has_at_and_text_has_names(self):
+        g = {'target': '[301] 流水'}
+        same = [call(10 * i, '甲', 'drink', target='[301]', just='[301] 流水在北 14 公尺外 (1, 2, 3)，伸手搆不到，沒喝',
+                     gloss=g) for i in range(5)]
+        ds = self.people(same)[('south', '甲')]
+        P.judge(ds, R)
+        self.assertEqual(sum('repeat' in d['cats'] for d in ds), 2)
+        self.assertTrue(all('out_of_reach' in d['cats'] for d in ds[:-1]))
+        self.assertEqual(ds[-2]['repeat_text'], 'drink → [301] 流水')
+        # 同樣的動作、同一個座標目的地，at 不同＝不同的事，不算重複
+        moving = [call(10 * i, '甲', 'place', target='[5]', at='(%d, 5, 0)' % i, just='[5] 竹牆片在西 9 公尺外 (0, 0, 0)，伸手搆不到，沒擺')
+                  for i in range(6)]
+        ds = self.people(moving)[('south', '甲')]
+        P.judge(ds, R)
+        self.assertFalse(any('repeat' in d['cats'] for d in ds))
+
+    def test_old_records_without_new_fields(self):
+        # D70 之前的紀錄沒有 with／at／count／gloss：照樣出得了決定、報告
+        ds = self.people([call(10 * i, '甲', 'walk', target='貨箱', just='被樹木草叢擋著') for i in range(5)])[('south', '甲')]
+        self.assertEqual((ds[0]['with'], ds[0]['at'], ds[0]['count'], ds[0]['gloss']), ('', '', '', {}))
+        P.judge(ds, R)
+        self.assertEqual(ds[-2]['repeat_text'], 'walk → 貨箱')
+
+    def test_intent_text(self):
+        d = {'action': 'craft', 'target': '做#18', 'to': '', 'with': '[5] [6]', 'at': '(1, 5, 2)', 'count': '2',
+             'gloss': {'target': '做#18 搓繩', 'with': '[5] 斧頭 [6] 繩子'}}
+        self.assertEqual(P.intent_text(d), 'craft → 做#18 搓繩｜用 [5] 斧頭 [6] 繩子｜在 (1, 5, 2)｜數量 2')
+        self.assertEqual(P.intent_text({'action': 'observe'}), 'observe')
 
     def test_repeat_successful_travel_is_not_repeat(self):
         ds = self.people([call(10 * i, '甲', 'walk', target='東邊', just='到了') for i in range(6)])[('south', '甲')]

@@ -138,5 +138,5 @@ core.register_craftitem(C.item, {
 	stack_max = 200,
 })
 island_items.KG[C.item] = C.JIN_KG
-island_items.USE[C.item] = ("炭坑裡悶燒出來的；能當柴生火（start_fire，對象寫「木炭」），一堆火用 %d 斤，"
+island_items.USE[C.item] = ("炭坑裡悶燒出來的；能當柴生火（start_fire），一堆火用 %d 斤，"
 	.. "同樣重的炭比柴熱一倍，燒得比一根枝柴久，燒完只剩灰，不剩殘柴"):format(C.fire_jin)

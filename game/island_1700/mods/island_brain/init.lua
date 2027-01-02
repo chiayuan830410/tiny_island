@@ -88,6 +88,43 @@ function island_brain.prepare(model, ship, input, cb)
 	end)
 end
 
+-- 編號對照（號 → 名字）：只隨 /decide 送給大腦服務寫進 calls.jsonl／儀表板，給人看。
+-- 大腦服務不把它交給模型（brain/test_gloss.py 釘住）；這裡也不放進 input（快照）。
+-- 做法編號（做#23）的名字不會變，只算一次。
+local method_names
+local function names_of(refs)
+	if not method_names then
+		method_names = {}
+		for _, no in pairs(island_items.METHOD_NO) do
+			local m = island_refs.method_of(no)
+			if m then
+				method_names["做#" .. no] = m.zh
+			end
+		end
+	end
+	local out = {}
+	for k, v in pairs(method_names) do
+		out[k] = v
+	end
+	for no, thing in pairs(refs or {}) do
+		if type(no) == "number" and thing.zh then
+			out[tostring(no)] = thing.zh
+		end
+	end
+	return out
+end
+island_brain.names_of = names_of
+
+-- 送給大腦服務的 /decide 請求。模型讀到的只有 input（快照）與 guide（通則）；names 是給人看的對照，
+-- 大腦服務只寫進紀錄（brain/server.py describe；brain/test_gloss.py 釘住它不進模型）。
+function island_brain.decide_body(st, snap, refs)
+	return { name = island_actors.self_name(st), ship = st.ship, input = core.write_json(snap),
+		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
+		born = st.born_day and true or nil, -- 島上出生的人用另一份開場白（SPEC §11）
+		guide = island_guide and island_guide.text() or nil,
+		names = names_of(refs) }
+end
+
 local function ask(st)
 	-- 身體暫時不在而且放不回去（SPEC §7）：這一輪不問，下一輪再試
 	if not island_actors.body(st) then
@@ -102,10 +139,8 @@ local function ask(st)
 	st.hit_fresh = nil
 	local snap = island_actors.snapshot(st)
 	local guide_keys = st.guide_pending -- 這一份快照附了哪幾條通則；等回覆期間別處再拿快照會蓋掉，先抄下來
-	post("/decide", { name = island_actors.self_name(st), ship = st.ship, input = core.write_json(snap),
-		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
-		born = st.born_day and true or nil, -- 島上出生的人用另一份開場白（SPEC §11）
-		guide = island_guide and island_guide.text() or nil }, function(res)
+	local refs = st.refs_seen -- 這一份快照有哪些編號：他的決定只認這一份裡的（SPEC §4.3，D70）；同樣先抄下來
+	post("/decide", island_brain.decide_body(st, snap, refs), function(res)
 		st.awaiting = false
 		local kind, resp = classify(res)
 		if kind == "ok" or kind == "retry" then
@@ -150,7 +185,10 @@ local function ask(st)
 		island_brain.calls = island_brain.calls + 1
 		island_brain.cost = island_brain.cost + (resp.cost_usd or 0)
 		st.last_intent = resp.intent -- 給觀察者檢視「他在想什麼」
+		-- 編號翻成名字也要照送出去的那一份（等回覆期間他又拍了新的快照，編號就對不上了），所以在這裡存
+		st.last_gloss = island_refs.gloss({ refs = refs or {} }, resp.intent)
 		core.log("action", "[island_brain] " .. st.name .. " 意圖 " .. core.write_json(resp.intent))
+		st.refs_seen = refs -- 他照的是送出去的那一份，不是等回覆期間別處（觀察者面板）又拍的
 		island_actors.apply_intent(st, resp.intent)
 	end)
 end

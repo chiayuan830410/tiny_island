@@ -297,6 +297,277 @@ function T.intent(st, intent, timeout)
 	return st.wake
 end
 
+-- ------------------------------------------------------------------
+-- 編號（SPEC §4.2「編號與座標」、§4.3「對象怎麼寫」，D70）：動作的對象一律寫編號。
+-- 案例不自己記號碼：用名字向快照查。
+-- ------------------------------------------------------------------
+-- 快照的字去掉編號與座標（「[214] 一個貨箱（北，就在旁邊）(-3, 6, 443)」→「一個貨箱（北，就在旁邊）」）：
+-- 案例要核對的是那一行講了什麼時用；號是多少、座標對不對另外有案例（cases_refs.lua）。給一行或一整欄（併成「｜」隔開的一串）
+function T.bare(text)
+	if type(text) == "table" then
+		text = table.concat(text, "｜")
+	end
+	return (tostring(text):gsub("%[%d+%] ", ""):gsub(" ?%(%-?%d+, %-?%d+, %-?%d+%)", ""))
+end
+
+-- 拍一份快照，在 col 那一欄找名字相符的那一行，回傳它的編號（"[236]"）。
+--   name＝那樣東西的叫法（「貨箱」「水囊（滿）」「流水」「陳石」）：先找叫法一模一樣的；沒有才找那一行的字裡有 name 的
+--   col＝"看到"、"身上"、"方位"、"遠處"、"地勢"、"自己"；貨箱、箱籃架櫃、牛車、窯裡面的是「貨箱裡」「竹籃裡」「竹架上」「牛車上」。
+--        不給＝每一欄都找
+-- 找不到、或找到兩行以上＝案例失敗（測試裡也不許模糊）
+function T.no(st, name, col)
+	T.body(st, "查「" .. tostring(name) .. "」的編號之前")
+	island_actors.snapshot(st)
+	local exact, loose, all = {}, {}, {}
+	for no, thing in pairs(st.refs_seen or {}) do
+		local rows = { { col = thing.col, line = thing.line } }
+		for _, r in ipairs(thing.lines or {}) do
+			rows[#rows + 1] = r
+		end
+		for _, r in ipairs(rows) do
+			if not col or r.col == col then
+				all[#all + 1] = ("[%d] %s"):format(no, tostring(r.line))
+				if thing.zh == name or thing.label == name or r.line == name then
+					exact[no] = true
+				elseif r.line and r.line:find(name, 1, true) then
+					loose[no] = true
+				end
+			end
+		end
+	end
+	local hits = {}
+	for no in pairs(next(exact) and exact or loose) do
+		hits[#hits + 1] = no
+	end
+	table.sort(hits)
+	table.sort(all)
+	if #hits ~= 1 then
+		error(("%s的快照%s裡叫「%s」的有 %d 行（要剛好一行）：%s"):format(st.name, col and ("「" .. col .. "」欄") or "",
+			tostring(name), #hits, table.concat(all, "｜")), 2)
+	end
+	return island_refs.tag(hits[1])
+end
+
+-- 欄位的值換成編號：已經是編號（"[12]"）、做法編號（"做#3"）、座標的照舊；
+-- 字串＝名字（每一欄都找）；{ "名字", col = "欄" }＝指定哪一欄；{ 值, 值, … }＝好幾樣（with 用）
+local function to_no(st, v)
+	if type(v) == "string" then
+		if v == "" or v:find("[", 1, true) or v:find("做#", 1, true) or island_refs.parse_at(v, true) then
+			return v
+		end
+		return T.no(st, v)
+	end
+	if v.col then
+		return T.no(st, v[1], v.col)
+	end
+	local out = {}
+	for i, one in ipairs(v) do
+		out[i] = to_no(st, one)
+	end
+	return table.concat(out, " ")
+end
+
+-- 下一個動作並等它做完（同 T.intent），target／to／with 寫名字就好，這裡用 T.no 換成編號。
+--   T.act(st, { action = "drink", target = "流水" })
+--   T.act(st, { action = "give", target = { "枝柴", col = "身上" }, to = "陳石", count = "1" })
+--   T.act(st, { action = "start_fire", with = { "火石", "枝柴", "茅草" }, at = "(3, 6, 9)" })
+-- walk 的 target 寫方位詞（「北邊」）時不要用這個（會被當成名字去查），用 T.intent
+function T.act(st, intent, timeout)
+	local out = {}
+	for k, v in pairs(intent) do
+		out[k] = v
+	end
+	for _, field in ipairs({ "target", "to", "with" }) do
+		if out[field] ~= nil then
+			out[field] = to_no(st, out[field])
+		end
+	end
+	island_actors.snapshot(st) -- 他照的是這一份
+	return T.intent(st, out, timeout)
+end
+
+-- 做法編號（"做#18"）。id＝配方的 id（island_items.RECIPES 的 id，「twine_fiber」）或不是配方的做法的整個 id（「dig:well」）。
+-- 用 id 不用做法的中文名：同名的做法有好幾條（「繩子」三條），名字指不出是哪一條
+function T.method(id)
+	local tag = island_refs.method_tag(id:find(":", 1, true) and id or ("recipe:" .. id))
+	if not tag then
+		error("沒有「" .. tostring(id) .. "」這條做法的編號（island_items/method_no.lua）", 2)
+	end
+	return tag
+end
+
+-- 走到那樣東西旁邊（walk 到它的編號）並等走到；回傳走完的「剛剛」。name、col 同 T.no
+function T.go(st, name, col, timeout)
+	return T.intent(st, { action = "walk", target = T.no(st, name, col) }, timeout or 120)
+end
+
+-- ------------------------------------------------------------------
+-- 用資料向快照查編號（物品 id、那一格是什麼方塊）：T.no 用叫法查（「水囊（滿）」）；
+-- 加工要寫一長串 with、同名的東西有好幾行時，用下面這幾個才不必逐樣打名字
+-- ------------------------------------------------------------------
+local Rf = island_refs
+-- 拍一份快照，回傳這一次印出來的每一樣東西（編號 → thing）
+local function seen_things(st)
+	island_actors.snapshot(st)
+	return st.refs_seen or {}
+end
+
+local function by_no(list)
+	table.sort(list, function(a, b) return a.no < b.no end)
+	return list
+end
+
+-- 座標的寫法：「(3, 6, 9)」
+function T.at(pos)
+	return Rf.xyz(pos)
+end
+
+-- 身上 itemname 那一種的每一行（沒用過的一行、用過的一件一行）
+function T.rows(st, itemname)
+	local out = {}
+	for _, t in pairs(seen_things(st)) do
+		if t.kind == "held" and t.owner == st.id and t.name == itemname and not t.worn then
+			out[#out + 1] = t
+		end
+	end
+	return by_no(out)
+end
+
+-- 地上 itemname 那一種的每一堆（看得到的）
+function T.drops(st, itemname)
+	local out = {}
+	for _, t in pairs(seen_things(st)) do
+		if t.kind == "drop" and t.name == itemname then
+			out[#out + 1] = t
+		end
+	end
+	return by_no(out)
+end
+
+-- 那一格（pos）的東西的編號：「[440]」。快照沒印那一格＝案例失敗
+function T.cell(st, pos)
+	local p = vector.round(pos)
+	for _, t in pairs(seen_things(st)) do
+		if t.cls and t.pos and vector.equals(vector.round(t.pos), p) then
+			return Rf.tag(t.no)
+		end
+	end
+	error(("%s的快照裡沒有 %s 那一格的東西"):format(st.name, Rf.xyz(p)), 2)
+end
+
+-- 看得到的、方塊符合 spec（"group:fire" 或方塊名）的東西裡最近的一樣的編號；沒有＝nil
+function T.node(st, spec)
+	local group = spec:match("^group:(.+)$")
+	local me = st.obj:get_pos()
+	local best, bd
+	for _, t in pairs(seen_things(st)) do
+		local p = not t.name and not t.recalled and t.kind ~= "far" and t.pos
+		local name = p and core.get_node(vector.round(p)).name
+		if name and (group and core.get_item_group(name, group) > 0 or name == spec) then
+			local d = vector.distance(me, p)
+			if not bd or d < bd then
+				best, bd = t, d
+			end
+		end
+	end
+	return best and Rf.tag(best.no) or nil
+end
+
+-- 走到最近的那樣東西旁邊（spec 同 T.node）並等走到；回傳走完的「剛剛」
+function T.go_node(st, spec, timeout)
+	local no = T.node(st, spec)
+	if not no then
+		error(("%s的快照裡沒有 %s"):format(st.name, spec), 2)
+	end
+	return T.intent(st, { action = "walk", target = no }, timeout or 120)
+end
+
+-- 身上物品的編號：「[12]」。好幾行（一件用過、一疊沒用過）＝第一行；沒有＝案例失敗
+function T.item(st, itemname)
+	local rows = T.rows(st, itemname)
+	if #rows == 0 then
+		error(("%s身上沒有 %s"):format(st.name, itemname), 2)
+	end
+	return Rf.tag(rows[1].no)
+end
+
+-- 好幾樣身上物品的編號，空白隔開（with 用）：T.items(st, "island_items:flint_steel", "island_items:branches")
+function T.items(st, ...)
+	local out = {}
+	for i, itemname in ipairs({ ... }) do
+		out[i] = T.item(st, itemname)
+	end
+	return table.concat(out, " ")
+end
+
+local function item_in_group(name, group)
+	local def = core.registered_items[name]
+	return def and def.groups and (def.groups[group] or 0) > 0
+end
+
+-- 一條配方的 with 要寫的那一串：每一樣材料在身上的每一行（opt.ground＝地上那幾堆也寫）、每一件工具、場所。
+--   opt.tool＝工具用哪一樣（物品 id；不給＝身上第一件符合的）；opt.skip＝{ 物品 id = true } 這幾樣材料不寫；
+--   opt.extra＝另外加的編號（取火的東西、炭坑…，字串）
+function T.with(st, id, opt)
+	opt = opt or {}
+	local recipe
+	for _, r in ipairs(island_items.RECIPES) do
+		recipe = recipe or (r.id == id and r)
+	end
+	if not recipe then
+		error("沒有「" .. tostring(id) .. "」這條配方", 2)
+	end
+	local out = {}
+	for iname in pairs(recipe.ingredients) do
+		if not (opt.skip and opt.skip[iname]) then
+			for _, t in ipairs(T.rows(st, iname)) do
+				out[#out + 1] = t
+			end
+			if opt.ground then
+				for _, t in ipairs(T.drops(st, iname)) do
+					out[#out + 1] = t
+				end
+			end
+		end
+	end
+	by_no(out)
+	for i, t in ipairs(out) do
+		out[i] = Rf.tag(t.no)
+	end
+	for _, tl in ipairs(island_items.recipe_tools(recipe)) do
+		for _, t in pairs(seen_things(st)) do
+			local ok = t.kind == "held" and t.owner == st.id and t.name ~= recipe.keep_wear
+				and (opt.tool and t.name == opt.tool or not opt.tool and (t.name == tl.item or tl.group and item_in_group(t.name, tl.group)))
+			if ok then
+				out[#out + 1] = Rf.tag(t.no)
+				break
+			end
+		end
+	end
+	for _, spec in ipairs({ recipe.near_node or false, recipe.near_also or false }) do
+		local no = spec and T.node(st, spec)
+		if no then
+			out[#out + 1] = no
+		end
+	end
+	if opt.extra and opt.extra ~= "" then
+		out[#out + 1] = opt.extra
+	end
+	return table.concat(out, " ")
+end
+
+-- 照配方 id 加工並等它做完；回傳「剛剛」。opt 同 T.with，另有 opt.at＝就地砌在哪一格（座標或位置）、opt.timeout
+function T.craft(st, id, opt)
+	opt = opt or {}
+	local at = opt.at
+	if type(at) == "table" then
+		at = T.at(at)
+	end
+	local intent = { action = "craft", target = T.method(id), with = T.with(st, id, opt), at = at }
+	island_actors.snapshot(st) -- 他照的是這一份
+	return T.intent(st, intent, opt.timeout or 120)
+end
+
 -- 身上某一種東西共幾個（用過的工具一件一筆，要加總）
 function T.count(st, itemname)
 	return island_actors.held_count(st, itemname)
@@ -436,3 +707,24 @@ core.register_globalstep(function()
 		co = nil
 	end
 end)
+
+-- ======================================================================
+-- 【子任務 3 新增】
+-- ======================================================================
+-- 下一個動作、不等它做完（同 island_actors.apply_intent），target／to／with 寫名字就好、換成編號的規則同 T.act。
+-- 要看做到一半的樣子（追打的第一下、按著傷口的時候）用這個；回傳換好的 intent
+function T.start(st, intent)
+	local out = {}
+	for k, v in pairs(intent) do
+		out[k] = v
+	end
+	for _, field in ipairs({ "target", "to", "with" }) do
+		if out[field] ~= nil then
+			out[field] = to_no(st, out[field])
+		end
+	end
+	island_actors.snapshot(st) -- 他照的是這一份
+	T.body(st, "動作 " .. tostring(intent.action) .. " 之前")
+	island_actors.apply_intent(st, out)
+	return out
+end

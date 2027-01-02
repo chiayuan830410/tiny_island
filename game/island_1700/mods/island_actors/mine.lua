@@ -1,26 +1,17 @@
--- 挖礦、敲石頭地（SPEC §3.5.4、§4.3 挖掘）。走 dig 這個動作：對象寫礦或石頭的叫法，
--- 或照原本寫方位——那一格是礦或石頭地就照這裡的規則挖。
+-- 挖礦、敲石頭地（SPEC §3.5.4、§4.3 挖掘）。走 dig 這個動作（actions.lua）：target 寫礦點的編號，
+-- 或 at 寫的那一格是礦或石頭地——那一格就照這裡的規則挖（mine_cell）。用什麼挖＝with 寫的那把鎬，不寫＝空手。
 -- 哪個方塊挖得到什麼、要不要鎬、挖多久都寫在方塊定義的 _mine 上（island_nodes.MINABLE），這裡不認名字。
 
 local MINE = {
-	see_m = 20,    -- 最遠這麼近、看得到的礦會自己走過去（公尺；跟採集一樣）；天黑看得近就更近（see_r）
 	up_m = 6,      -- 找的時候上下各看幾格
-	reach_m = 3,   -- 走到之後離那一格這麼近才挖得到（公尺）
-	stand_m = 1.2, -- 走過去時停在離那一格多遠的地方（公尺）
 	eye_m = 1.5,   -- 眼睛離腳多高（公尺）
 	ray_step_m = 0.5, -- 看得到看不到，沿視線每隔多遠查一格（公尺）
 	look_max = 6,  -- 每一種只查最近的幾格有沒有被擋住（省計算）
 }
 
--- 找礦看多遠：跟快照「看到」欄講礦點的範圍同一個函式（看樹的距離，SPEC §4.2），不超過 see_m
-local function see_r()
-	return math.min(MINE.see_m, island_actors.sight_r("tree"))
-end
-
-local by_key, by_node, entries = {}, {}, {}
+local by_key, by_node = {}, {}
 for _, m in ipairs(island_nodes.MINABLE) do
 	by_key[m.key], by_node[m.node] = m, m
-	entries[#entries + 1] = { key = m.key, names = m.names }
 end
 
 -- 那一格挖得到東西嗎（回傳它的 _mine）
@@ -51,7 +42,7 @@ local function nearest_in(pos, list, r)
 	for i = 1, math.min(MINE.look_max, #list) do
 		local p = list[i]
 		local d = vector.distance(pos, p)
-		if d <= r and (d <= MINE.reach_m or clear(eye, vector.offset(p, 0, 1, 0))) then
+		if d <= r and (d < island_actors.NEAR_M or clear(eye, vector.offset(p, 0, 1, 0))) then
 			return p, d
 		end
 	end
@@ -81,12 +72,6 @@ local function sites_near(pos, r)
 	return out
 end
 
--- 石頭地：只算上面是空的那一格（埋在土底下的不算）
-local function rock_near(pos, r)
-	local minp, maxp = box(pos, r)
-	return nearest_in(pos, core.find_nodes_in_area_under_air(minp, maxp, { island_nodes.ROCK.node }), r)
-end
-
 -- 快照用：r 公尺內看得到的礦點與噴氣孔，每一種講最近的一處（照礦表的順序，噴氣孔最後）。
 -- 每一筆 { key＝通則的條目, zh＝叫法, seen＝「看到」欄的開頭, tail＝接在方位後面的話, pos, d }
 function island_actors.ores_seen(pos, r)
@@ -106,89 +91,48 @@ function island_actors.ores_seen(pos, r)
 	return out
 end
 
--- 對象欄指名的那一種礦、石頭地或噴氣孔，現在看得到的最近那一格（走過去、講它在哪用）。
--- 回傳 位置, 叫法, _mine（噴氣孔沒有 _mine）
-function island_actors.ore_named(pos, text)
-	text = text or ""
-	local F = island_nodes.FUMAROLE
-	-- 對象欄裡沒有寫出任何一種的完整叫法：不必找（「土」不算提到「硝土」）
-	local any = text:find(F.zh, 1, true) ~= nil
-	for _, f in pairs(island_actors.mentions(text, entries, island_actors.item_vocab())) do
-		any = any or f.tier >= island_actors.FIT_IN
-	end
-	if not any then
-		return nil
-	end
-	local r = see_r()
-	local near = sites_near(pos, r)
-	local present, at = {}, {}
-	for _, m in ipairs(island_nodes.MINABLE) do
-		local found = near[m.node]
-		if m.open_only then
-			local p, d = rock_near(pos, r)
-			found = p and { p = p, d = d }
-		end
-		if found then
-			present[#present + 1], at[m.key] = m.key, found
-		end
-	end
-	table.sort(present, function(a, b)
-		return at[a].d < at[b].d
-	end)
-	local i, named = island_actors.pick_named(text, entries, present, { strict = true, extra = island_actors.item_vocab() })
-	if i then
-		local m = by_key[present[i]]
-		return at[m.key].p, m.zh, m
-	end
-	if not named and text:find(F.zh, 1, true) then
-		if near[F.node] then
-			return near[F.node].p, F.zh, nil
-		end
-		named = F.zh
-	end
-	return nil, named
-end
-
--- 身上等級最高的鎬（一樣高的先拿舊的，跟別的工具一樣）。回傳那一筆、等級
-function island_actors.best_pick(st)
-	local best, blevel = nil, 0
-	for _, it in ipairs(st.held) do
-		local def = core.registered_items[it.name]
-		local level = def and def.groups and def.groups.pick or 0
-		if level > blevel then
-			blevel = level
-		end
-	end
-	if blevel > 0 then
-		best = island_actors.held_entry(st, function(name)
-			local def = core.registered_items[name]
-			return (def and def.groups and def.groups.pick or 0) == blevel
-		end)
-	end
-	return best, blevel
-end
-
 local function short(item)
 	return (island_actors.item_zh(item):gsub("（.*）", ""))
 end
 
--- 挖 cell 那一格（m＝它的 _mine）。人不在旁邊就先走過去
-function island_actors.mine_cell(st, m, cell)
-	local pos = st.obj:get_pos()
-	local pick, level = island_actors.best_pick(st)
-	if m.level > level then
-		-- 只講事實：它在哪、手上有沒有挖得動它的東西
-		local d = vector.distance(pos, cell)
-		local where = d < island_actors.NEAR_M and "就在旁邊"
-			or ("在" .. island_actors.dir_word(cell.x - pos.x, cell.z - pos.z) .. island_actors.dist_word(d))
-		st.wake = m.zh .. where .. (level == 0 and "；身上沒有鎬，空手敲不下來" or "；身上的鎬敲不動它")
+-- 這一件鎬的等級（物品資料的 pick 群組；不是鎬＝0）
+local function pick_level(entry)
+	local def = entry and core.registered_items[entry.name]
+	return def and def.groups and def.groups.pick or 0
+end
+
+-- 挖 pos 那一格（dig 的落地函式；分派與認對象在 actions.lua）。tool_entry＝with 寫的那把鎬（身上那一筆；nil＝空手）。
+-- 搆不到＝照實回報，不走過去（D70）；鎬敲不動、空手敲不下來＝照實講，不換身上別的鎬
+function island_actors.mine_cell(st, pos, tool_entry)
+	local cell = pos
+	local undone = island_refs.ACTIONS.dig.undone
+	local here = st.obj:get_pos()
+	local function stop(why)
+		st.wake = why
 		st.act = { kind = "idle" }
-		return
 	end
+	local m = by_node[core.get_node(cell).name]
+	if not m then
+		return stop(island_refs.xyz(cell) .. " 那一格不是礦，也不是石頭地，" .. undone)
+	end
+	if not island_refs.query(st, {}, "dig"):reach_at(cell) then
+		return stop(island_refs.say.at_far(cell, here, undone))
+	end
+	local level = pick_level(tool_entry)
+	if m.level > level then
+		-- 只講事實：那一格是什麼、手上的東西敲不敲得動
+		return stop(m.zh .. " " .. island_refs.xyz(cell)
+			.. (tool_entry and ("；" .. short(tool_entry.name) .. "敲不動它") or "；空手敲不下來") .. "，" .. undone)
+	end
+	local pick = m.level > 0 and tool_entry and island_refs.one_of(st, tool_entry) or nil
 	local mins = island_nodes.mine_mins(m, level)
-	local work = { kind = "busy", effort = island_actors.EFFORT.dig, left = mins * 60, hand = m.level > 0 and pick and pick.name or nil, done = function(st2)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.dig, left = mins * 60, hand = pick and pick.name or nil, done = function(st2)
 		if core.get_node(cell).name ~= m.node then
 			st2.wake = "挖到一半，那一處已經被別人挖走了"
+			return
+		end
+		if pick and not island_refs.has_entry(st2, pick) then
+			st2.wake = short(pick.name) .. "不在手上了，" .. undone
 			return
 		end
 		if m.spent then
@@ -196,52 +140,14 @@ function island_actors.mine_cell(st, m, cell)
 		else
 			core.remove_node(cell)
 		end
-		local fit = math.min(m.n, island_actors.fits(st2, m.item))
+		-- 拿不動的落在腳邊（add_to_held 的回報講落在哪一格、它的編號）
 		island_actors.add_to_held(st2, m.item, m.n)
 		st2.wake = ("挖了%s，得到%s %d"):format(m.zh, short(m.item), m.n)
-			.. (fit < m.n and fit > 0 and ("；身上只拿得動 " .. fit .. "，其餘的放在腳邊") or "")
-		-- 鎬照做了多久磨損（SPEC §4.6）；這一格挖完了才壞也算挖到
-		if m.level > 0 then
-			island_actors.wear_tool(st2, (island_actors.best_pick(st2)), mins)
+		-- 鎬照做了多久磨損（SPEC §4.6）；這一格挖完了才壞也算挖到。磨的是他寫的那一把
+		if pick then
+			island_actors.wear_tool(st2, pick, mins)
 		end
 		island_actors.log_event(st2, "挖了一格" .. m.zh)
 		island_core.event("mine", { who = st2.name, what = m.key, x = cell.x, y = cell.y, z = cell.z })
 	end }
-	-- 到了才開工：走不到旁邊（岩壁擋著、在洞頂上）就不白挖
-	local function start(st2)
-		local p2 = st2.obj:get_pos()
-		if vector.distance(p2, cell) > MINE.reach_m then
-			st2.wake = "走不到" .. m.zh .. "旁邊，沒有挖"
-			return
-		end
-		st2.act = work
-	end
-	if vector.distance(pos, cell) > MINE.reach_m then
-		local dir = vector.direction(cell, { x = pos.x, y = cell.y, z = pos.z })
-		island_actors.walk_to(st, { x = cell.x + dir.x * MINE.stand_m, y = cell.y + 1, z = cell.z + dir.z * MINE.stand_m },
-			{ kind = "busy", effort = island_actors.EFFORT.dig, left = 0, done = start })
-	else
-		st.act = work
-	end
-end
-
--- dig 的對象指名了礦或石頭地：挖看得到的最近那一格。回傳 true＝這裡處理掉了（挖了，或照實回報了）
-function island_actors.mine_named(st, text)
-	local pos = st.obj:get_pos()
-	local cell, zh, m = island_actors.ore_named(pos, text)
-	if cell and m then
-		island_actors.mine_cell(st, m, cell)
-		return true
-	elseif cell then
-		local d = vector.distance(pos, cell)
-		st.wake = zh .. (d < island_actors.NEAR_M and "就在旁邊" or ("在" .. island_actors.dir_word(cell.x - pos.x, cell.z - pos.z)
-			.. island_actors.dist_word(d))) .. "，挖不動"
-		st.act = { kind = "idle" }
-		return true
-	elseif zh then
-		st.wake = "附近沒看到" .. zh
-		st.act = { kind = "idle" }
-		return true
-	end
-	return false
 end

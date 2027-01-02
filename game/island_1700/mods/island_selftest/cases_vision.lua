@@ -177,7 +177,11 @@ case("動物：大的遠遠認得出是哪一種，草裡的小動物只知道�
 	local s = seen(st)
 	T.check(s:find("水牛", 1, true), "四十公尺外的水牛認得出來：" .. s)
 	T.check(not s:find("蜥蜴", 1, true), "三十公尺外草裡的蜥蜴認不出來：" .. s)
-	T.eq(T.intent(st, { action = "attack", target = "蜥蜴" }, 20), "附近沒看到蜥蜴", "認不出來的下不了手")
+	-- 認不出來的下不了手（D70）：寫名字＝沒有編號；寫那一行「有東西」的暫時號＝照實講看不到牠、不追
+	T.eq(T.intent(st, { action = "attack", target = "蜥蜴" }, 20), "對象寫的是「蜥蜴」，沒有編號，沒動手", "寫名字")
+	local said = T.act(st, { action = "attack", target = { "有東西", col = "看到" } }, 20)
+	T.check(said:find("^看不到 %[%d+%] .+了，沒動手$") and not said:find("蜥蜴", 1, true), "認不出來的下不了手：" .. said)
+	T.check(lizard.object:get_pos() and st.act.kind == "idle", "沒有追上去")
 	island_animals.remove(buffalo)
 	island_animals.remove(lizard)
 	island_weather.force = nil

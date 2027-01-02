@@ -111,24 +111,15 @@ local SLOPE_STEEP_M = 10    -- 超過這麼多算陡坡（公尺）
 local PERSON_M = 1.7        -- 高度用「幾個人高」講
 local SIGHT_WAIT_MAX_S = 5  -- 等引擎把身邊的東西放出來，最多等多久（真實秒；引擎預設 2 秒一輪）
 local SIGHT_WAIT_STEP_S = 0.1 -- 多久再看一次放出來了沒（真實秒）
-local CRATE_LOOK_M = 6      -- 走到貨箱這麼近才看得到裡面（公尺）
--- 「看到」欄列構件的範圍（公尺；往下、往上）。指名要拆的構件在這個範圍裡、不在旁邊，就先走過去
+local CRATE_LOOK_M = 6      -- 走到箱籃架櫃、牛車這麼近才看得到裡面（公尺）
+-- 「看到」欄列構件的範圍（公尺；往下、往上）
 local PART_SEE = { down = 3, up = 5 } -- 水平半徑問 sight_r("part")
-local CRATE_REACH_M = 16    -- 拿、放東西時，這麼近的貨箱會自己走過去（公尺；跟地上的東西一樣）
-local CRATE_FETCH_M = 60     -- 貨箱在這麼近以內，指名要拿的東西附近沒有，就先走回貨箱邊再拿（公尺）
-local CRATE_STANDOFF = 1.4  -- 走到貨箱邊時停在離箱心多遠（公尺；箱子占一整格，再近就撞進箱子）
 local PERSON_STANDOFF_M = 1.4 -- 走到人旁邊時停在離他多遠（公尺；一臂之外，不踩到對方）
 local KNOWN_WALK_MIN_GAIN = 5 -- 往認得的地方走，一段（25 m）至少要靠近這麼多才接著走（公尺）
 local GROUND_KINDS_MAX = 4  -- 「地勢」欄最多列幾種別的地面
 local TERRAIN_MIN_RANGE = 6 -- 再黑也看得到腳邊這麼遠的地勢（公尺）
 local SCAN_M = 40           -- 找地面時往上、往下最多看多遠（公尺）
 local SIGHT_STANDOFF_M = 1.2 -- 走向快照裡講到的一樣東西（樹、灌叢、動物、構件…），停在離它這麼遠（公尺）
--- 走路說去井、溪邊、水邊、海邊：對象裡有哪個字、找哪一種水（known_spot 的 kind）、方塊種類、回報裡叫什麼
-local WALK_WATER = {
-	{ words = { "井" }, kind = "well", kinds = "WELL", zh = "井" },
-	{ words = { "溪", "水" }, kind = "fresh", kinds = "FRESH", zh = "水" },
-	{ words = { "海" }, kind = "sea", kinds = "SEAW", zh = "水" },
-}
 
 -- (x,z) 這一柱是不是深水：水面下第二格還是水（沒過腰，人站不住）。y＝參考高度
 local function deep_water(x, z, y)
@@ -198,13 +189,12 @@ local function go_beside(st, pos, p, kinds, zh, then_act)
 		end
 	end })
 end
-island_actors.go_beside = go_beside
 
 
 -- 是不是「地」：站得住、而且不是樹（樹和葉子不算地形）
 local function is_ground(x, y, z)
 	local def = core.registered_nodes[core.get_node({ x = x, y = y, z = z }).name]
-	-- 竹叢、貨箱也不是地形（以前竹叢被講成「地勢陡升，爬不上去」、貨箱被當成一種地面）
+	-- 竹叢、放東西的箱櫃也不是地形（以前竹叢被講成「地勢陡升，爬不上去」、貨箱被當成一種地面）
 	return def and def.walkable and not (def.groups.tree or def.groups.leaves
 		or def.groups.bamboo or def.groups.crate or def.groups.cart) or false
 end
@@ -256,6 +246,7 @@ local function terrain(pos, range)
 	local underfoot = kind_at(px, h0, pz)
 	local kinds, kind_list = {}, {} -- 別種地面：名稱 → { 距離, 方位 }
 	local out, flat = {}, 0
+	local out_at = {} -- out 的第幾句講的是哪一格（深水、陡升、陡降才有；坡度那幾句講的是一個方向，不是一格地）
 	for _, dir in ipairs(DIRS8) do
 		local len = math.sqrt(dir[2] * dir[2] + dir[3] * dir[3])
 		local prev, text = h0, nil
@@ -267,14 +258,16 @@ local function terrain(pos, range)
 				break
 			end
 			local above = core.registered_nodes[core.get_node({ x = x, y = h + 2, z = z }).name]
+			local what
 			if above and above.liquidtype and above.liquidtype ~= "none" then
-				text = dist_word(d) .. "是深水"
+				text, what = dist_word(d) .. "是深水", "深水"
 			elseif h - prev > CLIMB_M then
-				text = dist_word(d) .. "，地勢陡升，約" .. persons(h - prev) .. "高，爬不上去"
+				text, what = dist_word(d) .. "，地勢陡升，約" .. persons(h - prev) .. "高，爬不上去", "陡升的地勢"
 			elseif prev - h > CLIFF_DROP_M then
-				text = dist_word(d) .. "，地面陡降，落差約" .. persons(prev - h) .. "高"
+				text, what = dist_word(d) .. "，地面陡降，落差約" .. persons(prev - h) .. "高", "陡降的地面"
 			end
 			if text then
+				out_at[#out + 1] = { pos = { x = x, y = h, z = z }, zh = what }
 				break
 			end
 			local kind = kind_at(x, h, z)
@@ -282,7 +275,7 @@ local function terrain(pos, range)
 				if not kinds[kind] then
 					kind_list[#kind_list + 1] = kind
 				end
-				kinds[kind] = { d, dir[1], x, z }
+				kinds[kind] = { d, dir[1], x, z, h }
 			end
 			prev = h
 		end
@@ -306,13 +299,22 @@ local function terrain(pos, range)
 	end
 	-- 地面是什麼：腳下一句，別種地面由近到遠
 	table.sort(kind_list, function(a, b) return kinds[a][1] < kinds[b][1] end)
+	-- marks＝第三個回傳值：哪幾句講的是一格地（{ i＝ground 的第幾句, pos＝那一格地面, zh＝叫法 }）——快照替它們編號、附座標
+	local marks = {}
 	local ground = { underfoot and ("腳下是" .. underfoot) or nil }
+	if underfoot then
+		marks[1] = { i = 1, pos = { x = px, y = h0, z = pz }, zh = underfoot }
+	end
 	for i = 1, math.min(#kind_list, GROUND_KINDS_MAX) do
 		local k = kinds[kind_list[i]]
 		ground[#ground + 1] = kind_list[i] .. "在" .. k[2] .. dist_word(k[1])
+		marks[#marks + 1] = { i = #ground, pos = { x = k[3], y = k[5], z = k[4] }, zh = kind_list[i] }
 	end
-	for _, line in ipairs(out) do
+	for j, line in ipairs(out) do
 		ground[#ground + 1] = line
+		if out_at[j] then
+			marks[#marks + 1] = { i = #ground, pos = out_at[j].pos, zh = out_at[j].zh }
+		end
 	end
 	-- 第二個回傳值：講到的每種地面在哪（走路說「沙地」「草地」時用）
 	local where = {}
@@ -320,7 +322,7 @@ local function terrain(pos, range)
 		local k = kinds[kind_list[i]]
 		where[kind_list[i]] = { x = k[3], z = k[4] }
 	end
-	return ground, where
+	return ground, where, marks
 end
 island_actors.terrain = terrain
 
@@ -351,11 +353,11 @@ local SIGHT = {
 	cover_contrast = 0.1, -- 埋在草裡的東西跟背景的對比（0..1）【假設】
 	-- 一樣一樣列出來的東西，各掃描身邊多大的範圍（公尺）。這是效能與快照長度的上限，不是視力；
 	-- 範圍裡的每一樣還是要過 island_sight 才算看得到
-	objects_m = 60, crate_m = 60, remains_m = 60, trees_m = 20, bushes_m = 14,
+	objects_m = 60, cart_m = 60, remains_m = 60, trees_m = 20, bushes_m = 14,
 	parts_m = 10, water_m = 20, field_m = 14,
 	site_min_m = 14,      -- 比這近的構件已經一個一個列了，不再講成「一處」（公尺）
 	-- 大小（公尺）：沒有自己尺寸資料的東西
-	node_m = 1,           -- 一格大的東西（貨箱、構件、灌叢、一格水、一步高的地形起伏）
+	node_m = 1,           -- 一格大的東西（構件、牛車、灌叢、一格水、一步高的地形起伏）
 	tree_m = 4,           -- 一棵樹（mapgen：幹高 4–6、樹冠寬 5）
 	fruit_m = 0.2,        -- 樹上的果子（要看清楚它才分得出樹種、結了什麼）【假設】
 	leaf_m = 0.3,         -- 灌叢的葉子（要看清楚它才叫得出是月桃還是黃藤）【假設】
@@ -367,6 +369,7 @@ local SIGHT = {
 	land_cache_m = 8,     -- 人沒走超過這麼遠、光線天氣沒變，遠處的地形不重算（公尺）
 }
 island_actors.SIGHT = SIGHT
+local PRI_AT_HAND = 0 -- 「看到」欄超過上限時最先留的：伸手搆得到的（比 island_sight.PRI_PERSON 還前面；SPEC §4.2「上限」）
 local PERSON_SIZE = math.sqrt(BODY.height * BODY.width)
 local LYING_SIZE = math.sqrt(BODY.height * SIGHT.lying_h_m)
 local REMAINS_LOOK_UP_M = 0.4 -- 看遺體看的是那一格中心上方這麼高的一點（公尺）
@@ -498,16 +501,7 @@ local function item_seen(pos, op, iname, cnt, cond)
 	return item_look(pos, op, iname, cnt, cond) >= Sg.IDENTIFY
 end
 island_actors.item_seen = item_seen
--- 看得到的貨箱（一格大的東西）：回傳位置、距離；沒有＝nil
--- （只認開局那一種貨箱；自己做的箱籃架櫃是構件，跟別的構件列在一起）
-local function crate_seen(pos, cond)
-	local cpos, cd = island_crate.near(pos, SIGHT.crate_m, island_crate.is_ship)
-	if cpos and look(pos, cpos, node_t, cond or sight_cond()) >= Sg.RECOGNIZE then
-		return cpos, cd
-	end
-end
-island_actors.crate_seen = crate_seen
--- 自己做的箱籃架櫃（也是一格大的東西）看不看得到：指名裡面的東西時用（identify.lua）
+-- 牛車（一格大的東西）看不看得到
 function island_actors.store_seen(pos, p, cond)
 	return look(pos, p, node_t, cond or sight_cond()) >= Sg.RECOGNIZE
 end
@@ -753,31 +747,6 @@ local function known_spot(st, pos, kind)
 	end
 	return m and { pos = m, seen = false, zh = s.zh }
 end
-island_actors.known_spot = known_spot
-
--- 喝水、裝水要走向的水：看得到的淡水（溪、井）先，再來記得的淡水；
--- sea＝都沒有時看得到的海水也算（只有喝水用，SPEC §4.3 喝水的順序）。
--- 回傳 where, 方塊種類, 叫法（「水」「井」）；都沒有＝nil, nil, nil, gone（見 known_spot）
-local FRESH_ORDER = { { "fresh", "FRESH", "水" }, { "well", "WELL", "井" } }
-function island_actors.water_to_go(st, pos, sea)
-	local memo, gone
-	for _, k in ipairs(FRESH_ORDER) do
-		local w, g = known_spot(st, pos, k[1])
-		gone = gone or g
-		if w and w.seen then
-			return w, island_actors[k[2]], k[3]
-		end
-		memo = memo or (w and { w, island_actors[k[2]], k[3] })
-	end
-	if memo then
-		return memo[1], memo[2], memo[3]
-	end
-	local w = sea and known_spot(st, pos, "sea")
-	if w then
-		return w, island_actors.SEAW, "水"
-	end
-	return nil, nil, nil, gone
-end
 
 -- 遠處的地形大目標（SPEC §4.2 遠處的地形）：山頂、湖、海、沙灘、樹林、溪。
 -- 在哪、多大由 mapgen 的算式給（island_mapgen.landmarks），不載入地圖；看不看得到照樣問 island_sight。
@@ -881,24 +850,88 @@ function island_actors.snapshot(st)
 	local function place_of(p, names, zh)
 		return p and { pos = p, names = names, zh = zh or names[1] } or false
 	end
-	local function saw(d, text, p, names, zh, pri)
-		seen[#seen + 1] = { d, text, pri, place_of(p, names, zh) }
+	-- 編號（SPEC §4.2「編號與座標」，D70）：每一行講的那樣東西一個號（island_refs）。號在組字的時候就查好；
+	-- 登記進「這一份快照有哪些號」要等確定那一行留在快照裡——被上限擠掉的行沒印出號，那個號這一次就指不到
+	local Rf = island_refs
+	local reg = Rf.begin()
+	local me_no = Rf.no(Rf.key.person(st.id))
+	local function thing(kind, no, zh, p, extra)
+		local t = extra or {}
+		t.kind, t.no, t.zh, t.pos = kind, no, zh, p
+		return t
+	end
+	-- 一格一樣的東西（樹、構件、井、礦…）：那一格的號；格子裡換了一類東西就是新的號
+	local function cell_thing(kind, zh, p, extra)
+		local t = thing(kind, nil, zh, p, extra)
+		t.cls = Rf.class_at(p) or "node"
+		t.no = Rf.cell_no(p, t.cls)
+		return t
+	end
+	-- 遠處只看得出類別的（「一個人」「一頭動物」「有東西」）：暫時號，這個人眼裡的一樣東西一個（sub＝它其實是什麼，
+	-- 只有世界知道）。不能印它本來的號：遠遠一個「人」掛著阿福的號，等於沒看清臉就知道是誰。
+	-- 認出來、看不到了，暫時號就作廢（下面只留這一份快照裡還在的）
+	local far_nos, far_now = st.far_nos or {}, {}
+	local function far_ref(sub, zh, p)
+		far_nos[sub] = far_nos[sub] or Rf.fresh()
+		far_now[sub] = far_nos[sub]
+		return thing("far", far_nos[sub], zh, p)
+	end
+	-- 這一份快照裡已經有主的「地上那一堆」的號（同一格、同一種有兩堆疊不起來時，第二堆另外一個號）
+	local heap_taken = {}
+	-- ref＝這一行講的那樣東西（thing）；subs＝這一行裡面另外有號的東西（容器裡的每一樣）
+	local function saw(d, text, p, names, zh, pri, ref, subs)
+		seen[#seen + 1] = { d, text, pri, place_of(p, names, zh), ref, subs }
 	end
 	-- 遠處只看得出一類的：併句之後那一句講的地方＝那幾個裡最近的一個（island_sight.group）
-	local function saw_far(e, p, names, zh)
+	local function saw_far(e, p, names, zh, ref)
 		e.place = place_of(p, names, zh)
+		e.place.thing = ref
 		far[#far + 1] = e
+	end
+	-- 容器裡的每一行（貨箱、箱籃架櫃、牛車、窯、晾著的坯）：「[215] 米（一斤裝）×497」。
+	-- store＝那個容器的 thing；沒用過的同一種併成一行（這個容器＋這種東西一個號），用過的工具一件一行（它自己的號）
+	local function stored_lines(store, items, subs, is_site)
+		local order, by = {}, {}
+		for _, it in ipairs(items) do
+			local k = it.no and ("#" .. it.no) or it.name
+			local t = by[k]
+			if not t then
+				t = thing("stored", it.no or Rf.no(Rf.key.stored(store.no, it.name)),
+					island_items.label(it.name, it.used, it.hw), store.pos, {
+						name = it.name, count = 0, tool = it.no ~= nil, store = store.pos, store_zh = store.zh,
+						on = store.on or "裡", site = is_site, col = store.zh .. (store.on or "裡") })
+				by[k] = t
+				order[#order + 1] = t
+			end
+			t.count = t.count + (it.count or 1)
+		end
+		local out = {}
+		for i, t in ipairs(order) do
+			t.line = t.zh .. "×" .. t.count
+			out[i] = Rf.tag(t.no) .. " " .. t.line
+			subs[#subs + 1] = t
+		end
+		return out
+	end
+	-- 動物屍體的號：那一具（扛走再放下還是同一具）。沒有編號的動物（外觀級）的屍體＝那一格
+	local function carcass_no(rec, p)
+		if rec.id then
+			return Rf.no(Rf.key.carcass(rec.id))
+		end
+		-- 屍體是擺在那一格上的東西，不是那一格的方塊：另外一個號
+		return p and Rf.no("cc:" .. Rf.xyz(p)) or Rf.tool_no(rec)
 	end
 	local function where_of(p, d)
 		return dir_word(p.x - pos.x, p.z - pos.z) .. "，" .. sight_dist(d)
 	end
 	-- 只察覺到的：講得出的只有「那裡有東西」、在不在動
-	local function far_thing(p, d, moving)
+	local function far_thing(p, d, moving, sub)
 		if moving then
 			sight["moving_far"] = "遠處在動的東西"
 		end
 		saw_far({ d = d, noun = "有東西", where = where_of(p, d), tail = moving and "在動" or nil,
-			pri = moving and Sg.PRI_MOVING or Sg.PRI_FAR }, p, { "有東西", "東西" }, "那個東西那裡")
+			pri = moving and Sg.PRI_MOVING or Sg.PRI_FAR }, p, { "有東西", "東西" }, "那個東西那裡",
+			far_ref(sub, "東西", p))
 	end
 
 	-- 人（其他角色；玩家＝觀察者，一律不可見）
@@ -961,7 +994,15 @@ function island_actors.snapshot(st)
 					doing = "在哭"
 				end
 				-- 抱著誰、肚子看不看得出來（SPEC §4.2、§4.7）
-				local carrying, belly = island_family.carrying_text(st, other), island_family.belly(other)
+				-- 他抱著的孩子各印自己的號（D29：抱著的是觀察者自己時不會走到這裡——自己抱著的印在「身上」欄）
+				local kids = {}
+				local carrying = island_family.carrying_text(st, other, function(c)
+					local kid_zh = st.known[c.id] or island_family.stranger_word(c)
+					local kt = thing("person", Rf.no(Rf.key.person(c.id)), kid_zh, op, { id = c.id, col = "看到", line = kid_zh })
+					kids[#kids + 1] = kt
+					return Rf.tag(kt.no) .. " "
+				end)
+				local belly = island_family.belly(other)
 				if carrying or island_family.is_small(other) then
 					gkeys_people = true
 				end
@@ -972,14 +1013,17 @@ function island_actors.snapshot(st)
 				local looks = other.body and island_body.looks(other.body)
 				saw(d, who .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
 					.. "，" .. sight_dist(d) .. "）" .. doing .. (looks and ("，看起來" .. looks) or ""), op,
-					st.known[other.id] and { who } or { who, "陌生人" }, nil, Sg.PRI_PERSON)
+					st.known[other.id] and { who } or { who, "陌生人" }, nil, Sg.PRI_PERSON,
+					thing("person", Rf.no(Rf.key.person(other.id)), who, op,
+						{ id = other.id }), #kids > 0 and kids or nil)
 			elseif lvl == Sg.RECOGNIZE then
 				-- 看得出是個人、看不出是誰（認識的人也一樣）；往哪邊走看得出來，樣子看不出來
 				sight["person_far"] = "遠處的人"
 				saw_far({ d = d, noun = "人", unit = "個", where = where_of(op, d),
-					tail = going and ("正往" .. going .. "走") or nil, pri = Sg.PRI_PERSON }, op, { "人", "那個人", "人影" }, "那個人那裡")
+					tail = going and ("正往" .. going .. "走") or nil, pri = Sg.PRI_PERSON }, op, { "人", "那個人", "人影" }, "那個人那裡",
+					far_ref("p:" .. other.id, "人", op, "那個人"))
 			elseif lvl == Sg.DETECT then
-				far_thing(op, d, going ~= nil)
+				far_thing(op, d, going ~= nil, "p:" .. other.id)
 			end
 		end
 	end
@@ -1011,14 +1055,15 @@ function island_actors.snapshot(st)
 			end
 			sight["remains:" .. rec.id] = name
 			saw(d, name .. "（" .. dir_word(r.pos.x - pos.x, r.pos.z - pos.z)
-				.. "，" .. sight_dist(d) .. "）" .. (note and ("，" .. note) or ""), r.pos, { name, "遺體", "骨骸" })
+				.. "，" .. sight_dist(d) .. "）" .. (note and ("，" .. note) or ""), r.pos, { name, "遺體", "骨骸" }, nil, nil,
+				thing("remains", Rf.no(Rf.key.remains(rec.id)), name, r.pos, { id = rec.id }))
 		elseif lvl == Sg.RECOGNIZE then
 			-- 看得出地上躺著一個人；是死是活、是誰，這個距離看不出來
 			sight["lying_far"] = "遠處躺在地上的人"
 			saw_far({ d = d, noun = "躺在地上的人", unit = "個", where = where_of(r.pos, d), pri = Sg.PRI_PERSON },
-				r.pos, { "躺在地上的人" }, "躺在地上的人那裡")
+				r.pos, { "躺在地上的人" }, "躺在地上的人那裡", far_ref("r:" .. rec.id, "躺在地上的人", r.pos))
 		elseif lvl == Sg.DETECT then
-			far_thing(r.pos, d, false)
+			far_thing(r.pos, d, false, "r:" .. rec.id)
 		end
 	end
 
@@ -1050,7 +1095,8 @@ function island_actors.snapshot(st)
 		sight["carcass:" .. c.rec.sp] = name
 		saw(c.d, "一具" .. name .. "（" .. dir_word(c.pos.x - pos.x, c.pos.z - pos.z)
 			.. "，" .. sight_dist(c.d) .. "）" .. (note and ("，" .. note) or ""), c.pos,
-			{ name, c.rec.zh .. "的屍體", c.stage.word, "屍體" }, name)
+			{ name, c.rec.zh .. "的屍體", c.stage.word, "屍體" }, name, nil,
+			thing("carcass", carcass_no(c.rec, c.pos), name, c.pos, { id = c.rec.id, sp = c.rec.sp }))
 	end
 	if st.carcass then
 		gkeys[#gkeys + 1] = "carcass"
@@ -1059,47 +1105,48 @@ function island_actors.snapshot(st)
 	-- 樹（最近幾棵，含座標代號供指認）。看得出是樹就列；樹種、結了什麼要看得清楚果葉才講
 	local listed = 0
 	for _, p in ipairs(tree_bases_near(pos, SIGHT.trees_m)) do
-		if listed >= SIGHT.trees_max then
+		local d = vector.distance(pos, p)
+		-- 伸手搆得到的一律列（SPEC §4.2「上限」）：上限只擠搆不到的
+		if listed >= SIGHT.trees_max and d >= NEAR_M then
 			break
 		end
-		local d = vector.distance(pos, p)
 		local lvl = level_of({ size = SIGHT.tree_m, detail = SIGHT.fruit_m }, d, cond)
 		if lvl >= Sg.RECOGNIZE then
 			listed = listed + 1
-			local kind, names
+			local kind, names, zh
 			local code = string.format("樹#%d,%d", p.x, p.z)
 			if core.get_item_group(core.get_node(p).name, "bamboo") > 0 then
-				kind = "一叢竹子"
-				names = { code, "竹子", "竹叢" }
+				kind, zh = "一叢竹子", "竹子"
+				names = { "竹子", "竹叢", code }
 				gkeys[#gkeys + 1] = "bamboo"
 			elseif lvl >= Sg.IDENTIFY then
 				local sp, sp_id = island_items.tree_species(p)
-				kind = island_actors.tree_text(p)
-				names = { code, sp and sp.zh or "樹" }
+				kind, zh = island_actors.tree_text(p), sp and sp.zh or "樹"
+				names = { sp and sp.zh or "樹", code }
 				gkeys[#gkeys + 1] = "tree"
 				gkeys[#gkeys + 1] = "tree:" .. sp_id
 			else
-				kind = "一棵樹"
-				names = { code, "樹" }
+				kind, zh = "一棵樹", "樹"
+				names = { "樹", code }
 				gkeys[#gkeys + 1] = "tree"
 			end
-			saw(d, string.format("%s：%s，在%s%s", code, kind, dir_word(p.x - pos.x, p.z - pos.z), sight_dist(d)),
-				p, names, kind)
+			saw(d, kind .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. "，" .. sight_dist(d) .. "）",
+				p, names, kind, nil, cell_thing("tree", zh, p))
 		end
 	end
 
 	-- 叫得出名字的灌叢（月桃、黃藤）：最近兩叢；要看得清楚葉子才叫得出名字
 	listed = 0
 	for _, b in ipairs(island_actors.named_bushes(pos, SIGHT.bushes_m)) do
-		if listed >= SIGHT.bushes_max then
+		local d = vector.distance(pos, b.pos)
+		if listed >= SIGHT.bushes_max and d >= NEAR_M then
 			break
 		end
-		local d = vector.distance(pos, b.pos)
 		if level_of({ size = SIGHT.node_m, detail = SIGHT.leaf_m }, d, cond) >= Sg.IDENTIFY then
 			listed = listed + 1
 			gkeys[#gkeys + 1] = "bush:" .. b.zh
 			saw(d, "一叢" .. b.zh .. (b.fruiting and "，結著果" or "") .. "（" .. dir_word(b.pos.x - pos.x, b.pos.z - pos.z) .. "，" .. sight_dist(d) .. "）",
-				b.pos, { b.zh }, "一叢" .. b.zh)
+				b.pos, { b.zh }, "一叢" .. b.zh, nil, cell_thing("bush", b.zh, b.pos))
 		end
 	end
 
@@ -1108,7 +1155,7 @@ function island_actors.snapshot(st)
 		gkeys[#gkeys + 1] = o.key
 		sight[o.key] = o.zh
 		saw(o.d, o.seen .. "（" .. dir_word(o.pos.x - pos.x, o.pos.z - pos.z) .. "，" .. sight_dist(o.d) .. "）"
-			.. (o.tail or ""), o.pos, { o.zh }, o.zh)
+			.. (o.tail or ""), o.pos, { o.zh }, o.zh, nil, cell_thing("ore", o.zh, o.pos))
 	end
 
 	-- 動物與地上的東西（引擎的實體；只有載著的區塊裡才有）
@@ -1124,75 +1171,77 @@ function island_actors.snapshot(st)
 				gkeys[#gkeys + 1] = "animal:" .. le._sp
 				sight["animal:" .. le._sp] = what
 				st.seen_animals = st.seen_animals or {}
+				-- 那一隻的號：有一生的、魚群照牠自己的編號（跟著存檔）；外觀級的物種沒有存檔的身分，
+				-- 號記在這一次開機的實體上（重開機重新放的是新的一隻、新的號）
+				if not le._id and not le._ref_no then
+					le._ref_no = Rf.fresh()
+				end
+				local ano = le._id and Rf.no(Rf.key.animal(le._id)) or le._ref_no
 				st.seen_animals[le._sp] = { x = op.x, y = op.y, z = op.z, t = island_clock.now(),
-					zh = sp.zh, going = vel and dir_word(vel.x, vel.z) or nil }
+					zh = sp.zh, going = vel and dir_word(vel.x, vel.z) or nil, no = ano }
 				saw(d, what .. "（" .. dir_word(op.x - pos.x, op.z - pos.z)
-					.. sight_dist(d) .. "）" .. (vel and "在動" or "停著不動"), op, { sp.zh }, what, vel and Sg.PRI_MOVING or nil)
+					.. sight_dist(d) .. "）" .. (vel and "在動" or "停著不動"), op, { sp.zh }, what, vel and Sg.PRI_MOVING or nil,
+					thing("animal", ano, sp.zh, op, { id = le._id, sp = le._sp }))
 			elseif lvl == Sg.RECOGNIZE then
 				-- 看得出是一隻動物，看不出是哪一種
 				sight["animal_far"] = "遠處的動物"
 				saw_far({ d = d, noun = "動物", unit = "隻", where = where_of(op, d),
-					tail = vel and "在動" or nil, pri = Sg.PRI_MOVING }, op, { "動物" }, "那隻動物那裡")
+					tail = vel and "在動" or nil, pri = Sg.PRI_MOVING }, op, { "動物" }, "那隻動物那裡",
+					far_ref("a:" .. tostring(le._id or le), "動物", op))
 			elseif lvl == Sg.DETECT then
-				far_thing(op, d, vel ~= nil)
+				far_thing(op, d, vel ~= nil, "a:" .. tostring(le._id or le))
 			end
 		elseif op and le.name == "__builtin:item" and le.itemstring ~= "" then
 			-- 地上的東西。大小照那一堆的重量算（island_sight.size_of_kg）：成堆的遠遠看得到，零散的要走近
-			local iname, cnt, used, hw = island_items.parse_stack(le.itemstring)
+			local iname, cnt, used, hw, tool_no = island_items.parse_stack(le.itemstring)
 			if iname then
 				local lvl, d = item_look(pos, op, iname, cnt, cond)
+				local dkey = Rf.key.drop(op, iname)
 				if lvl >= Sg.IDENTIFY then
 					gitem(iname, d)
 					sight[iname] = "地上的" .. island_actors.item_zh(iname)
-					saw(d, "地上有" .. island_items.label(iname, used, hw)
+					-- 號：用過的工具＝那一件自己的號（沒有就發一個、寫回那一件）；其餘＝這一格＋這種東西
+					local tool = not island_items.fresh(used, hw)
+					if tool and not tool_no then
+						tool_no = Rf.fresh()
+						le:set_item(island_items.make_stack(iname, cnt, used, hw, tool_no))
+					end
+					local label = island_items.label(iname, used, hw)
+					saw(d, "地上有" .. label
 						.. (cnt > 1 and ("×" .. cnt) or "")
 						.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. sight_dist(d) .. "）", op,
-						{ island_items.label(iname, used, hw), island_actors.item_zh(iname) }, sight[iname])
+						{ label, island_actors.item_zh(iname) }, sight[iname], nil,
+						thing("drop", tool and tool_no or Rf.heap_no(le, dkey, heap_taken), label, op,
+							{ name = iname, count = cnt, tool = tool }))
 				elseif lvl >= Sg.DETECT then
-					far_thing(op, d, false)
+					far_thing(op, d, false, dkey)
 				end
 			end
 		end
 	end
 
-	-- 貨箱（一格大的東西；走近才看得到裡面）
-	local crate_inside
-	local cpos, cd = crate_seen(pos, cond)
-	if cpos then
-		gkeys[#gkeys + 1] = "crate"
-		sight["crate"] = "貨箱"
-		saw(cd, "一個貨箱（" .. dir_word(cpos.x - pos.x, cpos.z - pos.z) .. "，" .. sight_dist(cd) .. "）", cpos, { "貨箱" })
-		if cd <= CRATE_LOOK_M then
-			local inside = island_crate.contents(cpos)
-			for _, it in ipairs(inside) do
-				gitem(it.name, cd)
-			end
-			crate_inside = island_items.list_zh(inside, true)
-			if #crate_inside == 0 then
-				crate_inside[1] = "（空的）"
-			end
-		end
-	end
-
-	-- 牛車（SPEC §3.5.4）：一格大的東西，看不看得到跟箱籃架櫃同一套（store_seen）；走近才看得到車上有什麼
-	for _, kpos in ipairs(island_crate.all_near(pos, SIGHT.crate_m, island_cart.is_cart)) do
+	-- 牛車（SPEC §3.5.4）：一格大的東西，看不看得到照一格大的東西算（store_seen）；走近才看得到車上有什麼
+	for _, kpos in ipairs(island_crate.all_near(pos, SIGHT.cart_m, island_cart.is_cart)) do
 		if island_actors.store_seen(pos, kpos, cond) then
 			local kd = vector.distance(pos, kpos)
 			gitem(island_cart.NODE, kd)
 			sight[island_cart.NODE] = "牛車"
 			local puller = island_actors.cart_pulled(kpos)
 			local extra = ""
+			-- 牛車會動：號記在車身上（方塊的 meta 跟著車走，island_items/cart.lua）
+			local cart_t = thing("cart", Rf.meta_no(kpos), "牛車", kpos, { cls = "cart", on = "上" })
+			local subs = {}
 			if kd <= CRATE_LOOK_M then
-				local inside = island_crate.contents(kpos)
+				local inside = island_crate.numbered(kpos, Rf.fresh)
 				for _, it in ipairs(inside) do
 					gitem(it.name, kd)
 				end
-				local list = island_items.list_zh(inside, true)
+				local list = stored_lines(cart_t, inside, subs)
 				extra = "，車上" .. (#list > 0 and ("有：" .. table.concat(list, "、")) or "是空的")
 			end
 			saw(kd, "一輛牛車（" .. dir_word(kpos.x - pos.x, kpos.z - pos.z) .. "，" .. sight_dist(kd) .. "）"
 				.. (puller and ("，套著牛" .. (puller == st and "，牽在我手上" or "，有人牽著")) or "，沒有套牛") .. extra,
-				kpos, { "牛車" })
+				kpos, { "牛車" }, nil, nil, cart_t, subs)
 		end
 	end
 	-- 一格大的東西（田、構件、水）現在看得出來的距離，各自夾在掃描範圍裡（sight_r）
@@ -1201,20 +1250,36 @@ function island_actors.snapshot(st)
 		for _, f in ipairs(island_farm.look(pos, range_within(node_t, Sg.RECOGNIZE, cond, NEAR_M, SIGHT.field_m))) do
 			gkeys[#gkeys + 1] = "field"
 			sight["field"] = "田"
-			local label = f[3]:match("^[^：（]+") -- 「田裡的稻」「整好的空田」「枯死的作物」
+			local label = Rf.before(f[3], { "：", "（" }) -- 「田裡的稻」「整好的空田」「枯死的作物」
 			saw(f[1], f[3] .. "，" .. dir_word(f[2].x - pos.x, f[2].z - pos.z)
-				.. dist_word(f[1]) .. "）", f[2], { label, "田" })
+				.. dist_word(f[1]) .. "）", f[2], { label, "田" }, nil, nil,
+				-- 一行講的是一群格子：號＝這一帶＋這種作物（SPEC §4.2「編號」）
+				thing("field", Rf.zone_no("field:" .. label, f[2]), label, f[2]))
 		end
 	end
 
 	-- 擺在地上晾的坯、露天堆燒的柴堆和灰堆（窯和灶是構件，列在下面）：SPEC §4.5「黏土、陶與燒製」
 	-- 看多遠跟身邊一個一個列的構件同一把尺
-	for _, s in ipairs(island_firing.look(pos, sight_r("part", cond))) do
+	local site_subs
+	local function site_fmt(items, p, zh)
+		-- 窯裡、柴堆裡、晾著的每一樣也各有號（那個地方＋那種東西）
+		return stored_lines({ no = Rf.cell_no(p), pos = p, zh = zh or "那裡", on = "裡" }, items, site_subs, true)
+	end
+	site_subs = {}
+	for _, s in ipairs(island_firing.look(pos, sight_r("part", cond), site_fmt)) do
 		for _, k in ipairs(s.keys) do
 			gitem(k, s.d)
 		end
+		-- 這一行裡面的東西：look 一格一格叫 site_fmt，照位置分回各自那一行
+		local subs = {}
+		for _, t in ipairs(site_subs) do
+			if vector.equals(t.store, s.pos) then
+				subs[#subs + 1] = t
+			end
+		end
 		saw(s.d, s.zh .. "（" .. dir_word(s.pos.x - pos.x, s.pos.z - pos.z) .. "，" .. sight_dist(s.d)
-			.. (s.state and ("；" .. s.state) or "") .. "）", s.pos, s.names)
+			.. (s.state and ("；" .. s.state) or "") .. "）", s.pos, s.names, nil, nil,
+			cell_thing("site", s.names[1], s.pos), subs)
 	end
 
 	-- 人造構件（看得見誰蓋了什麼）：由近到遠；太多就只講最近的幾個＋總數
@@ -1226,22 +1291,34 @@ function island_actors.snapshot(st)
 	table.sort(parts, function(a, b)
 		return vector.distance(pos, a) < vector.distance(pos, b)
 	end)
-	for i = 1, math.min(SIGHT.parts_max, #parts) do
+	-- 最近的 parts_max 個之外，伸手搆得到的一律列（SPEC §4.2「上限」）：上限只擠搆不到的
+	local parts_listed = 0
+	for i = 1, #parts do
 		local p = parts[i]
 		local d = vector.distance(pos, p)
+		if i > SIGHT.parts_max and d >= NEAR_M then
+			break
+		end
+		parts_listed = i
 		local ndef = core.registered_nodes[island_nodes.ripen(p)]
 		gkeys[#gkeys + 1] = "shelter"
 		sight["shelter"] = "搭起來的構件"
-		-- 放得了東西的（箱籃架櫃）：走近才看得到裡面、上面有什麼（跟貨箱同一個距離）
+		-- 放得了東西的（貨箱、箱籃架櫃）：走近才看得到裡面、上面有什麼
 		local extra = ""
+		local part_t = cell_thing("part", ndef.description, p, { on = island_crate.inside_zh(p) })
+		local subs = {}
 		if (ndef.groups.crate or 0) > 0 and d <= CRATE_LOOK_M then
-			local inside = island_crate.contents(p)
+			local inside = island_crate.numbered(p, Rf.fresh)
 			for _, it in ipairs(inside) do
 				gitem(it.name, d)
 			end
-			local list = island_items.list_zh(inside, true)
+			local list = stored_lines(part_t, inside, subs)
 			extra = "，" .. island_crate.inside_zh(p) .. "面" .. (#list > 0 and ("有：" .. table.concat(list, "、")) or "是空的")
 		end
+		-- 窯、灶裡擺著的東西（_state_fn 的那一句）：每一樣也有號
+		local state_more = ndef._state_fn and ndef._state_fn(p, function(items)
+			return stored_lines(part_t, items, subs, true)
+		end)
 		-- 木牌：走近才看得清刻了什麼（字照刻的人寫的原樣，不加解讀）
 		if (ndef.groups.sign or 0) > 0 and d <= island_nodes.SIGN.read_m then
 			local text = core.get_meta(p):get_string("text")
@@ -1254,13 +1331,15 @@ function island_actors.snapshot(st)
 			.. (ndef._state_zh and ("，" .. ndef._state_zh) or "")
 			-- 燒著火的構件（灶）：接著講火的樣子（SPEC §3.5.1 添柴）
 			.. ((island_core.fires.is_fire(ndef.name) and ndef._burn_s) and ("，" .. island_nodes.fire_size_zh(p)) or "")
-			.. ((ndef._state_fn and ndef._state_fn(p)) and ("，" .. ndef._state_fn(p)) or "")
+			.. (state_more and ("，" .. state_more) or "")
 			.. extra
 			.. ((ndef._rain_days and island_weather and island_weather.wall_hits(p) > 0)
-				and "，被雨沖得坑坑洞洞" or "") .. "）", p, { ndef.description, "構件" }, ndef.description)
+				and "，被雨沖得坑坑洞洞" or "") .. "）", p, { ndef.description, "構件" }, ndef.description, nil, part_t, subs)
 	end
-	if #parts > SIGHT.parts_max then
-		saw(pr, "附近還有另外 " .. (#parts - SIGHT.parts_max) .. " 個搭起來的構件", parts[SIGHT.parts_max + 1],
+	if #parts > parts_listed then
+		-- 沒一個一個列的：這一行沒有號（它講的不是一樣東西），只附最近那一個的座標
+		saw(pr, "附近還有另外 " .. (#parts - parts_listed) .. " 個搭起來的構件，最近的一個在 "
+			.. Rf.xyz(parts[parts_listed + 1]), parts[parts_listed + 1],
 			{ "構件" }, "搭起來的構件")
 	end
 	-- 遠處搭起來的東西：查構件的登記表（island_core.structures），一處算一個目標，大小＝√構件數。
@@ -1271,10 +1350,12 @@ function island_actors.snapshot(st)
 			local lvl, d = look(pos, site, { size = math.sqrt(site.n) * SIGHT.node_m }, cond, nil, site_o)
 			if lvl >= Sg.RECOGNIZE then
 				sight["site_far"] = "遠處搭起來的構件"
+				local sp = { x = site.x, y = site.y, z = site.z }
 				saw_far({ d = d, noun = "搭起來的構件", unit = "處", where = where_of(site, d) },
-					{ x = site.x, y = site.y, z = site.z }, { "搭起來的構件", "構件" }, "搭起來的構件那裡")
+					sp, { "搭起來的構件", "構件" }, "搭起來的構件那裡",
+					far_ref(Rf.key.place(site) .. ":site", "搭起來的構件", sp))
 			elseif lvl == Sg.DETECT then
-				far_thing(site, d, false)
+				far_thing(site, d, false, Rf.key.place(site) .. ":site")
 			end
 		end
 	end
@@ -1292,7 +1373,9 @@ function island_actors.snapshot(st)
 		local d = vector.distance(pos, fw)
 		gkeys[#gkeys + 1] = "stream"
 		sight["stream"] = "流水"
-		saw(d, dir_word(fw.x - pos.x, fw.z - pos.z) .. sight_dist(d) .. "有流水", fw, { "流水" })
+		-- 一行講的是最近那一格水，人一走就換格：號＝這一帶的流水（SPEC §4.2「編號」）
+		saw(d, dir_word(fw.x - pos.x, fw.z - pos.z) .. sight_dist(d) .. "有流水", fw, { "流水" }, nil, nil,
+			thing("water", Rf.zone_no("fresh", fw), "流水", fw, { water = "fresh" }))
 	end
 	known_spot(st, pos, "well")
 	-- 井（挖到一半的也看得到，挖多深了用「幾個人深」講）
@@ -1307,7 +1390,8 @@ function island_actors.snapshot(st)
 		end
 		gkeys[#gkeys + 1] = "well"
 		saw(d, "一口" .. ndef.description .. "（" .. dir_word(p.x - pos.x, p.z - pos.z)
-			.. sight_dist(d) .. deep .. "）", p, { ndef.description, "井" }, ndef.description)
+			.. sight_dist(d) .. deep .. "）", p, { ndef.description, "井" }, ndef.description, nil,
+			cell_thing("well", ndef.description, p))
 	end
 	-- 炭坑：空的、蓋著土在悶燒的（冒不冒煙、土有沒有被雨沖開，island_items.CHARCOAL.describe）
 	for _, p in ipairs(core.find_nodes_in_area(vector.offset(pos, -wr, -3, -wr), vector.offset(pos, wr, 3, wr),
@@ -1316,14 +1400,15 @@ function island_actors.snapshot(st)
 		local what, state = island_items.CHARCOAL.describe(p)
 		gkeys[#gkeys + 1] = "charcoal_pit"
 		saw(d, what .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. sight_dist(d)
-			.. (state and ("，" .. state) or "") .. "）", p, { "炭坑" })
+			.. (state and ("，" .. state) or "") .. "）", p, { "炭坑" }, nil, nil, cell_thing("pit", "炭坑", p))
 	end
 	local sw = island_actors.water_near(pos, wr, island_actors.SEAW, wdy)
 	if sw then
 		local d = vector.distance(pos, sw)
 		gkeys[#gkeys + 1] = "sea"
 		sight["sea"] = "大海"
-		saw(d, dir_word(sw.x - pos.x, sw.z - pos.z) .. sight_dist(d) .. "是大海", sw, { "大海", "海" }, "大海")
+		saw(d, dir_word(sw.x - pos.x, sw.z - pos.z) .. sight_dist(d) .. "是大海", sw, { "大海", "海" }, "大海", nil,
+			thing("water", Rf.no("sea"), "大海", sw, { water = "sea" }))
 	end
 	-- 遠處的地形（SPEC §4.2）：一種一句。身邊已經講過的流水、大海不重複。
 	-- 不算「一路走下去時看到的新東西」：山和海一直都在，不該讓人走一段就停一次
@@ -1338,11 +1423,17 @@ function island_actors.snapshot(st)
 		end
 		if not skip then
 			local d = lm.dist and math.max(0, lm.dist) or vector.distance(pos, lm)
-			land_txt[#land_txt + 1] = LANDMARK_ZH[lm.key] .. "在" .. dir_word(lm.x - pos.x, lm.z - pos.z)
-				.. "，" .. sight_dist(d)
+			-- 號：大海只有一個；溪＝那一帶的流水（走近了「看到」欄是同一個號）；其餘＝那一帶的那種地形
+			local lp = { x = lm.x, y = lm.y, z = lm.z }
+			local lno = lm.key == "sea" and Rf.no("sea") or lm.key == "stream" and Rf.zone_no("fresh", lp)
+				or Rf.no(Rf.key.landmark(lm.key, lp))
+			local lt = Rf.add(reg, thing(lm.key == "sea" and "water" or lm.key == "stream" and "water" or "landmark",
+				lno, LANDMARK_ZH[lm.key], lp, { col = "遠處", recalled = true }))
+			lt.line = LANDMARK_ZH[lm.key] .. "在" .. dir_word(lm.x - pos.x, lm.z - pos.z) .. "，" .. sight_dist(d)
+			land_txt[#land_txt + 1] = Rf.line(lt, lt.line)
 			-- 「遠處」欄的每一行也登記：走路的對象寫它就朝那裡走（SPEC §4.2「走路都認得」）
 			land_at[#land_at + 1] = { line = land_txt[#land_txt],
-				place = place_of({ x = lm.x, y = lm.y, z = lm.z }, LANDMARK_NAMES[lm.key]) }
+				place = place_of(lp, LANDMARK_NAMES[lm.key]) }
 		end
 	end
 	-- 火：看得出是火的是「一堆火」；其餘的夜裡是火光、白天是煙（同一個方位、同樣遠近的併成一句）
@@ -1355,14 +1446,16 @@ function island_actors.snapshot(st)
 		-- 燒東西的火堆（石灰堆）近看得出是什麼（節點資料的 _fire_zh），不只是「一堆火」
 		local fzh = (core.registered_nodes[core.get_node(fire).name] or {})._fire_zh
 		saw(d, "有" .. (fzh or "一堆火") .. "在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. sight_dist(d)
-			.. (fzh and "" or ("，" .. island_nodes.fire_size_zh(fire))), fire, { "火" }, "火")
+			.. (fzh and "" or ("，" .. island_nodes.fire_size_zh(fire))), fire, { "火" }, "火", nil,
+			cell_thing("fire", fzh or "火", fire))
 	end
 	-- 延燒中的火（SPEC §3.5.4）：只講在哪、燒的是什麼
 	if wild then
 		sight["wildfire"] = "延燒的火"
 		gkeys[#gkeys + 1] = "wildfire"
 		saw(wild.d, dir_word(wild.pos.x - pos.x, wild.pos.z - pos.z) .. sight_dist(wild.d)
-			.. "有一片火在燒，燒的是" .. table.concat(wild.fuels, "、"), wild.pos, { "火" }, "火")
+			.. "有一片火在燒，燒的是" .. table.concat(wild.fuels, "、"), wild.pos, { "火" }, "火", nil,
+			thing("fire", Rf.zone_no("wildfire", wild.pos), "一片火", wild.pos))
 	end
 	local said = {}
 	for _, f in ipairs(fires_far) do
@@ -1372,7 +1465,11 @@ function island_actors.snapshot(st)
 		sight[f.kind] = zh[1]
 		if not said[line] then
 			said[line] = true
-			saw(f.d, line, f.pos, { zh[1] }, "有" .. zh[1] .. "的地方")
+			-- 遠處的火光、煙：號＝那一堆火那一格（走近了看得出是一堆火時是同一個號）；延燒的＝那一帶
+			local wildf = f.kind == "wild_glow" or f.kind == "wild_smoke"
+			saw(f.d, line, f.pos, { zh[1] }, "有" .. zh[1] .. "的地方", nil,
+				thing("fire", wildf and Rf.zone_no("wildfire", f.pos) or Rf.cell_known(f.pos, "fire"), zh[1], f.pos,
+					{ far_fire = true, recalled = true }))
 		end
 	end
 	if fire_now then
@@ -1380,23 +1477,30 @@ function island_actors.snapshot(st)
 		-- 最後看到火的地方（SPEC §4.2）：離開視線後方位欄還講得出來
 		st.fire_seen = { x = fire_now.pos.x, y = fire_now.pos.y, z = fire_now.pos.z, t = island_clock.now(),
 			zh = fire_now.kind and FAR_FIRE_ZH[fire_now.kind][1] or "火" }
+		-- 記得的那一堆火的號（方位欄印它）
+		st.fire_seen.no = (fire_now == wild or fire_now.kind == "wild_glow" or fire_now.kind == "wild_smoke")
+			and Rf.zone_no("wildfire", fire_now.pos) or Rf.cell_known(fire_now.pos, "fire")
 	end
 	-- 方位欄：認得的地方各在哪一邊
 	-- 跟「看到」欄一樣，每一句講的地方和叫法都登記：走路的對象寫那個叫法就走得回去（SPEC §4.2「走路都認得」）
 	local places, recall = {}, {}
-	local function knew(text, p, names, zh)
+	-- ref＝記得的那樣東西（號是它本來的號；座標是記得的地方，不是它現在在哪）
+	local function knew(text, p, names, zh, ref)
+		if ref then
+			ref.recalled, ref.col, ref.line = true, "方位", text
+			Rf.add(reg, ref)
+			text = Rf.line(ref, text)
+		end
 		places[#places + 1] = text
 		recall[#recall + 1] = { line = text, place = { pos = p, names = names, zh = zh or names[1] } }
 	end
-	if st.crate then
-		-- 跟「看到」欄同一把尺（dist_word）：那一欄說幾步外，這裡就不說就在旁邊
-		local d = vector.distance(pos, st.crate)
-		knew(d < NEAR_M and "我們的貨箱就在旁邊"
-			or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z) .. "，" .. far_word(d)),
-			st.crate, { "我們的貨箱", "貨箱" })
-	elseif st.origin then
+	-- 上岸的地方：他自己走過的路，知道大概在哪（SPEC §4.2「方位」欄）。開局時人站在海裡、還沒上過岸，
+	-- 這一句要等他第一次走到不泡水的地方才有（st.origin 那時才記）。貨箱在哪不在這裡講：
+	-- 它跟別的箱籃架櫃一樣會被搬走，看得到才列在「看到」欄，看不到之後記不記得是他自己的事
+	if st.origin then
 		knew("上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
-			.. far_word(vector.distance(pos, st.origin)), st.origin, { "上岸的地方" })
+			.. far_word(vector.distance(pos, st.origin)), st.origin, { "上岸的地方" }, nil,
+			thing("place", Rf.no(Rf.key.place(st.origin)), "上岸的地方", st.origin))
 	end
 	-- 流水、井還看得到的時候「看到」欄已經有了，這裡只講看不到之後
 	for _, k in ipairs({ { "stream", "看過流水的地方" }, { "well_seen", "看過井的地方" } }) do
@@ -1404,7 +1508,9 @@ function island_actors.snapshot(st)
 		-- 遠遠看到的溪（「遠處」欄）也算還看得到
 		if m and vector.distance(pos, m) > wr and not (k[1] == "stream" and stream_in_view) then
 			knew(k[2] .. "在" .. dir_word(m.x - pos.x, m.z - pos.z) .. "，" .. far_word(vector.distance(pos, m)),
-				m, { k[2] })
+				m, { k[2] }, nil,
+				k[1] == "stream" and thing("water", Rf.zone_no("fresh", m), k[2], m, { water = "fresh" })
+					or thing("well", Rf.cell_known(m, "well"), k[2], m))
 		end
 	end
 	-- 最後看到的人：認得、現在不在視線裡的，講他親眼看到的最後位置
@@ -1432,7 +1538,8 @@ function island_actors.snapshot(st)
 		knew("最後看到" .. label .. "是在"
 			.. dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)
 			.. (rec.going and ("，那時他正往" .. rec.going .. "走") or "")
-			.. (rec.looks and ("，那時他看起來" .. rec.looks) or ""), rec, { label }, "最後看到" .. label .. "的地方")
+			.. (rec.looks and ("，那時他看起來" .. rec.looks) or ""), rec, { label }, "最後看到" .. label .. "的地方",
+			thing("person", Rf.no(Rf.key.person(gone[i].id)), label, { x = rec.x, y = rec.y, z = rec.z }, { id = gone[i].id }))
 	end
 	-- 看過的遺體（認得出是誰的）：現在不在視線裡的，講它在哪
 	local bodies = {}
@@ -1441,14 +1548,17 @@ function island_actors.snapshot(st)
 			bodies[#bodies + 1] = { vector.distance(pos, rec), st.known[id] .. "的遺體在"
 				.. (vector.distance(pos, rec) < 6 and "這附近"
 					or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(vector.distance(pos, rec)))),
-				rec, st.known[id] }
+				rec, st.known[id], id }
 		end
 	end
 	table.sort(bodies, function(a, b)
 		return a[1] < b[1]
 	end)
 	for i = 1, math.min(SEEN_MAX, #bodies) do
-		knew(bodies[i][2], bodies[i][3], { bodies[i][4] .. "的遺體", bodies[i][4] }, bodies[i][4] .. "的遺體那裡")
+		local bp = bodies[i][3]
+		knew(bodies[i][2], bp, { bodies[i][4] .. "的遺體", bodies[i][4] }, bodies[i][4] .. "的遺體那裡",
+			thing("remains", Rf.no(Rf.key.remains(bodies[i][5])), bodies[i][4] .. "的遺體", { x = bp.x, y = bp.y, z = bp.z },
+				{ id = bodies[i][5] }))
 	end
 	-- 最後看到的動物：一種記最近那一次，過了一天就不講了
 	local beasts = {}
@@ -1467,7 +1577,9 @@ function island_actors.snapshot(st)
 		local d = vector.distance(pos, rec)
 		knew("最後看到" .. rec.zh .. "是在"
 			.. (d < 6 and "這附近" or (dir_word(rec.x - pos.x, rec.z - pos.z) .. "，" .. far_word(d)))
-			.. (rec.going and ("，那時牠往" .. rec.going .. "跑") or ""), rec, { rec.zh }, "最後看到" .. rec.zh .. "的地方")
+			.. (rec.going and ("，那時牠往" .. rec.going .. "跑") or ""), rec, { rec.zh }, "最後看到" .. rec.zh .. "的地方",
+			-- 舊存檔裡記得的動物沒有號：這一行就沒有號（下次再看到就有了）
+			rec.no and thing("animal", rec.no, rec.zh, { x = rec.x, y = rec.y, z = rec.z }) or nil)
 	end
 	-- 最後看到的火：現在看不到任何火才講。過了一天、或人已經走到那裡卻沒有火，就不再記得
 	local fs = st.fire_seen
@@ -1477,7 +1589,8 @@ function island_actors.snapshot(st)
 			st.fire_seen = nil
 		else
 			knew("最後看到" .. fs.zh .. "是在" .. dir_word(fs.x - pos.x, fs.z - pos.z)
-				.. "，" .. far_word(d), fs, { fs.zh, "火" }, "最後看到" .. fs.zh .. "的地方")
+				.. "，" .. far_word(d), fs, { fs.zh, "火" }, "最後看到" .. fs.zh .. "的地方",
+				fs.no and thing("fire", fs.no, fs.zh, { x = fs.x, y = fs.y, z = fs.z }) or nil)
 		end
 	end
 	if #places == 0 then
@@ -1489,11 +1602,13 @@ function island_actors.snapshot(st)
 		local land = island_actors.shore_near(pos, range_within(node_t, Sg.RECOGNIZE, cond, SHORE_MIN, SHORE_NEAR))
 		if land then
 			saw(0, "露出水面的岸在" .. dir_word(land.x - pos.x, land.z - pos.z)
-				.. dist_word(vector.distance(pos, land)), land, { "岸" }, nil, Sg.PRI_PERSON)
+				.. dist_word(vector.distance(pos, land)), land, { "岸" }, nil, Sg.PRI_PERSON,
+				thing("ground", Rf.no(Rf.key.ground("岸", land)), "岸", land))
 		elseif island_seen(pos, cond) then
 			-- 島中央的山有 150 公尺高，在海上看得到（島心在原點，D27）
 			saw(0, "看得到島，在" .. dir_word(-pos.x, -pos.z) .. "很遠的地方", { x = 0, y = pos.y, z = 0 }, { "島" },
-				nil, Sg.PRI_PERSON)
+				nil, Sg.PRI_PERSON, thing("landmark", Rf.no(Rf.key.landmark("island")), "島", { x = 0, y = pos.y, z = 0 },
+					{ recalled = true }))
 		else
 			saw(0, "四周都是水，看不到岸", false, nil, nil, Sg.PRI_PERSON)
 		end
@@ -1503,21 +1618,77 @@ function island_actors.snapshot(st)
 	for _, e in ipairs((Sg.pick(Sg.group(far), SIGHT.far_max))) do
 		seen[#seen + 1] = e
 	end
+	-- 伸手搆得到的一律留著（SPEC §4.2「上限」）：上限只擠搆不到的——留下來的才有號，擠掉搆得到的等於他摸得到卻指不了
+	local at_hand = 0
+	for _, e in ipairs(seen) do
+		if e[1] < NEAR_M then
+			e[3], at_hand = PRI_AT_HAND, at_hand + 1
+		end
+	end
 	local seen_txt = {}
 	st.sight_at = {} -- 這一份「看到」欄每一行講的地方（走路的對象用；測試也拿它查有沒有漏登記）
-	for i, e in ipairs((Sg.pick(seen, SIGHT.seen_max))) do
-		seen_txt[i] = e[2]
-		st.sight_at[i] = { line = e[2], place = e[4] }
+	for i, e in ipairs((Sg.pick(seen, math.max(SIGHT.seen_max, at_hand)))) do
+		local text = e[2]
+		-- 這一行留下來了：它講的那樣東西、裡面的每一樣，登記進這一份快照的號
+		local ref = e[5] or (e[4] and e[4].thing)
+		if ref then
+			ref.col, ref.line = ref.col or "看到", text
+			Rf.add(reg, ref)
+			text = Rf.line(ref, text)
+		end
+		for _, sub_t in ipairs(e[6] or {}) do
+			Rf.add(reg, sub_t)
+		end
+		seen_txt[i] = text
+		st.sight_at[i] = { line = text, place = e[4] }
 	end
+	st.far_nos = far_now
 	st.far_at = land_at -- 「遠處」欄每一行講的地方
 	st.recall_at = recall
-
-	-- 工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
-	local held = island_items.list_zh(st.held, nil, true) -- 穿戴類的註明穿著沒有（SPEC §3.5.1「穿戴」）
-	held[#held + 1] = island_actors.carried_carcass_zh(st) -- 扛著的屍體（SPEC §3.6）
+	-- 身上的每一行（SPEC §4.2）：沒用過的同一種併成一行（這個人＋這種東西一個號；穿著的與沒穿的分開），
+	-- 用過的工具一件一行、一件一個號，號跟著那一件走。工具看得出用了多少（「斧頭（用舊了 4/10）」；SPEC §4.6）
+	local held = {}
+	do
+		local order, by = {}, {}
+		for _, it in ipairs(st.held) do
+			local tool = not island_items.fresh(it.used, it.hw)
+			local k = tool and ("#" .. Rf.tool_no(it)) or (it.name .. (it.worn and ":worn" or ""))
+			local t = by[k]
+			if not t then
+				local label = island_items.label(it.name, it.used, it.hw)
+				local note = island_items.worn_note(it) -- 穿戴類的註明穿著沒有（SPEC §3.5.1「穿戴」）
+				t = thing("held", tool and it.no or Rf.no(Rf.key.held(me_no, it.name, it.worn)),
+					label, pos, { name = it.name, owner = st.id, tool = tool, worn = it.worn and true or nil, count = 0,
+						col = "身上", label = note and (label .. "〔" .. note .. "〕") or label })
+				by[k] = t
+				order[#order + 1] = t
+			end
+			t.count = t.count + (it.count or 1)
+		end
+		for i, t in ipairs(order) do
+			t.line = t.label .. (t.count > 1 and ("×" .. t.count) or "")
+			t.pos = nil -- 身上的東西不附座標（就在自己身上）
+			Rf.add(reg, t)
+			held[i] = Rf.line(t, t.line)
+		end
+	end
+	local carcass_zh = island_actors.carried_carcass_zh(st) -- 扛著的屍體（SPEC §3.6）
+	if carcass_zh then
+		local t = Rf.add(reg, thing("carcass", carcass_no(st.carcass), island_carcass.describe(st.carcass,
+			island_carcass.stage_of(st.carcass)), nil, { id = st.carcass.id, sp = st.carcass.sp, col = "身上",
+			carried = st.id, line = carcass_zh }))
+		held[#held + 1] = Rf.line(t, carcass_zh)
+	end
 	local carrying = island_family.carrying_text(st, st)
 	if carrying then
-		held[#held + 1] = carrying
+		-- 抱著的孩子是人：印他的號（好幾個就照順序都印）
+		local tags = {}
+		for _, c in ipairs(island_family.carried(st)) do
+			local t = Rf.add(reg, thing("person", Rf.no(Rf.key.person(c.id)), st.known[c.id] or island_family.stranger_word(c),
+				nil, { id = c.id, col = "身上", line = carrying }))
+			tags[#tags + 1] = Rf.tag(t.no)
+		end
+		held[#held + 1] = table.concat(tags, " ") .. " " .. carrying
 	end
 
 	-- write_json 會把空 table 寫成 null；給模型看的輸入必須明確（SPEC §4.2）
@@ -1551,17 +1722,24 @@ function island_actors.snapshot(st)
 		body_feel[#body_feel + 1] = f
 	end
 	-- 「自己」欄（SPEC §4.2）：初始事實。沒有這些資料的（測試假人）就沒有這一欄
+	-- 第一行印自己的編號與腳下那一格（SPEC §4.2「自己」欄，D70）：替自己止血寫它；擺、挖、生火要算落點，得知道自己在哪
+	local self_t = Rf.add(reg, thing("self", me_no, "自己", pos, { id = st.id, col = "自己" }))
 	local me
+	if not st.sex then
+		me = { Rf.line(self_t, st.name or "") } -- 沒有這些資料的（測試假人）只有這一行
+	end
 	if st.sex then
-		me = { ("%s，%s，%s"):format(st.named == false and "還沒有名字" or st.name, st.sex, island_actors.age_text(st)) }
+		me = { Rf.line(self_t, ("%s，%s，%s"):format(st.named == false and "還沒有名字" or st.name, st.sex,
+			island_actors.age_text(st))) }
+		self_t.line = me[1]
 		if st.relation and st.relation ~= "" then
 			me[#me + 1] = st.relation
 		end
 		if st.cargo_known then
-			me[#me + 1] = "出發時船上帶的東西（都裝在貨箱裡）：" .. st.cargo_known
+			me[#me + 1] = "出發時船上帶的東西（卸下船時都裝在貨箱裡）：" .. st.cargo_known
 		end
 		if st.stock_known then
-			me[#me + 1] = "船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：" .. st.stock_known
+			me[#me + 1] = "船上帶來的牲口（活的，不在貨箱裡；卸下船時放在貨箱旁，沒有拴）：" .. st.stock_known
 		end
 		if st.mates and #st.mates > 0 then
 			local years, list = island_clock.years_since_landing(), {}
@@ -1584,11 +1762,18 @@ function island_actors.snapshot(st)
 	if st.note and not danger then
 		wake = (st.wake and (st.wake .. "；") or "") .. st.note
 	end
-	local ground_txt, ground_where
+	local ground_txt, ground_where, ground_marks
 	if not st.in_water or st.on_bottom then
-		ground_txt, ground_where = terrain(pos,
+		ground_txt, ground_where, ground_marks = terrain(pos,
 			range_within(node_t, Sg.RECOGNIZE, cond, TERRAIN_MIN_RANGE, WALK_STEP))
 	end
+	-- 地勢欄講到的每一格地（腳下、別種地面、深水、陡升、陡降）：號＝那一帶的那種地（SPEC §4.2「編號」），座標是地面那一格
+	for _, m in ipairs(ground_marks or {}) do
+		local t = Rf.add(reg, thing("ground", Rf.no(Rf.key.ground(m.zh, m.pos)), m.zh, m.pos,
+			{ col = "地勢", line = ground_txt[m.i], recalled = true }))
+		ground_txt[m.i] = Rf.line(t, ground_txt[m.i])
+	end
+	st.refs_seen = reg
 	st.ground_seen = ground_where
 	st.sight = sight
 	-- 「通則」欄（SPEC §4.2、附錄 G）：物品附整條（附過的隔一陣子才再附），其餘各一句。
@@ -1609,7 +1794,6 @@ function island_actors.snapshot(st)
 		["看到"] = or_none(seen_txt),
 		["地勢"] = ground_txt,
 		["遠處"] = #land_txt > 0 and land_txt or nil,
-		["貨箱裡"] = crate_inside,
 		["通則"] = guide_lines,
 		["查到的通則"] = st.guide_recent and #st.guide_recent > 0 and st.guide_recent or nil,
 		["方位"] = places,
@@ -1640,73 +1824,25 @@ end
 
 -- ------------------------------------------------------------------
 -- 意圖 → 動作（模型輸出永遠是資料；做不做得到由這裡裁定）
+-- 對象一律寫編號（SPEC §4.3「對象怎麼寫」，D70）：欄位用 island_refs.query 解；寫得不對、不在手邊＝
+-- 照實回報、什麼都不做。世界不替他挑對象、不補步驟、不換動作；帶人走路的只有 walk。
 -- ------------------------------------------------------------------
-local function parse_tree_ref(s)
-	local x, z = s:match("樹#(-?%d+),(-?%d+)")
-	if x then
-		return tonumber(x), tonumber(z)
-	end
+local S = island_refs.say
+
+local function trim(s)
+	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
 
--- 對象欄拆成「東西的名字」和「幾個」：「米 20」「20斤米」「原木×2」「漁網」
-local function parse_item_ref(text)
-	text = text or ""
-	local n = tonumber(text:match("%d+"))
-	local name = text:gsub("%d+", ""):gsub("×", ""):gsub("[xX%s]", "")
-	return name, n
+local function idle(st, wake)
+	st.wake = wake
+	st.act = { kind = "idle" }
 end
 
--- 對象裡有沒有提到貨箱；回傳去掉那些字之後的對象（「米 2 貨箱」→「米 2」、「貨箱裡的水囊」→「水囊」）
--- 自己做的箱、籃、袋、架、櫃也一樣（「米 竹籃」「曬架上的魚」）：第三個回傳值＝指名的是哪一種方塊
--- （寫了好幾種就認最後面那一個：「把竹籃放進貨箱」放東西的地方是貨箱）；只寫「箱子」「箱」＝哪一種都行（nil）
-local store_names
-local function split_crate(text)
-	text = text or ""
-	if not store_names then
-		store_names = {}
-		for name, def in pairs(core.registered_nodes) do
-			if def.groups and (def.groups.crate or 0) > 0 then
-				store_names[#store_names + 1] = { name = name, zh = def.description }
-			end
-		end
-	end
-	local kind, zh, at
-	for _, s in ipairs(store_names) do
-		local from, last = 1, nil
-		while true do
-			local i = text:find(s.zh, from, true)
-			if not i then
-				break
-			end
-			last, from = i, i + 1
-		end
-		if last and (not at or last > at) then
-			kind, zh, at = s.name, s.zh, last
-		end
-	end
-	if not kind and not text:find("箱", 1, true) then
-		return text, false
-	end
-	local words = { "放進", "放到", "貨箱裡的", "箱子裡的", "貨箱裡", "箱子裡", "貨箱", "箱子", "箱" }
-	if kind and kind ~= island_crate.NODE then
-		-- 只拿掉指名的那一種的名字：「把竹籃放進貨箱」的「竹籃」是要放的東西，要留著
-		words = { "放進", "放到", zh .. "裡面的", zh .. "上面的", zh .. "裡的", zh .. "上的",
-			zh .. "裡面", zh .. "上面", zh .. "裡", zh .. "上", zh }
-	end
-	for _, w in ipairs(words) do
-		local i, j = text:find(w, 1, true)
-		while i do
-			text = text:sub(1, i - 1) .. text:sub(j + 1)
-			i, j = text:find(w, 1, true)
-		end
-	end
-	return text, true, kind
-end
--- near 用的篩選：只要指名的那一種（沒指名＝都行）
-local function store_kind(kind)
-	return kind and function(p)
-		return core.get_node(p).name == kind
-	end or nil
+-- 欄位寫的那一個號在這一次輸入裡登記的是什麼（只查登記，不問它還在不在）。
+-- 扛在身上的屍體沒有位置，island_refs.where 對它回 nil（會被當成「已經不在了」），所以要先用這個認出來
+local function peek(st, intent, field)
+	local nos = island_refs.parse_nos(intent[field])
+	return #nos == 1 and st.refs and st.refs[nos[1]] or nil
 end
 
 -- 走到一樣東西旁邊要站的位置（離它 standoff 公尺）；已經在旁邊回 nil
@@ -1720,110 +1856,6 @@ function island_actors.side_of(pos, at, standoff)
 	return { x = at.x + dx / d * standoff, y = pos.y, z = at.z + dz / d * standoff }
 end
 side_of = island_actors.side_of
--- 貨箱已經「就在旁邊」（NEAR_M，跟快照同一把尺）＝不用走，回 nil
-local function crate_side(pos, cpos)
-	if vector.distance(pos, cpos) < NEAR_M then
-		return nil
-	end
-	return side_of(pos, cpos, CRATE_STANDOFF)
-end
-
--- 構件的叫法：拿得起來的構件跟物品同一套（含配方名稱）；就地砌的、門開著的樣子沒有物品那一筆，用方塊自己的名字
-local part_entry_list
-local function part_entries()
-	if not part_entry_list then
-		local by_key, names = {}, {}
-		for _, e in ipairs(island_actors.item_entries()) do
-			by_key[e.key] = e
-		end
-		for name, def in pairs(core.registered_nodes) do
-			if def.groups and (def.groups.buildpart or 0) > 0 then
-				names[#names + 1] = name
-			end
-		end
-		table.sort(names)
-		part_entry_list = {}
-		for _, name in ipairs(names) do
-			part_entry_list[#part_entry_list + 1] = by_key[name]
-				or { key = name, names = { core.registered_nodes[name].description } }
-		end
-	end
-	return part_entry_list
-end
-
--- 地上對象指的那一堆（SPEC §4.3「對象怎麼認」）；對象空白＝最近的那一堆。回傳位置與物品 id
--- strict＝對象裡要有那樣東西的完整名字才算（走路用：「水」是去溪邊，不是去水囊那裡）。
--- 只找看得到的（跟「看到」欄同一套距離與光線，SPEC §4.3「自動走過去」）；r＝最遠找多遠（公尺）
-local ITEM_REACH_M = CRATE_REACH_M -- 拿取：這麼近、看得到的地上的東西會自己走過去（公尺；跟貨箱同一個距離）
-local function nearest_item_drop(pos, want, strict, r)
-	local drops = {}
-	local cond = sight_cond()
-	for _, o in ipairs(core.get_objects_inside_radius(pos, r or ITEM_REACH_M)) do
-		local le = o:get_luaentity()
-		local op = o:get_pos()
-		if op and le and le.name == "__builtin:item" and le.itemstring ~= "" then
-			local iname, cnt = island_items.parse_stack(le.itemstring)
-			if iname and item_seen(pos, op, iname, cnt, cond) then
-				drops[#drops + 1] = { at = op, name = iname, d = vector.distance(pos, op) }
-			end
-		end
-	end
-	table.sort(drops, function(a, b) return a.d < b.d end)
-	if want == "" then
-		return drops[1] and drops[1].at, drops[1] and drops[1].name
-	end
-	local keys = {}
-	for i, dr in ipairs(drops) do
-		keys[i] = dr.name
-	end
-	local i = island_actors.pick_named(want, island_actors.item_entries(), keys, { strict = strict })
-	if i then
-		return drops[i].at, drops[i].name
-	end
-end
-
--- 對象欄講的是哪個認得的人（只能用自己記得的稱呼指認）
-local function find_person(st, text)
-	if not text or text == "" then
-		return nil
-	end
-	-- 一模一樣的先；其次對象裡出現的稱呼取最長的（「陳阿福」不會認成叫「阿福」的另一個人）
-	local best, blen
-	for _, other in pairs(island_actors.all()) do
-		local label = st.known[other.id]
-		if label and other.id ~= st.id then
-			if label == text then
-				return other
-			elseif text:find(label, 1, true) and (not blen or #label > blen) then
-				best, blen = other, #label
-			end
-		end
-	end
-	return best
-end
-island_actors.find_person = find_person
-
--- 這個人已經死了、而且說話的人親眼認出過他的遺體（SPEC §4.3 說話、給）：
--- 世界照他知道的事實講「已經死了」，不再用對活人的講法（「不在聽得到的地方」）。
--- 還沒看過遺體的人不知道他死了，照舊去找、找不到（世界不替他揭曉）
--- 回傳他的稱呼；不是這種情況＝nil。重開機後死者已不在角色表裡，所以照「看過的遺體」那張表認稱呼
-local function known_dead(st, text)
-	if not text or text == "" or not st.dead_seen then
-		return nil
-	end
-	local alive = find_person(st, text)
-	if alive and not alive.dead then
-		return nil -- 對象指的是活著的人（稱呼互相包住時，活人那個更貼）
-	end
-	local best
-	for id in pairs(st.dead_seen) do
-		local label = st.known[id]
-		if label and text:find(label, 1, true) and (not best or #label > #best) then
-			best = label
-		end
-	end
-	return best
-end
 
 -- 朝 (ux,uz) 走 maxd 公尺，碰到深水之前能走多遠（公尺）、是不是被水擋下來的
 local function dry_reach(st, pos, ux, uz, maxd, swim)
@@ -1838,14 +1870,17 @@ local function dry_reach(st, pos, ux, uz, maxd, swim)
 	return maxd, false
 end
 
--- 走向一個認得的人（小腦）：看得到就走向他，看不到就走向最後看到他的地方。
+-- 走向一個人（小腦；只有 walk 用：帶人走路的只有這一個動作，D70）：
+-- 看得到就走向他，看不到就走向最後看到他的地方（他知道的那個位置）。
 -- 一次走一段，走完把同一個意圖再落地一次（他可能動了、可能出現在視線裡）。
 -- 回傳 "here"＝他已經就在旁邊（NEAR_M）；"going"＝安排好了（或已經回報走不了）；
--- "lost"＝到了最後看到他的地方卻沒看到；"unknown"＝不知道他在哪。走過去停在他前面 PERSON_STANDOFF_M
+-- "lost"＝到了最後看到他的地方卻沒看到；"unknown"＝不知道他在哪。走過去停在他前面 PERSON_STANDOFF_M。
+-- intent.swim＝明講要游（SPEC §4.3 移動）：深水不擋
 local APPROACH_LEGS = 16 -- 最多接幾段（一段 25 m；16 段＝400 m）
 local function approach(st, pos, other, intent)
-	local label = st.known[other.id] or island_family.stranger_word(other)
-	local op = island_actors.pos_of(other)
+	-- other 可以只有 id（walk 走向「方位」欄記得的人，而那個人已經不在角色表裡）
+	local label = st.known[other.id] or other.obj and island_family.stranger_word(other) or "那個人"
+	local op = other.obj and island_actors.pos_of(other)
 	local goal, near
 	if op and sees_person(st, pos, other, op, sight_cond()) then
 		if vector.distance(pos, op) < NEAR_M then
@@ -1876,7 +1911,7 @@ local function approach(st, pos, other, intent)
 	local ox, oz = goal.x - pos.x, goal.z - pos.z
 	local d = math.sqrt(ox * ox + oz * oz)
 	local step = math.min(d - near, WALK_STEP)
-	local can, wet = dry_reach(st, pos, ox / d, oz / d, step)
+	local can, wet = dry_reach(st, pos, ox / d, oz / d, step, intent.swim)
 	if can < 1 then
 		st.wake = "往" .. label .. "那邊是深水，沒有往前走"
 		st.act = { kind = "idle" }
@@ -1899,98 +1934,781 @@ local function approach(st, pos, other, intent)
 	return "going"
 end
 
-island_actors.approach = approach
--- 走向 known_spot 找到的地方（SPEC §4.3「自動走過去」）：
--- 看得到＝走到它旁邊（go_beside；kinds、zh 同 go_beside），到了搆得到就做 then_act；
--- 記得的、遠處才看得到的＝朝那裡走一段（最多 WALK_STEP，停在離它 STANDOFF_M 的地方），
--- 走完 redo(st2) 從頭再判斷一次——看得到了就走到旁邊，不在了 known_spot 會忘掉它、照實回報
-local function go_known(st, pos, where, kinds, zh, then_act, redo)
-	if where.seen then
-		go_beside(st, pos, where.pos, kinds, zh, then_act)
-		return
+-- ------------------------------------------------------------------
+-- 說話（SPEC §4.3 說話）：to 寫那個人的編號；不寫＝對著四周說。
+-- 對聽不到的人照說、不走過去，回報他在哪（D70，Ken Q10）。
+-- solo＝專程說話（speak）；別的動作順帶說的話（邊做邊說）to 是那個動作自己的欄位，
+-- 只有它指的是人的時候才當成「對他說」，指的不是人、寫得不對＝對四周說，欄位的毛病由那個動作自己回報。
+-- 回傳 true＝事情到此為止（專程說話、或話沒說出口）
+-- ------------------------------------------------------------------
+local HEARD_NOT = "不在聽得到的地方"
+local function speak(st, intent, pos, solo)
+	local q = island_refs.query(st, intent, "speak")
+	local whom = q:to({ optional = true })
+	if q.err then
+		if solo then
+			q:fail() -- 寫了字沒有編號、號不在這一次輸入裡：話沒說出口
+			return true
+		end
+		whom = nil
 	end
-	local goal = where.pos
-	local ox, oz = goal.x - pos.x, goal.z - pos.z
-	local d = math.sqrt(ox * ox + oz * oz)
-	local step = math.min(d - STANDOFF_M, WALK_STEP)
-	st.fetch_legs = (st.fetch_legs or 0) + 1
-	if st.fetch_legs > APPROACH_LEGS or step < 0.5 then
-		-- step 不夠＝水平上已經到了、只是高低差大（known_spot 量的是直線距離，還沒把它忘掉）
-		st.wake = step < 0.5 and ("已經在" .. where.zh .. "了") or ("走了好長一段路，還是沒走到" .. where.zh)
-		st.act = { kind = "idle" }
-		return
+	local personish = whom and (whom.kind == "person" or whom.kind == "far")
+	if whom and (whom.kind == "self" or not solo and not personish) then
+		whom = nil -- 對自己說＝自言自語
 	end
-	local can, wet = dry_reach(st, pos, ox / d, oz / d, step)
-	if can < 1 then
-		st.wake = "往" .. where.zh .. "是深水，沒有往前走"
-		st.act = { kind = "idle" }
-		return
+	-- 他（方位欄記得的人也算：人其實就在聽得到的地方，聽到了就是聽到了）
+	local other = whom and whom.kind == "person" and island_refs.person(whom) or nil
+	local n, heard_by = island_actors.do_speak(st, (intent.say or "") ~= "" and intent.say or "……", other, intent.introduce_as)
+	-- 說完之後照實講：他寫的那個對象聽到了沒有、在哪
+	local tail
+	if whom and not (other and heard_by[other.id]) then
+		local p = island_refs.where(whom)
+		if whom.kind == "person" and whom.recalled then
+			tail = S.last_seen(whom, pos, whom.pos, HEARD_NOT)
+		elseif personish and p and vector.distance(pos, p) > island_actors.HEAR_M then
+			tail = S.far(whom, pos, p, nil, HEARD_NOT)
+		elseif whom.kind == "person" then
+			-- 在聽得到的距離卻沒聽到：睡著了（睡著的人聽不到）。還不會說話的孩子本來就不會回話，
+			-- 他睡著沒聽到這一句不講（Ken 2027-01-02 定）
+			tail = not (other and island_family.is_small(other)) and S.asleep(whom) or nil
+		elseif whom.kind == "far" then
+			tail = n == 0 and "附近沒有人聽到" or nil
+		else
+			tail = S.not_kind(whom, island_refs.where_zh(st, pos, whom), q.A.kind_zh, whom.kind == "animal" and "牠" or "它")
+		end
+	elseif not whom and n == 0 then
+		tail = "附近沒有人聽到"
 	end
-	island_actors.walk_to(st, { x = pos.x + ox / d * can, y = pos.y, z = pos.z + oz / d * can },
-		wet and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "走到水邊停下了，再往前水很深" }
-		or { now = true, done = function(st2)
-			local p2 = st2.obj:get_pos()
-			if not p2 then
-				return
-			end
-			-- 一段走下來靠近不到一半（最多要求 KNOWN_WALK_MIN_GAIN）＝被擋住了
-			local d2 = math.sqrt((goal.x - p2.x) ^ 2 + (goal.z - p2.z) ^ 2)
-			if st2.wake or d - d2 < math.min(KNOWN_WALK_MIN_GAIN, can / 2) then
-				st2.wake = st2.wake or ("往" .. where.zh .. "走了一段，前面不好走，還沒到")
-				return
-			end
-			redo(st2)
-		end })
-end
-island_actors.go_known = go_known
-
--- 同一個意圖走完一段之後再下一次（不重記、不重說）
-local function redo_intent(intent)
-	local again = {}
-	for k, v in pairs(intent) do
-		again[k] = v
+	if solo then
+		st.act.done_wake = "話說完了" .. (tail and ("；" .. tail) or "")
 	end
-	again.after_speaking, again.remember, again.say = true, nil, nil
-	return function(st2)
-		island_actors.apply_intent(st2, again)
-	end
-end
-
--- 走路的對象是快照裡講到的哪一樣東西（SPEC §4.2「走路都認得」）：先看「看到」欄，再看「方位」欄；
--- 對象裡出現的叫法取最長的，一樣長取近的。先重看一次（人可能已經走動了，要的是現在看得到的）。
--- 回傳 { pos, zh, seen＝在「看到」欄 }；對不上＝nil
-local function named_place(st, pos, target)
-	island_actors.snapshot(st)
-	local lists = { st.sight_at or {}, st.far_at or {}, st.recall_at or {} }
-	-- 對象整行照抄快照的那一行：就是那一行講的那一個。同一種東西看得到兩個時（南邊、西邊各一叢月桃）
-	-- 只比叫法會一律落到最近的那一個，抄了「西，不遠處」那一行卻往南走
-	for pass, list in ipairs(lists) do
-		for _, e in ipairs(list) do
-			if e.place and e.line and e.line ~= "" and target:find(e.line, 1, true) then
-				return { pos = e.place.pos, zh = e.place.zh, seen = pass == 1 }
-			end
+	-- 替孩子取名（SPEC §4.7）：to 寫那個孩子的編號；孩子要在聽得到的地方，聽到這句話的人從此這樣叫他
+	local naming
+	if (intent.name_child or "") ~= "" then
+		local nq = island_refs.query(st, intent, "speak"):undone("名字沒有取成")
+		local kid = nq:to({ optional = true })
+		local child = kid and kid.kind == "person" and not kid.recalled and island_refs.person(kid) or nil
+		if nq.err then
+			naming = nq.err
+		elseif not kid then
+			naming = S.empty("要替哪個孩子取名", "名字沒有取成")
+		elseif not child or not island_family.is_small(child) then
+			naming = S.wrong(kid, island_refs.where_zh(st, pos, kid), "還不會說話的孩子", "名字沒有取成",
+				(kid.kind == "person" or kid.kind == "self") and "他" or kid.kind == "animal" and "牠" or "它")
+		elseif not nq:reach(kid, island_actors.HEAR_M, HEARD_NOT) then
+			naming = nq.err
+		elseif island_family.name_child(st, child, intent.name_child, heard_by) then
+			naming = "從此叫那個孩子「" .. st.known[child.id] .. "」"
+		else
+			naming = "name_child 寫的是「" .. trim(intent.name_child) .. "」，太長了，名字沒有取成"
 		end
 	end
-	-- 「看到」欄、「遠處」欄、「方位」欄；只有第一種是走得到旁邊的（其餘朝那裡走一段再看）
-	for pass, list in ipairs(lists) do
-		local best, bl, bd
-		for _, e in ipairs(list) do
-			local pl = e.place
-			for _, n in ipairs(pl and pl.names or {}) do
-				if n ~= "" and target:find(n, 1, true) then
-					local d = vector.distance(pos, pl.pos)
-					if not bl or #n > bl or (#n == bl and d < bd) then
-						best, bl, bd = { pos = pl.pos, zh = pl.zh, seen = pass == 1 }, #n, d
-					end
+	if solo then
+		if naming then
+			island_actors.add_note(st, naming)
+		end
+		return true
+	end
+	-- 別的動作同時帶了話：邊做邊說，不站著把話說完才動（SPEC §4.3 說話）
+	st.act = { kind = "idle" }
+	if tail then
+		st.note = whom and tail or "剛才那句話附近沒有人聽到"
+	end
+	if naming then
+		island_actors.add_note(st, naming)
+	end
+	return false
+end
+
+-- ------------------------------------------------------------------
+-- 走路 walk（SPEC §4.3 移動）：目的地三種寫法——編號、座標、方位詞。別的字（名字、「溪邊」「貨箱」）＝R2，不動。
+-- ------------------------------------------------------------------
+-- 方位詞＝只由方位字、遠近詞和下面這些虛字組成的一串字。世界不從別的字裡挑方向：
+-- 「陳東海」「東邊的溪」裡有「東」，可是那不是在講方向
+local DIR_CHARS = { "東", "西", "南", "北" }
+local DIR_FILLERS = { "一直", "往", "向", "朝", "邊", "方", "面", "偏", "走", "去", "處", "外", "的", "，", "、", "," }
+-- 回傳 dx, dz, 走多遠（公尺；nil＝只說方向，一路走下去）；不是方位詞＝nil
+local function direction_of(text)
+	local rest, maxd = text, nil
+	for _, w in ipairs(WALK_NEAR_WORDS) do
+		if not maxd and rest:find(w[1], 1, true) then
+			maxd = w[2]
+		end
+		rest = rest:gsub(w[1], "")
+	end
+	local dirs = 0
+	for _, w in ipairs(DIR_CHARS) do
+		local n
+		rest, n = rest:gsub(w, "")
+		dirs = dirs + n
+	end
+	for _, w in ipairs(DIR_FILLERS) do
+		rest = rest:gsub(w, "")
+	end
+	if dirs == 0 or trim(rest) ~= "" then
+		return nil
+	end
+	local dx, dz = island_actors.dir_vec(text)
+	return dx, dz, maxd
+end
+
+-- 水、井、火那一行是哪幾種方塊、走到旁邊時怎麼叫（go_beside 用）；記得的那一句記在 st 的哪一欄
+local function beside_kinds(thing)
+	if thing.kind == "well" then
+		return island_actors.WELL, "井", "well_seen"
+	elseif thing.kind == "fire" then
+		return island_actors.FIRE, "火"
+	elseif thing.kind == "water" then
+		-- 「遠處」欄的大海、流水沒有記是哪一種水：大海全世界一個號
+		local sea = thing.water == "sea" or (not thing.water and island_refs.peek("sea") == thing.no)
+		return sea and island_actors.SEAW or island_actors.FRESH, "水", not sea and "stream" or nil
+	end
+end
+
+island_actors.ACT.walk = function(st, intent)
+	local pos = st.obj:get_pos()
+	local UND = island_refs.ACTIONS.walk.undone
+	local raw = trim(intent.target)
+	-- 「游」：目的地後面明寫的選項（SPEC §4.3 移動）。走路預設不涉深水；要游過去是他自己寫的，不是世界替他挑的
+	local swim = raw:find("游", 1, true) ~= nil
+	local text = swim and trim((raw:gsub("游", ""))) or raw
+
+	-- 接下一段：同一個意圖再落地一次（照的還是原本那一份輸入）
+	local function again(st2)
+		island_actors.apply_intent(st2, { action = "walk", target = raw, at = intent.at, after_speaking = true,
+			legs = (intent.legs or 0) + 1 })
+	end
+	-- 朝 (ux,uz) 走最多 maxd 公尺。人不會不知不覺走進深水：碰到深水就停在水邊。
+	-- 已經在水裡的、或明講要「游」的不擋（SPEC §4.3）
+	local function walk_toward(ux, uz, maxd, short_wake)
+		local reach, hit_water = maxd, false
+		-- 站在淺水裡（踩得到底）的人一樣要擋；只有已經在游的、或明講要游的不擋
+		if not (st.in_water and not st.on_bottom) and not swim then
+			for d = 1, math.floor(maxd) do
+				if deep_water(math.floor(pos.x + ux * d + 0.5), math.floor(pos.z + uz * d + 0.5), pos.y) then
+					reach, hit_water = d - EDGE_MARGIN, true
+					break
 				end
 			end
 		end
-		if best then
-			return best
+		if reach < 1 then
+			return idle(st, "那邊是水，很深，沒有往前走")
+		end
+		local wake = hit_water and "走到水邊停下了，再往前水很深" or short_wake
+		island_actors.walk_to(st, { x = pos.x + ux * reach, y = pos.y, z = pos.z + uz * reach },
+			wake and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = wake } or nil)
+	end
+	-- 走到 known 那一點：一段一段接著走到為止，不必每一段都回頭問大腦（SPEC §4.3 移動）。
+	-- 一段走下來沒靠近多少＝被擋住了，停下來回報
+	local function walk_known(known, known_zh)
+		local ox, oz = known.x - pos.x, known.z - pos.z
+		local d = math.sqrt(ox * ox + oz * oz)
+		if d < 1.5 then
+			idle(st, "已經在" .. known_zh .. "了")
+		elseif d <= WALK_STEP then
+			island_actors.walk_to(st, { x = known.x, y = pos.y, z = known.z }, nil)
+		else
+			walk_toward(ox / d, oz / d, WALK_STEP, "往" .. known_zh .. "走了一段，還沒到")
+			local go_on = st.act.kind == "walk" and st.queue
+			if go_on then
+				go_on.done_wake = nil
+				go_on.done = function(st2)
+					local p2 = st2.obj:get_pos()
+					local d2 = p2 and math.sqrt((known.x - p2.x) ^ 2 + (known.z - p2.z) ^ 2)
+					if not d2 or st2.wake or d - d2 < KNOWN_WALK_MIN_GAIN then
+						st2.wake = st2.wake or ("往" .. known_zh .. "走了一段，前面不好走，還沒到")
+						return
+					end
+					again(st2)
+				end
+			end
 		end
 	end
+	-- 走到一樣東西旁邊（停在離它 standoff 的地方；遠的一段一段走過去）
+	local function walk_beside(at, zh, standoff, seen_it)
+		-- 看得到、而且已經「就在旁邊」（NEAR_M，跟快照同一把尺，SPEC §4.2）＝不用走：
+		-- 不然站在 2.6 m 的人會被當成還要再走 1.2 m
+		local side = not (seen_it and vector.distance(pos, at) < NEAR_M) and side_of(pos, at, standoff)
+		if side then
+			walk_known(side, zh)
+		else
+			idle(st, seen_it and (zh .. "就在旁邊") or ("已經在" .. zh .. "了"))
+		end
+	end
+	-- 朝記得的（或遠遠看到的）那個地方走，停在它旁邊（不踩進火裡、水裡）；每走完一段都從頭再看一次：
+	-- 看得到了照看到的走，到了那裡沒有它＝照實回報
+	local function walk_recalled(place, zh)
+		local spot = side_of(pos, place, STANDOFF_M) or pos
+		if vector.distance(pos, place) > WALK_STEP then
+			walk_known(spot, zh)
+			return
+		end
+		if (intent.legs or 0) > APPROACH_LEGS then
+			return idle(st, "走了好長一段路，還是沒走到" .. zh)
+		end
+		island_actors.walk_to(st, spot, { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = function(st2)
+			if not st2.wake then -- 路上被擋下來的已經有回報了
+				again(st2)
+			end
+		end })
+	end
+
+	local goal = island_refs.walk_goal(st, { target = text, at = intent.at })
+	if goal and goal.err then
+		return idle(st, goal.err)
+	end
+
+	if not goal then
+		local dx, dz, maxd = direction_of(text)
+		if not dx then
+			-- 不是編號、不是座標、也不是方位詞：世界不從字裡認目的地
+			return idle(st, text == "" and S.empty(island_refs.ACTIONS.walk.ask.target, UND) or S.no_ref("target", raw, UND))
+		end
+		local len = math.sqrt(dx * dx + dz * dz)
+		if maxd then
+			walk_toward(dx / len, dz / len, maxd, nil)
+			return
+		end
+		-- 只說方向：一路走下去，每一段看一眼，有事才停（SPEC §4.3 移動）
+		local ux, uz = dx / len, dz / len
+		local left = intent.far_left or WALK_FAR_M
+		local seen0 = intent.far_seen
+		if not seen0 then
+			island_actors.snapshot(st)
+			seen0 = st.sight
+			-- 整條路先鎖住：每一段走到的時候那裡早就啟用了，不必每一段都停下來等引擎
+			island_actors.far_release(st)
+			st.far_hold = {}
+			for k = 1, math.ceil(left / WALK_STEP) do
+				st.far_hold[k] = {}
+				island_core.keep_loaded(st.far_hold[k],
+					{ x = pos.x + ux * WALK_STEP * k, y = pos.y, z = pos.z + uz * WALK_STEP * k })
+			end
+		end
+		local can, wet = dry_reach(st, pos, ux, uz, math.min(WALK_STEP, left), swim)
+		if can < 1 then
+			return idle(st, intent.legs and "走到水邊停下了，再往前水很深" or "那邊是水，很深，沒有往前走")
+		end
+		local more = {}
+		for k, v in pairs(intent) do
+			more[k] = v
+		end
+		more.legs, more.after_speaking = (intent.legs or 0) + 1, true
+		more.remember, more.say, more.far_left = nil, nil, left - can
+		local function look(st2)
+			if st2.called then
+				st2.wake = "走到一半，聽到有人叫我，停下來了"
+				return
+			end
+			if not island_actors.sight_ready(st2) then
+				st2.act = { kind = "busy", effort = island_actors.EFFORT.wait, real = true, state = "stand", left = SIGHT_WAIT_STEP_S, done = look }
+				return
+			end
+			island_actors.snapshot(st2)
+			local news = {}
+			for key, zh in pairs(st2.sight) do
+				if not seen0[key] then
+					news[#news + 1] = zh
+				end
+			end
+			if #news > 0 then
+				table.sort(news)
+				st2.wake = "走了一段，看到了" .. table.concat(news, "、") .. "，停下來了"
+				return
+			end
+			if more.far_left < 1 then
+				st2.wake = "往" .. text .. "走了好一段路，停下來了"
+				return
+			end
+			more.far_seen = seen0
+			island_actors.apply_intent(st2, more)
+		end
+		island_actors.walk_to(st, { x = pos.x + ux * can, y = pos.y, z = pos.z + uz * can },
+			wet and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "走到水邊停下了，再往前水很深" }
+			or { now = true, done = look })
+		return
+	end
+
+	-- 座標：走到那一格
+	if goal.coord then
+		walk_known(goal.pos, goal.zh)
+		return
+	end
+
+	-- 編號：走到那樣東西那裡
+	local thing = goal.thing
+	-- 朝記得的、遠遠看到的走到一半：再看一眼。這一次看得到它了，就照看到的走（號是同一個）
+	if not goal.seen and intent.legs then
+		island_actors.snapshot(st)
+		local now = st.refs_seen and st.refs_seen[thing.no]
+		local np = now and not now.recalled and now.kind ~= "far" and island_refs.where(now, st)
+		if np then
+			thing = now
+			goal = { thing = now, pos = np, zh = goal.zh, seen = true, person = island_refs.person(now),
+				standoff = (island_refs.KIND[now.kind] or {}).standoff or SIGHT_STANDOFF_M }
+		end
+	end
+	if thing.kind == "self" or thing.kind == "held" and thing.owner == st.id then
+		return idle(st, goal.zh .. (thing.kind == "self" and "就是自己" or "在身上") .. "，" .. UND)
+	end
+	-- 人：看得到就一段一段跟上去；看不到（方位欄記得的那一句、落地時已經走出視線）＝走向最後看到他的地方。
+	-- 死了而他還不知道的人一樣照他記得的位置走（世界不替他揭曉）
+	if thing.kind == "person" then
+		local other = goal.person or island_refs.person(thing) or { id = thing.id }
+		local it = {}
+		for k, v in pairs(intent) do
+			it[k] = v
+		end
+		it.swim = swim
+		local how = approach(st, pos, other, it)
+		local label = st.known[thing.id] or thing.zh or "他"
+		if how == "here" then
+			idle(st, goal.zh .. "就在旁邊")
+		elseif how == "lost" then
+			idle(st, "走到最後看到" .. label .. "的地方，沒看到他")
+		elseif how == "unknown" then
+			idle(st, "不知道" .. label .. "現在在哪裡，" .. UND)
+		end
+		return
+	end
+	-- 泡在水裡、寫的是「看得到島」那一行：朝島游一段就回報（SPEC §4.2「泡在水裡的人看得到岸」）——
+	-- 那一行的座標是島心，不是要他一路游到山頂
+	if st.in_water and thing.kind == "landmark" and thing.no == island_refs.peek(island_refs.key.landmark("island")) then
+		local d = math.sqrt((thing.pos.x - pos.x) ^ 2 + (thing.pos.z - pos.z) ^ 2)
+		local step = math.min(SWIM_STEP, d)
+		island_actors.walk_to(st, { x = pos.x + (thing.pos.x - pos.x) / d * step, y = pos.y, z = pos.z + (thing.pos.z - pos.z) / d * step },
+			{ kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "往島的方向游了一段，還沒踩到底" })
+		return
+	end
+	local kinds, zh, memo = beside_kinds(thing)
+	if goal.seen then
+		if thing.kind == "ground" or thing.kind == "place" then
+			walk_known(goal.pos, goal.zh) -- 一塊地（露出水面的岸、平地）：走上去，不是停在它旁邊
+		elseif kinds and not (swim and thing.kind == "water") then
+			-- 水邊、井邊、火邊：停在岸上、火旁，不踩進去（SPEC §4.3「走到水邊」）
+			go_beside(st, pos, goal.pos, kinds, zh, nil)
+		else
+			walk_beside(goal.pos, goal.zh, goal.standoff, true)
+		end
+		return
+	end
+	-- 「方位」「遠處」「地勢」欄的號、遠處只看得出類別的暫時號：朝那一行印的座標走（他知道的那個位置）
+	local known = thing.pos
+	local flat = math.sqrt((known.x - pos.x) ^ 2 + (known.z - pos.z) ^ 2)
+	if thing.kind == "fire" then
+		local near = fires_in_view(pos, sight_cond(), true)
+		if near and vector.distance(near.pos, known) < FIRE_SIGHT.forget_m then
+			go_beside(st, pos, near.pos, kinds, zh, nil) -- 走近了，看得出是一堆火：走到火邊
+		elseif flat < FIRE_SIGHT.forget_m then
+			if st.fire_seen and vector.distance(st.fire_seen, known) < FIRE_SIGHT.forget_m then
+				st.fire_seen = nil -- 那一句記憶拿掉
+			end
+			idle(st, "走到最後看到" .. thing.zh .. "的地方，沒看到火")
+		else
+			walk_recalled(known, goal.zh)
+		end
+		return
+	end
+	if kinds then
+		-- 看得到水了：是不是那一行講的那一處，看它離記得的位置有沒有比自己近（旁邊另一處水不算）
+		local seen_at = water_seen(pos, kinds, sight_cond())
+		if seen_at and vector.distance(seen_at, known) >= math.max(SPOT_FORGET_M, flat) then
+			seen_at = nil
+		end
+		if seen_at and not swim then
+			go_beside(st, pos, seen_at, kinds, zh, nil)
+		elseif flat < SPOT_FORGET_M then
+			local m = memo and st[memo]
+			if m and vector.distance(m, known) < SPOT_FORGET_M then
+				st[memo] = nil -- 那一句記憶拿掉
+				idle(st, thing.zh .. "現在沒看到水")
+			else
+				idle(st, goal.zh .. "那裡現在沒看到水")
+			end
+		else
+			walk_recalled(known, goal.zh)
+		end
+		return
+	end
+	if thing.kind == "ground" or thing.kind == "place" or thing.kind == "landmark" or thing.kind == "far" then
+		walk_known(known, goal.zh)
+	else
+		walk_beside(known, goal.zh, goal.standoff, false)
+	end
 end
-island_actors.named_place = named_place
+
+-- ------------------------------------------------------------------
+-- 砍伐 chop_tree（SPEC §4.3 砍伐）：target＝那棵樹、那叢竹的編號；with＝身上那把斧頭的編號
+-- ------------------------------------------------------------------
+local function is_item(thing, group)
+	return thing.name ~= nil and core.get_item_group(thing.name, group) > 0
+end
+
+island_actors.ACT.chop_tree = function(st, intent)
+	local q = island_refs.query(st, intent, "chop_tree")
+	local tree = q:target()
+	if not tree then
+		return q:fail()
+	end
+	if tree.kind ~= "tree" then
+		return q:wrong(tree)
+	end
+	if not q:reach(tree) then
+		return q:fail()
+	end
+	local got = q:with({ { id = "axe", zh = "斧頭", is = function(t) return is_item(t, "axe") end } })
+	if not got or not q:on_me(got.axe) then
+		return q:fail()
+	end
+	if not island_actors.chop(st, island_refs.where(tree), island_refs.entry(st, got.axe)) then
+		idle(st, S.gone(tree, q.A.undone))
+	end
+end
+
+-- ------------------------------------------------------------------
+-- 同房 lie_with（SPEC §4.3、§4.7）：to＝那個人的編號；對方要伸手搆得到
+-- ------------------------------------------------------------------
+-- 欄位要的是「伸手搆得到的另一個人」：回傳那個角色；不是＝nil（回報在 q.err）。who＝那一欄解好的東西
+local function other_person(q, who)
+	if who.kind == "self" then
+		q.err = S.is_self(who, q.undone_text or q.A.undone)
+		return nil
+	end
+	local other = who.kind == "person" and island_refs.person(who) or nil
+	if who.kind == "person" or who.kind == "far" then
+		-- 記得的位置、遠處看不出是誰的：照那一行的座標算，搆不到＝回報它在哪（SPEC §4.3「搆不搆得到」）
+		if not q:reach(who) then
+			return nil
+		end
+		if other and not who.recalled then
+			return other
+		end
+		if who.kind == "person" then
+			-- 走到記得的那個位置旁邊了，人不在那裡
+			q.err = S.gone(who, q.undone_text or q.A.undone)
+			return nil
+		end
+	end
+	q.err = S.wrong(who, island_refs.where_zh(q.st, q.pos, who), who.kind == "far" and "認得出是誰的人" or "人",
+		q.undone_text or q.A.undone, who.kind == "animal" and "牠" or "它")
+	return nil
+end
+
+island_actors.ACT.lie_with = function(st, intent)
+	local q = island_refs.query(st, intent, "lie_with")
+	local who = q:to()
+	local other = who and other_person(q, who)
+	if not other then
+		return q:fail()
+	end
+	island_family.lie_with(st, other)
+end
+
+-- ------------------------------------------------------------------
+-- 拿取 pick_up（SPEC §4.3 拿取/放下、建造/拆卸、抱孩子）：target＝要拿的那一行的編號；count＝幾個。
+-- 地上的一堆、容器裡的一行要寫 count；整個拿的（空箱籃袋蓆、屍體、孩子）、拆構件不用
+-- ------------------------------------------------------------------
+local TOO_HEAVY = "身上的東西已經重得拿不動了"
+
+island_actors.ACT.pick_up = function(st, intent)
+	local q = island_refs.query(st, intent, "pick_up")
+	local seen = peek(st, intent, "target")
+	if seen and seen.kind == "carcass" and seen.carried == st.id and st.carcass then
+		return idle(st, island_refs.name(seen) .. "已經扛在身上了，" .. q.A.undone)
+	end
+	local item = q:target()
+	if not item then
+		return q:fail()
+	end
+	local at = island_refs.where(item, st)
+
+	-- 還不會說話的孩子：抱起來
+	if item.kind == "person" then
+		local child = not item.recalled and island_refs.person(item)
+		if not child or not island_family.is_small(child) then
+			return q:wrong(item)
+		end
+		if not q:reach(item) then
+			return q:fail()
+		end
+		st.act = { kind = "busy", effort = island_actors.EFFORT.pick_up, left = island_actors.PICKUP_S, done = function(st2)
+			island_family.carry(st2, child)
+		end }
+		return
+	end
+
+	-- 動物的屍體：整具扛起來（SPEC §3.6）
+	if item.kind == "carcass" then
+		local rec = island_carcass.read(at)
+		if not rec or (item.id and rec.id ~= item.id) then
+			return idle(st, S.gone(item, q.A.undone))
+		end
+		if not q:reach(item) then
+			return q:fail()
+		end
+		return island_actors.do_lift_carcass(st, item)
+	end
+
+	-- 地上的一堆
+	if item.kind == "drop" then
+		if not q:reach(item) then
+			return q:fail()
+		end
+		local n = q:count(item)
+		if not n then
+			return q:fail()
+		end
+		if island_actors.fits(st, item.name) < 1 then
+			return idle(st, TOO_HEAVY)
+		end
+		st.act = { kind = "pickup", left = island_actors.PICKUP_S, want = item.name, n = n,
+			line = { no = item.no, tool = item.tool, tag = island_refs.name(item) } }
+		return
+	end
+
+	-- 容器裡的一行（貨箱、箱籃架櫃、牛車；窯、柴堆、灶、晾著的那一攤）
+	if item.kind == "stored" then
+		if not q:reach(item) then
+			return q:fail()
+		end
+		local n = q:count(item)
+		if not n then
+			return q:fail()
+		end
+		if item.site then
+			if not island_firing.pick_up(st, item, n) then
+				idle(st, S.gone(item, q.A.undone))
+			end
+			return
+		end
+		if island_actors.fits(st, item.name) < 1 then
+			return idle(st, TOO_HEAVY)
+		end
+		st.act = { kind = "pickup", left = island_actors.PICKUP_S, want = item.name, n = n, crate = item.store,
+			line = { no = item.no, tool = item.tool, tag = island_refs.name(item) } }
+		return
+	end
+
+	-- 搭起來的構件：拆下來，得回材料（SPEC §4.5 構件可加拆換、拆除得回）；整個拿得起來的就整個拿
+	if item.kind == "part" then
+		if not q:reach(item) then
+			return q:fail()
+		end
+		local p = at
+		-- 拆一件多久寫在構件的資料裡（SPEC §4.5「拆除得回」；island_items 照配方填 _dismantle_s）。
+		-- 整個拿得起來的（草蓆、貨箱、木箱、竹籃、火把、油燈；方塊資料 _portable）：拿回來的是它自己，跟撿東西一樣快
+		local hdef = core.registered_nodes[island_nodes.ripen(p)]
+		if not hdef then
+			return idle(st, S.gone(item, q.A.undone))
+		end
+		st.act = { kind = "busy", effort = hdef._portable and island_actors.EFFORT.pick_up or island_actors.EFFORT.dismantle,
+			left = hdef._portable and island_actors.PICKUP_S or hdef._dismantle_s,
+			carry = not hdef._portable and "dismantle" or nil, done = function(st2)
+			local n2 = island_nodes.ripen(p) -- 放著等的東西：做的這段時間裡日子夠了，收到的就是成了的
+			local def2 = core.registered_nodes[n2]
+			local is_part = def2 and def2.groups and (def2.groups.buildpart or 0) > 0
+			local is_store = is_part and (def2.groups.crate or 0) > 0
+			if not is_part then
+				st2.wake = S.gone(item, q.A.undone) -- 彎腰的這一下裡被別人拆走了
+			elseif (def2.groups.lamp or 0) > 0 then
+				st2.wake = def2.description .. "還" .. (def2._state_zh or "點著") .. "，拿不起來"
+			elseif def2._portable then
+				if is_store and #island_crate.contents(p) > 0 then
+					st2.wake = def2.description .. island_crate.inside_zh(p) .. "面還有東西，整個拿不起來"
+				elseif island_actors.fits(st2, n2) < 1 then
+					st2.wake = TOO_HEAVY
+				else
+					core.remove_node(p)
+					island_actors.add_to_held(st2, n2, 1)
+					st2.wake = "把 " .. island_refs.name(item) .. "拿了起來"
+				end
+			else
+				-- 架子、櫃子拆掉：上面、裡面的東西落在地上
+				if is_store then
+					island_crate.spill(p)
+				end
+				-- 拆下來得回的是材料、有損耗（SPEC §4.5「拆除得回」）：得回什麼由 island_items 照配方算好放在 _salvage
+				core.remove_node(p)
+				for _, g in ipairs(def2._salvage) do
+					island_actors.add_to_held(st2, g[1], g[2])
+				end
+				-- 成了的（釀好的酒、曬好的肉乾）是收成品，不是拆東西：講法寫在方塊定義上
+				st2.wake = (def2._take_zh or ("把 " .. island_refs.name(item) .. "拆了下來")) .. "，得回" .. island_items.salvage_zh(n2)
+				island_actors.log_event(st2, "拆下" .. def2.description)
+			end
+		end }
+		return
+	end
+
+	-- 牛車（牽著走是 lead，SPEC §3.5.4）
+	if item.kind == "cart" then
+		return idle(st, island_refs.name(item) .. "太重，搬不動，" .. q.A.undone)
+	end
+	-- 其餘（身上的、長著的、水、火、活的動物…）不是拿得起來的東西
+	return q:wrong(item)
+end
+
+-- ------------------------------------------------------------------
+-- 放下 put_down（SPEC §4.3 拿取/放下）：target＝「身上」欄那一行的編號；to＝放進哪個容器（不寫＝腳邊）；count＝幾個
+-- ------------------------------------------------------------------
+-- 這幾類東西的位置是「它在哪」，不是「它就是那一格」：拿它們當 to（放進哪裡）時不看那一格是什麼方塊
+local NOT_A_PLACE = { held = true, stored = true, drop = true, person = true, self = true, far = true, animal = true }
+
+island_actors.ACT.put_down = function(st, intent)
+	local q = island_refs.query(st, intent, "put_down")
+	-- 扛著的屍體：放在腳邊（它放不進容器）
+	local seen = peek(st, intent, "target")
+	if seen and seen.kind == "carcass" and seen.carried == st.id then
+		if not st.carcass then
+			return idle(st, S.gone(seen, q.A.undone))
+		end
+		local into = q:to({ optional = true })
+		if q.err then
+			return q:fail()
+		elseif into then
+			return idle(st, island_refs.name(seen) .. "放不進" .. island_refs.name(into) .. "，" .. q.A.undone)
+		end
+		return idle(st, island_actors.drop_carcass(st))
+	end
+	local item = q:target()
+	if not item then
+		return q:fail()
+	end
+	-- 抱著的孩子：放在腳邊的地上
+	if item.kind == "person" then
+		local child = island_refs.person(item)
+		if not child or child.carried_by ~= st.id then
+			return q:wrong(item)
+		end
+		return island_family.put_down(st, child)
+	end
+	if not q:on_me(item) then
+		return q:fail()
+	end
+	if item.worn then
+		-- 穿在身上的那一件：照實講還穿著（脫是 take_off）
+		return idle(st, island_actors.worn_refusal(st, item.name, q.A.undone) or S.gone(item, q.A.undone))
+	end
+	local into = q:to({ optional = true })
+	if q.err then
+		return q:fail()
+	end
+	-- to 指的是哪一種放得了東西的地方（看方塊的資料，不比名字）
+	local is_store, is_site
+	if into then
+		local p = island_refs.where(into)
+		local def = core.registered_nodes[core.get_node(p).name]
+		-- 容器裡的那一行、身上的東西、人也有位置（容器的、那個人的），那一格剛好是容器也不算
+		local cell = not NOT_A_PLACE[into.kind]
+		is_store = cell and island_crate.is_crate(p)
+		is_site = cell and not is_store and def ~= nil and def._site ~= nil
+		if not is_store and not is_site then
+			return q:wrong(into, "放得了東西的容器")
+		end
+		if not q:reach(into) then
+			return q:fail()
+		end
+	end
+	local n = q:count(item)
+	if not n then
+		return q:fail()
+	end
+	local entry = island_refs.entry(st, item)
+	if is_store then
+		st.act = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, done = function(st2)
+			island_actors.do_put_in_crate(st2, entry, n, into, item)
+		end }
+		return
+	end
+	-- 放進窯、柴堆、灶、晾著的那一攤（SPEC §4.5「黏土、陶與燒製」）
+	if is_site and island_firing.put_down(st, entry, n, into, nil, item) then
+		return
+	end
+	-- 沒燒過的坯沒寫 to＝擺成一攤晾著：at 寫擺在哪一格。沒寫＝照實回報，世界不替他挑一格（Ken 2027-01-02 定）
+	if not into and island_items.WARE_ITEM[item.name] then
+		local at = q:at()
+		if not at or not q:reach_at(at) then
+			return q:fail()
+		end
+		island_firing.put_down(st, entry, n, nil, at, item)
+		return
+	end
+	island_actors.do_put_down(st, entry, n, item)
+end
+
+-- ------------------------------------------------------------------
+-- 給 give（SPEC §4.3 給、把孩子交給別人抱、餵孩子）：target＝「身上」欄那一行（或抱著的孩子）的編號；
+-- to＝那個人的編號；count＝幾個（交孩子不用）
+-- ------------------------------------------------------------------
+island_actors.ACT.give = function(st, intent)
+	local q = island_refs.query(st, intent, "give")
+	local item = q:target()
+	local item_err = q.err
+	local who = q:to()
+	if not item and not who and item_err and q.err then
+		-- 兩欄都寫得不對：兩件事都講（Ken 2027-01-02 定），不是只講第一件
+		local tail = "，" .. q.A.undone
+		local first = item_err:sub(-#tail) == tail and item_err:sub(1, -#tail - 1) or item_err
+		q.err = first .. "；" .. q.err
+		return q:fail()
+	elseif not item then
+		q.err = item_err
+		return q:fail()
+	elseif not who then
+		return q:fail()
+	end
+	-- 把抱著的孩子交給別人抱
+	if item.kind == "person" then
+		local kid = island_refs.person(item)
+		if not kid or kid.carried_by ~= st.id then
+			return q:wrong(item)
+		end
+		q:undone("孩子還在自己身上")
+		local person = other_person(q, who)
+		if not person then
+			return q:fail()
+		end
+		st.act = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, done = function(st2)
+			island_family.hand_over(st2, kid, person)
+		end }
+		return
+	end
+	if not q:on_me(item) then
+		return q:fail()
+	end
+	if item.worn then
+		return idle(st, island_actors.worn_refusal(st, item.name, q.A.undone) or S.gone(item, q.A.undone))
+	end
+	local person = other_person(q, who)
+	if not person then
+		return q:fail()
+	end
+	local n = q:count(item)
+	if not n then
+		return q:fail()
+	end
+	local entry = island_refs.entry(st, item)
+	st.act = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, hand = entry.name, done = function(st2)
+		if not island_family.is_small(person) then
+			return island_actors.do_give(st2, entry, n, person, item, who)
+		end
+		-- 還不會自己拿東西的孩子：給＝餵（SPEC §4.7），一次一份，寫幾個餵幾份
+		local fed, said = 0, nil
+		for _ = 1, n do
+			-- 那一筆用完了、換了樣子（容器喝掉一格就是另一樣東西）：到此為止，不拿同一種的另一筆頂上
+			if not island_refs.has_entry(st2, entry) then
+				break
+			end
+			local line, ok = island_family.feed(st2, person, entry)
+			said = said or line
+			if not ok then
+				break -- 餵不進去（太小、不是吃的喝的）：那一句講的就是為什麼
+			end
+			fed = fed + 1
+		end
+		st2.wake = (said or S.gone(item, q.A.undone)) .. (fed > 1 and ("，一共餵了 " .. fed .. " 份") or "")
+	end }
+end
 
 local dispatch
 
@@ -2006,6 +2724,11 @@ function island_actors.apply_intent(st, intent)
 	-- 倒在地上不省人事的人什麼都做不了（SPEC §4.1 受傷與失血）：意圖作廢
 	if st.act.kind == "down" then
 		return
+	end
+	-- 編號只認這一次輸入裡出現的（SPEC §4.3，D70）：新的決定照最近送出去的那一份快照；
+	-- 小腦自己接的下一段（after_speaking）還是照原本那一份
+	if not intent.after_speaking then
+		island_refs.adopt(st)
 	end
 	land(st, intent)
 	-- 動作紀錄（SPEC §7）：新的決定記一行開始；小腦自己接的下一段不算
@@ -2047,7 +2770,6 @@ dispatch = function(st, intent)
 	if not intent.after_speaking then
 		st.called = nil
 		st.heard = {} -- 說話期間聽到的還沒給大腦看過，不能清
-		st.fetch_legs = 0 -- 新的決定：自己走向記得的地方（go_known）重新算段數
 	end
 	if intent.remember and intent.remember ~= "" then
 		island_actors.remember(st, intent.remember)
@@ -2058,7 +2780,6 @@ dispatch = function(st, intent)
 	end
 	island_actors.load_sight(pos)
 	local act = intent.action or ""
-	local target = intent.target or ""
 	st.doing = act -- 手上在做哪一個動作（端著的水灑不灑查 island_items.CARRY 用）
 
 	-- 退避統計：連續觀察、連續歇著各算各的（SPEC §4.3 兩條各自計數）——
@@ -2071,7 +2792,8 @@ dispatch = function(st, intent)
 		st.observe_streak, st.rest_streak = 0, 0
 	end
 
-	-- 行動紀錄（觀察者面板用）：每個意圖落地都記一行（小腦接的下一段不重記）
+	-- 行動紀錄（觀察者面板用）：每個意圖落地都記一行（小腦接的下一段不重記）。記的是他寫的原樣（編號）；
+	-- 翻成名字給人看是 island_refs.describe 的事
 	if not intent.legs then
 		island_actors.log_event(st, "打算：" .. act
 			.. ((intent.target or "") ~= "" and ("→" .. intent.target) or "")
@@ -2079,935 +2801,17 @@ dispatch = function(st, intent)
 	end
 
 	if (intent.say or "") ~= "" or act == "speak" then
-		-- 指名的人不在聽得到的地方：先走過去再開口（SPEC §4.3 說話）
-		-- 只有「專程說話」才走過去；手上另有別的事的人，話是順口說的
-		local gone = known_dead(st, intent.to)
-		local listener = not gone and find_person(st, intent.to) or nil
-		if listener and island_family.is_small(listener) then
-			listener = nil -- 對還不會說話的孩子說話：不必等他聽懂
-		end
-		if listener and act == "speak" then
-			local how = approach(st, pos, listener, intent, island_actors.HEAR_M - 3)
-			if how == "going" then
-				return
-			elseif how == "lost" then
-				st.wake = "走到最後看到" .. st.known[listener.id] .. "的地方，沒看到他，話沒說出口"
-				st.act = { kind = "idle" }
-				return
-			end
-		end
-		local n, heard_by = island_actors.do_speak(st, intent.say ~= "" and intent.say or "……",
-			intent.to, intent.introduce_as)
-		if gone then
-			st.act.done_wake = "話說完了；" .. gone .. "已經死了"
-		elseif listener and not heard_by[listener.id] then
-			st.act.done_wake = "話說完了；" .. st.known[listener.id] .. "不在聽得到的地方"
-		elseif n == 0 then
-			st.act.done_wake = "話說完了；附近沒有人聽到"
-		end
-		-- 替孩子取名（SPEC §4.7）：孩子要在聽得到的地方；聽到這句話的人從此這樣叫他
-		if (intent.name_child or "") ~= "" then
-			local child = island_family.find_child(st, intent.to) or island_family.find_child(st, target)
-			local cp = child and island_actors.pos_of(child)
-			if cp and vector.distance(pos, cp) <= island_actors.HEAR_M
-				and island_family.name_child(st, child, intent.name_child, heard_by) then
-				island_actors.add_note(st, "從此叫那個孩子「" .. st.known[child.id] .. "」")
-			else
-				island_actors.add_note(st, "身邊沒有可以取名的孩子，名字沒有取成")
-			end
-		end
-		-- 別的動作同時帶了話：邊做邊說，不站著把話說完才動（SPEC §4.3 說話）
-		if act == "speak" or act == "" then
-			return
-		end
-		st.act = { kind = "idle" }
-		if n == 0 then
-			st.note = "剛才那句話附近沒有人聽到"
-		end
-	end
-
-	if act == "walk" then
-		local tx, tz = parse_tree_ref(target)
-		if tx then
-			island_actors.walk_to(st, { x = tx, y = pos.y, z = tz }, nil)
-			return
-		end
-		-- 認得的人：看得到就走向他，看不到就走向最後看到他的地方（SPEC §4.3 移動）
-		local person = find_person(st, target)
-		-- 對象寫了已經看過遺體的那個人的稱呼：走回那具遺體那裡（做法在下面 walk_known）。
-		-- 對象先清掉，不然名字裡的字會被後面當成別的意思（「林阿水」的「水」＝去溪邊）
-		local walk_again = target -- 還沒走到、接下一段時要重下的對象（原文）
-		local body_at, body_zh
-		for id, rec in pairs(st.dead_seen or {}) do
-			if st.known[id] and target:find(st.known[id], 1, true) then
-				body_at, body_zh = rec, st.known[id] .. "的遺體那裡"
-				target = ""
-				break
-			end
-		end
-		if person and not body_at then
-			local how = approach(st, pos, person, intent)
-			local label = st.known[person.id]
-			if how == "here" then
-				st.wake = "就在" .. label .. "身邊"
-			elseif how == "lost" then
-				st.wake = "走到最後看到" .. label .. "的地方，沒看到他"
-			elseif how == "unknown" then
-				st.wake = "不知道" .. label .. "現在在哪裡，沒有動"
-			end
-			if how ~= "going" then
-				st.act = { kind = "idle" }
-			end
-			return
-		end
-		-- 不認識的人用「陌生人」指、遠到看不出是誰的人用「那個人」「人影」指：看得到的裡面最近那位
-		-- 「陌生男人」「陌生女孩」也是在叫陌生人（快照裡就是這樣講的）
-		if target:find("陌生", 1, true) or target:find("那個人", 1, true) or target:find("人影", 1, true) then
-			local near, nd
-			local cond = sight_cond()
-			for _, other in pairs(island_actors.all()) do
-				local op = other.id ~= st.id and island_actors.pos_of(other)
-				local lvl, d = 0, 0
-				if op then
-					lvl, d = person_seen(st, pos, other, op, cond)
-				end
-				-- 認出來而且認識的人不算（那要寫他的稱呼）
-				if lvl >= Sg.RECOGNIZE and not (lvl >= Sg.IDENTIFY and st.known[other.id]) and (not nd or d < nd) then
-					near, nd = op, d
-				end
-			end
-			if near then
-				-- 停在一臂之外，不走進對方身體（不然會踩到對方頭上）；已經就在旁邊就不走
-				if nd >= NEAR_M then
-					island_actors.walk_to(st, vector.add(near, vector.multiply(vector.direction(near, pos), PERSON_STANDOFF_M)), nil)
-				else
-					st.wake = "就在那個陌生人身邊"
-					st.act = { kind = "idle" }
-				end
-				return
-			end
-		end
-		-- 朝 (ux,uz) 走最多 maxd 公尺。人不會不知不覺走進深水：碰到深水就停在水邊。
-		-- 已經在水裡的、或明講要「游」的不擋（SPEC §4.3）
-		local function walk_toward(ux, uz, maxd, short_wake)
-			local reach, hit_water = maxd, false
-			-- 站在淺水裡（踩得到底）的人一樣要擋；只有已經在游的、或明講要游的不擋
-			if not (st.in_water and not st.on_bottom) and not target:find("游", 1, true) then
-				for d = 1, math.floor(maxd) do
-					if deep_water(math.floor(pos.x + ux * d + 0.5), math.floor(pos.z + uz * d + 0.5), pos.y) then
-						reach, hit_water = d - EDGE_MARGIN, true
-						break
-					end
-				end
-			end
-			if reach < 1 then
-				st.wake = "那邊是水，很深，沒有往前走"
-				st.act = { kind = "idle" }
-				return
-			end
-			local wake = hit_water and "走到水邊停下了，再往前水很深" or short_wake
-			island_actors.walk_to(st, { x = pos.x + ux * reach, y = pos.y, z = pos.z + uz * reach },
-				wake and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = wake } or nil)
-		end
-		-- 走到認得的地方 known：一段一段接著走到為止，不必每一段都回頭問大腦（SPEC §4.3 移動）。
-		-- 一段走下來沒靠近多少＝被擋住了，停下來回報
-		local function walk_known(known, known_zh)
-			local ox, oz = known.x - pos.x, known.z - pos.z
-			local d = math.sqrt(ox * ox + oz * oz)
-			if d < 1.5 then
-				st.wake = "已經在" .. known_zh .. "了"
-				st.act = { kind = "idle" }
-			elseif d <= WALK_STEP then
-				island_actors.walk_to(st, { x = known.x, y = pos.y, z = known.z }, nil)
-			else
-				walk_toward(ox / d, oz / d, WALK_STEP, "往" .. known_zh .. "走了一段，還沒到")
-				local go_on = st.act.kind == "walk" and st.queue
-				if go_on then
-					go_on.done_wake = nil
-					go_on.done = function(st2)
-						local p2 = st2.obj:get_pos()
-						local d2 = p2 and math.sqrt((known.x - p2.x) ^ 2 + (known.z - p2.z) ^ 2)
-						if not d2 or st2.wake or d - d2 < KNOWN_WALK_MIN_GAIN then
-							st2.wake = st2.wake or ("往" .. known_zh .. "走了一段，前面不好走，還沒到")
-							return
-						end
-						island_actors.apply_intent(st2, { action = "walk", target = walk_again, after_speaking = true })
-					end
-				end
-			end
-		end
-		local function walk_redo(st2)
-			island_actors.apply_intent(st2, { action = "walk", target = walk_again, after_speaking = true })
-		end
-		-- 走到看得到的一樣東西旁邊（停在離它 standoff 的地方；遠的一段一段走過去）
-		local function walk_beside(at, zh, standoff, seen_it)
-			-- 看得到、而且已經「就在旁邊」（NEAR_M，跟快照同一把尺，SPEC §4.2）＝不用走：
-			-- 不然站在 2.6 m 的人會被當成還要再走 1.2 m，又因為那一小段太短被講成「已經在貨箱了」
-			local side = not (seen_it and vector.distance(pos, at) < NEAR_M) and side_of(pos, at, standoff)
-			if side then
-				walk_known(side, zh)
-			else
-				st.wake = "已經在" .. zh .. (seen_it and "旁邊了" or "了")
-				st.act = { kind = "idle" }
-			end
-		end
-		-- 看得到的地上的東西：走到它旁邊（成堆的遠遠看得到，也走得過去）
-		local item_at = target ~= "" and nearest_item_drop(pos, target, true, SIGHT.objects_m)
-		if item_at then
-			if vector.distance(pos, item_at) >= NEAR_M then
-				walk_known(item_at, "那樣東西那裡")
-			else
-				st.wake = "那樣東西就在旁邊"
-				st.act = { kind = "idle" }
-			end
-			return
-		end
-		-- 井、溪邊、水邊、海邊：看得到的走到水邊；看不到、但記得的一路走回去（SPEC §4.3 移動、「自動走過去」）。
-		-- 看不到的水不替他找（以前 40 m 內的溪不管看不看得到都走得到）
-		for _, w in ipairs(WALK_WATER) do
-			local said = false
-			for _, word in ipairs(w.words) do
-				said = said or target:find(word, 1, true) ~= nil
-			end
-			if said then
-				local where, gone = known_spot(st, pos, w.kind)
-				if where then
-					go_known(st, pos, where, island_actors[w.kinds], w.zh, nil, walk_redo)
-					return
-				elseif gone then
-					st.wake = gone .. "現在沒看到水"
-					st.act = { kind = "idle" }
-					return
-				end
-			end
-		end
-		-- 泡在水裡說岸邊、島（快照講的「露出水面的岸」「看得到島」）
-		if (target:find("岸", 1, true) or target:find("島", 1, true)) and st.in_water then
-			local land = island_actors.shore_near(pos, SHORE_NEAR)
-			if land then
-				island_actors.walk_to(st, vector.offset(land, 0, 1, 0), nil)
-				return
-			end
-			if island_seen(pos, sight_cond()) then
-				local d = math.sqrt(pos.x * pos.x + pos.z * pos.z)
-				local step = math.min(SWIM_STEP, d)
-				island_actors.walk_to(st, { x = pos.x - pos.x / d * step, y = pos.y, z = pos.z - pos.z / d * step },
-					{ kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "往島的方向游了一段，還沒踩到底" })
-				return
-			end
-			st.wake = "四周都是水，天太黑，看不出岸在哪個方向"
-			st.act = { kind = "idle" }
-			return
-		end
-		-- 人認得自己從哪裡上岸（SPEC §4.2「方位」欄）。在陸地上說海邊、岸邊而看不到海，
-		-- 也是朝那裡走：那是他知道的海邊
-		-- 「貨箱」：看得到的就走到箱邊（跟「看到」欄一樣遠遠就看得到）；看不到就朝自己船的貨箱走（他知道在哪）
-		local to_crate = target:find("箱", 1, true) ~= nil
-		local seen_crate = to_crate and crate_seen(pos)
-		if seen_crate then
-			walk_beside(seen_crate, "貨箱", CRATE_STANDOFF, true)
-			return
-		end
-		local known = to_crate and st.crate or st.origin
-		if known and (to_crate or target:find("上岸", 1, true) or target:find("沙灘", 1, true)
-			or target:find("船", 1, true) or target:find("海", 1, true) or target:find("岸", 1, true)) then
-			walk_known(known, to_crate and "貨箱" or "上岸的地方")
-			return
-		end
-		if body_at then
-			walk_known(body_at, body_zh)
-			return
-		end
-		-- 沒指名是誰的：看得到的裡面最近那一具
-		if target:find("遺體", 1, true) or target:find("骨骸", 1, true) then
-			local near, nd
-			local cond = sight_cond()
-			for _, r in ipairs(island_remains.near(pos, SIGHT.remains_m)) do
-				local d = vector.distance(pos, r.pos)
-				if not island_remains.under_water(r.pos) and (not nd or d < nd)
-					and look(pos, r.pos, { size = LYING_SIZE, detail = BODY.face,
-						contrast = contrast_at(r.pos, SIGHT.lying_h_m) }, cond,
-						vector.offset(r.pos, 0, REMAINS_LOOK_UP_M, 0)) >= Sg.RECOGNIZE then
-					near, nd = r.pos, d
-				end
-			end
-			if near then
-				walk_known(near, "遺體那裡")
-				return
-			end
-		end
-		-- 火、火光、煙：看得出是一堆火的就走到火邊；遠處看得到的朝它走；
-		-- 現在看不到就朝最後看到的地方走，到了沒有火照實回報（跟走向人同一套）
-		if target:find("火", 1, true) or target:find("煙", 1, true) then
-			local near, far, wild = fires_in_view(pos, sight_cond())
-			near = near or wild -- 延燒中的火也一樣：走到它旁邊
-			if near then
-				-- 跟煮飯走到火邊同一套：已經就在旁邊＝「已經在火邊了」，不然停在 STANDOFF_M
-				go_beside(st, pos, near.pos, island_actors.FIRE, "火", nil)
-				return
-			end
-			-- 朝遠處的一個地方走，停在它旁邊（不踩進火裡）；最後一段走完再看一次那裡有什麼
-			local function toward(place, zh)
-				local spot = side_of(pos, place, STANDOFF_M) or pos
-				if vector.distance(pos, place) > WALK_STEP then
-					walk_known(spot, zh)
-					return
-				end
-				island_actors.walk_to(st, spot, { kind = "busy", effort = island_actors.EFFORT.wait, left = 0, done = function(st2)
-					island_actors.apply_intent(st2, { action = "walk", target = target, after_speaking = true })
-				end })
-			end
-			local fs = st.fire_seen
-			if far[1] then
-				toward(far[1].pos, "有" .. FAR_FIRE_ZH[far[1].kind][1] .. "的地方")
-				return
-			elseif fs and vector.distance(pos, fs) < FIRE_SIGHT.forget_m then
-				st.wake = "走到最後看到" .. fs.zh .. "的地方，沒看到火"
-				st.fire_seen = nil
-				st.act = { kind = "idle" }
-				return
-			elseif fs then
-				toward(fs, "最後看到" .. fs.zh .. "的地方")
-				return
-			end
-		end
-		-- 快照裡講到的其他東西（灌叢、竹子、樹名、動物、田、構件、井、最後看到的動物…）：
-		-- 看得到的走到它旁邊，「方位」欄記得的走到記得的地方（SPEC §4.2「走路都認得」）
-		local spot = target ~= "" and named_place(st, pos, target)
-		if spot then
-			walk_beside(spot.pos, spot.zh, SIGHT_STANDOFF_M, spot.seen)
-			return
-		end
-		-- 「沙地」「草地」這類地勢欄講過的地面：走到最近的那一塊
-		for zh, gp in pairs(st.ground_seen or {}) do
-			if target:find(zh, 1, true) then
-				island_actors.walk_to(st, { x = gp.x, y = pos.y, z = gp.z }, nil)
-				return
-			end
-		end
-		local dx, dz = island_actors.dir_vec(target)
-		if dx then
-			local len = math.sqrt(dx * dx + dz * dz)
-			local maxd = WALK_STEP
-			for _, w in ipairs(WALK_NEAR_WORDS) do
-				if target:find(w[1], 1, true) then
-					maxd = w[2]
-					break
-				end
-			end
-			local far = maxd == WALK_STEP
-			if not far then
-				walk_toward(dx / len, dz / len, maxd, nil)
-				return
-			end
-			-- 只說方向：一路走下去，每一段看一眼，有事才停（SPEC §4.3 移動）
-			local ux, uz = dx / len, dz / len
-			local left = intent.far_left or WALK_FAR_M
-			local seen0 = intent.far_seen
-			if not seen0 then
-				island_actors.snapshot(st)
-				seen0 = st.sight
-				-- 整條路先鎖住：每一段走到的時候那裡早就啟用了，不必每一段都停下來等引擎
-				island_actors.far_release(st)
-				st.far_hold = {}
-				for k = 1, math.ceil(left / WALK_STEP) do
-					st.far_hold[k] = {}
-					island_core.keep_loaded(st.far_hold[k],
-						{ x = pos.x + ux * WALK_STEP * k, y = pos.y, z = pos.z + uz * WALK_STEP * k })
-				end
-			end
-			local can, wet = dry_reach(st, pos, ux, uz, math.min(WALK_STEP, left), target:find("游", 1, true))
-			if can < 1 then
-				st.wake = intent.legs and "走到水邊停下了，再往前水很深" or "那邊是水，很深，沒有往前走"
-				st.act = { kind = "idle" }
-				return
-			end
-			local again = {}
-			for k, v in pairs(intent) do
-				again[k] = v
-			end
-			again.legs, again.after_speaking = (intent.legs or 0) + 1, true
-			again.remember, again.say, again.far_left = nil, nil, left - can
-			local function look(st2)
-				if st2.called then
-					st2.wake = "走到一半，聽到有人叫我，停下來了"
-					return
-				end
-				if not island_actors.sight_ready(st2) then
-					st2.act = { kind = "busy", effort = island_actors.EFFORT.wait, real = true, state = "stand", left = SIGHT_WAIT_STEP_S, done = look }
-					return
-				end
-				island_actors.snapshot(st2)
-				local news = {}
-				for key, zh in pairs(st2.sight) do
-					if not seen0[key] then
-						news[#news + 1] = zh
-					end
-				end
-				if #news > 0 then
-					table.sort(news)
-					st2.wake = "走了一段，看到了" .. table.concat(news, "、") .. "，停下來了"
-					return
-				end
-				if again.far_left < 1 then
-					st2.wake = "往" .. target .. "走了好一段路，停下來了"
-					return
-				end
-				again.far_seen = seen0
-				island_actors.apply_intent(st2, again)
-
-			end
-			island_actors.walk_to(st, { x = pos.x + ux * can, y = pos.y, z = pos.z + uz * can },
-				wet and { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done_wake = "走到水邊停下了，再往前水很深" }
-				or { now = true, done = look })
-			return
-		end
-		-- 說不清楚要去哪裡就不動；世界不替他隨便挑一個方向（以前會亂走再回報「到了」）
-		st.wake = "看不到那個地方，不知道往哪邊走，沒有動"
-		st.act = { kind = "idle" }
-		return
-	end
-
-	if act == "chop_tree" then
-		local tx, tz = parse_tree_ref(target)
-		local base
-		if tx then
-			local bases = island_actors.tree_bases_near({ x = tx, y = pos.y, z = tz }, 3)
-			base = bases[1]
-		else
-			-- 指名了樹種就找那一種（SPEC §4.3「對象怎麼認」）；指名的樹種附近沒有＝照實說；
-			-- 對象講的是在場、但不是樹的東西、或認不出是哪一棵＝照實講，不拿最近的樹來砍（identify.lua）；
-			-- 沒寫（或只順帶講到身上的東西）＝最近的樹
-			local bases = island_actors.tree_bases_near(pos, sight_r("tree")) -- 看得到的樹（跟「看到」欄同一個範圍）
-			local kinds = {}
-			for i, b in ipairs(bases) do
-				kinds[i] = island_actors.tree_kind(b)
-			end
-			local i, named = island_actors.pick_named(target, island_actors.tree_entries(), kinds,
-				{ extra = island_actors.item_vocab() })
-			local said = not i and island_actors.unresolved(st, act, target, named and ("附近沒看到" .. named) or nil)
-			if said then
-				st.wake = said
-				st.act = { kind = "idle" }
-				return
-			end
-			base = bases[i or 1]
-		end
-		if base then
-			island_actors.chop(st, base)
-		else
-			st.wake = "找不到那棵樹"
-			st.act = { kind = "idle" }
-		end
-		return
-	end
-
-	if act == "lie_with" then
-		-- 同房（SPEC §4.3、§4.7）：向對方表示；對方也表示了才成立
-		local person = find_person(st, intent.to) or find_person(st, target)
-		if not person or island_family.is_small(person) then
-			st.wake = "沒說清楚要跟誰，沒有表示"
-			st.act = { kind = "idle" }
-			return
-		end
-		local label = st.known[person.id]
-		local how = approach(st, pos, person, intent)
-		if how == "here" then
-			island_family.lie_with(st, person)
-		elseif how == "lost" then
-			st.wake = "走到最後看到" .. label .. "的地方，沒看到他，沒有表示"
-		elseif how == "unknown" then
-			st.wake = "不知道" .. label .. "現在在哪裡，沒有表示"
-		end
-		if how ~= "going" and how ~= "here" then
-			st.act = { kind = "idle" }
-		end
-		return
-	end
-
-	-- 抱起孩子、放下孩子（SPEC §4.3：pick_up／put_down 的對象是還不會說話的孩子）
-	if act == "pick_up" or act == "put_down" then
-		local child = island_family.find_child(st, target, act == "put_down")
-		if child and act == "put_down" then
-			island_family.put_down(st, child)
-			return
-		elseif child then
-			local how = approach(st, pos, child, intent)
-			if how == "here" then
-				st.act = { kind = "busy", effort = island_actors.EFFORT.pick_up, left = island_actors.PICKUP_S, done = function(st2)
-					island_family.carry(st2, child)
-				end }
-			elseif how ~= "going" then
-				st.wake = "沒看到那個孩子，沒有抱到"
-				st.act = { kind = "idle" }
-			end
+		if speak(st, intent, pos, act == "speak" or act == "") then
 			return
 		end
 	end
 
-	if act == "pick_up" then
-		local plain, _, store = split_crate(target)
-		local want, n = parse_item_ref(plain)
-		if store == island_cart.NODE and want == "" then
-			-- 牛車不是拿得起來的東西（牽著走是 lead，SPEC §3.5.4）
-			st.wake = "牛車太重，搬不動"
-			st.act = { kind = "idle" }
-			return
-		end
-		if store and want == "" then
-			-- 對象只寫了「竹籃」：要拿的是那個籃子本身，不是裡面的東西
-			want, n = parse_item_ref(target)
-			store = nil
-		end
-		local where, iname = nearest_item_drop(pos, want)
-		-- 地上沒有、附近的貨箱裡有：走到箱邊從箱裡拿
-		if not where then
-			local cname
-			local cpos = island_crate.near(pos, CRATE_REACH_M, function(p)
-				if want == "" or (store and core.get_node(p).name ~= store) then
-					return false
-				end
-				local keys = {}
-				for _, it in ipairs(island_crate.contents(p)) do
-					keys[#keys + 1] = it.name
-				end
-				local i = island_actors.pick_named(want, island_actors.item_entries(), keys)
-				cname = i and keys[i]
-				return cname ~= nil
-			end)
-			if cpos then
-				if island_actors.fits(st, cname) < 1 then
-					st.wake = "身上的東西已經重得拿不動了"
-					st.act = { kind = "idle" }
-					return
-				end
-				-- 從貨箱拿，沒寫幾個就是 1 個（SPEC §4.3 拿取）
-				local take = { kind = "pickup", left = island_actors.PICKUP_S, want = cname, n = n or 1, crate = cpos }
-				local side = crate_side(pos, cpos)
-				if side then
-					island_actors.walk_to(st, side, take)
-				else
-					st.act = take
-				end
-				return
-			end
-		end
-		-- 地上、貨箱裡都沒有那樣東西，而對象講的是屍體、或寫了附近某一具屍體是哪一種動物：整具扛起來（SPEC §3.6）
-		if not where then
-			local hit, _, picked = island_actors.carcass_named(pos, want, CRATE_REACH_M)
-			if hit and (picked or island_actors.says_carcass(want)) then
-				island_actors.do_lift_carcass(st, hit)
-				return
-			end
-		end
-		if where then
-			if island_actors.fits(st, iname) < 1 then
-				st.wake = "身上的東西已經重得拿不動了"
-				st.act = { kind = "idle" }
-				return
-			end
-			island_actors.walk_to(st, where, { kind = "pickup", left = island_actors.PICKUP_S, want = iname, n = n })
-			return
-		end
-		target = want
-		-- 地上、貨箱裡沒有：擺在地上晾的、柴堆灰堆裡的、窯和灶裡的（SPEC §4.5「黏土、陶與燒製」）
-		if island_firing.pick_up(st, want, n) then
-			return
-		end
-		-- 地上沒有：指名的是裝好的構件就拆下來，得回材料（SPEC §4.5 構件可加拆換、拆除得回）。
-		-- 找的是「看到」欄列得出來的那些構件；要拆的得就在旁邊（NEAR_M），不在旁邊先走過去
-		local part_r = sight_r("part")
-		local parts = core.find_nodes_in_area(
-			vector.offset(pos, -part_r, -PART_SEE.down, -part_r),
-			vector.offset(pos, part_r, PART_SEE.up, part_r), { "group:buildpart" })
-		table.sort(parts, function(a, b)
-			return vector.distance(pos, a) < vector.distance(pos, b)
-		end)
-		-- 指名的構件照 SPEC §4.3「對象怎麼認」對名字（「夯土牆」不會拆到旁邊的「土牆」）；一樣的取最近的；沒指名＝最近的
-		local part_names = {}
-		for i, p in ipairs(parts) do
-			part_names[i] = island_nodes.ripen(p) -- 放著等的東西：日子夠了，這一刻就是成了的樣子
-		end
-		-- 沒指名＝只拆就在旁邊最近的那一件：沒講要拆什麼，不會走過去拆別處的牆
-		local hi = target == "" and (parts[1] and vector.distance(pos, parts[1]) < NEAR_M and 1)
-			or target ~= "" and island_actors.pick_named(target, part_entries(), part_names)
-		local hit = hi and parts[hi]
-		if hit and vector.distance(pos, hit) >= NEAR_M then
-			local label = core.registered_nodes[core.get_node(hit).name].description
-			local spot = not intent.at_part and side_of(pos, hit, STANDOFF_M)
-			if not spot then
-				-- 走過去了（或水平上已經夠近）還搆不到：高度差太大，照實講（跟走到水邊同一種講法）
-				local hx, hz = hit.x - pos.x, hit.z - pos.z
-				st.wake = math.sqrt(hx * hx + hz * hz) <= STANDOFF_M + 0.3
-					and (label .. "在" .. (hit.y > pos.y and "上面，太高了" or "下面，太低了") .. "，搆不到")
-					or (label .. "在" .. dir_word(hx, hz) .. dist_word(vector.distance(pos, hit)) .. "，還搆不到")
-				st.act = { kind = "idle" }
-				return
-			end
-			-- 到了再拆一次（at_part：只走這一趟）
-			island_actors.walk_to(st, spot, { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = function(st2)
-				island_actors.apply_intent(st2, { action = "pick_up", target = target, at_part = true, after_speaking = true })
-			end })
-			return
-		end
-		if hit then
-			local p = hit
-			-- 拆一件多久寫在構件的資料裡（SPEC §4.5「拆除得回」；island_items 照配方填 _dismantle_s）。
-			-- 整個拿得起來的（草蓆、木箱、竹籃、火把、油燈；方塊資料 _portable）：拿回來的是它自己，跟撿東西一樣快
-			local hdef = core.registered_nodes[core.get_node(p).name]
-			st.act = { kind = "busy", effort = hdef._portable and island_actors.EFFORT.pick_up or island_actors.EFFORT.dismantle,
-				left = hdef._portable and island_actors.PICKUP_S or hdef._dismantle_s,
-				carry = not hdef._portable and "dismantle" or nil, done = function(st2)
-				local n2 = island_nodes.ripen(p) -- 放著等的東西：做的這段時間裡日子夠了，收到的就是成了的
-				local def2 = core.registered_nodes[n2]
-				local is_part = def2 and def2.groups and (def2.groups.buildpart or 0) > 0
-				local is_store = is_part and (def2.groups.crate or 0) > 0
-				if is_part and (def2.groups.lamp or 0) > 0 then
-					st2.wake = def2.description .. "還" .. (def2._state_zh or "點著") .. "，拿不起來"
-				elseif is_part and def2._portable then
-					if is_store and #island_crate.contents(p) > 0 then
-						st2.wake = def2.description .. island_crate.inside_zh(p) .. "面還有東西，整個拿不起來"
-					elseif island_actors.fits(st2, n2) < 1 then
-						st2.wake = "身上的東西已經重得拿不動了"
-					else
-						core.remove_node(p)
-						island_actors.add_to_held(st2, n2, 1)
-						st2.wake = "把" .. def2.description .. "拿了起來"
-					end
-				elseif is_part then
-					-- 架子、櫃子拆掉：上面、裡面的東西落在地上
-					if is_store then
-						island_crate.spill(p)
-					end
-					-- 拆下來得回的是材料、有損耗（SPEC §4.5「拆除得回」）：得回什麼由 island_items 照配方算好放在 _salvage
-					core.remove_node(p)
-					for _, g in ipairs(def2._salvage) do
-						island_actors.add_to_held(st2, g[1], g[2])
-					end
-					-- 成了的（釀好的酒、曬好的肉乾）是收成品，不是拆東西：講法寫在方塊定義上
-					st2.wake = (def2._take_zh or ("把" .. def2.description .. "拆了下來")) .. "，得回" .. island_items.salvage_zh(n2)
-					island_actors.log_event(st2, "拆下" .. def2.description)
-				end
-			end }
-			return
-		end
-		local crate_d = st.crate and vector.distance(pos, st.crate)
-		-- 對象寫的是東西的名字才走回貨箱找；在場但不是擺著的東西（月桃）、認不出的字，就地照實講
-		local _, item_named = island_actors.pick_named(target, island_actors.item_entries(), {})
-		if item_named and crate_d and crate_d > CRATE_REACH_M and crate_d <= CRATE_FETCH_M and not intent.at_crate then
-			-- 先走回貨箱邊，到了再拿一次（at_crate：只走這一趟，到了還是沒有就照實回報）
-			island_actors.walk_to(st, crate_side(pos, st.crate), { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = function(st2)
-				-- 數量要一起帶過去（target 這時只剩名字，不帶數量會整堆拿走）
-				island_actors.apply_intent(st2, { action = "pick_up", target = target .. (n and (" " .. n) or ""),
-					at_crate = true, after_speaking = true })
-			end })
-			return
-		end
-		st.wake = target ~= "" and ((island_crate.near(pos, CRATE_REACH_M) and "貨箱裡和附近的地上都沒有" or "這附近沒看到")
-			.. target) or "這附近地上沒有東西可以撿"
-		-- 指名的東西在場、只是不是擺著的東西（長在樹上的果、灌叢、動物）：照實講，不說成沒看到
-		local said = island_actors.report(st, act, target, nil)
-		if said then
-			st.wake = said
-		elseif st.crate and vector.distance(pos, st.crate) > CRATE_REACH_M then
-			st.wake = st.wake .. "（我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z)
-				.. "，" .. far_word(vector.distance(pos, st.crate)) .. "，太遠拿不到）"
-		end
-		st.act = { kind = "idle" }
-		return
+	-- 每個動作登記在 island_actors.ACT（SPEC §4.3「每個動作的欄位」，D70）：模型寫的原樣（編號）直接交給它
+	local handler = island_actors.ACT[act]
+	if handler then
+		return handler(st, intent)
 	end
-
-	if act == "put_down" then
-		local plain, into_crate, store = split_crate(target)
-		local site
-		plain, site = island_firing.split_site(plain)
-		local want, n = parse_item_ref(plain)
-		if store and want == "" and island_actors.holds(st, store) then
-			-- 對象只寫了「竹籃」、手上正拿著一個：是把籃子放下，不是把東西放進籃子
-			want, n = parse_item_ref(target)
-			into_crate, store = false, nil
-		end
-		local best, named = island_actors.pick_held(st, want)
-		if want == "" then
-			best = st.held[1] and st.held[1].name
-		end
-		-- 扛著的屍體：對象講的是屍體、寫了牠是哪一種動物，或沒寫對象而身上沒有別的東西＝放在腳邊
-		if st.carcass and not best and (want == "" or island_actors.says_carcass(want)
-			or island_actors.pick_named(want, island_actors.animal_entries(), { st.carcass.sp },
-				{ extra = island_actors.item_vocab() })) then
-			st.wake = island_actors.drop_carcass(st)
-			st.act = { kind = "idle" }
-			return
-		end
-		-- 放進窯、柴堆、灶裡；沒燒過的坯放下＝擺在地上晾（SPEC §4.5「黏土、陶與燒製」）
-		if best and not into_crate and island_firing.put_down(st, best, n, site) then
-			return
-		end
-		if best and into_crate then
-			local cpos = island_crate.near(pos, CRATE_REACH_M, store_kind(store))
-			if not cpos then
-				st.wake = "這附近沒有" .. (store and core.registered_nodes[store].description or "貨箱")
-				st.act = { kind = "idle" }
-				return
-			end
-			local put = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, done = function(st2)
-				island_actors.do_put_in_crate(st2, cpos, best, n)
-			end }
-			local side = crate_side(pos, cpos)
-			if side then
-				island_actors.walk_to(st, side, put)
-			else
-				st.act = put
-			end
-			return
-		end
-		if best then
-			island_actors.do_put_down(st, best, n)
-			return
-		end
-		st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
-		st.act = { kind = "idle" }
-		return
-	end
-
-	if act == "give" then
-		-- 給誰寫在「說話的對象」欄；沒寫就看對象欄裡有沒有提到認得的人
-		local gone = known_dead(st, intent.to) or (not find_person(st, intent.to) and known_dead(st, target))
-		if gone then
-			st.wake = gone .. "已經死了，東西沒給出去"
-			st.act = { kind = "idle" }
-			return
-		end
-		local person = find_person(st, intent.to) or island_family.find_child(st, intent.to) or find_person(st, target)
-		if not person then
-			st.wake = "沒說清楚要給誰，東西沒給出去"
-			st.act = { kind = "idle" }
-			return
-		end
-		local label = st.known[person.id] or island_family.stranger_word(person)
-		-- 把抱著的孩子交給別人抱（對象寫孩子、to 寫交給誰）
-		local kid = island_family.find_child(st, target, true)
-		if kid and kid ~= person then
-			local how = approach(st, pos, person, intent)
-			if how == "here" then
-				st.act = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, done = function(st2)
-					island_family.hand_over(st2, kid, person)
-				end }
-			elseif how ~= "going" then
-				st.wake = (how == "lost" and ("走到最後看到" .. label .. "的地方，沒看到他") or ("不知道" .. label .. "現在在哪裡"))
-					.. "，孩子還在自己身上"
-				st.act = { kind = "idle" }
-			end
-			return
-		end
-		-- 對象裡的稱呼拿掉（照字面拿，不當成比對樣式：稱呼裡可能有括號、點）
-		local at = target:find(label, 1, true)
-		local rest = at and (target:sub(1, at - 1) .. target:sub(at + #label)) or target
-		local want, n = parse_item_ref(rest)
-		local best, named = island_actors.pick_held(st, want)
-		if want == "" then
-			best = st.held[1] and st.held[1].name
-		end
-		if not best then
-			st.wake = island_actors.report(st, act, want, named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown)
-			st.act = { kind = "idle" }
-			return
-		end
-		local how = approach(st, pos, person, intent)
-		if how == "lost" then
-			st.wake = "走到最後看到" .. label .. "的地方，沒看到他，東西沒給出去"
-		elseif how == "unknown" then
-			st.wake = "不知道" .. label .. "現在在哪裡，東西沒給出去"
-		end
-		if how == "here" then
-			st.act = { kind = "busy", effort = island_actors.EFFORT.hand_over, left = island_actors.HANDOVER_S, hand = best, done = function(st2)
-				if island_family.is_small(person) then
-					-- 還不會自己拿東西的孩子：給＝餵（SPEC §4.7）
-					st2.wake = island_actors.held_count(st2, best) > 0 and island_family.feed(st2, person, best)
-						or "身上沒有那樣東西"
-				else
-					island_actors.do_give(st2, person, best, n or 1)
-				end
-			end }
-		elseif how ~= "going" then
-			st.act = { kind = "idle" }
-		end
-		return
-	end
-
-	if act == "drink" then
-		-- 對象指名了哪一種容器：就喝那個容器裡的（SPEC §4.3「對象怎麼認」）
-		if island_actors.container_named(target) then
-			island_actors.do_drink(st, target)
-			return
-		end
-		-- 寫了、卻不是水也不是哪一種容器（月桃、認不出的字）：照實講，不替他喝身上或身邊的水
-		if not island_actors.container_mentioned(target) and island_actors.refused(st, act, target) then
-			return
-		end
-		-- 身邊有淡水（溪水、井水）喝淡水；身上有裝著水的容器就地喝；否則才走向看得到、記得的水（淡水優先，
-		-- SPEC §4.3「自動走過去」：看不到也不記得的水不替他找）
-		if island_actors.at_hand(pos, island_actors.FRESH)
-			or island_actors.at_hand(pos, island_actors.WELL)
-			or island_actors.held_water(st)
-			or island_actors.at_hand(pos, island_actors.SEAW) then
-			island_actors.do_drink(st, target)
-		else
-			local where, kinds, zh, gone = island_actors.water_to_go(st, pos, true)
-			if where then
-				go_known(st, pos, where, kinds, zh, { kind = "drinkarrive" }, redo_intent(intent))
-			else
-				st.wake = island_actors.report(st, act, target, gone and (gone .. "現在沒看到水，身上也沒有水")
-					or "附近沒看到水，也不記得哪裡有水，身上也沒有水")
-				st.act = { kind = "idle" }
-			end
-		end
-		return
-	end
-	if act == "fill_waterskin" then
-		-- 寫了、卻不是哪一種容器（月桃、認不出的字）：照實講，不替他裝身上第一個容器、也不走去水邊
-		if not island_actors.container_mentioned(target) and island_actors.refused(st, act, target) then
-			return
-		end
-		-- 看得到、記得淡水（溪水、井水）、不在身邊：先走過去再裝（SPEC §4.3 喝水／裝水、「自動走過去」；以前只回「身邊沒有水」）。
-		-- 對象寫了兩樣容器＝容器之間倒水，不必去水邊；身上有裝著水的鍋時也不走：那是「從鍋裡倒」（SPEC §3.5.1）
-		if (#island_actors.containers_in(target, st) < 2 or not target:find("倒", 1, true))
-			and island_actors.held_fillable(st, target)
-			and not island_actors.held_water(st, target, function(c) return c.open_top end)
-			and not island_actors.at_hand(pos, island_actors.FRESH)
-			and not island_actors.at_hand(pos, island_actors.WELL) then
-			local where, kinds, zh, gone = island_actors.water_to_go(st, pos, false)
-			if where then
-				go_known(st, pos, where, kinds, zh, { kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = function(st2)
-					island_actors.do_fill_skin(st2, target)
-				end }, redo_intent(intent))
-				return
-			end
-			-- 身邊是海水的照原本的回報（「這水又鹹又苦」）
-			if not island_actors.at_hand(pos, island_actors.SEAW) then
-				st.wake = gone and (gone .. "現在沒看到水") or "附近沒看到淡水，也不記得哪裡有淡水"
-				st.act = { kind = "idle" }
-				return
-			end
-		end
-		island_actors.do_fill_skin(st, target)
-		return
-	end
-	if act == "eat" then
-		island_actors.do_eat(st, target)
-		return
-	end
-	if act == "start_fire" then
-		-- 對象寫了煉爐、鍛爐：在爐裡生火（smelt.lua）；其餘照原本的生火
-		if not island_actors.light_furnace(st, target) then
-			island_actors.do_start_fire(st, target)
-		end
-		return
-	end
-	if act == "bellows" then
-		island_actors.do_bellows(st)
-		return
-	end
-	if act == "add_fuel" then
-		island_actors.do_add_fuel(st, target)
-		return
-	end
-	if act == "cook_rice" then
-		island_actors.do_cook(st, target)
-		return
-	end
-	if act == "gather" then
-		island_actors.do_gather(st, target)
-		return
-	end
-	if act == "sleep" then
-		island_actors.do_sleep(st)
-		return
-	end
-	if act == "till" then
-		island_actors.do_till(st, intent.target, intent.reason)
-		return
-	end
-	if act == "sow" then
-		island_actors.do_sow(st, intent.target, intent.reason)
-		return
-	end
-	if act == "harvest" then
-		island_actors.do_harvest(st, target)
-		return
-	end
-	if act == "fish" then
-		-- 看得到的魚群（跟「看到」欄看動物同一套）：先走到離牠最近的水邊再下手（以前站在幾步外就回報「水裡沒看到魚」）
-		local school = island_animals.school_near(pos, SIGHT.objects_m)
-		local sp = school and school.object:get_pos()
-		if sp and not island_actors.animal_seen(pos, school) then
-			sp = nil
-		end
-		if sp and not st.in_water then
-			local dx, dz = sp.x - pos.x, sp.z - pos.z
-			local d = math.sqrt(dx * dx + dz * dz)
-			local edge
-			for step = 1, math.floor(d) do
-				local q = { x = pos.x + dx / d * step, y = pos.y, z = pos.z + dz / d * step }
-				if island_actors.water_near(q, 1.2, island_actors.FRESH)
-					or island_actors.water_near(q, 1.2, island_actors.SEAW) then
-					edge = step - 1
-					break
-				end
-			end
-			if edge and edge > 2 then
-				island_actors.walk_to(st, { x = pos.x + dx / d * edge, y = pos.y, z = pos.z + dz / d * edge },
-					{ kind = "busy", effort = island_actors.EFFORT.wait, left = AT_ONCE, done = island_actors.do_fish })
-				return
-			end
-		end
-		island_actors.do_fish(st)
-		return
-	end
-	if act == "craft" then
-		island_actors.do_craft(st, intent.target, intent.reason)
-		return
-	end
-	if act == "place" then
-		island_actors.do_place(st, intent.target, intent.reason)
-		return
-	end
-	if act == "dig" then
-		island_actors.do_dig(st, intent.target, intent.reason)
-		return
-	end
-	if act == "put_out" then
-		island_actors.do_put_out(st, target)
-		return
-	end
-	if act == "put_on" or act == "take_off" then
-		island_actors.do_dress(st, target, act == "put_on") -- dress.lua
-		return
-	end
-	if act == "butcher" then
-		island_actors.do_butcher(st, target)
-		return
-	end
-	if act == "open" or act == "close" then
-		island_actors.do_door(st, act == "open")
-		return
-	end
-	if act == "stop_bleeding" then
-		island_actors.do_stop_bleeding(st, intent, pos) -- aid.lua
-		return
-	end
-	if act == "lead" then
-		island_actors.do_lead(st, intent.target)
-		return
-	end
-	if act == "write" then
-		island_actors.do_write(st, intent.target)
-		return
-	end
-	if act == "attack" then
-		island_actors.do_attack(st, intent, pos) -- fight.lua
-		return
-	end
+	local target = intent.target or ""
 	if act == "observe" then
 		-- 停下來看一圈用不了多久（世界裡的事）；連續一直看，看完還要多站一會才再問模型（擋呼叫風暴）
 		st.act = { kind = "busy", effort = island_actors.EFFORT.observe, left = OBSERVE_S, done_wake = "四周看了一圈", pose = act, state = "stand" }
@@ -3054,7 +2858,8 @@ end
 
 -- ------------------------------------------------------------------
 -- L3c 全動作 demo（canned intents，非角色行為；驗收後移除）：
--- 喝水→裝水→砍樹→撿→生火→煮→吃→說話→睡。每步前把 snapshot 寫進 log。
+-- 喝水→削竹竿→裝水→砍樹→撿→生火→煮→吃→說話→睡。每步前把 snapshot 寫進 log。
+-- 每一步照 SPEC §4.3 的欄位寫（對象寫編號，D70）：號是當場從他自己的快照查的，查不到那樣東西就跳過那一步。
 -- ------------------------------------------------------------------
 function island_actors.run_demo(origin)
 	local st = island_actors.spawn("測試乙", origin, "orange")
@@ -3072,19 +2877,68 @@ function island_actors.run_demo(origin)
 		{ name = "island_items:rice", count = 3 },
 		{ name = "island_items:waterskin_empty", count = 1 },
 	}
+	local ref = island_actors.demo_ref
+	-- 身上那一行（照物品 id）、看到的那一類東西（照種類）的編號；沒有＝nil
+	local function mine(name)
+		return (ref(st, function(t) return t.kind == "held" and t.name == name end))
+	end
+	local function seen(kind, also)
+		return (ref(st, function(t) return t.kind == kind and not t.recalled and (not also or also(t)) end))
+	end
+	local function fresh(t)
+		return t.water == "fresh"
+	end
+	-- 把好幾個號接成一欄；少一個＝nil（那一步跳過）
+	local function all(...)
+		local list = { ... }
+		for i = 1, select("#", ...) do
+			if not list[i] then
+				return nil
+			end
+		end
+		return table.concat(list, " ")
+	end
+	-- 每一步＝一個函式，回傳要下的意圖；回傳 nil＝這一步要的東西不在，跳過
+	local function act(action, fields)
+		return function()
+			local intent = { action = action }
+			for k, f in pairs(fields or {}) do
+				local v = f
+				if type(f) == "function" then
+					v = f() -- 不能寫成 and/or：查不到（nil）時會把函式本身塞進欄位
+				end
+				if not v then
+					return nil
+				end
+				intent[k] = v
+			end
+			return intent
+		end
+	end
+	local function water() return seen("water", fresh) end
+	local function tree() return seen("tree") end
+	local function fire() return seen("fire") end
 	local steps = {
-		{ action = "drink" },
-		{ action = "craft", target = "削尖的竹竿" },
-		{ action = "craft", target = "把石頭磨成鏡子" }, -- 試做失敗路徑
-		{ action = "fill_waterskin" },
-		{ action = "chop_tree" },
-		{ action = "pick_up" },
-		{ action = "start_fire" },
-		{ action = "fill_waterskin", target = "鐵鍋" }, -- 煮飯要鍋裡有水（SPEC §4.3 煮飯）
-		{ action = "cook_rice" },
-		{ action = "eat" },
-		{ action = "speak", say = "今晚有飯吃了。", remember = "我在溪邊生了火、煮了飯" },
-		{ action = "sleep" },
+		act("walk", { target = water }),
+		act("drink", { target = water }),
+		act("fill_waterskin", { target = function() return mine("island_items:waterskin_empty") end, with = water }),
+		act("craft", { target = island_refs.method_tag("recipe:sharp_bamboo"),
+			with = function() return all(mine("island_items:bamboo_pole"), mine("island_items:knife")) end }),
+		act("walk", { target = tree }),
+		act("chop_tree", { target = tree, with = function() return mine("island_items:axe") end }),
+		act("walk", { target = function() return seen("drop") end }),
+		act("pick_up", { target = function() return seen("drop") end, count = "全部" }),
+		act("start_fire", { with = function() return all(mine("island_items:flint_steel"), mine("island_items:branches")) end,
+			at = function() return island_refs.xyz(vector.offset(vector.round(st.obj:get_pos()), 1, 0, 0)) end }),
+		-- 煮飯要鍋裡有水（SPEC §4.3 煮飯）。生了火才裝：裝著水的鍋端著走會灑（§3.5.1），先裝再去砍樹水就沒了
+		act("fill_waterskin", { target = function() return mine("island_items:iron_pot") end, with = water }),
+		act("cook_rice", { target = fire, with = function() return all((ref(st, function(t)
+			-- 裝著水的鐵鍋（每一種水量是不同的物品：照容器表認，不比名字）
+			local w = t.kind == "held" and island_items.WATER_ITEM[t.name]
+			return w and w.c.empty == "island_items:iron_pot" end)), mine("island_items:rice")) end }),
+		act("eat", { target = function() return mine("island_items:cooked_rice") end }),
+		act("speak", { say = "今晚有飯吃了。", remember = "我在溪邊生了火、煮了飯" }),
+		act("sleep"),
 	}
 	local i = 0
 	local function next_step()
@@ -3103,9 +2957,17 @@ function island_actors.run_demo(origin)
 			core.log("action", "[demo] 全動作序列完成")
 			return
 		end
-		core.log("action", "[demo:intent " .. i .. "] " .. steps[i].action
+		local intent = steps[i]()
+		if not intent then
+			core.log("action", "[demo:intent " .. i .. "] 跳過：要的東西不在他的快照裡（剛剛：" .. (st.wake or "") .. "）")
+			st.wake = st.wake or ""
+			core.after(2, next_step)
+			return
+		end
+		core.log("action", "[demo:intent " .. i .. "] " .. (core.write_json(intent) or dump(intent))
 			.. "（剛剛：" .. (st.wake or "") .. "）")
-		island_actors.apply_intent(st, steps[i])
+		island_actors.snapshot(st) -- 他照的是這一份
+		island_actors.apply_intent(st, intent)
 		core.after(2, next_step)
 	end
 	core.after(2, next_step)

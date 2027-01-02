@@ -366,6 +366,13 @@ core.register_on_mods_loaded(function()
 		end
 		note_dropped_powder(self.object)
 	end
+	-- 剛丟到地上的（core.add_item）是先生出實體、之後才 set_item：on_activate 那一刻還沒有物品，
+	-- 認不出是不是火藥包、爆竹，所以 set_item 之後再登記一次（讀檔回來的在 on_activate 就有物品）
+	local old_set = ent.set_item
+	ent.set_item = function(self, ...)
+		old_set(self, ...)
+		note_dropped_powder(self.object)
+	end
 end)
 
 function world.on_ignite(cell)
@@ -453,10 +460,10 @@ function world.on_out(cell, how)
 		local powder = items and ((items.POWDER_BLAST_IDS and items.POWDER_BLAST_IDS[it.name])
 			or (items.POWDER_BANG_IDS and items.POWDER_BANG_IDS[it.name]))
 		if powder then
-			local obj = items.drop(cell, it.name, it.count or 1, it.used)
+			local obj = items.drop(cell, it.name, it.count or 1, it.used, it.hw, it.no)
 			apply_ground_after_drop(obj, it.name, cell)
 		elseif not flammable(it.name) then
-			items.drop(cell, it.name, it.count or 1, it.used)
+			items.drop(cell, it.name, it.count or 1, it.used, it.hw, it.no)
 		end
 	end
 	-- 爆竹燒完才響；提早弄熄東西還在，不響（SPEC §3.5.1）

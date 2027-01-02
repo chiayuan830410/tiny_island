@@ -1,6 +1,6 @@
 -- island_opening：開局（SPEC §8）。四族各由自己的模型決定十個人與船貨，
--- 世界端逐項核對，四族同時在四個沙灘上岸。這裡只有初始條件——
--- 上岸之後每一步都由模型決定（第一原則）。
+-- 世界端逐項核對，四族同時到四個沙灘外：貨箱與牲口卸在沙灘上，人站在岸外及腰的海水裡。
+-- 這裡只有初始條件——之後每一步（包括走不走上岸）都由模型決定（第一原則）。
 
 island_opening = {}
 local storage = core.get_mod_storage()
@@ -48,7 +48,7 @@ local GOODS = {
 	{ zh = "布", unit = "匹", item = "island_items:cloth", price = 0.2 },
 	{ zh = "苧麻宿根", unit = "把", item = "island_items:ramie_root", price = 0.005 }, -- 種苧麻用（SPEC §3.5.2）；價錢查無【假設】
 	{ zh = "神像", unit = "尊", item = "island_items:god_statue", price = 1.0 },
-	-- 活的牲口（animal＝物種；上岸後放在貨箱旁，不進貨箱）。價錢、上船時的重量查無【假設】
+	-- 活的牲口（animal＝物種；卸在貨箱旁，不進貨箱）。價錢、上船時的重量查無【假設】
 	{ zh = "雞", unit = "隻", animal = "chicken", price = 0.05, kg = 2 },
 	{ zh = "豬", unit = "頭", animal = "pig", price = 1.5, kg = 95 },
 	{ zh = "山羊", unit = "頭", animal = "goat", price = 0.8, kg = 28 },
@@ -91,9 +91,13 @@ island_actors.ship_label = function(id)
 end
 local DEFAULT_MODEL = "claude-haiku-5-5"
 local LANDING_TIMEOFDAY = 0.24 -- 天剛亮
--- 貨箱離每個人 3–7 m（快照講「幾步外」），這句不說「身邊」，免得跟快照的遠近對不上（SPEC §8.3）
-local WAKE = "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在沙灘上的貨箱裡"
-local CRATE_INWARD_M = 5 -- 貨箱放在人往島內幾公尺的地方（浪打不到）
+-- 第一句「剛剛」只講那一刻的事實：人在哪、貨在哪（SPEC §8.3）；貨箱的座標另外是一筆記憶
+local WAKE = "剛下了船，站在及腰的海水裡；船上帶來的東西都裝在貨箱裡，卸在岸上"
+local CRATE_MEMORY = "船上帶來的東西裝在貨箱裡，卸在岸上，貨箱在 %s" -- %s＝卸下那時的座標
+local CRATE_INWARD_M = 5 -- 貨箱放在登陸點往島內幾公尺的地方（浪打不到）
+local WADE_SEARCH_M = 96 -- 從登陸點往海找及腰的水，最遠找幾公尺（岸外的坡約 12%，沙灘帶 40–50 m）
+local WADE_HALF_M = 4    -- 一排往海岸兩邊各排幾公尺（一排五個人，跟原本沙灘上的排法一樣寬）
+local WADE_GAP_M = 2     -- 人跟人隔幾公尺（一人一格、不重疊）
 local ISLAND_RADIUS = 560      -- 預先生成的範圍（公尺），含近岸淺水
 local ISLAND_Y = { -32, 176 }
 
@@ -232,9 +236,9 @@ function island_opening.default_plan(ship_id)
 end
 
 -- ------------------------------------------------------------------
--- 上岸
+-- 卸貨、下船
 -- ------------------------------------------------------------------
-local BEACH_LOAD_M = 32        -- 上岸前把登陸點四周這麼大的範圍讀進記憶體（公尺）
+local BEACH_LOAD_M = 32        -- 放人放貨前把登陸點四周這麼大的範圍讀進記憶體（公尺）
 local BEACH_Y = { -16, 60 }    -- 沙灘要讀的高度範圍（公尺）；找地面只在這裡面找
 local GROUND_SCAN_Y = { 60, -4 } -- 找地面從多高找到多低（公尺）
 
@@ -243,10 +247,34 @@ local function beach_box(ship)
 		{ x = ship.x + BEACH_LOAD_M, y = BEACH_Y[2], z = ship.z + BEACH_LOAD_M }
 end
 
+-- 沙灘的座標系：往島內的單位向量、沿著海岸的單位向量
+local function shore_axes(ship)
+	local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
+	local inx, inz = -ship.x / len, -ship.z / len
+	return inx, inz, -inz, inx
+end
+
+-- 登陸點往海那一條（人站的及腰的水在這裡面找）
+local function sea_box(ship)
+	local inx, inz, alx, alz = shore_axes(ship)
+	local far_x, far_z = ship.x - inx * WADE_SEARCH_M, ship.z - inz * WADE_SEARCH_M
+	local wx, wz = math.abs(alx) * (WADE_HALF_M + 1), math.abs(alz) * (WADE_HALF_M + 1)
+	return { x = math.floor(math.min(ship.x, far_x) - wx), y = BEACH_Y[1], z = math.floor(math.min(ship.z, far_z) - wz) },
+		{ x = math.ceil(math.max(ship.x, far_x) + wx), y = BEACH_Y[2], z = math.ceil(math.max(ship.z, far_z) + wz) }
+end
+
+-- 一艘船要讀的地：沙灘（貨箱、牲口）和往海那一條（人）
+local function ship_boxes(ship)
+	return { { beach_box(ship) }, { sea_box(ship) } }
+end
+island_opening.ship_boxes = ship_boxes
+
 -- 把一個登陸點四周已經生成過的地同步讀回記憶體。沒人在的區塊閒置 29 秒就被卸掉（SPEC §7）：
--- 生成完到真的放人之間隔著問四族的那幾分鐘，所以每次要讀沙灘之前都先讀回來，不靠「剛剛才生成過」
+-- 生成完到真的放人之間隔著問四族的那幾分鐘，所以每次要讀之前都先讀回來，不靠「剛剛才生成過」
 local function load_beach(ship)
-	core.load_area(beach_box(ship))
+	for _, box in ipairs(ship_boxes(ship)) do
+		core.load_area(box[1], box[2])
+	end
 end
 
 -- (x,z) 這一柱的地面上方那一格的 y。
@@ -265,33 +293,50 @@ local function ground_y(x, z)
 	end
 end
 
--- 一艘船在沙灘上的擺法：貨箱那一格、每個人站的那一格的 (x,z)（第 i 個人＝people[i]）。
--- 上岸（land）和自動測試「登陸點都在乾地上」共用這一份
-function island_opening.layout(ship)
-	-- 沙灘上的座標系：inward＝往島內、along＝沿著海岸
-	local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
-	local inx, inz = -ship.x / len, -ship.z / len
-	local alx, alz = -inz, inx
+-- 一艘船的擺法：貨箱那一格的 (x,z)（沙灘上，照舊）、每個人站的位置（第 i 個人＝people[i]）。
+-- 人站在登陸點往海、最靠岸的及腰的水裡（island_actors.waist_deep：站得住、水及腰、頭上露天）：
+-- 從岸邊一排一排往海找，每排從正中往兩邊，人跟人隔 WADE_GAP_M，找滿 n 個就停。
+-- 那一帶要已經讀進記憶體。找不滿＝people 是 nil；第三個回傳值＝讀不到的那一格（沒有＝nil）。
+-- 放人（land）、放人前的檢查（beach_ready）和自動測試共用這一份
+function island_opening.layout(ship, n)
+	n = n or PEOPLE
+	local inx, inz, alx, alz = shore_axes(ship)
 	local function at(inward, along)
 		return { x = math.floor(ship.x + inx * inward + alx * along + 0.5),
 			z = math.floor(ship.z + inz * inward + alz * along + 0.5) }
 	end
-	local people = {}
-	for i = 1, PEOPLE do
-		-- 兩排、每排五個人，間隔兩公尺
-		people[i] = at(((i - 1) % 2) * 2, (math.floor((i - 1) / 2) - 2) * 2)
+	local crate = at(CRATE_INWARD_M, 0)
+	local people, unread = {}, nil
+	for out = 1, WADE_SEARCH_M do
+		for k = 0, 2 * WADE_HALF_M do
+			-- 0, +1, −1, +2, −2 …：從正中往兩邊
+			local c = at(-out, (k % 2 == 1 and 1 or -1) * math.floor((k + 1) / 2))
+			local clear = true
+			for _, p in ipairs(people) do
+				clear = clear and math.max(math.abs(p.x - c.x), math.abs(p.z - c.z)) >= WADE_GAP_M
+			end
+			if clear then
+				-- 從讀進來的範圍頂上往下找：中間有樹冠、有別的東西就不是這種格子
+				local pos, ignore = island_actors.waist_deep(c.x, c.z,
+					BEACH_Y[2] - island_actors.BODY.height - 1, BEACH_Y[2])
+				unread = unread or (ignore and c) or nil
+				people[#people + 1] = pos
+				if #people == n then
+					return crate, people
+				end
+			end
+		end
 	end
-	return at(CRATE_INWARD_M, 0), people
+	return crate, nil, unread
 end
 island_opening.ground_y = ground_y
 
--- 把一船人和貨放上沙灘。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）。
--- 那塊沙灘要已經生成過（開局流程用 island_core.emerge 等過）；讀進記憶體這裡自己做。
+-- 把一船的貨放上沙灘、人放進岸外及腰的海水裡。plan＝核對過的清單；model＝nil 就不接大腦（自動測試）。
+-- 那塊沙灘和往海那一條要已經生成過（開局流程用 island_core.emerge 等過）；讀進記憶體這裡自己做。
 -- 放不上去＝回傳 nil 與原因，而且一個人、一件貨都還沒放（先把每一格都找好才開始放）
 function island_opening.land(ship, plan, model)
 	load_beach(ship)
-	local crate_at, people_at = island_opening.layout(ship)
-	local unread
+	local crate_at, people_pos, unread = island_opening.layout(ship, #plan.people)
 	local function spot(c)
 		local y, ignore = ground_y(c.x, c.z)
 		unread = unread or (ignore and c)
@@ -313,12 +358,11 @@ function island_opening.land(ship, plan, model)
 	if not crate_pos then
 		return fail("貨箱")
 	end
-	local people_pos = {}
-	for i, p in ipairs(plan.people) do
-		people_pos[i] = people_at[i] and spot(people_at[i])
-		if not people_pos[i] then
-			return fail(" " .. p.name .. " ")
+	if not people_pos then
+		if unread then
+			return fail("人")
 		end
+		return nil, ("%s 岸外找不到 %d 格及腰深、站得住、頭上露天的海水，人放不下去"):format(ship.zh, #plan.people)
 	end
 	-- 貨物和活的牲口分開記：牲口不在箱子裡（SPEC §8.3）
 	local items, known, stock = {}, {}, {}
@@ -349,9 +393,12 @@ function island_opening.land(ship, plan, model)
 		island_actors.attach_body(st, BODY_KG[p.sex], p.age)
 		st.sex, st.age, st.relation, st.ship = p.sex, p.age, p.relation, ship.id
 		st.wake = WAKE
-		st.origin = { x = pos.x, y = pos.y, z = pos.z } -- 人認得自己從哪裡上岸（SPEC §4.2「方位」欄）
-		-- 東西是他們自己裝上船的：知道貨箱在哪、出發時帶了什麼（SPEC §8.3）
-		st.crate = { x = crate_pos.x, y = crate_pos.y, z = crate_pos.z }
+		-- 還沒上過岸，「上岸的地方」現在沒有；第一次走到不泡水的地方才記（island_actors，SPEC §4.2「方位」欄）
+		st.at_sea = true
+		-- 貨是跟著他們來的，卸在哪他們知道：記成他自己的一筆記憶（「記得」欄，跟他自己寫的同一種：
+		-- 寫的是卸下那時的座標，貨箱之後被搬走這一筆不會跟著變，也會跟別的記憶一樣被擠掉；SPEC §8.3）
+		island_actors.remember(st, CRATE_MEMORY:format(island_refs.xyz(crate_pos)))
+		-- 東西是他們自己裝上船的：知道出發時帶了什麼（SPEC §8.3）
 		st.cargo_known = table.concat(known, "、")
 		st.stock_known = #stock > 0 and table.concat(stock, "、") or nil
 		landed[i] = st
@@ -384,11 +431,11 @@ function island_opening.land(ship, plan, model)
 end
 
 -- ------------------------------------------------------------------
--- 開局流程：生成全島 → 問四族 → 四族同時上岸
+-- 開局流程：生成全島 → 問四族 → 四族同時卸貨下船
 -- ------------------------------------------------------------------
 local state = storage:get_string("state") -- ""｜"running"｜"done"
 if state == "running" then
-	state = "" -- 上次開到一半就關機：還沒有人上岸，可以重開
+	state = "" -- 上次開到一半就關機：還沒有人下船，可以重開
 end
 
 local function announce(text)
@@ -423,7 +470,7 @@ local function ask_ship(ship, model, done)
 	attempt(1, nil)
 end
 
--- 這艘船的人和貨要站的地方現在讀不讀得到。
+-- 這艘船的貨要放的沙灘現在讀不讀得到、岸外及腰的水裡站不站得下這一船人。
 -- 生成全島之後沒人在的區塊會被卸掉，所以先同步讀回來再看
 function island_opening.beach_ready(ship)
 	load_beach(ship)
@@ -436,16 +483,18 @@ function island_opening.beach_ready(ship)
 			end
 		end
 	end
-	return true
+	-- 岸外及腰的水裡站不站得下這一船人
+	local _, people = island_opening.layout(ship)
+	return people ~= nil
 end
 
 local function land_all(plans, models)
-	-- 四艘船要嘛都上岸、要嘛都不上：先確認四個沙灘都放得上去，才開始放人
+	-- 四艘船要嘛都放、要嘛都不放：先確認四個沙灘放得上貨、岸外站得下人，才開始放
 	for _, ship in ipairs(SHIPS) do
 		if not island_opening.beach_ready(ship) then
 			state = ""
 			storage:set_string("state", "")
-			return announce("開局中止（還沒有人上岸，可以再下 /opening start）——" .. ship.zh .. " 的沙灘讀不到")
+			return announce("開局中止（還沒有人下船，可以再下 /opening start）——" .. ship.zh .. " 的沙灘讀不到，或岸外及腰的水裡站不下這一船人")
 		end
 	end
 	core.set_timeofday(LANDING_TIMEOFDAY)
@@ -461,7 +510,7 @@ local function land_all(plans, models)
 	state = "done"
 	storage:set_string("state", "done")
 	island_actors.save()
-	announce(("四艘船同時靠岸，每船 %d 人、共 %d 人上島了"):format(PEOPLE, PEOPLE * #SHIPS))
+	announce(("四艘船同時到了岸外，貨卸在沙灘上；每船 %d 人、共 %d 人站在及腰的海水裡"):format(PEOPLE, PEOPLE * #SHIPS))
 end
 
 function island_opening.start()
@@ -494,7 +543,7 @@ function island_opening.start()
 				if failed then
 					state = ""
 					storage:set_string("state", "")
-					return announce("開局中止（還沒有人上岸，排除後可以再下 /opening start）——" .. failed)
+					return announce("開局中止（還沒有人下船，排除後可以再下 /opening start）——" .. failed)
 				end
 				land_all(plans, models)
 			end)
@@ -502,12 +551,17 @@ function island_opening.start()
 	end
 
 	-- 四個沙灘一定要真的生成完才往下走：引擎回報「全部完成」時，被別的要求搶先生成的區塊
-	-- 可能還是空的（SPEC §7「等地形生成完再讀」）；沙灘是空的，上岸前的檢查就會把整個開局中止
+	-- 可能還是空的（SPEC §7「等地形生成完再讀」）；沙灘是空的，放人前的檢查就會把整個開局中止
 	local function beaches_then_ask()
-		local pending = #SHIPS
+		local boxes = {}
 		for _, ship in ipairs(SHIPS) do
-			local minp, maxp = beach_box(ship)
-			island_core.emerge(minp, maxp, function()
+			for _, box in ipairs(ship_boxes(ship)) do
+				boxes[#boxes + 1] = box
+			end
+		end
+		local pending = #boxes
+		for _, box in ipairs(boxes) do
+			island_core.emerge(box[1], box[2], function()
 				pending = pending - 1
 				if pending == 0 then
 					ask_all()
@@ -576,14 +630,14 @@ end
 
 core.register_chatcommand("opening", {
 	params = "start|status",
-	description = "開局：生成全島、四族各自決定人與船貨、四灘同時上岸（一個世界只能開一次）",
+	description = "開局：生成全島、四族各自決定人與船貨、四艘船同時到岸外（貨卸在沙灘、人在及腰的海水裡；一個世界只能開一次）",
 	privs = { server = true },
 	func = function(_, param)
 		if param == "start" then
 			return island_opening.start()
 		end
 		local models = ship_models()
-		local lines = { "開局狀態：" .. (state == "done" and "已上岸" or state == "running" and "進行中" or "還沒開局") }
+		local lines = { "開局狀態：" .. (state == "done" and "已開局" or state == "running" and "進行中" or "還沒開局") }
 		for _, ship in ipairs(SHIPS) do
 			local alive = 0
 			for _, st in pairs(island_actors.all()) do

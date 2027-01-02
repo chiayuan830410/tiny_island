@@ -2,23 +2,10 @@
 -- 自己的或別人的；手上有布就用布包起來（耗一塊布）。止不止得住由 island_body/injury.lua 算。
 -- 這裡只有動作的執行與回報；要不要替誰止血，世界一概不替他們做（第一原則）。
 
-local REACH_M = 2.5          -- 替別人按傷口要走到這麼近（公尺；跟遞東西一樣）
-local LEAVE_M = 4            -- 按到一半兩個人離開這麼遠＝手鬆開了（公尺）
+local REACH_M = island_refs.ACTIONS.stop_bleeding.reach_m -- 替別人按傷口要這麼近（公尺；伸手搆得到，refs.lua）
+local LEAVE_M = 4            -- 按到一半兩個人離開這麼遠＝手鬆開了（公尺）【假設】
 local RAND_SALT = 4900       -- 止不止得住的固定種子亂數用的鹽
--- 對象欄寫這些字（或不寫）＝自己
-local SELF_WORDS = { "自己", "我", "傷口" }
--- with 欄寫這些字＝徒手按
-local BARE_WORDS = { "徒手", "空手", "手" }
 island_actors.AID = { reach_m = REACH_M, leave_m = LEAVE_M }
-
-local function is_word(text, words)
-	for _, w in ipairs(words) do
-		if text == w then
-			return true
-		end
-	end
-	return false
-end
 
 local function idle(st, wake)
 	st.wake = wake
@@ -85,72 +72,51 @@ local function finish(st, victim, how, cloth, label)
 	end
 end
 
--- stop_bleeding 落地。target＝替誰（不寫＝自己）；with＝用身上的布包（不寫＝徒手按）
-function island_actors.do_stop_bleeding(st, intent, pos)
-	local target, with_txt = intent.target or "", intent.with or ""
-	local cloth
-	if with_txt ~= "" and not is_word(with_txt, BARE_WORDS) then
-		local best, named = island_actors.pick_held(st, with_txt)
-		if not best then
-			idle(st, island_actors.report(st, "stop_bleeding_with", with_txt,
-				(named and ("身上沒有" .. named) or island_actors.ACTS_ON.stop_bleeding_with.unknown) .. "，沒包"))
-			return
-		end
-		if not island_items.DRESSING[best] then
-			idle(st, island_actors.short_zh(best) .. "不是能拿來包傷口的東西，沒包")
-			return
-		end
-		cloth = best
+-- stop_bleeding 落地（D70）：target＝替誰（自己也要寫自己的編號）；with＝用身上哪一塊布包（不寫＝徒手按）。
+-- 替別人按要伸手搆得到：不在手邊照實回報，不走過去
+island_actors.ACT.stop_bleeding = function(st, intent)
+	local Rf = island_refs
+	local undone = Rf.ACTIONS.stop_bleeding.undone
+	local q = Rf.query(st, intent, "stop_bleeding")
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
-	local victim, label = st, "自己"
-	if target ~= "" and not is_word(target, SELF_WORDS) then
-		local person = island_actors.find_person(st, target)
-		if person then
-			label = st.known[person.id]
-			if st.dead_seen and st.dead_seen[person.id] then
-				idle(st, label .. "已經死了，沒做什麼")
-				return
-			end
-			local how = island_actors.approach(st, pos, person, intent, REACH_M)
-			if how == "lost" then
-				idle(st, "走到最後看到" .. label .. "的地方，沒看到他，沒做什麼")
-			elseif how == "unknown" then
-				idle(st, "不知道" .. label .. "現在在哪裡，沒做什麼")
-			end
-			if how ~= "here" then
-				return
-			end
-			victim = person
-		elseif target:find("陌生人", 1, true) then
-			local near = island_actors.nearest_stranger(st, pos)
-			if not near then
-				idle(st, "附近沒看到陌生人，沒做什麼")
-				return
-			end
-			local np = island_actors.pos_of(near)
-			if vector.distance(pos, np) > REACH_M then
-				-- 不認識的人沒有「最後看到的地方」可走：走到他現在的位置旁邊，到了再落地一次
-				local again = table.copy(intent)
-				again.remember = nil
-				island_actors.walk_to(st, np, { now = true, done = function(st2)
-					island_actors.apply_intent(st2, again)
-				end })
-				return
-			end
-			victim, label = near, "那個陌生人"
-		else
-			idle(st, island_actors.unresolved(st, "stop_bleeding", target, nil) or island_actors.ACTS_ON.stop_bleeding.unknown)
-			return
-		end
+	local victim = (t.kind == "self" or t.kind == "person") and Rf.person(t) or nil
+	if t.kind == "self" or t.kind == "person" and t.id == st.id then
+		victim = st
 	end
+	if not victim then
+		return q:wrong(t)
+	end
+	local own = victim == st
+	local label = own and "自己" or (st.known[victim.id] or "那個陌生人")
+	if not own and (victim.dead or st.dead_seen and st.dead_seen[victim.id]) then
+		return idle(st, Rf.name(t) .. "已經死了，" .. undone)
+	end
+	-- with：身上哪一塊布（不寫＝徒手按）。寫了不在身上＝R7；在身上卻不是包得了傷口的＝R6，都不改成徒手按
+	local got = q:with({ { id = "cloth", zh = "布", optional = true, is = function()
+		return true
+	end } })
+	if not got then
+		return q:fail()
+	end
+	if got.cloth and not q:on_me(got.cloth) then
+		return q:fail()
+	end
+	if got.cloth and not island_items.DRESSING[got.cloth.name] then
+		return q:wrong(got.cloth, "能拿來包傷口的東西")
+	end
+	if not own and not q:reach(t) then
+		return q:fail()
+	end
+	local cloth = got.cloth and got.cloth.name
 	local b = victim.body
 	if not b or island_body.bleeding(b) <= 0 then
-		idle(st, (victim == st and "身上" or (label .. "身上")) .. "沒有在流血的傷口，沒做什麼")
-		return
+		return idle(st, (own and "身上" or (Rf.name(t) .. "身上")) .. "沒有在流血的傷口，" .. undone)
 	end
 	if b.press and b.press.by ~= st.id then
-		idle(st, "已經有人按著" .. label .. "的傷口了，沒做什麼")
-		return
+		return idle(st, "已經有人按著" .. (own and "自己" or Rf.name(t)) .. "的傷口了，" .. undone)
 	end
 	local how = cloth and "cloth" or "hand"
 	b.press = { by = st.id, how = how }

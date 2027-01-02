@@ -9,26 +9,17 @@ local function idle(st, said)
 	st.wake = said
 end
 
--- 身上這一種裡沒穿著的那一筆（好幾件＝用掉最多的那一件，跟用工具同一個順序）
-local function loose_entry(st, itemname)
-	return island_actors.held_entry(st, function(name)
-		return name == itemname
-	end, true)
-end
-
--- 現在穿不穿得上這一件：穿得上＝那一筆；穿不上＝nil 與照實的一句
-local function can_put_on(st, name)
-	local w, zh = island_items.WEARABLE[name], island_actors.short_zh(name)
-	local entry = loose_entry(st, name)
-	if not entry then
-		return nil, island_actors.worn_entry(st, name) and ("已經" .. w.state .. zh .. "了") or ("身上沒有" .. zh)
-	end
+-- 現在穿不穿得上 target 寫的那一筆：穿得上＝nil；穿不上＝照實的一句（那一層已經穿著別的：世界不替他先脫）
+local function slot_taken(st, entry, undone)
+	local w, zh = island_items.WEARABLE[entry.name], island_actors.short_zh(entry.name)
 	local other = island_items.worn_in_slot(st.held, w.slot)
 	if other then
-		return nil, "身上已經" .. island_items.WEARABLE[other.name].state .. island_actors.short_zh(other.name)
-			.. "，" .. zh .. "沒" .. w.on
+		-- 那一件的編號：用過的一件一號；沒用過的＝「這個人＋這種、穿著的」那一行的號（跟快照同一把鑰匙）
+		local me = island_refs.peek(island_refs.key.person(st.id))
+		local t = other.no or me and island_refs.peek(island_refs.key.held(me, other.name, true))
+		return "身上已經" .. island_items.WEARABLE[other.name].state .. (t and (island_refs.tag(t) .. " ") or "")
+			.. island_actors.short_zh(other.name) .. "，" .. zh .. "沒" .. w.on
 	end
-	return entry
 end
 
 -- 把這一筆裡的一件變成穿著的：穿著的一件一筆，不跟沒穿的疊
@@ -50,55 +41,62 @@ local function mark_loose(st, entry)
 	end
 end
 
-function island_actors.do_dress(st, target, on)
+-- put_on／take_off 落地（D70）：target＝身上那一行的編號（穿上＝沒穿著的那一行、脫下＝穿著的那一行）。
+-- 用的就是那一筆（好幾件疊在一起＝分一件出來穿），不從身上同一種裡另外挑
+local function dress(st, intent, on)
 	local act = on and "put_on" or "take_off"
-	local none = island_actors.ACTS_ON[act].none
-	local want = (target or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if want == "" then
-		idle(st, on and "沒寫要穿戴哪一件，沒穿上" or "沒寫要脫下哪一件，沒脫下")
-		return
+	local undone = island_refs.ACTIONS[act].undone
+	local q = island_refs.query(st, intent, act)
+	local t = q:target()
+	if not t then
+		return q:fail()
 	end
-	local name, named = island_actors.pick_held(st, want)
-	if not name then
-		idle(st, island_actors.report(st, act, want,
-			named and ("身上沒有" .. named) or island_actors.ACTS_ON[act].unknown))
-		return
+	local w = t.name and island_items.WEARABLE[t.name]
+	if t.kind ~= "held" or not w then
+		return q:wrong(t)
 	end
-	local w, zh = island_items.WEARABLE[name], island_actors.short_zh(name)
-	if not w then
-		idle(st, zh .. "不是穿戴在身上的東西，" .. none)
-		return
+	if not q:on_me(t) then
+		return q:fail()
+	end
+	local entry = island_refs.entry(st, t)
+	local zh = island_actors.short_zh(t.name)
+	if on and entry.worn then
+		return idle(st, island_refs.name(t) .. "已經" .. w.state .. "了，" .. undone)
+	elseif not on and not entry.worn then
+		return idle(st, island_refs.name(t) .. "帶在身上，沒有" .. w.state .. "，" .. undone)
 	end
 	if on then
-		local _, why = can_put_on(st, name)
+		local why = slot_taken(st, entry, undone)
 		if why then
-			idle(st, why)
-			return
+			return idle(st, why)
 		end
-	elseif not island_actors.worn_entry(st, name) then
-		idle(st, zh .. "帶在身上，沒有" .. w.state)
-		return
 	end
 	local secs = w.hands and (on and D.hand_on_s or D.hand_off_s) or (on and D.on_s or D.off_s)
-	st.act = { kind = "busy", effort = island_actors.EFFORT.dress, left = secs, hand = name, done = function(st2)
-		-- 做完的那一刻再看一次（這段時間裡東西可能壞了、不在身上了）
+	st.act = { kind = "busy", effort = island_actors.EFFORT.dress, left = secs, hand = t.name, done = function(st2)
+		-- 做完的那一刻再看一次（這段時間裡那一件可能壞了、不在身上了、那一層被穿上了別的）
+		if not island_refs.has_entry(st2, entry) or (entry.worn and true or false) == on then
+			st2.wake = island_refs.name(t) .. "已經不在身上了，" .. undone
+			return
+		end
 		if on then
-			local entry, why = can_put_on(st2, name)
-			if not entry then
+			local why = slot_taken(st2, entry, undone)
+			if why then
 				st2.wake = why
 				return
 			end
 			mark_worn(st2, entry)
 			st2.wake = w.on .. "了" .. zh
 		else
-			local entry = island_actors.worn_entry(st2, name)
-			if not entry then
-				st2.wake = zh .. "已經不在身上了，" .. none
-				return
-			end
 			mark_loose(st2, entry)
 			st2.wake = w.off .. "了" .. zh
 		end
 		island_actors.log_event(st2, st2.wake)
 	end }
+end
+
+island_actors.ACT.put_on = function(st, intent)
+	return dress(st, intent, true)
+end
+island_actors.ACT.take_off = function(st, intent)
+	return dress(st, intent, false)
 end

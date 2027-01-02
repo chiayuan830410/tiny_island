@@ -78,6 +78,9 @@ local F = {
 	sleep_at = 0.6,           -- 睏到多少就睡（0–1）【假設】
 	follow_gap_m = 3,         -- 離跟著的大人超過這麼遠就跟上去（公尺）
 	follow_see_m = 24,        -- 大人在這麼近以內才跟得上（公尺；跟「一定看得到人」同一個距離）
+	-- 交孩子：兩個人要伸手搆得到（公尺；跟所有「伸手」的動作同一個數，refs.lua 的 NEAR_M）。
+	-- 以前寫死 4 m、又會先走過去；D70 之後不走過去，遠了照實回報
+	hand_over_m = island_refs.NEAR_M,
 	familiar_days = 30,       -- 在孩子身邊（聽得到說話的距離內）待過這麼多天的人，孩子會說話時認得【假設】
 	name_max_chars = 8,       -- 名字最多幾個字
 }
@@ -439,7 +442,7 @@ function island_family.hand_over(st, child, other)
 	st.act = { kind = "idle" }
 	local label, who = label_of(st, child), label_of(st, other)
 	local pos, op = island_actors.pos_of(st), island_actors.pos_of(other)
-	if not op or vector.distance(pos, op) > 4 then
+	if not op or vector.distance(pos, op) >= F.hand_over_m then
 		st.wake = who .. "走開了，孩子還在自己身上"
 	elseif other.act.kind == "sleep" then
 		st.wake = who .. "睡著了，孩子還在自己身上"
@@ -452,45 +455,6 @@ function island_family.hand_over(st, child, other)
 		st.wake = "把" .. label .. "交給了" .. who
 		island_actors.remember(other, label_of(other, st) .. "把" .. label_of(other, child) .. "交給我抱")
 	end
-end
-
--- 對象欄講的是哪個孩子：先照自己記得的稱呼；沒有稱呼的用「孩子、嬰兒」這類字指——
--- 身上抱著的先，其次看得到的裡面最近的。mine＝只找自己抱著的
-local CHILD_WORDS = { "孩子", "嬰兒", "幼兒", "小孩", "娃" }
-function island_family.find_child(st, text, mine)
-	if not text or text == "" then
-		return nil
-	end
-	local pos = island_actors.pos_of(st)
-	local best, blen
-	for _, c in pairs(island_actors.all()) do
-		local label = st.known[c.id]
-		if c.id ~= st.id and is_small(c) and label and text:find(label, 1, true)
-			and (not mine or c.carried_by == st.id) and (not blen or #label > blen) then
-			best, blen = c, #label
-		end
-	end
-	if best then
-		return best
-	end
-	local said = false
-	for _, w in ipairs(CHILD_WORDS) do
-		said = said or text:find(w, 1, true) ~= nil
-	end
-	if not said then
-		return nil
-	end
-	local near, nd
-	for _, c in pairs(island_actors.all()) do
-		local cp = c.id ~= st.id and is_small(c) and island_actors.pos_of(c)
-		if cp and (not mine or c.carried_by == st.id) then
-			local d = c.carried_by == st.id and -1 or vector.distance(pos, cp)
-			if d <= F.follow_see_m and (not nd or d < nd) then
-				near, nd = c, d
-			end
-		end
-	end
-	return near
 end
 
 -- ------------------------------------------------------------------
@@ -745,16 +709,18 @@ local function nurse(child, carrier)
 end
 island_family.nurse = nurse
 
--- 把吃的、喝的餵給還不會自己拿的孩子（SPEC §4.3 give 的對象是孩子）。回傳「剛剛」那句
-function island_family.feed(st, child, itemname)
+-- 把吃的、喝的餵給還不會自己拿的孩子（SPEC §4.3 give 的對象是孩子）。entry＝身上那一筆（D70：餵的就是他寫的那一行）。
+-- 回傳「剛剛」那句、餵進去了沒有
+function island_family.feed(st, child, entry)
+	local itemname = entry.name
 	local label = label_of(st, child)
 	local years = island_actors.age_years(child)
 	if island_items.WATER_ITEM[itemname] then
 		-- 喝掉那個容器的一格（容器還在大人手上）
-		local c, litres, boiled = island_actors.use_water(st, itemname)
+		local c, litres, boiled = island_actors.use_water(st, entry)
 		-- 容器裡的生水一律算地表水等級（跟大人喝容器裡的水同一條，SPEC §4.1）
 		island_body.drink(child.body, litres, boiled and "boiled" or "stream")
-		return "餵" .. label .. "喝了" .. (c.short or c.zh) .. "裡的水"
+		return "餵" .. label .. "喝了" .. (c.short or c.zh) .. "裡的水", true
 	end
 	local food
 	for _, f in ipairs(island_items.FOOD) do
@@ -763,19 +729,17 @@ function island_family.feed(st, child, itemname)
 		end
 	end
 	if not food then
-		return label .. "還太小，拿不住東西，沒有給"
+		return label .. "還太小，拿不住東西，沒有給", false
 	end
 	if years < F.solid_years then
-		return label .. "還太小，只會吃奶，餵不進去"
+		return label .. "還太小，只會吃奶，餵不進去", false
 	end
-	if not island_actors.take_from_held(st, itemname, 1) then
-		return "身上沒有那樣東西"
-	end
+	island_actors.take_entry(st, entry)
 	island_body.eat(child.body, food.kcal, food.ill_p, food.toxin_units)
 	if food.water_l then
 		island_body.drink(child.body, food.water_l, food.water_boiled and "boiled" or "nut") -- 跟大人吃同一樣東西同一條
 	end
-	return "餵" .. label .. "吃了" .. island_actors.short_zh(itemname)
+	return "餵" .. label .. "吃了" .. island_actors.short_zh(itemname), true
 end
 
 -- 哭：渴、餓、冷、病到了大人會醒的那條線就哭；聽得到的人都聽到，睡著的也會被吵醒【假設】
@@ -827,7 +791,7 @@ local function child_step(child)
 	end
 	-- 睡：睏了就睡；醒來照大人同一套（身體時鐘那邊）
 	if child.act.kind == "idle" and not child.crying and b.fatigue > F.sleep_at then
-		island_actors.do_sleep(child)
+		island_actors.do_sleep(child, true) -- 沒有模型替他決定睡不睡：躺不下也照樣睡（SPEC §4.3 休息/睡）
 	end
 	-- 跟著大人：會走了、沒被抱著、醒著，大人走遠了就跟上去
 	if not child.carried_by and child.act.kind == "idle" and years >= F.walk_years and child.follow then
@@ -1033,12 +997,14 @@ function island_family.feelings(st)
 end
 
 -- 別人眼裡 st 抱著誰（用看的人自己的叫法）
-function island_family.carrying_text(viewer, st)
+-- tag_of(c)（可省）＝那個孩子的編號怎麼印（「[41] 」）：別人抱著的孩子那一行也印孩子的號，
+-- 旁人才指得到他（替他取名、餵他；Ken 2027-01-02 定）
+function island_family.carrying_text(viewer, st, tag_of)
 	local out = {}
 	for _, c in ipairs(carried_list(st)) do
-		out[#out + 1] = label_of(viewer, c) .. (c.crying and "（在哭）" or c.act.kind == "sleep" and "（睡著）" or "")
+		out[#out + 1] = (tag_of and tag_of(c) or "") .. label_of(viewer, c) .. (c.crying and "（在哭）" or c.act.kind == "sleep" and "（睡著）" or "")
 	end
-	return #out > 0 and ("抱著" .. table.concat(out, "、")) or nil
+	return #out > 0 and ("抱著" .. (tag_of and " " or "") .. table.concat(out, "、")) or nil
 end
 
 -- 別人眼裡懷孕看得出來的樣子

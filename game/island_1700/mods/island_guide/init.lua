@@ -153,10 +153,20 @@ local function recipe_line(r)
 	return s .. "；" .. ((r.tool_group and slow_note(r.tool_group) ~= "") and "用鐵器" or "") .. "約要 " .. island_guide.duration_zh(r.mins)
 end
 
--- 淡水（溪水、井水）共用的一句：喝、裝、走過去、生水的後果都是同一套規則（SPEC §4.3 喝水／裝水、§4.1）
+-- 做法編號（SPEC §4.3「做法編號」、附錄 G）：每一條做法前面印它的號。號怎麼印只有 island_refs 那一份；
+-- 號碼表上沒有的（不該發生，開機會擋）印空字串，不讓通則整份組不出來
+local function recipe_tag(r)
+	return island_refs.recipe_tag(r) or ""
+end
+local function method_tag(id)
+	return island_refs.method_tag(id) or ""
+end
+
+-- 淡水（溪水、井水）共用的一句：喝、裝、生水的後果都是同一套規則（SPEC §4.3 喝水／裝水、§4.1）。
+-- D70：不在旁邊就做不成，世界不帶他走過去，所以這裡只講「就在旁邊時」
 local function fresh_water_zh()
 	return "淡水；就在旁邊時可以喝（drink）、可以把身上空的" .. island_items.water_container_names("、")
-		.. "裝滿（fill_waterskin）；不在旁邊而附近有，喝水（身上沒有裝著水的東西時）、裝水都會先走過去；"
+		.. "裝滿（fill_waterskin）；不在旁邊就喝不到、裝不了；"
 		.. "沒燒開就喝，偶爾會鬧肚子、發熱，過幾天才發作，吃得飽、睡得夠的人幾天會好，餓得虛弱的人好不了；燒開過的水不會"
 end
 
@@ -176,14 +186,16 @@ local function world_elements()
 		{ "stream", "流水", fresh_water_zh() .. ("；溪裡有魚；旁邊 %d 步內的田土一直是濕的"):format(reach),
 			{ "溪", "溪水", "淡水", "湖", "河" } },
 		{ "deep", "深水", "腳踩不到底；頭泡在水裡太久會溺死", {} },
-		{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather）；樹下的地上撿得到枯枝（gather），不必有工具；樹葉擋不了雨", { "樹木" } },
+		{ "tree", "樹", "用斧頭砍倒（chop_tree）得到原木和枝柴；有的樹結果子，不必砍倒就摘得到（gather，with 寫" .. method_tag("gather:fruit")
+			.. "）；樹下的地上撿得到枯枝（gather，with 寫" .. method_tag("gather:deadwood") .. "），不必有工具；樹葉擋不了雨", { "樹木" } },
 		{ "bamboo", "竹子", "用斧頭砍倒（chop_tree）得到竹竿", { "竹", "竹叢" } },
-		{ "grass", "草地", "可以整成田（till）；可以割茅草（gather），割多了草就少；鹿和牲口在這裡吃草；久沒下雨草會枯黃，枯黃的草會燒；挖得起來（dig），得到一擔土堆",
+		{ "grass", "草地", "可以整成田（till）；可以割茅草（gather，with 寫" .. method_tag("gather:thatch") .. "），割多了草就少；鹿和牲口在這裡吃草；久沒下雨草會枯黃，枯黃的草會燒；挖得起來（dig，at 寫挖哪一格），得到一擔土堆",
 			{ "草", "深草地" } },
-		{ "dirt", "土", "挖得起來（dig），一格得一擔土堆；可以整成田（till）；可以在上面挖井", { "土地", "泥土" } },
-		{ "gravel", "碎石地", "溪床、山頂的火口裡有；可以撿石塊（gather）；挖得起來（dig），得到一擔土堆", { "碎石", "溪床" } },
-		{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快；挖起來（dig）是沙；海邊浪打得到的沙灘上撿得到貝殼、珊瑚石（gather）", { "沙灘" } },
-		{ "clay_ground", "黏土地", "溪岸的低地上一片一片，顏色灰灰的；挖起來（dig）是黏土", {} },
+		{ "dirt", "土", "挖得起來（dig，at 寫挖哪一格），一格得一擔土堆；可以整成田（till）；可以在上面挖井", { "土地", "泥土" } },
+		{ "gravel", "碎石地", "溪床、山頂的火口裡有；可以撿石塊（gather，with 寫" .. method_tag("gather:stone") .. "）；挖得起來（dig，at 寫挖哪一格），得到一擔土堆", { "碎石", "溪床" } },
+		{ "sand", "沙地", "可以整成田（till），但留不住水，乾得快；挖起來（dig，at 寫挖哪一格）是沙；海邊浪打得到的沙灘上撿得到貝殼（gather，with 寫" .. method_tag("gather:shell")
+			.. "）、珊瑚石（gather，with 寫" .. method_tag("gather:coral_stone") .. "）", { "沙灘" } },
+		{ "clay_ground", "黏土地", "溪岸的低地上一片一片，顏色灰灰的；挖起來（dig，at 寫挖哪一格）是黏土", {} },
 		{ "field", "田", ("整好的空田可以撒種（sow）；作物靠雨水或 %d 步內的溪水長大，太久沒水會枯死；黃熟了才收得成（harvest），熟了太久不收也會枯；枯掉的作物收的時候會拔乾淨"):format(reach),
 			{ "空田", "作物", "田土" } },
 		{ "fire", "火", ("生火（start_fire）是生一堆新的火，要身邊有燒著的火、或身上有一樣取火的東西，每次用掉一份柴（%s都行）；"
@@ -198,17 +210,15 @@ local function world_elements()
 			.. "沙、土、石頭、翻過的田土、挖掉草皮的地、水不會燒，火到那裡就過不去；越久沒下雨燒得越快，順著風的那一邊最快，上坡比下坡快；"
 			.. "剛下過雨燒不起來，下雨時淋得到的火會熄；草燒過的地是焦地，草之後會長回來；樹幹燒不掉；"
 			.. "人在火裡或緊貼著火會燒傷，燒傷重了會死；動物會躲開火；"
-			.. "把火弄熄（put_out）：身上有裝著水的容器就潑水，沒有水可以拿枝柴或布拍，貼地的矮火拍得熄、燒得猛的拍不熄",
+			.. "把火弄熄（put_out）：with 寫裝著水的容器是潑水，寫枝柴或布是拍；貼地的矮火拍得熄、燒得猛的拍不熄",
 			{ "野火", "火燒", "延燒", "焦地", "火災" } },
-		{ "crate", "貨箱", "裝東西的大木箱，搬不動，誰都打得開；走近才看得到裡面；拿用 pick_up，放進去是 put_down 的對象加「貨箱」",
-			{ "箱子", "箱" } },
 		{ "shelter", "搭起來的構件", "頭上有頂就淋不到雨，頂底下的火不會被雨澆熄；身邊哪一面有牆，那一面的風就吹不到；拆得下來（pick_up），拿回來的是材料，不是整個構件；茅草頂、竹搭的、木頭的會燒，土牆、夯土牆、石砌牆不會",
 			{ "構件", "屋頂", "遮蔽" } },
 		-- 受傷（SPEC §4.1 受傷與失血）：數字從受傷模型的資料印
 		{ "wound", "傷", ("被打中（attack）會受傷：鈍的東西打出瘀傷；有刃、有尖的東西打出會流血的傷口；被箭射中是刺傷。打中的地方有穿著的護甲護著，傷得輕一些。傷越重越痛，走路做事越慢，"
 			.. "重到一個程度人會倒在地上不省人事，再重會死。淺的傷口血自己會止，傷到大血管的止不住；"
 			.. "血流多了會頭暈、站不穩、昏過去，流掉約 %d 成會死。按住在流血的傷口一陣子（stop_bleeding，約 %d 分鐘），一般的傷口血會止住；"
-			.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（stop_bleeding，with 寫布，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
+			.. "傷到大血管的：在手腳上的，徒手按多半止不住，用布包紮綁緊（stop_bleeding，with 寫布的編號，用掉一塊）有時止得住；在頭和身上的從外面壓不住。"
 			.. "流掉的血身體會慢慢補回來，補的時候人會渴。傷大約 %d 個星期養得好")
 			:format(island_body.INJURY.death_frac * 10, island_body.INJURY.press.hand.min, island_body.INJURY.heal_days / 7),
 			{ "受傷", "傷口", "流血", "失血", "瘀傷" } },
@@ -237,7 +247,7 @@ local function remains_entry()
 end
 
 -- 世界裡每一種方塊在通則的哪一條（key）；false＝不列，後面寫理由。
--- 方塊定義寫了 _guide 的照它；構件、作物、田、遺體、貨箱、礦點、屍體照群組或定義對應（node_key）；
+-- 方塊定義寫了 _guide 的照它；構件（含貨箱）、作物、田、遺體、礦點、屍體照群組或定義對應（node_key）；
 -- 物品表裡有的方塊（柴堆、石灰堆）就是它自己那一條。新加的方塊沒對應，自動測試會抓到
 local NODE_ENTRY = {
 	["island_nodes:dirt"] = "dirt", ["island_nodes:sand"] = "sand",
@@ -286,8 +296,6 @@ function island_guide.node_key(name)
 		return "field"
 	elseif (g.remains or 0) > 0 then
 		return "remains"
-	elseif (g.crate or 0) > 0 then
-		return "crate"
 	elseif island_items.KG[name] then
 		return name
 	end
@@ -298,7 +306,7 @@ function island_guide.node_key(name)
 	return nil
 end
 
--- 燒炭的一條做法（一種木頭一句）：「燒炭（craft）：原木×18、土堆×1……，照常燒完約得木炭 100 斤」
+-- 燒炭的一條做法（一種木頭一句、各有各的做法編號）：「做法 做#61 燒炭（craft；…）：原木×18、土堆×1……，照常燒完約得木炭 100 斤」
 local function charcoal_line(r)
 	local C = island_items.CHARCOAL
 	local load = C.load_by_id(r.pit)
@@ -308,9 +316,9 @@ local function charcoal_line(r)
 	end
 	table.sort(parts)
 	-- 工時放在最後（「約要 …」結尾），跟其他做法同一個講法
-	return ("做法（craft，對象寫「%s」，站在挖好的炭坑旁邊；材料放在腳邊的地上也算；還要點得著火：身邊有燒著的火，或身上有取得了火的東西）：%s；"
+	return ("做法 %s %s（craft；要在挖好的炭坑旁邊；材料放在腳邊的地上也算；還要點得著火：身邊有燒著的火，或身上有取得了火的東西）：%s；"
 		.. "蓋土之後悶 %d 個小時燒透，照常燒完約得木炭 %d 斤（多少有出入）；把%s堆進坑、點火、蓋上土約要 %s")
-		:format(r.zh, table.concat(parts, "、"), C.burn_h, r.count,
+		:format(recipe_tag(r), r.zh, table.concat(parts, "、"), C.burn_h, r.count,
 			item_zh(load.item):gsub("（.*）", ""), island_guide.duration_zh(r.mins))
 end
 
@@ -355,20 +363,29 @@ local function build()
 				for _, a in ipairs(r.also or {}) do
 					aliases[#aliases + 1] = a
 				end
+				-- 每一條做法前面印它的做法編號（D70）：同一個成品有好幾條做法就各印各的號，寫哪一條做哪一條
 				more[#more + 1] = r.pit and charcoal_line(r) or r.in_place
-					and ("做法（craft，對象寫「" .. r.zh .. "」加方位，例如「" .. r.zh
-						.. " 北邊」；就地砌在身旁那一格，那格有東西就往上疊，做好就立在那裡；材料放在腳邊的地上也算）："
+					and ("做法 " .. recipe_tag(r) .. " " .. r.zh .. "（craft；就地砌：at 寫砌在哪一格，做好就立在那裡；材料放在腳邊的地上也算）："
 						.. recipe_line(r))
-					or ("做法（craft，對象寫「" .. r.zh .. "」）：" .. recipe_line(r))
+					or ("做法 " .. recipe_tag(r) .. " " .. r.zh .. "（craft）：" .. recipe_line(r))
 			end
 		end
-		-- 同一個配方名稱（燒開水：鍋裡有幾公升各一條）只列一次
-		local made, made_seen = {}, {}
+		-- 用它當材料的每一條做法，後面附做法編號；同一個名稱有好幾條用到它的（木柄：枝柴或枯枝不會同時出現，
+		-- 但醃魚用鹽或粗鹽、刮皮分大小會）名稱只列一次、號全部列
+		local made, made_at = {}, {}
 		for _, r in ipairs(island_items.RECIPES) do
-			if r.ingredients[name] and not made_seen[r.zh] then
-				made_seen[r.zh] = true
-				made[#made + 1] = r.zh
+			if r.ingredients[name] then
+				local m = made_at[r.zh]
+				if not m then
+					m = { zh = r.zh, tags = {} }
+					made_at[r.zh] = m
+					made[#made + 1] = m
+				end
+				m.tags[#m.tags + 1] = recipe_tag(r)
 			end
+		end
+		for i, m in ipairs(made) do
+			made[i] = m.zh .. "（" .. table.concat(m.tags, "、") .. "）"
 		end
 		local made_line = #made > 0 and ("可以拿來做：" .. table.concat(made, "、")) or nil
 		local f = food[name]
@@ -402,7 +419,7 @@ local function build()
 				.. "垮下來的材料跟拆掉得回的一樣，落在牆腳"):format(island_weather.HEAVY_DAY_MM, ndef._rain_days)
 		end
 		-- 拿來打會怎樣：從物品的屬性算（island_items/strike.lua）
-		-- 射的東西（弓）講怎麼射：with 寫它是射，不是拿它打（island_items/arms.lua）
+		-- 射的東西（弓）講怎麼射：with 寫弓和箭是射，不是拿它打（island_items/arms.lua）
 		local strike = island_items.ranged_line(name) or island_items.strike_line(name)
 		if strike then
 			more[#more + 1] = strike
@@ -413,7 +430,7 @@ local function build()
 			more[#more + 1] = armor
 		end
 		if island_items.DRESSING[name] then
-			more[#more + 1] = "能拿來把在流血的傷口包紮綁緊（stop_bleeding，with 寫它），包一次用掉一個"
+			more[#more + 1] = "能拿來把在流血的傷口包紮綁緊（stop_bleeding，with 寫它的編號），包一次用掉一個"
 		end
 		more[#more + 1] = "一個約 " .. jin(island_items.kg(name))
 		local e = add(name, "物品", zh, brief, more, aliases)
@@ -434,13 +451,14 @@ local function build()
 			for _, r in ipairs(island_items.RECIPES) do
 				if r.product == c.boiled[n] then
 					boil_zh = boil_zh or r
-					boil[#boil + 1] = island_items.fmt_l(island_items.WATER_ITEM[c.raw[n]].l) .. " 公升約要 "
+					-- 鍋裡幾公升各是一條配方、各有各的做法編號
+					boil[#boil + 1] = recipe_tag(r) .. " " .. island_items.fmt_l(island_items.WATER_ITEM[c.raw[n]].l) .. " 公升約要 "
 						.. island_guide.duration_zh(r.mins)
 				end
 			end
 		end
 		if boil_zh then
-			e.more[#e.more + 1] = "做法（craft，對象寫「" .. boil_zh.zh .. "」）：" .. boil_zh.near_zh .. "；裡面的水有 "
+			e.more[#e.more + 1] = "做法 " .. boil_zh.zh .. "（craft）：" .. boil_zh.near_zh .. "；裡面的水有幾公升各是一條："
 				.. table.concat(boil, "、")
 			e.aliases[#e.aliases + 1] = boil_zh.zh
 			for _, a in ipairs(boil_zh.also or {}) do
@@ -531,8 +549,8 @@ local function build()
 				more[#more + 1] = "放在牠身邊地上（put_down）牠會吃的：" .. table.concat(eats, "、")
 			end
 			if lf.milk then
-				more[#more + 1] = ("母的生了小的之後約 %d 天有奶，一天擠得到約 %s 公升（gather，要有空竹筒）；瘦的奶少")
-					:format(lf.milk.days, tostring(lf.milk.l_per_day))
+				more[#more + 1] = ("母的生了小的之後約 %d 天有奶，一天擠得到約 %s 公升（gather，target 寫那頭母的編號，with 寫%s；身上要有空竹筒）；瘦的奶少")
+					:format(lf.milk.days, tostring(lf.milk.l_per_day), method_tag("gather:milk"))
 			end
 		end
 		-- 特有的行為：數字都從物種資料印（island_animals/species_added.lua）
@@ -562,7 +580,7 @@ local function build()
 				month_of(sp.season_doy[1]), month_of(sp.season_doy[2]))
 		end
 		if sp.tame then
-			more[#more + 1] = "可以用繩子牽著走、拴在樹或柱子旁（lead）"
+			more[#more + 1] = "可以用繩子牽著走（lead）、拴在樹、柱子或籬笆旁（tether），繩子解得下來（release）"
 		end
 		if sp.school then
 			more[#more + 1] = "用漁網捕得最多，削尖的竹竿其次，徒手最少"
@@ -577,21 +595,21 @@ local function build()
 	for id, sp in pairs(island_items.TREE_SPECIES) do
 		local parts = { "用斧頭砍倒（chop_tree）得到原木和枝柴" }
 		if sp.fruit then
-			parts[#parts + 1] = ("%s結%s，不必砍樹就摘得到（gather），一次約 %d 個，摘過要等約 %d 天才再有"):format(
-				months(sp.fruit.months), bare(sp.fruit.item), sp.fruit.n, sp.fruit.regrow_days)
+			parts[#parts + 1] = ("%s結%s，不必砍樹就摘得到（gather，with 寫%s），一次約 %d 個，摘過要等約 %d 天才再有"):format(
+				months(sp.fruit.months), bare(sp.fruit.item), method_tag("gather:fruit"), sp.fruit.n, sp.fruit.regrow_days)
 		end
 		if sp.fiber then
-			parts[#parts + 1] = ("葉子撕得出纖維（gather），一次約 %d 束，撕過要等約 %d 天才再有"):format(
-				sp.fiber.n, sp.fiber.regrow_days)
+			parts[#parts + 1] = ("葉子撕得出纖維（gather，with 寫%s），一次約 %d 束，撕過要等約 %d 天才再有"):format(
+				method_tag("gather:fiber"), sp.fiber.n, sp.fiber.regrow_days)
 		end
 		local dw = island_items.DEADWOOD
-		parts[#parts + 1] = ("樹下撿得到%s（gather），一次約 %d 把，撿過要等約 %d 天才再有"):format(
-			item_zh(dw.item):gsub("（.*）", ""), dw.n, dw.regrow_days)
+		parts[#parts + 1] = ("樹下撿得到%s（gather，with 寫%s），一次約 %d 把，撿過要等約 %d 天才再有"):format(
+			item_zh(dw.item):gsub("（.*）", ""), method_tag("gather:deadwood"), dw.n, dw.regrow_days)
 		add("tree:" .. id, "樹木與野生植物", sp.zh, table.concat(parts, "；"), {}, {})
 	end
 	for _, sp in pairs(island_items.BUSH_SPECIES) do
-		add("bush:" .. sp.zh, "樹木與野生植物", sp.zh, ("一叢一叢長在地上；%s採了（gather）得到%s，一次約 %d，採過要等約 %d 天才再長"):format(
-			sp.months and (months(sp.months) .. "才有；") or "", bare(sp.gives), sp.n, sp.regrow_days), {}, {})
+		add("bush:" .. sp.zh, "樹木與野生植物", sp.zh, ("一叢一叢長在地上；%s採了（gather，with 寫%s）得到%s，一次約 %d，採過要等約 %d 天才再長"):format(
+			sp.months and (months(sp.months) .. "才有；") or "", method_tag("gather:bush"), bare(sp.gives), sp.n, sp.regrow_days), {}, {})
 	end
 
 	for _, w in ipairs(world_elements()) do
@@ -601,19 +619,21 @@ local function build()
 	for _, line in ipairs(island_items.igniter_lines()) do
 		by_key.fire.more[#by_key.fire.more + 1] = "取火的法子——" .. line
 	end
-	by_key.fire.more[#by_key.fire.more + 1] = "用得上的有好幾種時照上面的先後用；對象寫了哪一種就用那一種"
+	-- D70：用哪一樣取火、哪一樣柴是他寫的，世界不照表上的先後替他挑
+	by_key.fire.more[#by_key.fire.more + 1] = "生火（start_fire）用的取火的東西、柴、火絨都寫在 with；拿燒著的火、點著的火把或油燈引火，with 寫的是它的編號；"
+		.. "火生在哪裡：at 寫一格地是在那一格生一堆營火，target 寫灶、窯、柴堆、煉爐、鍛爐、火把、油燈的編號是把那一樣點著"
 	-- 井：數字從「挖到一半的井」的定義印
 	local well = core.registered_nodes["island_nodes:well_pit"]._well
 	-- 井水比溪水乾淨多少：從身體模型的水源表印（SPEC §4.1）
 	local W = island_body.WATER
 	local cleaner = math.floor(W.stream.ill_per_l / W.well.ill_per_l + 0.5)
 	add("well", "地方與東西", "井",
-		"井水是" .. fresh_water_zh() .. "；井是在土地上往下挖出來的（dig，對象寫「井」加方位，例如「井 北邊」，挖在身旁那一格）",
+		"井水是" .. fresh_water_zh() .. "；井是在土地上往下挖出來的（dig，target 寫" .. method_tag("dig:well") .. "，at 寫挖在哪一格）",
 		{
 			("井水也是生水，沒燒開就喝一樣會鬧肚子，不過機會比溪水小得多（約 1/%d）；燒開過的水不會"):format(cleaner),
 			("要往下挖約 %d 公尺才見水；每往下一公尺約要一個人 %d 個小時的工，幾個人挖同一口，工是加在一起算的"):format(
 				well.depth_m, well.hours_per_m),
-			("一次挖約 %s就停下來；沒挖完的留著，站在旁邊再下一次 dig（對象寫「井」）就接著挖"):format(
+			("一次挖約 %s就停下來；沒挖完的留著，再挖（dig，target 寫那口井的編號）是接著挖"):format(
 				island_guide.duration_zh(well.round_min)),
 			"每挖深一公尺，挖出來的一擔土到手上",
 			"土、草地、沙地、碎石地挖得了；石頭地、上面有東西擋著的挖不了",
@@ -628,11 +648,11 @@ local function build()
 			math.floor(C.expected_jin(l) + 0.5))
 	end
 	add("charcoal_pit", "地方與東西", "炭坑",
-		"在土地上挖的坑，木頭堆進去點火、蓋上土悶燒，燒成木炭；挖坑是 dig，對象寫「炭坑」加方位（例如「炭坑 北邊」，挖在身旁那一格），挖出來的一擔土到手上",
+		"在土地上挖的坑，木頭堆進去點火、蓋上土悶燒，燒成木炭；挖坑（dig，target 寫" .. method_tag("dig:charcoal_pit") .. "，at 寫挖在哪一格），挖出來的一擔土到手上",
 		{
-			"站在挖好的炭坑旁邊 craft「燒炭」：木頭和一擔土（材料放在腳邊的地上也算），還要點得著火（身邊有燒著的火，或身上有取得了火的東西）；一坑裝一種木頭：" .. table.concat(loads, "；"),
+			"在挖好的炭坑旁邊燒炭（craft，做法在「木炭」那一條）：木頭和一擔土（材料放在腳邊的地上也算），還要點得著火（身邊有燒著的火，或身上有取得了火的東西）；一坑裝一種木頭：" .. table.concat(loads, "；"),
 			("蓋上土之後悶約 %d 個小時才燒透；燒透了坑口就不冒煙"):format(C.burn_h),
-			("站在蓋著土的炭坑旁邊 dig「炭坑」＝扒開取炭，約要 %d 分鐘，蓋坑的那擔土拿回來，坑還在、可以再燒"):format(C.open_min),
+			("扒開蓋著土的炭坑取炭（dig，target 寫那個炭坑的編號），約要 %d 分鐘，蓋坑的那擔土拿回來，坑還在、可以再燒"):format(C.open_min),
 			"還沒燒透就扒開，一見風沒燒成炭的木頭會燒成灰，只剩燒成的那一部分",
 			"悶燒時碰上大雨、坑上沒有遮，蓋的土會被沖開，裡面大半燒成灰",
 			"石頭地挖不了",
@@ -668,8 +688,8 @@ local function build()
 			end
 		end
 		add("ore:" .. m.key, "地方與東西", m.zh,
-			("%s；在%s；%s，挖一格約要 %d 分鐘、得到%s（dig，對象寫「%s」）"):format(
-				src.look, src.where_zh, tool_zh(m), m.mins, got, m.names[2] or m.zh)
+			("%s；在%s；%s，挖一格約要 %d 分鐘、得到%s（dig，target 寫它的編號）"):format(
+				src.look, src.where_zh, tool_zh(m), m.mins, got)
 				.. (m.ore and "；挖完的那一格就沒有了，不會再長" or "；挖掉的那一格留下一個坑"),
 			{ src.note_zh }, aliases)
 	end
@@ -689,15 +709,15 @@ local function build()
 	end
 	table.sort(edges)
 	add("carcass", "地方與東西", "動物的屍體",
-		"動物死了，身體留在原地；肉和皮要解體（butcher，對象寫是哪一種動物的屍體）才拿得到；要有割得開皮肉的利器（"
+		"動物死了，身體留在原地；肉和皮要解體（butcher，target 寫那具屍體的編號）才拿得到；要有割得開皮肉的利器（"
 			.. table.concat(edges, "、") .. "），" .. cc.hand_max_kg .. " 公斤以下的小動物（雞那麼大）徒手也解得開",
 		{
 			("解體的工照體重算：每公斤約 %d 分鐘，最少 %d 分鐘；幾個人解同一具，工是加在一起算的"):format(cc.min_per_kg, cc.min_floor),
-			("一次做約 %d 分鐘就停下來；沒解完的留著，再下一次 butcher 就接著做；先開膛剝皮，皮整張下來之後才一塊一塊割下肉；骨、筋、脂肪、角、羽毛這些要整具解完才到手；太小的動物剝不成一張皮")
+			("一次做約 %d 分鐘就停下來；沒解完的留著，再解（butcher）是接著做；先開膛剝皮，皮整張下來之後才一塊一塊割下肉；骨、筋、脂肪、角、羽毛這些要整具解完才到手；太小的動物剝不成一張皮")
 				:format(cc.round_min),
 			("死後約 %d 個小時起發臭，這時割下來的是發臭的肉；約 %d 天起整具腐爛，肉和皮都取不了；約 %d 天後只剩骨頭")
 				:format(stages.stale.from_day * 24, stages.decay.from_day, stages.bones.from_day),
-			"拿得動的屍體可以整具扛走（pick_up，對象寫「某某的屍體」），重量算在身上，一次只能扛一具；放下用 put_down，對象寫「屍體」",
+			"拿得動的屍體可以整具扛走（pick_up，target 寫那具屍體的編號），重量算在身上，一次只能扛一具；放下（put_down，target 寫扛著的那一具的編號）",
 		}, { "屍體", "骨骸", "解體", "死掉的動物" })
 
 	-- 人的生育與孩子（SPEC §4.7）：數字從 island_family.CFG 印
@@ -708,7 +728,7 @@ local function build()
 	-- 穿戴（SPEC §3.5.1「穿戴」）：數字從 island_items.DRESS 印
 	local dress = island_items.DRESS
 	add("dress", "人", "穿戴",
-		"衣物和護甲要穿上（put_on，對象寫哪一件）才算數，帶在身上沒穿的不擋、不保暖；脫下用 take_off（對象寫哪一件）。木盾是舉起來（put_on）、收起來（take_off）",
+		"衣物和護甲要穿上（put_on，target 寫「身上」欄那一件的編號）才算數，帶在身上沒穿的不擋、不保暖；脫下（take_off，target 寫那一件的編號）。木盾是舉起來（put_on）、收起來（take_off）",
 		{
 			"同一層同時只穿得了一件（頭上一頂、上衣一件、鎖子甲一件、甲一件、手臂、腿、腳各一件、手上一面盾）；不同層可以疊",
 			("穿上一件約 %d 秒，脫下約 %d 秒；木盾舉起、收起各約 %d 秒"):format(dress.on_s, dress.off_s, dress.hand_on_s),
@@ -718,7 +738,7 @@ local function build()
 			"「身上」欄裡穿戴的東西後面註明穿著沒有",
 		}, { "穿", "脫", "穿上", "脫下", "穿衣", "舉盾" })
 	add("lie_with", "人", "同房",
-		"向一個人表示想同房（lie_with，to 寫那個人）；對方也這樣表示了才成立。一男一女同房，女的可能懷上孩子",
+		"向一個人表示想同房（lie_with，to 寫那個人的編號）；對方也這樣表示了才成立。一男一女同房，女的可能懷上孩子",
 		{
 			"懷上了沒有，當下誰都不知道；懷上的人月事不來，過幾個月肚子大起來、肚子裡會動",
 			("從懷上到生下來約 %d 天"):format(fam.gestation_mean),
@@ -726,14 +746,14 @@ local function build()
 			"生產的時候女人有可能死；孩子有可能生下來就沒有氣息，生下來的頭一個月也有可能死",
 		}, { "懷孕", "生孩子", "生產" })
 	add("infant", "人", "孩子（還不會說話的）",
-		"餓了、渴了、冷了會哭；抱起來用 pick_up、放下用 put_down（對象寫那個孩子），抱著的孩子算在身上的重量裡",
+		"餓了、渴了、冷了會哭；抱起來（pick_up）、放下（put_down）都是 target 寫那個孩子的編號，抱著的孩子算在身上的重量裡",
 		{
 			("抱在有奶的女人身上，餓了渴了自己會吃奶；吃到約 %d 個月大"):format(months(fam.wean_years)),
 			("生過孩子、一直有孩子在吃奶的女人才有奶；約 %d 天沒有孩子吃，奶就退了。餵奶的女人自己餓得快、渴得快"):format(fam.milk_dry_days),
-			("約 %d 個月大起餵得進別的吃食（give，對象寫吃的，to 寫孩子）；水也是這樣餵（對象寫裝著水的容器）"):format(months(fam.solid_years)),
+			("約 %d 個月大起餵得進別的吃食（give，target 寫那一樣吃食的編號，to 寫孩子的編號）；水也是這樣餵（give，target 寫裝著水的容器的編號）"):format(months(fam.solid_years)),
 			("約 %d 個月大會自己走，沒被抱著時會跟著最後抱過他的大人；約 %d 歲會說話"):format(months(fam.walk_years), fam.brain_years),
-			"把抱著的孩子交給別人抱：give，對象寫孩子，to 寫那個人",
-			"替孩子取名：對他說話（speak）時在 name_child 寫名字；聽到的人從此這樣叫他",
+			"把抱著的孩子交給別人抱（give，target 寫孩子的編號，to 寫那個人的編號）",
+			"替孩子取名：對他說話（speak，to 寫孩子的編號）時在 name_child 寫名字；聽到的人從此這樣叫他",
 			"沒有人餵、沒有人抱的孩子會餓、會渴、會冷，跟大人一樣撐不住就死",
 		}, { "嬰兒", "幼兒", "小孩", "孩子", "吃奶", "餵奶" })
 
@@ -759,7 +779,7 @@ local function build()
 end
 island_guide.build = build
 
--- 一句話：「水囊（空）：站在淡水邊可以裝滿（fill_waterskin），裝得下 1.8 公升」
+-- 一句話：「流水：淡水；就在旁邊時可以喝（drink）…」
 function island_guide.brief(key)
 	local e = by_key[key]
 	return e and (e.zh .. "：" .. e.brief)
@@ -975,7 +995,7 @@ end
 local function items_intro()
 	local C = island_guide.CFG
 	return ("這一類在這裡只列名字，條目不在這裡。拿在身上的、眼前看得到的物品，和材料都在身上或眼前的那些做法做出來的東西，"
-		.. "條目附在輸入的「通則」欄：一次最多 %d 條，身上的先、近的先%s。其餘的條目要查（consult，對象寫下面的名字）才看得到；"
+		.. "條目附在輸入的「通則」欄：一次最多 %d 條，身上的先、近的先%s。其餘的條目要查（consult，target 寫下面的名字）才看得到；"
 		.. "查到的在輸入的「查到的通則」欄，留最近查的 %d 條。"):format(C.entry_max,
 			C.resend_turns > 0 and ("；附過的那一條，接下來 " .. C.resend_turns .. " 次輸入不再附") or "", C.consult_keep)
 end

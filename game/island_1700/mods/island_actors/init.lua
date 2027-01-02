@@ -57,8 +57,34 @@ local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（�
 -- 人怎麼走（island_move 的參數）：爬得上多高、身體多高、浮在水裡時腳在水面下多深（頭露在外面）
 -- width、face＝別人看他時的大小（SPEC §4.2 看不看得到）：身體多寬、臉多大（公尺；認出是誰要看清楚臉）
 -- ladder＝會爬梯子（站在梯子那一格，每接一架多爬得上一格；SPEC §4.5 竹梯）
-local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2, ladder = true }
+-- skirt_fire：路是世界替他走的（他只說要去哪），所以世界不讓他踩進燒著的營火、踩上燒著的灶（SPEC §4.3 移動）
+local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2, ladder = true, skirt_fire = true }
 island_actors.BODY = BODY
+
+-- (x,z) 這一柱是不是「站得住、水及腰、頭上露天」（SPEC §8.3：開局的人站在這種格子）。
+-- 站不站得住、水多深問 island_move.stand（跟走路同一套）；到腰是多深用走路速度的那組水深（island_pace.CFG）。
+-- 水面以上一路到 sky_y 都要是空氣：身體模型比碰撞箱高（1.8 m 對 1.7 m），頭不能在樹葉裡、不能在樹冠下。
+-- fy＝從多高往下找（公尺）。回傳 腳的位置；不是這種格子＝nil；第二個回傳值 true＝那一柱還沒讀進記憶體
+function island_actors.waist_deep(x, z, fy, sky_y)
+	local foot, ground, depth, floating = island_move.stand(x, z, fy, BODY)
+	if not foot then
+		return nil, ground == "unloaded"
+	end
+	local W = island_pace.CFG
+	if type(ground) ~= "table" or floating or depth <= W.wade_knee_m or depth > W.wade_waist_m + 0.01 then
+		return nil
+	end
+	x, z = math.floor(x + 0.5), math.floor(z + 0.5)
+	for y = math.floor(foot + depth + 0.51), sky_y do
+		local name = core.get_node({ x = x, y = y, z = z }).name
+		if name == "ignore" then
+			return nil, true
+		elseif name ~= "air" then
+			return nil
+		end
+	end
+	return { x = x, y = foot, z = z }
+end
 local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺；講的是什麼擋住路，不是搆不搆得到）
 
 -- ------------------------------------------------------------------
@@ -183,10 +209,167 @@ function island_actors.spawn(name, pos, skin, id)
 end
 
 -- 躺平（臉朝上）／站起來：睡覺用；身體被收走再接回來時也要照原來的姿勢
+-- 躺平的轉法只寫在這一個地方：畫出來的樣子（pose）和「身體壓到哪幾格」（lying_cells）要是同一個轉法，
+-- 不然世界以為他躺在空地上、畫面上人卻疊在火上
+local function lie_rot(yaw)
+	return { x = -math.pi / 2, y = yaw, z = 0 }
+end
 function island_actors.pose(st, lying)
+	local yaw = st.obj:get_yaw() or 0
 	st.obj:set_properties({ selectionbox = lying and island_actors.SELECT_LYING or SELECT_STANDING })
-	st.obj:set_rotation({ x = lying and -math.pi / 2 or 0, y = st.obj:get_yaw() or 0, z = 0 })
+	st.obj:set_rotation(lying and lie_rot(yaw) or { x = 0, y = yaw, z = 0 })
 	st.lying = lying
+end
+
+-- 躺著的身體佔哪幾格（SPEC §4.3 休息/睡「躺下時身體怎麼擺」）
+local LIE = {
+	len_m = 1.8,  -- 大人躺平從腳到頭頂多長（公尺；模型 island_person.obj 高 18 單位＝1.8 格）；孩子照體型縮
+	step_m = 0.3, -- 沿著身體每隔多遠看一次壓到哪一格（公尺；比一格小，斜著躺也不會漏掉一格）
+}
+island_actors.LIE = LIE
+local function body_len(st)
+	return LIE.len_m * (st.size_shown or 1) -- size_shown＝孩子畫出來的比例（family.lua）
+end
+-- 腳所在的那一格：跟走路算「身體佔哪幾格」同一個算法（island_move 的 body_free）
+local function foot_cell(pos)
+	return { x = math.floor(pos.x + 0.5), y = math.floor(pos.y + 0.51), z = math.floor(pos.z + 0.5) }
+end
+-- 腳在 pos、朝向 yaw 的人躺平，身體從腳到頭壓到的格子（第一筆＝腳那一格）；第二個回傳值＝頭朝哪（水平單位向量）。
+-- 頭的方向問引擎（vector.rotate 跟 set_rotation 同一套轉法，lua_api「Spatial Vectors」），不自己推正負號
+function island_actors.lying_cells(pos, yaw, len)
+	local dir = vector.rotate(vector.new(0, 1, 0), lie_rot(yaw))
+	local foot = foot_cell(pos)
+	local cells, seen = {}, {}
+	for i = 0, math.ceil(len / LIE.step_m) do
+		local d = math.min(len, i * LIE.step_m)
+		local c = { x = math.floor(pos.x + dir.x * d + 0.5), y = foot.y, z = math.floor(pos.z + dir.z * d + 0.5) }
+		local h = core.hash_node_position(c)
+		if not seen[h] then
+			seen[h] = true
+			cells[#cells + 1] = c
+		end
+	end
+	return cells, dir
+end
+-- 這個人的身體現在佔著哪幾格：站著＝腳那一格；躺著＝從腳到頭。燒傷（SPEC §4.1）、生火的落點（§4.3）都問這裡
+function island_actors.body_cells(st)
+	local pos = island_actors.pos_of(st)
+	if not pos then
+		return {}
+	end
+	if st.lying and st.obj and st.obj:get_pos() then
+		return (island_actors.lying_cells(pos, st.obj:get_yaw() or 0, body_len(st)))
+	end
+	return { foot_cell(pos) }
+end
+-- 那一格燒著火嗎：一堆顧著的火（fire 群組：營火、燒著的灶…）或延燒的火焰（flame 群組）。是＝回傳它叫什麼
+local function fire_zh(def)
+	local g = def.groups or {}
+	if (g.fire or 0) > 0 or (g.flame or 0) > 0 then
+		return def.description
+	end
+end
+-- 躺著的身體壓不壓得到 c 這一格：燒著的火、實心的東西、水都不行。回傳擋著的是什麼（中文）；躺得下＝nil。
+-- 腳那一格只看火：他本來就站在那裡（站在淺水裡、踩在矮東西上的人，腳下本來就是那樣）
+local function lie_blocker(c, is_foot)
+	local def = core.registered_nodes[core.get_node(c).name]
+	if not def then
+		return nil
+	end
+	local fire = fire_zh(def)
+	if fire then
+		return fire
+	end
+	if not is_foot and (def.walkable or (def.liquidtype or "none") ~= "none") then
+		return def.description ~= "" and def.description or "東西"
+	end
+end
+-- 頭朝這四個方位各是哪個朝向（轉法問 lying_cells，這裡不另外推一次）。順序＝試的順序
+local LIE_SIDES = { "北", "東", "南", "西" }
+local function side_of(dir)
+	if math.abs(dir.x) > math.abs(dir.z) then
+		return dir.x > 0 and "東" or "西"
+	end
+	return dir.z > 0 and "南" or "北"
+end
+local side_yaw
+local function side_yaws()
+	if not side_yaw then
+		side_yaw = {}
+		for k = 0, 3 do
+			local yaw = k * math.pi / 2
+			local _, dir = island_actors.lying_cells(vector.zero(), yaw, LIE.len_m)
+			side_yaw[side_of(dir)] = yaw
+		end
+	end
+	return side_yaw
+end
+-- 腳在 pos、朝向 yaw 躺下去，第一個擋著的是什麼（沒有＝nil）；第二個回傳值＝擋著的是不是腳那一格
+local function lie_blocked(pos, yaw, len)
+	for i, c in ipairs(island_actors.lying_cells(pos, yaw, len)) do
+		local what = lie_blocker(c, i == 1)
+		if what then
+			return what, i == 1
+		end
+	end
+end
+-- 躺下時頭朝哪邊（SPEC §4.3 休息/睡「躺下時身體怎麼擺」）：角色只說要睡，朝向是世界擺的，
+-- 所以世界不能把人擺進火裡、牆裡、水裡。先照現在面對的方向，不行就依序試頭朝北、東、南、西。
+-- 回傳朝向；四邊都躺不下＝nil, 每一邊擋著什麼的句子（世界不替他挪位置）
+function island_actors.lie_yaw(st)
+	local pos = st.obj:get_pos()
+	local yaw, len = st.obj:get_yaw() or 0, body_len(st)
+	local what, foot = lie_blocked(pos, yaw, len)
+	if not what then
+		return yaw
+	elseif foot then
+		return nil, "腳下這一格是" .. what .. "，躺不下"
+	end
+	local parts = {}
+	for _, side in ipairs(LIE_SIDES) do
+		local y = side_yaws()[side]
+		local w = lie_blocked(pos, y, len)
+		if not w then
+			return y
+		end
+		parts[#parts + 1] = side .. "邊是" .. w
+	end
+	return nil, "這裡躺不下：" .. table.concat(parts, "，")
+end
+-- 躺下：朝向照 lie_yaw 挑。forced＝不是他選的（昏倒、還沒接上模型的嬰幼兒睏了）：四邊都不行也照樣躺在原來的方向。
+-- 回傳 true＝躺下了；false, 原因＝沒躺（身體沒動）
+function island_actors.lie_down(st, forced)
+	local yaw, why = island_actors.lie_yaw(st)
+	if not yaw and not forced then
+		return false, why
+	end
+	if yaw then
+		st.obj:set_yaw(yaw)
+	end
+	island_actors.pose(st, true)
+	return true
+end
+-- st 的身體有沒有壓在一格燒著的火上（SPEC §4.1 燒傷）：有＝回傳那堆火叫什麼
+function island_actors.body_in_fire(st)
+	for _, c in ipairs(island_actors.body_cells(st)) do
+		local def = core.registered_nodes[core.get_node(c).name]
+		local fire = def and fire_zh(def)
+		if fire then
+			return fire
+		end
+	end
+end
+-- at 那一格有沒有人的身體佔著：回傳那個人（沒有＝nil）
+function island_actors.body_at(at)
+	for _, other in pairs(island_actors.all()) do
+		if not other.dead and not other.carried_by then
+			for _, c in ipairs(island_actors.body_cells(other)) do
+				if c.x == at.x and c.y == at.y and c.z == at.z then
+					return other
+				end
+			end
+		end
+	end
 end
 
 -- 確認 st 的身體在世界裡，回傳 實體, 位置。引擎把實體收走了（SPEC §7）就在最後站的位置
@@ -258,8 +441,8 @@ function island_actors.forget(id)
 end
 
 local function say_bubble(st, text)
-	-- 頭上氣泡＝nametag 第二行（簡版；之後換獨立文字實體）
-	st.obj:set_properties({ nametag = island_actors.label(st) .. "\n「" .. text .. "」" })
+	-- 頭上氣泡＝nametag 名字下面那幾行（簡版；之後換獨立文字實體）。話先折行（tags.lua）
+	st.obj:set_properties({ nametag = island_actors.bubble_text(st, text) })
 	core.after(math.max(2, #text * 0.15), function()
 		if st.obj and st.obj:get_pos() then
 			st.obj:set_properties({ nametag = island_actors.label(st) })
@@ -275,7 +458,7 @@ end
 local KIND_STATE = {
 	walk = "walk", hunt = "walk", down = "down",
 	chop = "work", work = "work", pickup = "work", busy = "work",
-	sleep = "sleep", idle = "stand", drinkarrive = "stand",
+	sleep = "sleep", idle = "stand",
 }
 function island_actors.body_state(st)
 	if st.act.thinking then
@@ -291,6 +474,10 @@ local function act_log(st, ev, fields)
 end
 island_actors.act_log = act_log
 
+-- 紀錄裡除了 action、target 之外還照抄的欄位（SPEC §7 動作紀錄；D70 之後對象分寫在這幾欄）：
+-- 他寫了才記（沒寫的不出現在那一行），記的是他寫的原樣（編號）
+local ACT_LOG_FIELDS = { "to", "with", "count", "at", "text" }
+
 -- 手上這個決定結束了（做完、做不成、被打斷、人死了）
 function island_actors.act_end(st, result)
 	local cur = st.cur
@@ -300,6 +487,9 @@ function island_actors.act_end(st, result)
 	st.cur = nil
 	st.last_act = { action = cur.action, target = cur.target, result = result or st.wake or "",
 		sim_s = math.floor((island_clock.now() - cur.t0) * 10 + 0.5) / 10, states = cur.by }
+	for _, f in ipairs(ACT_LOG_FIELDS) do
+		st.last_act[f] = cur[f]
+	end
 	island_actors.act_log(st, "end", table.copy(st.last_act))
 end
 
@@ -307,7 +497,17 @@ end
 function island_actors.act_begin(st, intent)
 	island_actors.act_end(st, "被新的決定打斷")
 	st.cur = { action = intent.action or "", target = intent.target or "", t0 = island_clock.now(), by = {} }
-	island_actors.act_log(st, "start", { action = st.cur.action, target = st.cur.target, state = island_actors.body_state(st) })
+	local start = { action = st.cur.action, target = st.cur.target, state = island_actors.body_state(st) }
+	for _, f in ipairs(ACT_LOG_FIELDS) do
+		local v = intent[f]
+		if type(v) == "number" then
+			v = tostring(v)
+		end
+		if type(v) == "string" and v ~= "" then
+			st.cur[f], start[f] = v, v
+		end
+	end
+	island_actors.act_log(st, "start", start)
 	if st.act.kind == "idle" then
 		island_actors.act_end(st) -- 立刻就有結果的事
 	end
@@ -347,43 +547,25 @@ function island_actors.walk_to(st, target, then_act)
 	st.queue = then_act
 end
 
-function island_actors.chop(st, tree_base)
+-- 就地開砍（SPEC §4.3 砍伐）：tree_base＝那棵樹的那一格、axe＝他在 with 寫的那一把（身上的那一筆）。
+-- 樹搆不搆得到、斧頭在不在身上由分派先查（island_refs.query）；這裡不走路、不替他找斧頭。
+-- 那一格已經沒有能砍的樹＝回傳 false（什麼都沒做）
+function island_actors.chop(st, tree_base, axe)
 	local tree = island_items.collect_tree(tree_base)
 	if not tree then
-		st.wake = "那裡沒有能砍的樹"
-		st.act = { kind = "idle" }
-		return
+		return false
 	end
-	local axe = island_actors.entry_by_group(st, "axe")
-	if not axe then
-		st.wake = "手上沒有斧頭，砍不了樹"
-		st.act = { kind = "idle" }
-		return
+	-- 一疊沒用過的：分出一件來用（磨的是這一件，其餘還是新的）。不先分開的話每一步都會從那一疊再分一件新的出來磨
+	if (axe.count or 1) > 1 then
+		axe.count = axe.count - 1
+		axe = { name = axe.name, count = 1 }
+		st.held[#st.held + 1] = axe
 	end
 	-- 揮斧總秒數 ~ 幹高（近似胸徑）；竹子快得多。石斧要幾倍的時間（island_items.WORK_X；SPEC §4.6）
 	local secs = (tree.is_bamboo and CHOP_S_BAMBOO or (#tree.trunk * CHOP_S_PER_TRUNK))
 		* island_items.work_x(axe.name)
-	-- 站位：樹基四鄰裡挑「腳下有地、身位是空」的格子
-	local stand = vector.offset(tree.base, 1, 0, 0)
-	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
-		local p = vector.offset(tree.base, d[1], 0, d[2])
-		local here = core.get_node(p).name
-		local above = core.get_node(vector.offset(p, 0, 1, 0)).name
-		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
-		local bdef = core.registered_nodes[below]
-		-- 站位要容得下一個人：腳、頭兩格都是空的
-		if here == "air" and above == "air" and bdef and bdef.walkable then
-			stand = p
-			break
-		end
-	end
-	island_actors.walk_to(st, stand, {
-		kind = "chop", base = tree.base, left = secs, total = secs,
-	})
-end
-
-function island_actors.pick_up_nearby(st)
-	st.act = { kind = "pickup", left = PICKUP_S }
+	st.act = { kind = "chop", base = tree.base, left = secs, total = secs, tool = axe }
+	return true
 end
 
 function island_actors.holds(st, itemname)
@@ -399,12 +581,7 @@ end
 local function hand_item_now(st)
 	local a = st.act
 	if a.kind == "chop" then
-		for _, it in ipairs(st.held) do
-			local def = core.registered_craftitems[it.name]
-			if def and def.groups and (def.groups.axe or 0) > 0 then
-				return it.name
-			end
-		end
+		return a.tool.name -- 他寫的那一把
 	elseif a.kind == "hunt" then
 		return a.with -- 拿來打的那一樣（徒手＝nil）
 	elseif a.kind == "busy" or a.kind == "work" then
@@ -437,6 +614,28 @@ function island_actors.holds_group(st, group)
 	return false
 end
 
+-- 從容器拿「那一行」的東西（SPEC §4.3「指到的就是那一樣」）：line.tool＝用過的那一件（照號認）；不然＝沒用過的那幾個。
+-- island_crate.take 只認種類，所以整種先拿出來，要的留下、其餘原樣放回去。
+-- 回傳拿到的每一批 { {count=, used=, hw=, no=}, ... }、那一行原本共有幾個
+local function take_line(cpos, name, n, line)
+	local out, there = {}, 0
+	for _, c in ipairs(island_crate.take(cpos, name, island_crate.count(cpos, name))) do
+		local take = 0
+		if line.tool and c.no == line.no or not line.tool and not c.no then
+			there = there + c.count
+			take = math.min(n, c.count)
+			n = n - take
+		end
+		if take > 0 then
+			out[#out + 1] = { count = take, used = c.used, hw = c.hw, no = c.no }
+		end
+		if c.count > take then
+			island_crate.put(cpos, name, c.count - take, c.used, c.hw, c.no)
+		end
+	end
+	return out, there
+end
+
 -- ------------------------------------------------------------------
 -- 逐步執行：由世界時鐘一小步一小步推（island_clock.on_tick）
 -- ------------------------------------------------------------------
@@ -464,12 +663,6 @@ local function walk_blocked(st, a, pos, why)
 	if why == "steep" and not st.in_water then
 		stop_walk(st, lead and "前面的坎太高，牛車上不去"
 			or "前面的地勢太陡，爬不上去")
-		return false
-	end
-	-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
-	if st.queue and st.queue.kind == "chop" and vector.distance(pos, st.queue.base) < island_actors.NEAR_M then
-		st.act = st.queue
-		st.queue = nil
 		return false
 	end
 	-- 小障礙世界自己繞：左右輪流、越繞越遠（人在林子裡本來就會繞樹）
@@ -672,6 +865,12 @@ function island_actors.step(st, dt, real_dt, first)
 	-- 腳下 FOOT_REACH_M 之內有地＝站在水裡；沒有＝踩不到底（快照的講法不一樣）
 	local under = core.registered_nodes[core.get_node(vector.offset(pos, 0, -FOOT_REACH_M, 0)).name]
 	st.on_bottom = body_in and under ~= nil and under.walkable or false
+	-- 開局時站在海裡的人：第一次走到不泡水的地方，那裡就是他「上岸的地方」（SPEC §4.2「方位」欄）。
+	-- 腳下要真的踩著地：重開機後腳下那一塊還沒讀進來時，讀出來不是水也不是地，不能當成上了岸
+	if st.at_sea and not body_in and under and under.walkable then
+		st.at_sea = nil
+		st.origin = { x = pos.x, y = pos.y, z = pos.z }
+	end
 	if head_in then
 		st.submerged = (st.submerged or 0) + dt
 		if st.submerged > BREATH_ALERT_S and not st.breath_alerted then
@@ -718,7 +917,11 @@ function island_actors.step(st, dt, real_dt, first)
 		local swing = dt * (st.body and island_body.stamina_factor(st.body) or 1) -- 累了掄斧變慢（模擬秒）
 		a.left = a.left - swing
 		-- 斧頭照揮了多久磨損（SPEC §4.6）；砍到一半用壞了，樹沒倒
-		local axe = island_actors.entry_by_group(st, "axe")
+		-- 磨的是他寫的那一把（a.tool）；那一把不在身上了就停，不換身上另一把
+		local axe
+		for _, it in ipairs(st.held) do
+			axe = axe or (it == a.tool and it or nil)
+		end
 		if not axe or island_actors.wear_tool(st, axe, island_actors.secs_to_min(swing)) then
 			st.act = { kind = "idle" }
 			st.wake = axe and "砍到一半停下了，樹還沒倒" or "斧頭不在手上了，樹還沒倒"
@@ -792,11 +995,6 @@ function island_actors.step(st, dt, real_dt, first)
 		return
 	end
 
-	if a.kind == "drinkarrive" then
-		island_actors.do_drink(st)
-		return
-	end
-
 	if a.kind == "sleep" then
 		return
 	end
@@ -804,59 +1002,61 @@ function island_actors.step(st, dt, real_dt, first)
 	if a.kind == "pickup" then
 		a.left = a.left - dt
 		if a.left <= 0 then
-			-- a.want＝只拿這一種（nil＝伸手構得到的都拿）；a.n＝最多幾個。
+			-- 拿的就是他寫的那一行（SPEC §4.3「指到的就是那一樣」）：a.want＝哪一種、a.n＝幾個、
+			-- a.line＝{ no＝那一行的號, tool＝是不是用過的那一件 }；a.crate＝容器的位置（沒有＝地上的那一堆）。
 			-- 拿得動多少算多少，其餘留在原地（SPEC §3.5.1 負重）
-			local pos = obj:get_pos()
-			local got, taken, left_behind = {}, 0, false
-			-- 從貨箱拿（a.crate＝箱子的位置）：一樣拿得動多少算多少
-			if a.crate and island_crate.is_crate(a.crate) then
-				local there = island_crate.count(a.crate, a.want)
-				local wanted = math.min(a.n or there, there)
-				local take = math.min(wanted, island_actors.fits(st, a.want))
-				left_behind = take < wanted
-				for _, c in ipairs(island_crate.take(a.crate, a.want, take)) do
-					island_actors.add_raw(st, a.want, c.count, c.used, c.hw)
-					taken = taken + c.count
+			local taken, left_behind = 0, false
+			if a.crate then
+				if island_crate.is_crate(a.crate) then
+					local fit = island_actors.fits(st, a.want)
+					local got, there = take_line(a.crate, a.want, math.min(a.n, fit), a.line)
+					left_behind = fit < math.min(a.n, there)
+					for _, c in ipairs(got) do
+						island_actors.add_raw(st, a.want, c.count, c.used, c.hw, c.no)
+						taken = taken + c.count
+					end
 				end
-				if taken > 0 then
-					got[1] = a.want .. " " .. taken
-				end
-			end
-			for _, o in ipairs(a.crate and {} or island_actors.objects_at_hand(pos)) do
-				local le = o:get_luaentity()
-				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
-					local iname, cnt, used, hw = island_items.parse_stack(le.itemstring)
-					if (not a.want or iname == a.want) and (not a.n or taken < a.n) then
-						local take = math.min(cnt, island_actors.fits(st, iname), a.n and (a.n - taken) or cnt)
-						if take < cnt and not (a.n and taken + take >= a.n) then
-							left_behind = true
-						end
-						if take > 0 then
-							island_actors.add_raw(st, iname, take, used, hw)
-							taken = taken + take
-							got[#got + 1] = iname .. " " .. take
-							if take >= cnt then
-								o:remove()
-							else
-								le:set_item(island_items.make_stack(iname, cnt - take, used, hw))
+			else
+				for _, o in ipairs(island_actors.objects_at_hand(obj:get_pos())) do
+					local le = o:get_luaentity()
+					if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
+						local iname, cnt, used, hw, tool_no = island_items.parse_stack(le.itemstring)
+						-- 就是那一堆（那一件）：旁邊另一堆同一種的不拿（跟 island_refs.have 同一個認法）
+						local it_is = iname == a.want
+							and (a.line.tool and tool_no == a.line.no or not a.line.tool and le._ref_no == a.line.no)
+						if it_is and taken < a.n then
+							local take = math.min(cnt, island_actors.fits(st, iname), a.n - taken)
+							if take < math.min(cnt, a.n - taken) then
+								left_behind = true
+							end
+							if take > 0 then
+								island_actors.add_raw(st, iname, take, used, hw, tool_no)
+								taken = taken + take
+								if take >= cnt then
+									o:remove() -- 這一堆拿光了：它的號跟著作廢（island_refs 掛在物品實體的 on_deactivate）
+								else
+									le:set_item(island_items.make_stack(iname, cnt - take, used, hw, tool_no))
+								end
 							end
 						end
 					end
 				end
 			end
-			if #got > 0 then
-				log_event(st, "撿起：" .. table.concat(got, "、"))
-				local gname, gn = (got[1] or ""):match("^(%S+) (%d+)$")
+			if taken > 0 then
+				log_event(st, "撿起：" .. a.want .. " " .. taken)
 				-- 從哪裡拿的照實講（貨箱、木箱、竹籃…；架子是「從竹架上」）
+				-- 拿的是哪一行照他寫的編號講（a.line.tag＝「[215] 米（一斤裝）」；SPEC §4.3 拿取，D70）
 				local from = a.crate and ("從" .. island_crate.zh(a.crate) .. (island_crate.inside_zh(a.crate) == "上" and "上" or ""))
-				st.wake = a.crate and (left_behind and (from .. "拿了拿得動的份量")
-						or ("%s拿了%s %s 個"):format(from, island_actors.item_zh(gname or a.want), gn or "?"))
-					or left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
+				local what = a.line.tag or island_actors.item_zh(a.want)
+				st.wake = a.crate and ("%s拿了 %s %d 個"):format(from, what, taken) .. (left_behind and "，其餘的拿不動" or "")
+					or ("撿起了 %s %d 個"):format(what, taken) .. (left_behind and "，其餘的拿不動，還在地上" or "")
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
 			elseif a.crate then
+				-- 容器還在＝那樣東西被別人拿走了；容器不在了（被搬走、拆掉）＝照實講那一行不在了（R4），不一律叫「貨箱」
 				st.wake = island_crate.is_crate(a.crate)
-					and (island_crate.zh(a.crate) .. island_crate.inside_zh(a.crate) .. "沒有那樣東西了") or "貨箱裡沒有那樣東西了"
+					and (island_crate.zh(a.crate) .. island_crate.inside_zh(a.crate) .. "沒有那樣東西了")
+					or ((a.line.tag or island_actors.item_zh(a.want)) .. "已經不在那裡了，" .. island_refs.ACTIONS.pick_up.undone)
 			else
 				st.wake = "地上沒撿到什麼"
 			end
@@ -897,37 +1097,68 @@ end)
 -- ------------------------------------------------------------------
 -- 開發用的示範（/actortest）：在東岸沙灘放一個測試角色，走向最近的樹、砍倒、撿拾。
 -- 用 /actortest 觸發（也可在 Ken 不在時由 core.after 自跑）。
+-- 跟角色走同一條路：每一步下一個動作（apply_intent），對象寫編號（SPEC §4.3，D70）——號當場從他的快照查。
 -- ------------------------------------------------------------------
+-- 示範用：拍一份快照，回傳符合 match(thing) 的東西裡最近那一樣的編號（"[12]"）與那樣東西；沒有＝nil。
+-- 「挑最近的」是示範腳本替自己做的決定，不是世界替角色做的
+function island_actors.demo_ref(st, match)
+	island_actors.snapshot(st)
+	local pos = st.obj:get_pos()
+	local best, bd
+	for _, thing in pairs(st.refs_seen or {}) do
+		local p = match(thing) and island_refs.where(thing, st)
+		local d = p and vector.distance(pos, p)
+		if d and (not bd or d < bd) then
+			best, bd = thing, d
+		end
+	end
+	return best and island_refs.tag(best.no), best
+end
+
 local function run_selftest(origin)
 	local st = island_actors.spawn("測試甲", origin, "blue")
 	if not st then
 		return "spawn 失敗"
 	end
+	island_actors.attach_body(st, 58, 28) -- 快照要讀身體的感覺：沒有身體的人照不出快照
 	st.held = { { name = "island_items:axe", count = 1 } }
-	-- 找最近的樹幹基部
-	local trees = core.find_nodes_in_area(
-		vector.offset(origin, -25, -8, -25), vector.offset(origin, 25, 8, 25),
-		island_nodes.TRUNK_GROUPS)
-	if #trees == 0 then
-		return "附近沒有樹"
-	end
-	table.sort(trees, function(p, q)
-		return vector.distance(origin, p) < vector.distance(origin, q)
+	local tree_no, tree_t = island_actors.demo_ref(st, function(t)
+		return t.kind == "tree" and not t.recalled
 	end)
-	island_actors.chop(st, trees[1])
-	-- 樹倒之後自動去撿（自測專用的小排程，非角色行為）
+	if not tree_no then
+		return "附近沒有看得到的樹"
+	end
+	-- 一步一步下：走到樹旁 → 砍 → 走到地上的東西旁 → 撿。每一步等上一步做完（idle）
+	local stage = 0
 	local function poll()
-		if st.wake == "樹倒了，東西散落在地上" then
-			st.wake = ""
-			island_actors.walk_to(st, trees[1], { kind = "pickup", left = PICKUP_S })
-		elseif st.wake == "撿起了地上的東西" then
-			log_event(st, "自測完成；手上：" .. core.write_json(st.held))
+		if st.dead or not st.obj:get_pos() then
 			return
 		end
+		if st.act.kind ~= "idle" then
+			core.after(1, poll)
+			return
+		end
+		stage = stage + 1
+		local intent
+		if stage == 1 then
+			intent = { action = "walk", target = tree_no }
+		elseif stage == 2 then
+			intent = { action = "chop_tree", target = tree_no,
+				with = island_actors.demo_ref(st, function(t) return t.kind == "held" end) }
+		elseif stage == 3 or stage == 4 then
+			local no = island_actors.demo_ref(st, function(t) return t.kind == "drop" end)
+			intent = no and { action = stage == 3 and "walk" or "pick_up", target = no, count = stage == 4 and "全部" or nil }
+		end
+		if not intent then
+			log_event(st, "自測完成（剛剛：" .. tostring(st.wake) .. "）；手上：" .. core.write_json(st.held))
+			return
+		end
+		island_actors.snapshot(st) -- 他照的是這一份
+		island_actors.apply_intent(st, intent)
 		core.after(1, poll)
 	end
 	core.after(1, poll)
-	return "自測開始：目標樹在 " .. core.pos_to_string(trees[1])
+	return "自測開始：目標樹在 " .. core.pos_to_string(tree_t.pos)
 end
 
 core.register_chatcommand("actortest", {
@@ -969,7 +1200,12 @@ core.after(20, function()
 		end)
 end)
 
+-- 動作的落地函式（D70）：動作名 → function(st, intent)。每個動作在**自己的檔案**登記；
+-- intent 是模型寫的原樣（欄位裡是編號），用 island_refs.query 解。分派（perceive.lua dispatch）只查這張表
+island_actors.ACT = {}
+dofile(core.get_modpath("island_actors") .. "/refs.lua") -- 編號（SPEC §4.2、§4.3；D70）：快照與每個動作都用，要最先載入
 dofile(core.get_modpath("island_actors") .. "/names.lua")
+dofile(core.get_modpath("island_actors") .. "/tags.lua")
 dofile(core.get_modpath("island_actors") .. "/lineage.lua")
 dofile(core.get_modpath("island_actors") .. "/family.lua")
 dofile(core.get_modpath("island_actors") .. "/remains.lua")
@@ -981,7 +1217,6 @@ dofile(core.get_modpath("island_actors") .. "/mine.lua")
 dofile(core.get_modpath("island_actors") .. "/smelt.lua")
 dofile(core.get_modpath("island_actors") .. "/husbandry.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
-dofile(core.get_modpath("island_actors") .. "/identify.lua")
 dofile(core.get_modpath("island_actors") .. "/fight.lua")
 dofile(core.get_modpath("island_actors") .. "/dress.lua")
 dofile(core.get_modpath("island_actors") .. "/aid.lua")
@@ -1000,7 +1235,8 @@ local TRANSIENT = {
 	in_water = true, head_under = true, on_bottom = true, submerged = true, lying = true,
 	size_obj = true, size_shown = true,
 	sight = true, guide_pending = true, tracked = true, land_cache = true, called = true, cur = true, last_act = true, far_hold = true, sight_wait = true,
-	sight_at = true, far_at = true, recall_at = true, fetch_legs = true,
+	sight_at = true, far_at = true, recall_at = true,
+	refs = true, refs_seen = true, -- 最近一份快照的編號登記（island_refs；每份快照重做）
 	lead = true, -- 套著的牛車（SPEC §3.5.4）：不存；重開機後車停在原地，要再套一次
 }
 

@@ -32,6 +32,42 @@ local function ground_items(pos, r)
 	return out
 end
 
+-- 一個人站的地方（腳的位置 pos）：腳那一格是海水、腳下是實心的地、水深及腰、水面以上一路露天（SPEC §8.3）。
+-- 不問 island_actors.waist_deep（那是挑格子用的同一份程式），這裡自己一格一格讀。回傳水深（公尺）
+local SKY_Y = 60 -- 頭上看到多高（公尺）：開局讀進記憶體的高度範圍的頂
+local function check_waist_deep(pos, who)
+	local x, z, fy = math.floor(pos.x + 0.5), math.floor(pos.z + 0.5), math.floor(pos.y + 1)
+	-- 頭上要一路讀到 SKY_Y：站著的人只鎖住身邊的區塊，更高的那幾塊不一定還在記憶體裡（生成過了，讀得回來）
+	core.load_area({ x = x, y = fy - 1, z = z }, { x = x, y = SKY_Y, z = z })
+	local function name(y)
+		return core.get_node({ x = x, y = y, z = z }).name
+	end
+	T.check(island_actors.SEAW[name(fy)], who .. " 腳那一格是海水：" .. name(fy))
+	local under = core.registered_nodes[name(fy - 1)]
+	T.check(under and under.walkable, who .. " 腳下是實心的地：" .. name(fy - 1))
+	T.eq(pos.y, fy - 0.5, who .. " 腳踩在水底上")
+	local top = fy
+	while island_actors.SEAW[name(top + 1)] do
+		top = top + 1
+	end
+	local depth = top + 0.5 - pos.y
+	local W = island_pace.CFG
+	T.check(depth > W.wade_knee_m and depth <= W.wade_waist_m, who .. " 水深及腰（比膝深、不過腰）：" .. depth .. " m")
+	-- 頭（身體模型 1.8 m）在水面上，而且水面以上一路到頂都是空氣：頭不在樹葉裡、不在樹冠下
+	T.check(pos.y + 1.8 > top + 0.5, who .. " 頭露在水面上")
+	for y = top + 1, SKY_Y do
+		if name(y) ~= "air" then
+			T.check(false, ("%s 頭上 y=%d 不是空氣：%s"):format(who, y, name(y)))
+		end
+	end
+	return depth
+end
+
+-- 回報句裡的編號換成 [n]、座標換成 (x, y, z)（號、座標每次跑都不一樣；句子其餘照原樣比）
+local function nos(text)
+	return (tostring(text):gsub("%[%d+%]", "[n]"):gsub("%(%-?%d+, %-?%d+, %-?%d+%)", "(x, y, z)"))
+end
+
 case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊、放下指定數量", function()
 	local p = T.flat(300, 160)
 	local st = T.actor(p, {}, { weight = 58 }) -- 上限 29 公斤
@@ -43,24 +79,40 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(snap:find("米（一斤裝）×1800", 1, true), "看得到一堆米和數量：" .. snap)
 
-	T.eq(T.intent(st, { action = "pick_up", target = "斧頭 1" }), "撿起了地上的東西", "指名拿一把斧頭")
+	-- 對象寫「看到」欄那一堆的編號，幾個寫在 count（SPEC §4.3 拿取/放下）
+	local axe, rice, log = { "斧頭", col = "看到" }, { "米（一斤裝）", col = "看到" }, { "原木", col = "看到" }
+	local wake = T.act(st, { action = "pick_up", target = axe })
+	T.check(wake:find("斧頭有 4 個，沒寫幾個，沒拿$"), "沒寫幾個不拿：" .. wake)
+	T.eq(T.count(st, "island_items:axe"), 0, "沒寫幾個：一把都沒拿")
+	-- 成功的回報帶他寫的那一行的編號（SPEC §4.3 拿取/放下）
+	T.eq(nos(T.act(st, { action = "pick_up", target = axe, count = "1" })), "撿起了 [n] 斧頭 1 個", "指名拿一把斧頭")
 	T.eq(T.count(st, "island_items:axe"), 1, "只拿一把")
 	T.eq(ground_items(p, 6)["island_items:axe"], 3, "地上還有三把")
 	T.eq(T.count(st, "island_items:rice"), 0, "沒指名的米沒被順手拿走")
 
-	T.eq(T.intent(st, { action = "pick_up", target = "米 10" }), "撿起了地上的東西", "拿十斤米")
+	T.eq(nos(T.act(st, { action = "pick_up", target = rice, count = "10" })), "撿起了 [n] 米（一斤裝） 10 個", "拿十斤米")
 	T.eq(T.count(st, "island_items:rice"), 10, "十斤")
 	-- 現在身上 1.5＋6＝7.5 公斤；再拿米：拿得動 (29−7.5)/0.6＝35 斤
-	T.eq(T.intent(st, { action = "pick_up", target = "米" }), "拿了拿得動的份量，其餘的還在地上", "拿到拿不動為止")
+	T.eq(nos(T.act(st, { action = "pick_up", target = rice, count = "全部" })), "撿起了 [n] 米（一斤裝） 35 個，其餘的拿不動，還在地上",
+		"拿到拿不動為止")
 	T.eq(T.count(st, "island_items:rice"), 45, "共 45 斤")
 	T.eq(ground_items(p, 6)["island_items:rice"], 1755, "地上的米一斤都沒憑空消失")
 	T.check(island_actors.carried_kg(st) <= 29, "沒有超過體重的一半")
 	T.check(table.concat(island_actors.snapshot(st)["身體"], "｜"):find("身上背的東西很重", 1, true), "身體覺得重")
-	T.eq(T.intent(st, { action = "pick_up", target = "原木" }), "身上的東西已經重得拿不動了", "原木二十公斤，拿不動")
+	T.eq(T.act(st, { action = "pick_up", target = log, count = "1" }), "身上的東西已經重得拿不動了", "原木二十公斤，拿不動")
 
-	T.eq(T.intent(st, { action = "put_down", target = "米 40" }), "放下了米（一斤裝）", "放下四十斤")
+	-- 放下：對象寫「身上」欄那一行的編號；沒寫、寫得不對＝什麼都沒放下
+	local mine = { "米（一斤裝）", col = "身上" }
+	wake = T.act(st, { action = "put_down", target = mine })
+	T.check(wake:find("米（一斤裝）有 45 個，沒寫幾個，沒放下$"), "沒寫幾個不放：" .. wake)
+	T.eq(T.intent(st, { action = "put_down", count = "40" }), "沒寫要放下哪一樣，沒放下", "沒寫對象")
+	T.eq(T.intent(st, { action = "put_down", target = "米", count = "40" }), "對象寫的是「米」，沒有編號，沒放下", "寫名字不認")
+	wake = T.act(st, { action = "put_down", target = log, count = "1" })
+	T.check(wake:find("，不在身上，沒放下$"), "地上的東西放不下：" .. wake)
+	T.eq(T.count(st, "island_items:rice"), 45, "寫得不對：米都還在身上")
+	T.eq(nos(T.act(st, { action = "put_down", target = mine, count = "40" })), "放下了 [n] 米（一斤裝） 40 個，在 (x, y, z)，是 [n]", "放下四十斤")
 	T.eq(T.count(st, "island_items:rice"), 5, "身上剩五斤")
-	T.eq(T.intent(st, { action = "pick_up", target = "原木" }), "拿了拿得動的份量，其餘的還在地上", "現在拿得動一根原木")
+	T.eq(nos(T.act(st, { action = "pick_up", target = log, count = "全部" })), "撿起了 [n] 原木 1 個，其餘的拿不動，還在地上", "現在拿得動一根原木")
 	T.eq(T.count(st, "island_items:log"), 1, "只拿得動一根")
 	T.eq(ground_items(p, 6)["island_items:log"], 2, "另外兩根還在地上")
 
@@ -75,56 +127,56 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	T.remove(st)
 end)
 
--- 四個登陸點（人站的每一格、貨箱那一格）都是乾的陸地，四個方向一模一樣（SPEC §8.3、§3.1 四向公平）。
--- 東岸 x≈476–496 一帶有比海面低的窪地（海水灌進來成潟湖）；登陸點在它內側，這裡釘住不要落進水裡
-case("四個登陸點：人站的每一格、貨箱那一格都是乾地，四個方向的高度、地面一模一樣", function()
+-- 四個登陸點：貨箱那一格是乾的陸地；人站的每一格是岸外及腰的海水；四個方向一模一樣（SPEC §8.3、§3.1 四向公平）。
+-- 3 人（試跑）與 10 人（正式）都驗
+case("四個登陸點：貨箱那一格是乾地，人站的每一格是及腰的海水、踩得到底、頭上露天、彼此在幾步內；四個方向一模一樣；3 人與 10 人", function()
 	local function liquid(p)
 		local def = core.registered_nodes[core.get_node(p).name]
 		return def and def.liquidtype and def.liquidtype ~= "none"
 	end
-	local ref
-	for _, ship in ipairs(island_opening.SHIPS) do
-		local crate, people = island_opening.layout(ship)
-		local cells = { crate }
-		for _, c in ipairs(people) do
-			cells[#cells + 1] = c
-		end
-		local got = T.emerge({ x = ship.x - 24, y = -16, z = ship.z - 24 }, { x = ship.x + 24, y = 60, z = ship.z + 24 }, function()
-			local out = {}
-			for i, c in ipairs(cells) do
-				local y = island_opening.ground_y(c.x, c.z)
-				local what = ("%s的第 %d 格 (%d,%d)"):format(ship.zh, i, c.x, c.z)
+	for _, n in ipairs({ 3, 10 }) do
+		local ref
+		for _, ship in ipairs(island_opening.SHIPS) do
+			local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
+			local ux, uz = ship.x / len, ship.z / len -- 往海
+			local got = T.emerge_all(island_opening.ship_boxes(ship), function()
+				local crate, people, unread = island_opening.layout(ship, n)
+				T.check(people, ("%s 岸外找得到 %d 格及腰的海水（讀不到的格：%s）"):format(ship.zh, n, unread and core.pos_to_string(unread) or "沒有"))
+				T.eq(#people, n, ship.zh .. " 一人一格")
+				local y = island_opening.ground_y(crate.x, crate.z)
+				local what = ("%s的貨箱那一格 (%d,%d)"):format(ship.zh, crate.x, crate.z)
 				T.check(y, what .. "找得到地面")
-				T.check(not liquid({ x = c.x, y = y, z = c.z }) and not liquid({ x = c.x, y = y + 1, z = c.z }),
-					what .. "是乾地（站的那一格沒有水）")
-				out[i] = y .. " " .. core.get_node({ x = c.x, y = y - 1, z = c.z }).name
-			end
-			return table.concat(out, "｜")
-		end)
-		core.log("action", "[selftest] 　" .. ship.zh .. "：" .. got)
-		ref = ref or got
-		T.eq(got, ref, ship.zh .. "跟" .. island_opening.SHIPS[1].zh .. "一樣（每一格的高度與地面）")
-		-- 登陸點往海那一段的地形（印出來看：岸邊有沒有比海面低、灌了海水的窪地）
-		local len = math.sqrt(ship.x * ship.x + ship.z * ship.z)
-		local ux, uz = ship.x / len, ship.z / len
-		local prof = T.emerge({ x = math.min(ship.x, ux * 515) - 2, y = -8, z = math.min(ship.z, uz * 515) - 2 },
-			{ x = math.max(ship.x, ux * 515) + 2, y = 8, z = math.max(ship.z, uz * 515) + 2 }, function()
-			local out = {}
-			for r = 450, 510, 2 do
-				local x, z = math.floor(ux * r + 0.5), math.floor(uz * r + 0.5)
-				local h = island_mapgen.height(x, z)
-				out[#out + 1] = r .. ":" .. h .. (liquid({ x = x, y = h + 1, z = z }) and "水" or "")
-			end
-			return table.concat(out, " ")
-		end)
-		core.log("action", "[selftest] 　" .. ship.zh .. "往海：" .. prof)
+				T.check(not liquid({ x = crate.x, y = y, z = crate.z }) and not liquid({ x = crate.x, y = y + 1, z = crate.z }),
+					what .. "是乾地")
+				T.eq((crate.x - ship.x) * ux + (crate.z - ship.z) * uz, -5, what .. "在登陸點往島內 5 m（原本的位置）")
+				local out = { y .. " " .. core.get_node({ x = crate.x, y = y - 1, z = crate.z }).name }
+				for i, pos in ipairs(people) do
+					local who = ("%s的第 %d 個人 %s"):format(ship.zh, i, core.pos_to_string(pos))
+					local depth = check_waist_deep(pos, who)
+					local seaward = (pos.x - ship.x) * ux + (pos.z - ship.z) * uz
+					T.check(seaward > 0, who .. " 在登陸點往海的那一邊")
+					for j = 1, i - 1 do
+						local d = vector.distance(pos, people[j])
+						T.check(d >= 1, who .. " 跟第 " .. j .. " 個人不在同一格")
+						T.check(d < 10, who .. " 跟第 " .. j .. " 個人在幾步內（" .. d .. " m）")
+					end
+					-- 往海幾公尺、沿岸偏幾公尺（取絕對值：四個方向是鏡射對稱的）、腳多高、水多深、水底是什麼
+					out[#out + 1] = ("%d/%d y%.1f 深%.1f %s"):format(seaward, math.abs((pos.x - ship.x) * uz - (pos.z - ship.z) * ux),
+						pos.y, depth, core.get_node({ x = pos.x, y = pos.y - 0.5, z = pos.z }).name)
+				end
+				return table.concat(out, "｜")
+			end)
+			core.log("action", ("[selftest] 　%s（%d 人）：%s"):format(ship.zh, n, got))
+			ref = ref or got
+			T.eq(got, ref, ship.zh .. "跟" .. island_opening.SHIPS[1].zh .. "一樣（貨箱與每個人那一格）")
+		end
 	end
 end)
 
-case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是誰和同船的人、不認得別船的人", function()
+case("開局放人：十個人站在岸外及腰的海水裡（頭上露天、彼此看得到）、貨箱與牲口在沙灘原位、記得貨箱卸在哪、看得到岸、walk 走得上岸、知道自己是誰和同船的人、不認得別船的人", function()
 	local ship, other = island_opening.SHIPS[1], island_opening.SHIPS[4]
-	T.ground(ship.x, ship.z)
-	T.ground(other.x, other.z)
+	T.emerge_all(island_opening.ship_boxes(ship))
+	T.emerge_all(island_opening.ship_boxes(other))
 	local plan = island_opening.validate(island_opening.default_plan(ship.id))
 	plan.people[1].relation = "陳石的哥哥"
 	-- 再帶兩隻雞：活的牲口不在貨箱裡，要另外講
@@ -134,12 +186,21 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 		end
 	end
 	local landed, err = island_opening.land(ship, plan, nil)
-	T.check(landed, "上岸：" .. tostring(err))
+	T.check(landed, "放人放貨：" .. tostring(err))
 	T.eq(#landed, 10, "十個人")
 	T.sleep(2)
 	local me = landed[1]
 	local pos = me.obj:get_pos()
-	T.check(pos.y > 0.5 and not me.in_water, "站在岸上，不在水裡")
+	-- 每個人：腳那一格是海水、水及腰、踩得到底、頭上一路露天（不在樹下）；世界照「站在水裡」算，不是游
+	for i, who in ipairs(landed) do
+		local wp = who.obj:get_pos()
+		check_waist_deep(wp, who.name)
+		T.check(who.in_water and who.on_bottom and not who.head_under, who.name .. " 站在水裡、踩得到底、頭在水面上")
+		for j = 1, i - 1 do
+			local d = vector.distance(wp, landed[j].obj:get_pos())
+			T.check(d >= 1 and d < 10, who.name .. " 跟 " .. landed[j].name .. " 一人一格、在幾步內（" .. d .. " m）")
+		end
+	end
 	T.eq(#me.held, 0, "身上什麼都沒有")
 	T.eq(me.body.weight, 58, "男 58 公斤")
 	T.eq(landed[2].body.weight, 50, "女 50 公斤")
@@ -151,7 +212,17 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 			T.eq(inside[c.good.item], c.count, "貨箱裡有 " .. c.good.zh .. "×" .. c.count)
 		end
 	end
-	T.eq(next(ground_items(pos, 20)), nil, "沙灘上沒有散落的東西")
+	T.eq(next(ground_items(cpos, 20)), nil, "沙灘上沒有散落的東西")
+	-- 貨箱與牲口在原本的位置：貨箱在登陸點往島內 5 m 的沙灘上，雞卸在貨箱旁
+	local crate_at = island_opening.layout(ship)
+	T.eq(cpos.x .. "," .. cpos.z, crate_at.x .. "," .. crate_at.z, "貨箱在原本那一格")
+	T.check(not island_actors.SEAW[core.get_node(vector.offset(cpos, 0, -1, 0)).name], "貨箱在乾地上")
+	local hens = 0
+	for _, o in ipairs(core.get_objects_inside_radius(cpos, 12)) do
+		local le = o:get_luaentity()
+		hens = hens + ((le and le._sp == "chicken") and 1 or 0)
+	end
+	T.eq(hens, 2, "兩隻雞卸在貨箱旁（沙灘上），不在海裡")
 
 	-- 前面的案例已經把時鐘撥過好幾年；年紀＝上船時的 27 歲＋登島後過了幾年
 	local age = 27 + island_clock.years_since_landing()
@@ -168,37 +239,72 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	T.check(self2:find("林阿水（男，" .. age .. " 歲；陳石的哥哥）", 1, true), "別人也知道他跟誰是什麼關係：" .. self2)
 	T.check(not core.write_json(snap):find("不相識", 1, true), "同船的人不會互不相識")
 	T.check(mates_txt:find("鄭火", 1, true) and not mates_txt:find("林阿水", 1, true), "名單不含自己：" .. mates_txt)
-	T.eq(snap["剛剛"], "船靠了岸，剛踏上這座島的沙灘；船上帶來的東西都裝在沙灘上的貨箱裡", "第一句剛剛")
-	-- 東西是他們自己裝上船的：知道帶了什麼、貨箱在哪
-	T.check(self_txt:find("出發時船上帶的東西（都裝在貨箱裡）：", 1, true)
+	T.eq(snap["剛剛"], "剛下了船，站在及腰的海水裡；船上帶來的東西都裝在貨箱裡，卸在岸上", "第一句剛剛")
+	-- 東西是他們自己裝上船的：知道帶了什麼
+	T.check(self_txt:find("出發時船上帶的東西（卸下船時都裝在貨箱裡）：", 1, true)
 		and self_txt:find(island_actors.item_zh(plan.cargo[1].good.item) .. "×" .. plan.cargo[1].count, 1, true), "知道船上帶了什麼：" .. self_txt)
-	local cargo_txt = self_txt:match("出發時船上帶的東西（都裝在貨箱裡）：([^｜]*)") or ""
+	local cargo_at = select(2, self_txt:find("出發時船上帶的東西（卸下船時都裝在貨箱裡）：", 1, true))
+	local cargo_txt = cargo_at and island_refs.before(self_txt:sub(cargo_at + 1), { "｜" }) or ""
 	T.check(not cargo_txt:find("雞", 1, true), "牲口不列在「裝在貨箱裡」那一句：" .. cargo_txt)
-	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
-	-- 貨箱在幾步外：方位欄跟「看到」欄講的遠近一樣（SPEC §4.2「就在旁邊」＝3 m）。
-	-- 每個人都比：登陸點在海邊的樹林帶裡（樹長到離島心 465 m，登陸點在 450 m），有的人跟貨箱之間隔著一棵樹的樹幹，
-	-- 他的「看到」欄就沒有貨箱（看不到是對的）；看得到的人，講的遠近都要跟方位欄一樣
-	local n_seen = 0
+	T.check(self_txt:find("船上帶來的牲口（活的，不在貨箱裡；卸下船時放在貨箱旁，沒有拴）：雞×2", 1, true), "知道帶了活的雞：" .. self_txt)
+	-- 第一份快照照實寫：人站在及腰的水裡、岸在哪、同船的人在旁邊；貨箱在哪是他自己「記得」欄的一筆
+	--（卸下那時的座標）；還沒上過岸，方位欄沒有「上岸的地方」，也不講貨箱
+	local crate_memo = "船上帶來的東西裝在貨箱裡，卸在岸上，貨箱在 " .. island_refs.xyz(cpos)
 	for _, who in ipairs(landed) do
 		local wsnap = island_actors.snapshot(who)
-		local cw = island_actors.dist_word(vector.distance(who.obj:get_pos(), cpos))
-		local crate_seen
-		for _, s in ipairs(wsnap["看到"]) do
-			if s:find("一個貨箱（", 1, true) == 1 then
-				crate_seen = s
-			end
-		end
-		if crate_seen then
-			n_seen = n_seen + 1
-			T.check(crate_seen:find(cw, 1, true), who.name .. " 看到欄講貨箱" .. cw .. "：" .. crate_seen)
-		else
-			T.eq(island_actors.crate_seen(who.obj:get_pos()), nil, who.name .. " 看到欄沒有貨箱，是因為真的看不到")
-		end
-		T.check(wsnap["方位"][1]:find(cw, 1, true), who.name .. " 方位欄也講" .. cw .. "：" .. wsnap["方位"][1])
+		local body = table.concat(wsnap["身體"], "｜")
+		T.check(body:find("站在水裡，水淹到腰", 1, true), who.name .. " 身體欄寫站在水裡：" .. body)
+		local seen_all = table.concat(wsnap["看到"], "｜")
+		T.check(seen_all:find("露出水面的岸在", 1, true), who.name .. " 看到欄講岸在哪：" .. seen_all)
+		local memo = table.concat(wsnap["記得"], "｜")
+		T.check(memo:find(crate_memo, 1, true), who.name .. " 記得貨箱卸在哪（" .. crate_memo .. "）：" .. memo)
+		local places = T.bare(wsnap["方位"] or {})
+		T.check(not places:find("上岸的地方", 1, true), who.name .. " 還沒上過岸，方位欄沒有上岸的地方：" .. places)
+		T.check(not places:find("貨箱", 1, true), who.name .. " 方位欄不講貨箱在哪：" .. places)
+		T.eq(who.origin, nil, who.name .. " 還沒有上岸的地方")
 	end
-	core.log("action", ("[selftest] 　十個人裡 %d 個看得到貨箱"):format(n_seen))
-	T.check(n_seen >= 5, "大多數人看得到貨箱（" .. n_seen .. " 個）")
-	T.check(vector.distance(me.crate, cpos) < 0.1, "記得的貨箱位置就是貨箱")
+	-- 同船的人看得到彼此（認得，講名字）
+	local seen0 = table.concat(snap["看到"], "｜")
+	for i = 2, #landed do
+		T.check(seen0:find(landed[i].name .. "（", 1, true), "看得到同船的" .. landed[i].name .. "：" .. seen0)
+	end
+	-- 世界不替他走：放著不管，人還在水裡原地
+	T.sleep(2)
+	T.check(vector.distance(me.obj:get_pos(), pos) < 0.1 and me.in_water, "沒有人替他走上岸")
+	-- 他自己寫 walk、對象寫「看到」欄岸那一行的編號：走得上去；踏上不泡水的地方，那裡記成他上岸的地方
+	local last = landed[#landed]
+	local from = last.obj:get_pos()
+	local walked = T.go(last, "岸", "看到", 240)
+	local ashore = last.obj:get_pos()
+	T.check(not last.in_water and ashore.y > from.y, "walk 寫岸的編號走上了岸（剛剛：" .. tostring(walked) .. "）")
+	T.check(last.origin and vector.distance(last.origin, ashore) < 3, "踏上岸的那一點記成上岸的地方")
+	local places = T.bare(island_actors.snapshot(last)["方位"] or {})
+	T.check(places:find("上岸的地方在", 1, true), "上過岸之後方位欄講上岸的地方：" .. places)
+	T.check(not places:find("貨箱", 1, true), "方位欄照舊不講貨箱：" .. places)
+	-- 那一筆記憶是寫下來的座標，不是世界替他盯著的東西：人走開了，它一個字都不變
+	T.check(table.concat(island_actors.snapshot(last)["記得"], "｜"):find(crate_memo, 1, true), "走上岸之後那一筆記憶原樣還在")
+	last.obj:set_pos(from) -- 站回水裡：後面的檢查（和接著用這一船人的案例）照剛開局的樣子
+	T.sleep(1)
+	T.eq(me.crate, nil, "角色身上不再記著貨箱的固定座標")
+	T.eq(snap["貨箱裡"], nil, "沒有另外的「貨箱裡」一欄")
+	-- 物資拿得到：人在箱邊（直接放過去——登陸點在樹林帶裡，從海裡走不走得到箱邊看樹怎麼長，不是這一條要驗的），
+	-- 寫箱裡那一行的編號拿一個
+	local first = plan.cargo[1].good.item
+	me.obj:set_pos(vector.add(vector.offset(cpos, 0, 0.5, 0), vector.multiply(vector.direction(cpos, vector.new(pos.x, cpos.y, pos.z)), 2)))
+	T.sleep(1)
+	local took = T.act(me, { action = "pick_up", target = { island_items.label(first), col = "貨箱裡" }, count = "1" }, 30)
+	T.eq(T.bare(took), "從貨箱拿了 " .. island_items.label(first) .. " 1 個", "從貨箱拿到船上帶來的東西")
+	T.eq(T.count(me, first), 1, "東西在身上")
+	T.eq(island_crate.count(cpos, first), plan.cargo[1].count - 1, "箱裡少了一個")
+	-- 還裝著一船的貨：整個拿不起來（跟木箱同一句）
+	T.eq(T.act(me, { action = "pick_up", target = { "貨箱", col = "看到" } }, 30), "貨箱裡面還有東西，整個拿不起來", "裝著貨的貨箱拿不起來")
+	T.eq(core.get_node(cpos).name, island_crate.NODE, "貨箱還在原地")
+	-- 放回去、站回原位：後面的檢查（和接著用這一船人的案例）照剛開局的樣子
+	T.check(T.act(me, { action = "put_down", target = T.item(me, first), count = "1", to = { "貨箱", col = "看到" } }, 30)
+		:find("放進了", 1, true), "放回貨箱：" .. tostring(me.wake))
+	me.obj:set_pos(pos)
+	T.sleep(1)
+	snap = island_actors.snapshot(me)
 	local seen = table.concat(snap["看到"], "｜")
 	T.check(seen:find("陳石（", 1, true), "認得同船的人：" .. seen)
 	for _, word in ipairs({ "東船", "east", "族", "隊" }) do
@@ -213,7 +319,7 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	T.check(not seen:find(stranger.name, 1, true), "別船的人是陌生人：" .. seen)
 	-- 陌生人看得出性別與大概年紀（SPEC §4.2「一個陌生男人，年約三十」），跟遺體同一套講法
 	local kind, age_note = island_actors.looks_of(stranger.sex, stranger.age)
-	T.check(stranger.sex and stranger.age and age_note, "登岸的人有性別、年紀")
+	T.check(stranger.sex and stranger.age and age_note, "別船的人有性別、年紀")
 	T.check(seen:find("一個陌生" .. kind .. "，" .. age_note .. "（", 1, true), "看得出是" .. kind .. "、" .. age_note .. "：" .. seen)
 
 	-- 第一年過完，年紀長一歲
@@ -225,12 +331,15 @@ end)
 -- 2027-01-02 完整測試（22 組同時跑、機器很忙）時上一條偶發「另一艘船放不上人」的根因：
 -- 另一艘船的沙灘在要過地形之後、真的放人之前閒置期滿被卸掉，整柱讀出來是 ignore，
 -- 放人的那一步把它當成「這裡沒有地」。這裡把它排成必然（引擎設定不動）：
--- 在沒有動物會鎖到的遠海上鋪一塊地當沙灘，等它真的被卸掉再放人
+-- 在沒有動物會鎖到的遠海上鋪一塊地當沙灘、岸外墊一條及腰深的淺灘，等它真的被卸掉再放人
 local FAR_BEACH = { x = 2400, z = 0 } -- 離島夠遠的海上（公尺）
-local FAR_BEACH_R = 32               -- 鋪多大（公尺）；比一船人排開的範圍大
+local FAR_BEACH_R = 32               -- 鋪多大（公尺）
 local FAR_BEACH_Y = 1                -- 鋪在海面上一格
+local FAR_SHOAL = { 40, 48 }         -- 淺灘墊在登陸點往海（+x）幾公尺到幾公尺
+local FAR_SHOAL_HALF = 6             -- 淺灘沿岸往兩邊各多寬（公尺）；比一排人寬
+local FAR_SHOAL_Y = -1               -- 墊到這一格：上面剩一格海水（海面那一格是 y=0），就是及腰
 local UNLOAD_WAIT_S = 90             -- 等卸載最多等多久（秒）：期限 29 秒、每 2.95 秒檢查一次
-case("上岸的那塊沙灘讀不到（沒生成過）就照實說讀不到、不放人；生成過但被卸掉了，先讀回來照樣上岸", function()
+case("開局放人的那塊沙灘讀不到（沒生成過）就照實說讀不到、不放人；只有海＝貨箱放不上；有沙灘但岸外沒有及腰的水＝人放不下、貨也不放；生成過但被卸掉了，先讀回來照樣放", function()
 	local ship = table.copy(island_opening.SHIPS[4])
 	ship.x, ship.z = FAR_BEACH.x, FAR_BEACH.z
 	local plan = island_opening.validate(island_opening.default_plan(ship.id))
@@ -238,7 +347,7 @@ case("上岸的那塊沙灘讀不到（沒生成過）就照實說讀不到、�
 	local function people_here()
 		local n = 0
 		for _, st in pairs(island_actors.all()) do
-			n = n + ((not st.dead and vector.distance(st.last_pos or at, at) < 2 * FAR_BEACH_R) and 1 or 0)
+			n = n + ((not st.dead and vector.distance(st.last_pos or at, at) < 4 * FAR_BEACH_R) and 1 or 0)
 		end
 		return n
 	end
@@ -250,28 +359,40 @@ case("上岸的那塊沙灘讀不到（沒生成過）就照實說讀不到、�
 	T.check(not landed and tostring(err):find("沙灘讀不到", 1, true), "沒生成過：說的是讀不到（" .. tostring(err) .. "）")
 	T.eq(island_crate.near(at, FAR_BEACH_R), nil, "讀不到的時候沒有放貨箱")
 
-	-- 生成過、只有海：這才是「放不上去」；接著鋪一塊地
-	local minp = { x = ship.x - FAR_BEACH_R, y = -16, z = ship.z - FAR_BEACH_R }
-	local maxp = { x = ship.x + FAR_BEACH_R, y = 60, z = ship.z + FAR_BEACH_R }
-	local sea_err = T.emerge(minp, maxp, function()
+	-- 生成過、只有海：這才是「放不上去」；接著鋪一塊地——有沙灘、岸外是深海：人沒有及腰的水可站，貨也不放；
+	-- 再在岸外墊一條淺灘
+	local boxes = island_opening.ship_boxes(ship)
+	local got = T.emerge_all(boxes, function()
 		local _, e = island_opening.land(ship, plan, nil)
-		for x = minp.x, maxp.x do
-			for z = minp.z, maxp.z do
+		for x = ship.x - FAR_BEACH_R, ship.x + FAR_BEACH_R do
+			for z = ship.z - FAR_BEACH_R, ship.z + FAR_BEACH_R do
 				core.set_node({ x = x, y = FAR_BEACH_Y, z = z }, { name = "island_nodes:sand" })
 			end
 		end
-		return e
+		local _, e2 = island_opening.land(ship, plan, nil)
+		local crate_then = island_crate.near(at, FAR_BEACH_R)
+		for x = ship.x + FAR_SHOAL[1], ship.x + FAR_SHOAL[2] do
+			for z = ship.z - FAR_SHOAL_HALF, ship.z + FAR_SHOAL_HALF do
+				core.set_node({ x = x, y = FAR_SHOAL_Y, z = z }, { name = "island_nodes:sand" })
+			end
+		end
+		return { e, e2, crate_then }
 	end)
+	local sea_err, deep_err, crate_then = got[1], got[2], got[3]
 	T.check(tostring(sea_err):find("放不上沙灘", 1, true), "只有海：說的是放不上沙灘（" .. tostring(sea_err) .. "）")
+	T.check(tostring(deep_err):find(("岸外找不到 %d 格及腰深"):format(island_opening.PEOPLE), 1, true), "岸外沒有及腰的水：說的是人放不下去（" .. tostring(deep_err) .. "）")
+	T.eq(crate_then, nil, "人放不下去的時候貨箱也沒放")
 	T.eq(people_here(), people0, "放不上去的時候一個人都沒放")
 
 	-- 等那塊地真的被卸掉（沒有人、沒有動物鎖著它）
 	T.wait(function() return not core.compare_block_status(at, "loaded") end, UNLOAD_WAIT_S, "那塊沙灘閒置期滿被卸掉")
 	T.eq(core.get_node(at).name, "ignore", "被卸掉之後讀出來是 ignore")
 	landed, err = island_opening.land(ship, plan, nil)
-	T.check(landed, "被卸掉的沙灘先讀回來，照樣上岸：" .. tostring(err))
-	T.eq(#landed, island_opening.PEOPLE, "整船的人都放上去了")
-	T.eq(landed[1].obj:get_pos().y, FAR_BEACH_Y + 1, "站在鋪的那塊地上")
+	T.check(landed, "被卸掉的沙灘先讀回來，照樣放人放貨：" .. tostring(err))
+	T.eq(#landed, island_opening.PEOPLE, "整船的人都放下去了")
+	local first = landed[1].obj:get_pos()
+	T.eq(first.y, FAR_SHOAL_Y + 0.5, "站在墊的那條淺灘的水底上")
+	T.check(first.x >= ship.x + FAR_SHOAL[1] and first.x <= ship.x + FAR_SHOAL[2], "在淺灘上：" .. core.pos_to_string(first))
 	T.check(island_crate.near(at, FAR_BEACH_R), "貨箱也放上去了")
 	for _, st in ipairs(landed) do
 		island_actors.despawn(st)
@@ -378,7 +499,7 @@ case("開局流程：四族各問一次、不合重問、再不合用預設、�
 			cb(plan)
 		end)
 	end
-	-- 清掉前面案例放在沙灘上的人
+	-- 清掉前面案例放下去的人
 	for _, st in pairs(island_actors.all()) do
 		if st.ship and not st.dead then
 			island_actors.despawn(st)
@@ -394,9 +515,9 @@ case("開局流程：四族各問一次、不合重問、再不合用預設、�
 	for _, st in pairs(island_actors.all()) do
 		n = n + ((st.ship and not st.dead) and 1 or 0)
 	end
-	T.eq(n, 0, "中止時沒有任何人上岸")
+	T.eq(n, 0, "中止時沒有任何人下船")
 	for _, ship in ipairs(island_opening.SHIPS) do
-		T.check(island_opening.beach_ready(ship), ship.zh .. " 的沙灘讀得到")
+		T.check(island_opening.beach_ready(ship), ship.zh .. " 的沙灘讀得到、岸外及腰的水裡站得下一船人")
 	end
 	T.check(not island_opening.beach_ready({ x = 0, z = 900 }), "沒生成過的地方讀不到")
 
@@ -416,7 +537,15 @@ case("開局流程：四族各問一次、不合重問、再不合用預設、�
 		end
 	end
 	for _, ship in ipairs(island_opening.SHIPS) do
-		T.eq(by_ship[ship.id], island_opening.PEOPLE, ship.zh .. " 的人都上岸了")
+		T.eq(by_ship[ship.id], island_opening.PEOPLE, ship.zh .. " 的人都放下去了")
+	end
+	-- 正式流程放的人也都在及腰的海水裡、還沒有上岸的地方、記得貨箱卸在哪
+	for _, st in pairs(island_actors.all()) do
+		if st.ship and not st.dead then
+			check_waist_deep(st.last_pos, st.name)
+			T.eq(st.origin, nil, st.name .. " 還沒有上岸的地方")
+			T.check((st.memory[1] or ""):find("卸在岸上，貨箱在 (", 1, true), st.name .. " 記得貨箱卸在哪：" .. tostring(st.memory[1]))
+		end
 	end
 	T.sleep(2)
 	local by_id = {}
