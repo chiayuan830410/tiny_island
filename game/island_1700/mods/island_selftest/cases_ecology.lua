@@ -949,15 +949,16 @@ case("牽、拴、放開（三個動作，D70）：要寫繩子的編號；牽�
 	-- 寫得不對：什麼都不做
 	T.eq(T.act(st, { action = "lead" }), "沒寫要牽哪一隻，沒牽", "R1 沒寫")
 	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "對象寫的是「山羊」，沒有編號，沒牽", "R2 寫名字")
-	local far = T.act(st, { action = "lead", target = "山羊" })
-	T.check(far:find("伸手搆不到，沒牽", 1, true), "R9 或 R5：" .. far)
-	T.eq(island_animals.rope_state(goat), nil, "沒做成：羊身上沒有繩子")
-	T.check(vector.distance(st.obj:get_pos(), at0) < 0.5, "沒有走過去")
-	T.go(st, "山羊", "看到")
 	T.eq(T.act(st, { action = "lead", target = "山羊" }), "with 沒寫繩子，沒牽", "沒有繩子：R9（身上一條都沒有）")
 	st.held[#st.held + 1] = { name = "island_items:rope", count = 1 }
 	T.check(T.act(st, { action = "lead", target = "山羊" }):find("^with 沒寫繩子；身上的繩子有 %[%d+%] 繩子，沒牽$"),
 		"身上有繩子也要寫（Q3）")
+	local far = T.act(st, { action = "lead", target = "山羊", with = { { "繩子", col = "身上" } } })
+	T.check(far:find("伸手搆不到，沒牽", 1, true), "R5 不在手邊：" .. far)
+	T.eq(island_animals.rope_state(goat), nil, "沒做成：羊身上沒有繩子")
+	T.eq(T.count(st, "island_items:rope"), 1, "沒做成：繩子還在身上")
+	T.check(vector.distance(st.obj:get_pos(), at0) < 0.5, "沒有走過去")
+	T.go(st, "山羊", "看到")
 	local w = T.act(st, { action = "lead", target = "山羊", with = { { "繩子", col = "身上" } } }, 60)
 	T.eq(w, "用繩子繫住了山羊，牽在手上", "牽起來")
 	T.eq(T.count(st, "island_items:rope"), 0, "繩子在羊身上")

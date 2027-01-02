@@ -265,6 +265,15 @@ island_actors.ACT.gather = function(st, intent)
 	if not GATHER_ON[t.kind] then
 		return q:wrong(t)
 	end
+	if not q:reach(t) then
+		return q:fail()
+	end
+	local none = island_refs.name(t) .. (t.kind == "animal" and "身上" or "上") .. "現在沒有採得到的" .. way.what
+		.. "，" .. island_refs.ACTIONS.gather.undone
+	if t.kind ~= way.on or not way.ready(t, st) then
+		st.wake, st.act = none, { kind = "idle" }
+		return
+	end
 	-- with 欄：擠奶要裝奶的竹筒（Q3：只有一樣也要寫）；別的做法 with 裡只有做法編號。
 	-- 做法編號已經讀過了：從 with 裡拿掉再解剩下的編號（不然「做#224」會被當成寫了字沒有編號）
 	local rest = table.copy(intent)
@@ -276,7 +285,7 @@ island_actors.ACT.gather = function(st, intent)
 		local vessel = le and island_items.MILK[le._sp] and island_items.MILK[le._sp].vessel
 			or (select(2, next(island_items.MILK)) or {}).vessel
 		roles[1] = { id = "vessel", zh = island_actors.short_zh(vessel),
-			is = function(w) return w.kind == "held" and w.name == vessel end }
+			is = function(w) return w.name == vessel end }
 	end
 	local got = q:with(roles)
 	if not got then
@@ -284,15 +293,6 @@ island_actors.ACT.gather = function(st, intent)
 	end
 	if got.vessel and not q:on_me(got.vessel) then
 		return q:fail()
-	end
-	if not q:reach(t) then
-		return q:fail()
-	end
-	local none = island_refs.name(t) .. (t.kind == "animal" and "身上" or "上") .. "現在沒有採得到的" .. way.what
-		.. "，" .. island_refs.ACTIONS.gather.undone
-	if t.kind ~= way.on or not way.ready(t, st) then
-		st.wake, st.act = none, { kind = "idle" }
-		return
 	end
 	st.act = { kind = "busy", effort = island_actors.EFFORT.gather, left = GATHER_S, done = function(st2)
 		-- 採的這半小時裡別人先採走了、過季了：照當下的算

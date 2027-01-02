@@ -156,6 +156,42 @@ case("挖礦：硫磺空手挖得動；褐鐵礦沒有鎬敲不下來，有石�
 	T.remove(st)
 end)
 
+case("挖的落地函式（D70）：挖的是那一格、用的是 with 寫的那一把鎬；搆不到照實回報不走過去；空手、不是鎬的東西敲不下來就照實講，不換身上別的鎬", function()
+	local g = T.flat(-400, -320, 10)
+	T.set_day(1)
+	core.set_timeofday(0.5)
+	local near_at, far_at = vector.offset(g, 1, -1, 0), vector.offset(g, -5, -1, 0)
+	core.set_node(near_at, { name = "island_nodes:ore_iron_ore" })
+	core.set_node(far_at, { name = "island_nodes:ore_iron_ore" })
+	local st = T.actor(g, { { name = "island_items:hoe", count = 1 }, { name = "island_items:stone_pick", count = 1 },
+		{ name = "island_items:iron_pick", count = 1 } })
+	local at0 = vector.new(st.obj:get_pos())
+	local function entry(name)
+		for _, it in ipairs(st.held) do
+			if it.name == name then
+				return it
+			end
+		end
+	end
+	island_actors.mine_cell(st, far_at, entry("island_items:iron_pick"))
+	T.eq(st.wake, island_refs.xyz(far_at) .. " 離這裡 " .. math.floor(vector.distance(st.obj:get_pos(), far_at) + 0.5)
+		.. " 公尺，伸手搆不到，沒挖", "R12 搆不到：回報那一格離多遠")
+	T.eq(st.act.kind, "idle", "沒有開工")
+	island_actors.mine_cell(st, near_at, nil)
+	T.eq(st.wake, "褐鐵礦露頭 " .. island_refs.xyz(near_at) .. "；空手敲不下來，沒挖", "空手：照實講，不替他拿身上的鎬")
+	island_actors.mine_cell(st, near_at, entry("island_items:hoe"))
+	T.eq(st.wake, "褐鐵礦露頭 " .. island_refs.xyz(near_at) .. "；鋤頭敲不動它，沒挖", "寫的是鋤頭：照實講")
+	T.check(vector.distance(st.obj:get_pos(), at0) < 0.5, "人沒有走開")
+	local mi = mine_of("iron_ore")
+	island_actors.mine_cell(st, near_at, entry("island_items:stone_pick"))
+	T.wait(function() return st.act.kind == "idle" end, secs(mi.mins), "挖完")
+	T.eq(st.wake, "挖了褐鐵礦露頭，得到鐵礦石 4", "寫了石鎬就用石鎬挖")
+	T.check((entry("island_items:stone_pick").used or 0) > 0, "磨的是石鎬")
+	T.eq(entry("island_items:iron_pick").used, nil, "鐵鎬沒動（比較好的鎬也不替他換）")
+	T.eq(core.get_node(far_at).name, "island_nodes:ore_iron_ore", "遠的那一格還在")
+	T.remove(st)
+end)
+
 case("挖礦：石鎬用到底就壞，這一格照樣挖到；寫方位挖到礦也照礦的挖法", function()
 	local g = T.flat(-400, -240, 10)
 	T.set_day(1)
