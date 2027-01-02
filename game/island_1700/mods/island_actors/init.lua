@@ -57,7 +57,8 @@ local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（�
 -- 人怎麼走（island_move 的參數）：爬得上多高、身體多高、浮在水裡時腳在水面下多深（頭露在外面）
 -- width、face＝別人看他時的大小（SPEC §4.2 看不看得到）：身體多寬、臉多大（公尺；認出是誰要看清楚臉）
 -- ladder＝會爬梯子（站在梯子那一格，每接一架多爬得上一格；SPEC §4.5 竹梯）
-local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2, ladder = true }
+-- skirt_fire：路是世界替他走的（他只說要去哪），所以世界不讓他踩進燒著的營火、踩上燒著的灶（SPEC §4.3 移動）
+local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2, ladder = true, skirt_fire = true }
 island_actors.BODY = BODY
 
 -- (x,z) 這一柱是不是「站得住、水及腰、頭上露天」（SPEC §8.3：開局的人站在這種格子）。
@@ -208,10 +209,167 @@ function island_actors.spawn(name, pos, skin, id)
 end
 
 -- 躺平（臉朝上）／站起來：睡覺用；身體被收走再接回來時也要照原來的姿勢
+-- 躺平的轉法只寫在這一個地方：畫出來的樣子（pose）和「身體壓到哪幾格」（lying_cells）要是同一個轉法，
+-- 不然世界以為他躺在空地上、畫面上人卻疊在火上
+local function lie_rot(yaw)
+	return { x = -math.pi / 2, y = yaw, z = 0 }
+end
 function island_actors.pose(st, lying)
+	local yaw = st.obj:get_yaw() or 0
 	st.obj:set_properties({ selectionbox = lying and island_actors.SELECT_LYING or SELECT_STANDING })
-	st.obj:set_rotation({ x = lying and -math.pi / 2 or 0, y = st.obj:get_yaw() or 0, z = 0 })
+	st.obj:set_rotation(lying and lie_rot(yaw) or { x = 0, y = yaw, z = 0 })
 	st.lying = lying
+end
+
+-- 躺著的身體佔哪幾格（SPEC §4.3 休息/睡「躺下時身體怎麼擺」）
+local LIE = {
+	len_m = 1.8,  -- 大人躺平從腳到頭頂多長（公尺；模型 island_person.obj 高 18 單位＝1.8 格）；孩子照體型縮
+	step_m = 0.3, -- 沿著身體每隔多遠看一次壓到哪一格（公尺；比一格小，斜著躺也不會漏掉一格）
+}
+island_actors.LIE = LIE
+local function body_len(st)
+	return LIE.len_m * (st.size_shown or 1) -- size_shown＝孩子畫出來的比例（family.lua）
+end
+-- 腳所在的那一格：跟走路算「身體佔哪幾格」同一個算法（island_move 的 body_free）
+local function foot_cell(pos)
+	return { x = math.floor(pos.x + 0.5), y = math.floor(pos.y + 0.51), z = math.floor(pos.z + 0.5) }
+end
+-- 腳在 pos、朝向 yaw 的人躺平，身體從腳到頭壓到的格子（第一筆＝腳那一格）；第二個回傳值＝頭朝哪（水平單位向量）。
+-- 頭的方向問引擎（vector.rotate 跟 set_rotation 同一套轉法，lua_api「Spatial Vectors」），不自己推正負號
+function island_actors.lying_cells(pos, yaw, len)
+	local dir = vector.rotate(vector.new(0, 1, 0), lie_rot(yaw))
+	local foot = foot_cell(pos)
+	local cells, seen = {}, {}
+	for i = 0, math.ceil(len / LIE.step_m) do
+		local d = math.min(len, i * LIE.step_m)
+		local c = { x = math.floor(pos.x + dir.x * d + 0.5), y = foot.y, z = math.floor(pos.z + dir.z * d + 0.5) }
+		local h = core.hash_node_position(c)
+		if not seen[h] then
+			seen[h] = true
+			cells[#cells + 1] = c
+		end
+	end
+	return cells, dir
+end
+-- 這個人的身體現在佔著哪幾格：站著＝腳那一格；躺著＝從腳到頭。燒傷（SPEC §4.1）、生火的落點（§4.3）都問這裡
+function island_actors.body_cells(st)
+	local pos = island_actors.pos_of(st)
+	if not pos then
+		return {}
+	end
+	if st.lying and st.obj and st.obj:get_pos() then
+		return (island_actors.lying_cells(pos, st.obj:get_yaw() or 0, body_len(st)))
+	end
+	return { foot_cell(pos) }
+end
+-- 那一格燒著火嗎：一堆顧著的火（fire 群組：營火、燒著的灶…）或延燒的火焰（flame 群組）。是＝回傳它叫什麼
+local function fire_zh(def)
+	local g = def.groups or {}
+	if (g.fire or 0) > 0 or (g.flame or 0) > 0 then
+		return def.description
+	end
+end
+-- 躺著的身體壓不壓得到 c 這一格：燒著的火、實心的東西、水都不行。回傳擋著的是什麼（中文）；躺得下＝nil。
+-- 腳那一格只看火：他本來就站在那裡（站在淺水裡、踩在矮東西上的人，腳下本來就是那樣）
+local function lie_blocker(c, is_foot)
+	local def = core.registered_nodes[core.get_node(c).name]
+	if not def then
+		return nil
+	end
+	local fire = fire_zh(def)
+	if fire then
+		return fire
+	end
+	if not is_foot and (def.walkable or (def.liquidtype or "none") ~= "none") then
+		return def.description ~= "" and def.description or "東西"
+	end
+end
+-- 頭朝這四個方位各是哪個朝向（轉法問 lying_cells，這裡不另外推一次）。順序＝試的順序
+local LIE_SIDES = { "北", "東", "南", "西" }
+local function side_of(dir)
+	if math.abs(dir.x) > math.abs(dir.z) then
+		return dir.x > 0 and "東" or "西"
+	end
+	return dir.z > 0 and "南" or "北"
+end
+local side_yaw
+local function side_yaws()
+	if not side_yaw then
+		side_yaw = {}
+		for k = 0, 3 do
+			local yaw = k * math.pi / 2
+			local _, dir = island_actors.lying_cells(vector.zero(), yaw, LIE.len_m)
+			side_yaw[side_of(dir)] = yaw
+		end
+	end
+	return side_yaw
+end
+-- 腳在 pos、朝向 yaw 躺下去，第一個擋著的是什麼（沒有＝nil）；第二個回傳值＝擋著的是不是腳那一格
+local function lie_blocked(pos, yaw, len)
+	for i, c in ipairs(island_actors.lying_cells(pos, yaw, len)) do
+		local what = lie_blocker(c, i == 1)
+		if what then
+			return what, i == 1
+		end
+	end
+end
+-- 躺下時頭朝哪邊（SPEC §4.3 休息/睡「躺下時身體怎麼擺」）：角色只說要睡，朝向是世界擺的，
+-- 所以世界不能把人擺進火裡、牆裡、水裡。先照現在面對的方向，不行就依序試頭朝北、東、南、西。
+-- 回傳朝向；四邊都躺不下＝nil, 每一邊擋著什麼的句子（世界不替他挪位置）
+function island_actors.lie_yaw(st)
+	local pos = st.obj:get_pos()
+	local yaw, len = st.obj:get_yaw() or 0, body_len(st)
+	local what, foot = lie_blocked(pos, yaw, len)
+	if not what then
+		return yaw
+	elseif foot then
+		return nil, "腳下這一格是" .. what .. "，躺不下"
+	end
+	local parts = {}
+	for _, side in ipairs(LIE_SIDES) do
+		local y = side_yaws()[side]
+		local w = lie_blocked(pos, y, len)
+		if not w then
+			return y
+		end
+		parts[#parts + 1] = side .. "邊是" .. w
+	end
+	return nil, "這裡躺不下：" .. table.concat(parts, "，")
+end
+-- 躺下：朝向照 lie_yaw 挑。forced＝不是他選的（昏倒、還沒接上模型的嬰幼兒睏了）：四邊都不行也照樣躺在原來的方向。
+-- 回傳 true＝躺下了；false, 原因＝沒躺（身體沒動）
+function island_actors.lie_down(st, forced)
+	local yaw, why = island_actors.lie_yaw(st)
+	if not yaw and not forced then
+		return false, why
+	end
+	if yaw then
+		st.obj:set_yaw(yaw)
+	end
+	island_actors.pose(st, true)
+	return true
+end
+-- st 的身體有沒有壓在一格燒著的火上（SPEC §4.1 燒傷）：有＝回傳那堆火叫什麼
+function island_actors.body_in_fire(st)
+	for _, c in ipairs(island_actors.body_cells(st)) do
+		local def = core.registered_nodes[core.get_node(c).name]
+		local fire = def and fire_zh(def)
+		if fire then
+			return fire
+		end
+	end
+end
+-- at 那一格有沒有人的身體佔著：回傳那個人（沒有＝nil）
+function island_actors.body_at(at)
+	for _, other in pairs(island_actors.all()) do
+		if not other.dead and not other.carried_by then
+			for _, c in ipairs(island_actors.body_cells(other)) do
+				if c.x == at.x and c.y == at.y and c.z == at.z then
+					return other
+				end
+			end
+		end
+	end
 end
 
 -- 確認 st 的身體在世界裡，回傳 實體, 位置。引擎把實體收走了（SPEC §7）就在最後站的位置
