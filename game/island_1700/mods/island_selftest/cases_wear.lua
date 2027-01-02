@@ -142,6 +142,7 @@ case("整地磨鋤頭：每整一格磨一格的工時；用壞了就停在那�
 end)
 
 case("生火磨火石、煮飯磨鐵鍋、裝水磨水囊：用一次算一次；水囊滿的空的是同一件", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local p = T.flat(300, 240)
 	local flint, pot = "island_items:flint_steel", "island_items:iron_pot"
 	local empty, full = "island_items:waterskin_empty", "island_items:waterskin_full"
@@ -337,6 +338,7 @@ case("磨損跟著那一件走：放下、撿起、進出貨箱、死後掉落�
 end)
 
 case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨損、斷柄能當柴；換上木柄接著用，鐵頭的新舊不歸零", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local p = T.flat(260, 120)
 	local axe, head = "island_items:axe", "island_items:axe_head"
 	local H = W[axe].handle.life
@@ -387,6 +389,7 @@ case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨�
 end)
 
 case("整件用到底留下的東西：鐵頭磨壞剩廢鐵和木柄、火石剩火鐮、鐵鍋剩裂鍋；漁網什麼都不剩", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local p = T.flat(260, 160)
 	local hoe = "island_items:hoe"
 	local per_cell = island_farm.TILL_MIN_PER_M2

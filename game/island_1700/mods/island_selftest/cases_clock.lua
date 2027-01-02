@@ -258,6 +258,7 @@ case("時鐘：最高倍速走路不穿牆、不掉進水裡、停在目的地",
 end)
 
 case("時鐘：每一類動作的耗時是模擬秒，換檔位不變", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local g = T.flat(200, 450, 14)
 	-- { 意圖, 該花幾個模擬秒, 身上要帶什麼 }；數字出自 SPEC §4.3 動作表
 	local rows = {
@@ -349,6 +350,7 @@ case("時鐘：動物的速度與計時是模擬秒，換檔位走的距離一�
 end)
 
 case("時鐘：火燒多久看的是世界時鐘", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	T.speed("5")
 	local g = T.flat(240, 300, 8)
 	local at = vector.offset(g, 2, 0, 0)
