@@ -400,6 +400,7 @@ core.register_globalstep(function()
 		if island_weather then
 			island_weather.force = nil
 		end
+		island_core.idle_unload_s() -- 上一個案例改過「閒置多久卸載」又中途失敗的話，改回來
 		T.far_land(true)
 		co = coroutine.create(current.fn)
 		lost_before = island_actors.lost
