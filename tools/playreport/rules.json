@@ -144,7 +144,6 @@
     { "pattern": "^附近沒看到", "category": "not_found" },
     { "pattern": "^那具屍體不在", "category": "not_found" },
     { "pattern": "^.+(裡|上)沒有那樣東西了$", "category": "not_found" },
-    { "pattern": "^貨箱不在那裡了", "category": "not_found" },
     { "pattern": "^地上沒撿到什麼", "category": "not_found" },
     { "pattern": "^通則裡沒有「", "category": "not_found" },
     { "pattern": "^通則裡叫「.+」的有 \\d+ 條：", "category": "not_found" },

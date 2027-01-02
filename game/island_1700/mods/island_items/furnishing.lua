@@ -43,13 +43,16 @@ for name, kg in pairs({
 }) do
 	KG["island_nodes:" .. name] = kg
 end
+-- 開局的貨箱：空箱多重跟木箱同一個數【假設：待 Ken 確認——轉述 Ken「貨箱本身 18 公斤」】
+KG[island_nodes.CARGO_CRATE] = KG["island_nodes:wooden_chest"]
 
 local function store_line(name)
 	local def = core.registered_nodes[name]
 	local s = def._store
 	local where = s.on and "上面" or "裡面"
-	return ("可以擺在地上（place，at 寫擺在哪一格）；%s放得了東西，最多約 %d 公斤：放（put_down，to 寫它的編號）、拿（pick_up，target 寫%s那一行的編號）；走近才看得到%s有什麼；誰都拿得到")
-		:format(where, s.kg, where, where)
+	-- 放得下多重照那一列資料；沒寫 kg（開局的貨箱）就不講上限
+	return ("可以擺在地上（place，at 寫擺在哪一格）；%s放得了東西%s：放（put_down，to 寫它的編號）、拿（pick_up，target 寫%s那一行的編號）；走近才看得到%s有什麼；誰都拿得到")
+		:format(where, s.kg and ("，最多約 %d 公斤"):format(s.kg) or "", where, where)
 		.. (def._portable and "；空的時候整個拿得起來（pick_up）" or "；拆掉的時候上面、裡面的東西落在地上")
 end
 USE["island_nodes:plank_wall"] = "可以搭起來當牆（place，at 寫擺在哪一格）；身邊哪一面有牆，那一面的風就吹不到"
@@ -69,6 +72,8 @@ USE["island_nodes:flag"] = "可以插在地上（place，at 寫擺在哪一格�
 for _, name in ipairs({ "wooden_chest", "basket", "cloth_sack", "bamboo_shelf", "cabinet" }) do
 	USE["island_nodes:" .. name] = store_line("island_nodes:" .. name)
 end
+-- 貨箱的用法跟別的箱籃同一句（同一個函式，數字照它那一列），前面只多講它是哪來的
+USE[island_nodes.CARGO_CRATE] = "船上帶來的大木箱；" .. store_line(island_nodes.CARGO_CRATE)
 USE["island_nodes:cabinet"] = USE["island_nodes:cabinet"]:gsub("^可以擺在地上（place，at 寫擺在哪一格）", "就地做成的大櫃子")
 do
 	local torch, lamp = core.registered_nodes["island_nodes:torch"], core.registered_nodes["island_nodes:oil_lamp"]

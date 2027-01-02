@@ -469,3 +469,94 @@ case("木板與木作、木提桶：原木劈木板要斧頭；木板牆先做�
 	T.check(island_guide.lookup("木板牆"):find("拆掉（pick_up）約要 30 分鐘，得回木板×3；繩子收不回來", 1, true), "木板牆拆了得回什麼")
 	T.remove(st)
 end)
+
+-- 開局的貨箱跟木箱是同一套（Ken 2027-01-02；SPEC §3.5.1「存放」）：同一串動作對貨箱、對木箱各跑一次，
+-- 每一句回報除了叫法都一樣——貨箱沒有自己的規則，差別只有資料表上的數字
+case("貨箱跟木箱同一套：裝著東西整個拿不起來、拿空了整個拿得起來、擺到別處照樣放得進拿得出；挖不是拿；快照列在「看到」欄那一行", function()
+	local RICE = "island_items:rice"
+	local wakes = {}
+	for i, node in ipairs({ island_crate.NODE, "island_nodes:wooden_chest" }) do
+		local zh = core.registered_nodes[node].description
+		local g = T.flat(-310 - 30 * i, -350, 8)
+		local st = T.actor(g, {}, { weight = 200 })
+		st.origin = vector.offset(g, 0, 0, 20) -- 上岸的地方（開局流程記的那一筆）
+		T.sleep(1)
+		local bpos = vector.offset(g, 0, 0, -1) -- 照平台的高度算（人的座標取整數偶爾落在地面那一層）
+		island_crate.place(bpos, { { name = RICE, count = 3 } }, { name = node })
+		local w = {}
+		wakes[i] = w
+		local function did(text)
+			w[#w + 1] = (T.bare(text):gsub(zh, "〔箱〕"))
+		end
+		-- 快照：跟別的箱籃架櫃一樣列在「看到」欄，裡面的東西接在那一行後面；沒有另外的「貨箱裡」一欄、方位欄不提它
+		local snap = island_actors.snapshot(st)
+		did(T.bare(snap["看到"]))
+		T.check(T.bare(snap["看到"]):find("一" .. core.registered_nodes[node]._measure .. zh .. "（北就在旁邊，裡面有：米（一斤裝）×3）", 1, true),
+			zh .. "列在看到欄、裡面的東西接在後面：" .. T.bare(snap["看到"]))
+		T.eq(snap["貨箱裡"], nil, zh .. "：沒有另外的「貨箱裡」一欄")
+		T.check(not T.bare(snap["方位"] or {}):find("貨箱", 1, true), zh .. "：方位欄不提它：" .. T.bare(snap["方位"] or {}))
+		local box = T.cell(st, bpos)
+		-- 裝著東西：整個拿不起來
+		did(T.act(st, { action = "pick_up", target = box }, 20))
+		T.eq(st.wake, zh .. "裡面還有東西，整個拿不起來", zh .. "裝著東西拿不起來")
+		T.eq(core.get_node(bpos).name, node, zh .. "還在原地")
+		-- 挖（dig）不是拿箱子的動作：照實講它不是挖的對象，箱子和裡面的東西都不動
+		did(T.act(st, { action = "dig", target = box }, 20))
+		T.check(st.wake:find("可是它不是", 1, true), zh .. "不是挖的對象：" .. st.wake)
+		T.eq(island_crate.count(bpos, RICE), 3, zh .. "裡的米沒動")
+		-- 拿空了：整個拿起來，回到身上的是它自己
+		did(T.act(st, { action = "pick_up", target = { "米（一斤裝）", col = zh .. "裡" }, count = "3" }, 20))
+		did(T.act(st, { action = "pick_up", target = box }, 20))
+		T.eq(st.wake, "把 " .. box .. " " .. zh .. "拿了起來", zh .. "空的整個拿起來")
+		T.eq(core.get_node(bpos).name, "air", zh .. "不在地上了")
+		T.eq(T.count(st, node), 1, zh .. "在身上（是它自己，不是材料）")
+		-- 擺到別處：照樣放得進、拿得出
+		local there = vector.offset(bpos, 1, 0, 0)
+		T.check(placed(put(st, node, there), zh, there), zh .. "擺到東邊那一格：" .. tostring(st.wake))
+		did("安好了")
+		T.eq(core.get_node(there).name, node, zh .. "在新的那一格")
+		local box2 = T.cell(st, there)
+		-- 搬走之後：方位欄照舊只講上岸的地方，不說箱子還在原地（世界不替他記著箱子在哪）
+		local places = T.bare(island_actors.snapshot(st)["方位"] or {})
+		T.check(places:find("上岸的地方在", 1, true) and not places:find("貨箱", 1, true) and not places:find("木箱", 1, true),
+			zh .. "搬走後方位欄不提它：" .. places)
+		T.check(box2 ~= box, zh .. "換了一格就是新的號")
+		T.eq(T.act(st, { action = "put_down", target = T.item(st, RICE), count = "2", to = box2 }, 20),
+			"把 " .. T.item(st, RICE) .. " 米（一斤裝）放進了 " .. box2 .. " " .. zh, zh .. "搬過之後放得進")
+		did(st.wake)
+		T.eq(island_crate.count(there, RICE), 2, zh .. "裡兩斤米")
+		did(T.act(st, { action = "pick_up", target = { "米（一斤裝）", col = zh .. "裡" }, count = "1" }, 20))
+		T.eq(T.count(st, RICE), 2, zh .. "拿得出來")
+		-- 走遠了（構件一個一個列的範圍之外）：看到欄沒有它、方位欄也沒有——記不記得它在哪是他自己的事
+		st.obj:set_pos(vector.offset(g, 0, 0, 7))
+		T.sleep(1)
+		island_actors.load_sight(st.obj:get_pos())
+		local far = island_actors.snapshot(st)
+		T.check(T.bare(far["看到"]):find(zh .. "（", 1, true), zh .. "八公尺外還看得到：" .. T.bare(far["看到"]))
+		T.check(not T.bare(far["看到"]):find("裡面", 1, true), zh .. "八公尺外看不到裡面：" .. T.bare(far["看到"]))
+		T.remove(st)
+	end
+	T.eq(#wakes[1], #wakes[2], "兩種箱子走了一樣多步")
+	for k = 2, #wakes[1] do -- 第 1 筆是整欄「看到」（量詞不同：一個／一口），上面各自核對過了
+		T.eq(wakes[1][k], wakes[2][k], "第 " .. k .. " 句回報，貨箱跟木箱只差叫法")
+	end
+end)
+
+case("貨箱自己多重、放得下多重都是資料表上那一列：空箱跟木箱一樣重；放得下多重沿用不限，超過木箱上限的也放得進", function()
+	local LOG = "island_items:log"
+	local def = core.registered_nodes[island_crate.NODE]
+	T.eq(island_items.kg(island_crate.NODE), island_items.kg("island_nodes:wooden_chest"), "空的貨箱跟木箱一樣重")
+	T.check(def._portable and (def.groups.buildpart or 0) > 0, "貨箱是整個拿得起來的構件（跟木箱同一組資料欄位）")
+	T.eq(def._store.kg, nil, "貨箱那一列沒寫放得下多重＝不限")
+	local g = T.flat(-430, -350, 8)
+	local st = T.actor(g, { { name = LOG, count = 4 } }, { weight = 200 })
+	T.sleep(1)
+	local cpos = vector.offset(g, 0, 0, -1)
+	island_crate.place(cpos, {})
+	local box = T.cell(st, cpos)
+	-- 四段原木 80 公斤，比木箱放得下的 60 公斤多：貨箱照樣放得進（同一個算法，差在資料）
+	T.check(T.act(st, { action = "put_down", target = T.item(st, LOG), count = "4", to = box }, 20):find("放進了", 1, true)
+		and not st.wake:find("只放得下", 1, true), "放得進：" .. tostring(st.wake))
+	T.eq(island_crate.count(cpos, LOG), 4, "四段都在箱裡")
+	T.remove(st)
+end)

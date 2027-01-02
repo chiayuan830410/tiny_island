@@ -582,6 +582,9 @@ for _, name in ipairs(parts) do
 		local r = by_product(def._made_from)
 		assert(r and (r.dismantle_mins or 0) > 0, "放著等的 " .. name .. " 的配方沒寫 dismantle_mins")
 		core.override_item(name, { _salvage = def._yields, _salvage_lost = {}, _dismantle_s = r.dismantle_mins * 60 })
+	elseif def._portable and not by_product(def._same_part or name) then
+		-- 整個拿得起來、島上沒有做法的（開局的貨箱：船上帶來）：拿回來的是它自己，從來不拆，沒有「得回什麼」要算
+		assert(island_items.KG[name], "整個拿得起來的構件 " .. name .. " 沒寫多重")
 	else
 		local r = by_product(def._same_part or name)
 		assert(r, "構件 " .. name .. " 沒有配方，算不出拆下來得回什麼")

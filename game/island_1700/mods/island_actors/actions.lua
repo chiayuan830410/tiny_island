@@ -2417,7 +2417,8 @@ end
 function island_actors.do_put_in_crate(st, entry, n, store, item)
 	local crate_pos = Rf.where(store)
 	if not crate_pos or not island_crate.is_crate(crate_pos) then
-		st.wake = "貨箱不在那裡了"
+		-- 彎腰的這一下裡容器被搬走、拆掉了（R4）：叫它的名字，不一律叫「貨箱」
+		st.wake = Rf.say.gone(store, Rf.ACTIONS.put_down.undone)
 		return
 	end
 	local itemname = entry.name
@@ -2425,7 +2426,7 @@ function island_actors.do_put_in_crate(st, entry, n, store, item)
 		st.wake = island_actors.worn_refusal(st, itemname, "沒放進去")
 		return
 	end
-	-- 自己做的箱籃架櫃、牛車放得下多重是有限的（方塊資料 _store.kg，SPEC §3.5.1 存放、§3.5.4 牛車）；開局的貨箱不限
+	-- 放得下多重寫在方塊資料上（_store.kg，SPEC §3.5.1 存放、§3.5.4 牛車）：貨箱、箱籃架櫃、牛車同一個算法；貨箱那一列沒寫 kg＝不限
 	local zh = island_crate.zh(crate_pos)
 	local want = math.min(n, entry.count or 1)
 	local fit = math.min(want, island_crate.fits(crate_pos, itemname))

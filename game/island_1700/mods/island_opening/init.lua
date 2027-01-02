@@ -350,8 +350,8 @@ function island_opening.land(ship, plan, model)
 		st.sex, st.age, st.relation, st.ship = p.sex, p.age, p.relation, ship.id
 		st.wake = WAKE
 		st.origin = { x = pos.x, y = pos.y, z = pos.z } -- 人認得自己從哪裡上岸（SPEC §4.2「方位」欄）
-		-- 東西是他們自己裝上船的：知道貨箱在哪、出發時帶了什麼（SPEC §8.3）
-		st.crate = { x = crate_pos.x, y = crate_pos.y, z = crate_pos.z }
+		-- 東西是他們自己裝上船的：知道出發時帶了什麼（SPEC §8.3）。貨箱在哪不另外塞給他：
+		-- 上岸時貨箱就在幾步外，看得到的人「看到」欄有它；之後記不記得是他自己的事
 		st.cargo_known = table.concat(known, "、")
 		st.stock_known = #stock > 0 and table.concat(stock, "、") or nil
 		landed[i] = st

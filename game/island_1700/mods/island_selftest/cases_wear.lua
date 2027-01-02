@@ -392,8 +392,8 @@ case("磨損跟著那一件走：放下、撿起、進出貨箱、死後掉落�
 	island_crate.place(cpos, { { name = axe, count = 2 } })
 	T.eq(nos(T.act(st, { action = "put_down", target = { OLD, col = "身上" }, count = "1", to = { "貨箱", col = "看到" } })),
 		"把 [n] " .. OLD .. "放進了 [n] 貨箱", "放進貨箱")
-	local inside = T.bare(island_actors.snapshot(st)["貨箱裡"])
-	T.eq(inside, "斧頭×2｜" .. OLD .. "×1", "貨箱裡新的舊的分開列")
+	local inside = T.bare(island_actors.snapshot(st)["看到"])
+	T.check(inside:find("裡面有：斧頭×2、" .. OLD .. "×1）", 1, true), "貨箱裡新的舊的分開列：" .. inside)
 	T.eq(nos(T.act(st, { action = "pick_up", target = { "斧頭", col = "貨箱裡" }, count = "1" })), "從貨箱拿了 [n] 斧頭 1 個", "拿一把")
 	T.eq(useds(st, axe)[1], 0, "拿到的是新的")
 	-- 剩下的新的一把、舊的一把各拿各的

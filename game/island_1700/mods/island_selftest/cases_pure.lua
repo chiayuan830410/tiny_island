@@ -3857,11 +3857,14 @@ case("第三批構件：每一條做法的成品都是真的東西、有重量�
 	local stores, lights = 0, 0
 	for name, def in pairs(core.registered_nodes) do
 		local g = def.groups or {}
-		-- 牛車也放得了東西，但不是構件（拆不了，SPEC §3.5.4）
-		if (g.crate or 0) > 0 and name ~= island_crate.NODE and (g.cart or 0) == 0 then
+		-- 牛車也放得了東西，但不是構件（拆不了，SPEC §3.5.4）。開局的貨箱不是特例：跟自己做的同一組欄位
+		if (g.crate or 0) > 0 and (g.cart or 0) == 0 then
 			stores = stores + 1
-			T.check(def._store and def._store.kg > 0, "放得下幾公斤寫在資料上：" .. name)
-			T.check((g.buildpart or 0) > 0, "自己做的存放物是構件：" .. name)
+			-- 放得下多重沒寫＝不限：只有開局的貨箱（沿用原本的值）
+			T.check(def._store and (name == island_crate.NODE and def._store.kg == nil or def._store.kg > 0), "放得下幾公斤寫在資料上：" .. name)
+			T.check((g.buildpart or 0) > 0, "存放物是構件：" .. name)
+			T.check(def._measure, "量詞寫在資料上：" .. name)
+			T.check(not def._portable or island_items.kg(name) <= 25, "整個拿得起來的要背得動：" .. name)
 		end
 		if (g.lightable or 0) > 0 then
 			lights = lights + 1
@@ -3874,7 +3877,13 @@ case("第三批構件：每一條做法的成品都是真的東西、有重量�
 			T.check(def._bed.warm_c > 0 and def.walkable == false, "床暖幾度寫在資料上、人走得上去：" .. name)
 		end
 	end
-	T.eq(stores, 5, "木箱、竹籃、布袋、竹架、木櫃")
+	T.eq(stores, 6, "貨箱、木箱、竹籃、布袋、竹架、木櫃")
+	-- 貨箱沒有自己的規則（Ken 2027-01-02）：跟木箱的差別只在資料——放得下多重（沿用不限）、島上沒有做法
+	local cargo, chest = core.registered_nodes[island_crate.NODE], core.registered_nodes["island_nodes:wooden_chest"]
+	T.check(cargo._portable and chest._portable and cargo.diggable ~= false, "貨箱跟木箱一樣空的整個拿得起來、不是挖不掉的方塊")
+	T.eq(island_items.kg(island_crate.NODE), island_items.kg("island_nodes:wooden_chest"), "空的貨箱跟木箱一樣重")
+	T.check(island_items.USE[island_crate.NODE]:find("空的時候整個拿得起來（pick_up）", 1, true), "貨箱的用法講得出空的整個拿得起來")
+	T.eq(island_guide.node_key(island_crate.NODE), island_crate.NODE, "貨箱在通則裡是它自己那一條（物品條目），跟木箱同一種")
 	-- 曬魚曬肉只有一套（food.lua 的 PROCESSES）：存放的架子不會把東西曬乾，沒有另一組乾貨物品
 	T.check(not core.registered_nodes["island_nodes:drying_rack"] and not island_items.DRY
 		and not core.registered_items["island_items:venison_dried"], "沒有第二套曬架與乾貨")
