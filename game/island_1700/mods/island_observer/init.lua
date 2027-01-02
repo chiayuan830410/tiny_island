@@ -31,6 +31,24 @@ core.register_chatcommand("who", {
 	end,
 })
 
+-- 動作寫的是編號（[301]、做#18），只給人看的地方要補上名字（D70）。
+-- gloss＝決定回來時照「他那一次的輸入」翻好的 { target, to, with }（island_brain 存在 st.last_gloss）；
+-- 沒有（舊存檔、沒翻到）就照原樣。at、count、text 不是編號，照原樣。
+local INTENT_FIELDS = { { "target", " → " }, { "to", "｜對 " }, { "with", "｜用 " }, { "at", "｜在 " },
+	{ "count", "｜數量 " }, { "text", "｜刻「" } }
+local function intent_text(li, gloss)
+	li = li or {}
+	gloss = gloss or {}
+	local out = li.action or "（還沒想過）"
+	for _, f in ipairs(INTENT_FIELDS) do
+		local v = gloss[f[1]] or li[f[1]]
+		if v and v ~= "" then
+			out = out .. f[2] .. v .. (f[1] == "text" and "」" or "")
+		end
+	end
+	return out
+end
+
 -- 右鍵點角色 → 狀態面板（名字、身體、身上、在想什麼、記憶、行動紀錄）
 function island_observer_show(player, st)
 	local function join(list, sep)
@@ -61,8 +79,7 @@ function island_observer_show(player, st)
 		"■ 生育（角色看不到）：" .. (island_family.status(st) or "（無）"),
 		"■ 身上：" .. join(held) .. ("（約 %.0f 公斤）"):format(island_actors.carried_kg(st)),
 		"",
-		"■ 最後的打算：" .. (li.action or "（還沒想過）")
-			.. (li.target and li.target ~= "" and (" → " .. li.target) or ""),
+		"■ 最後的打算：" .. intent_text(li, st.last_gloss),
 		"■ 為什麼：" .. (li.reason or "（無）"),
 	}
 	if li.say and li.say ~= "" then
@@ -373,7 +390,7 @@ local function hud_text()
 		.. "\n（按背包鍵看全島狀態）"
 end
 
-island_observer = { overview_formspec = overview_formspec, hud_text = hud_text }
+island_observer = { overview_formspec = overview_formspec, hud_text = hud_text, intent_text = intent_text }
 
 local huds = {} -- 玩家名 → hud id
 core.register_on_joinplayer(function(player)

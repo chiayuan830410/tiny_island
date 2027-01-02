@@ -15,7 +15,7 @@
 # 回應碼（世界端靠這個分辨要不要暫停世界，SPEC §9）：
 #   200 成功｜400 請求有問題（含禁用的模型；不能重試，世界停下來等人改設定）｜422 模型回的東西格式不對（那個人稍後再問）
 #   429 今天的上限到了｜503 叫不到模型（限流、逾時、claude 指令失敗）
-import datetime, json, os, subprocess, threading, time, uuid
+import datetime, json, os, re, subprocess, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -128,11 +128,41 @@ class Ledger:
         return len(self.calls), sum(c['cost'] or 0 for c in self.calls)
 
 
+# 動作欄位裡指到東西的幾欄：編號（[214]、做#23）只有在這幾欄出現，翻成名字也只翻這幾欄
+GLOSS_FIELDS = ('target', 'to', 'with')
+REF_TAG = re.compile(r'\[(\d+)\]|做#(\d+)')
+
+
+def describe(text, names):
+    """把字裡的「[214]」補成「[214] 貨箱」、「做#23」補成「做#23 搓繩」。names＝遊戲端送來的
+    {'214': '貨箱', '做#23': '搓繩'}；查不到的號原樣留著。**只給人看**（儀表板、calls.jsonl、報告），
+    永遠不進 call_model 送給模型的那一段（test_gloss.py 釘住）。"""
+    def one(m):
+        key = m.group(1) or '做#' + m.group(2)
+        name = names.get(key) if isinstance(names, dict) else None
+        return m.group(0) + ' ' + name if name else m.group(0)
+    return REF_TAG.sub(one, str(text))
+
+
+def gloss(intent, names):
+    """這一次決定裡，有編號的欄位翻成名字；沒有可翻的就是空的（舊紀錄、沒送對照的都是這樣）。"""
+    out = {}
+    for f in GLOSS_FIELDS:
+        v = (intent or {}).get(f)
+        if isinstance(v, str) and v:
+            d = describe(v, names)
+            if d != v:
+                out[f] = d
+    return out
+
+
 def slim(r):
     intent = r.get('intent') or {}
     return {'t': r.get('t'), 'name': r.get('name'), 'ship': r.get('ship'), 'kind': r.get('kind', 'decide'),
             'model': r.get('model'), 'dur_ms': r.get('dur_ms'), 'cost': r.get('cost') or 0,
-            'action': intent.get('action'), 'target': intent.get('target'), 'reason': intent.get('reason')}
+            'action': intent.get('action'), 'target': intent.get('target'), 'reason': intent.get('reason'),
+            'to': intent.get('to'), 'with': intent.get('with'), 'at': intent.get('at'),
+            'count': intent.get('count'), 'gloss': r.get('gloss') or {}}
 
 
 config = load_config()
@@ -243,7 +273,8 @@ def turn_cost(key, sid, total):
     return total - before if total >= before else total
 
 
-def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None, session=None, born=False):
+def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None, session=None, born=False,
+               names=None):
     global inflight
     if any(bad in model.lower() for bad in FORBIDDEN_MODELS):
         raise Refused(400, 'forbidden_model', '模擬角色不能用這個模型（D21）：' + model)
@@ -255,13 +286,13 @@ def call_model(kind, name, text, model, ship=None, system_extra=None, guide=None
     if why:
         raise Refused(429, 'daily_cap', why)
     try:
-        return run_model(kind, name, text, model, ship, system_extra, guide, session, born)
+        return run_model(kind, name, text, model, ship, system_extra, guide, session, born, names)
     finally:
         with lock:
             inflight -= 1
 
 
-def run_model(kind, name, text, model, ship, system_extra, guide, session, born=False):
+def run_model(kind, name, text, model, ship, system_extra, guide, session, born=False, names=None):
     env = dict(os.environ)
     # 走訂閱額度（SPEC §11、附錄 F）：這兩個任一個在，claude 就改用它認證、走 API 計費
     for k in SUBSCRIPTION_BLOCKERS:
@@ -323,6 +354,10 @@ def run_model(kind, name, text, model, ship, system_extra, guide, session, born=
            'cache_read': usage.get('cache_read_input_tokens'),
            'cache_write': usage.get('cache_creation_input_tokens'), 'session': sid,
            'intent' if kind == 'decide' else 'plan': result, 'input': text}
+    if kind == 'decide' and isinstance(result, dict):
+        g = gloss(result, names)  # 只進紀錄；上面送給模型的 text 與 system 不含它
+        if g:
+            rec['gloss'] = g
     with lock:
         ledger.roll()
         ledger.calls.append(slim(rec))
@@ -404,7 +439,8 @@ class H(BaseHTTPRequestHandler):
             name = req.get('name') or '？'
             result, dur, cost = call_model(kind, name, req['input'], req.get('model') or DEFAULT_MODEL,
                                            req.get('ship'), req.get('system_extra'),
-                                           req.get('guide'), req.get('session'), req.get('born'))
+                                           req.get('guide'), req.get('session'), req.get('born'),
+                                           req.get('names'))
             key = 'intent' if kind == 'decide' else 'plan'
             note_unavailable(None)  # 叫得到了：之前的限流已經過去
             self.send(200, {key: result, 'duration_ms': dur, 'cost_usd': cost})
