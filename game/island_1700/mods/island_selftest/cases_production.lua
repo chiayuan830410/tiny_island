@@ -344,7 +344,7 @@ case("煮飯、烤東西：火在幾步外搆不到就照實講、不替他走�
 	T.remove(st)
 end)
 
-case("捕魚：網比尖竹竿多；沒寫、寫名字、魚群太遠都不捕；魚群越捕越少、會慢慢長回來", function()
+case("捕魚：網比尖竹竿多；沒寫、寫名字、魚群太遠、人不在水邊都不捕；魚群越捕越少、會慢慢長回來", function()
 	T.ground(515, 0)
 	-- 等近岸魚群就位（開機 15 秒後才放動物）
 	T.set_day(10)
@@ -421,9 +421,36 @@ case("捕魚：網比尖竹竿多；沒寫、寫名字、魚群太遠都不捕�
 	T.check(vector.distance(off.obj:get_pos(), stood) < 1, "不替他走過去")
 	T.eq(T.count(off, "island_items:fish_raw"), 0, "沒捕到")
 	T.check(math.abs(school._kg - kg0) < 1e-3, "魚群沒少")
+	T.remove(off)
+
+	-- 魚群搆得到、人卻不在水邊（站在水面上方 5 公尺的石台上，3 公尺內沒有水）：照實講、不捕
+	local top = vector.round({ x = at.x + 4, y = 5, z = at.z })
+	local slab = {}
+	for dx = -1, 1 do
+		for dz = -1, 1 do
+			slab[#slab + 1] = vector.offset(top, dx, 0, dz)
+		end
+	end
+	for _, p in ipairs(slab) do
+		core.set_node(p, { name = "island_nodes:stone" })
+	end
+	-- 編號先在水裡看好（石台上往下看不到水裡的魚群），人再站上石台；T.intent 不重拍快照，號還是那一份
+	local high = T.actor({ x = at.x + 2, y = 0.5, z = at.z }, { { name = "island_items:fishing_net", count = 1 } })
+	T.sleep(1)
+	local seen_no, gear_no = animal_no(high, school), H.no(high, "island_items:fishing_net")
+	high.obj:set_pos(vector.offset(top, 0, 0.5, 0))
+	T.sleep(1)
+	local kg1 = school._kg -- 魚群自己會慢慢長回來：只核對沒有變少
+	w = T.intent(high, { action = "fish", target = seen_no, with = gear_no }, 30)
+	T.eq(w, "身邊 3 公尺內沒有水，沒捕", "不在水邊")
+	T.eq(T.count(high, "island_items:fish_raw"), 0, "沒捕到")
+	T.check(school._kg >= kg1 - 1e-9, "魚群沒少")
+	T.remove(high)
+	for _, p in ipairs(slab) do
+		core.remove_node(p)
+	end
 	seafish.flee_dist = flee_dist
 	T.roam(school)
-	T.remove(off)
 	core.log("action", ("[selftest] 　一群 %.0f kg：網半小時 %.2f kg、尖竹竿 %.2f kg（結果：%s）"):format(full, net_frac, spear_frac, tostring(w)))
 end)
 
