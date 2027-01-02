@@ -474,3 +474,43 @@ case("拿與放照編號指到的那一樣落地：構件＝拆、屍體＝整�
 	island_weather.force = nil
 	T.remove(a)
 end)
+
+-- 實局 116 次：站在貨箱上、爬到樹上的人拿到「腳下是草地」，座標比自己低兩格到七格（找地面時跳過貨箱、樹、竹、牛車）
+case("地勢欄的腳下＝腳真正踩著的那一格：站在貨箱上講貨箱（它自己的號、它那一格），站在樹葉上講樹葉；一律比自己那一行低一格；站在地上照舊", function()
+	local g, a, b, at = scene(-340, -120)
+	local function foot(st)
+		local snap = island_actors.snapshot(st)
+		return snap["地勢"][1], snap["自己"][1]
+	end
+	-- 站在地上：腳下是地面那一格，比自己低一格
+	local line, me = foot(a)
+	T.check(line:find("腳下是草地 " .. T.at(at(0, -1, 0)), 1, true), "站在地上：" .. line)
+	T.check(me:find(T.at(at(0, 0, 0)), 1, true), "自己那一行是腳所在的那一格：" .. me)
+	-- 站到貨箱頂上
+	local crate = at(4, 0, 0)
+	a.obj:set_pos(vector.offset(crate, 0, 0.5, 0))
+	T.sleep(1)
+	line, me = foot(a)
+	T.check(me:find(T.at(vector.offset(crate, 0, 1, 0)), 1, true), "站在貨箱上，自己那一行是貨箱正上方那一格：" .. me)
+	local crate_no = T.no(a, "貨箱", "看到")
+	T.eq(line, crate_no .. " 腳下是貨箱 " .. T.at(crate), "站在貨箱上：講貨箱、印它自己的號與它那一格")
+	local seen = a.refs_seen[tonumber(crate_no:match("%d+"))]
+	T.check(seen and seen.kind ~= "ground", "那個號在這一份輸入裡仍是貨箱那一筆（沒被蓋成一塊地）：" .. tostring(seen and seen.kind))
+	T.check(txt(island_actors.snapshot(a)["地勢"]):find("草地在", 1, true), "貨箱底下那種地照別種地面列：" .. txt(island_actors.snapshot(a)["地勢"]))
+	-- 站到樹葉上（樹幹頂上一格葉）
+	local sp = next(island_nodes.TREES)
+	local trunk = at(-6, 0, 3)
+	core.set_node(trunk, { name = "island_nodes:trunk_" .. sp })
+	local leaf = vector.offset(trunk, 0, 1, 0)
+	core.set_node(leaf, { name = "island_nodes:leaves_" .. sp })
+	a.obj:set_pos(vector.offset(leaf, 0, 0.5, 0))
+	T.sleep(1)
+	line, me = foot(a)
+	local leaf_zh = core.registered_nodes["island_nodes:leaves_" .. sp].description
+	T.check(line:find("^%[%d+%] 腳下是" .. leaf_zh .. " " .. T.at(leaf):gsub("%p", "%%%0") .. "$"), "站在樹葉上：" .. line)
+	T.check(me:find(T.at(vector.offset(leaf, 0, 1, 0)), 1, true), "自己那一行是樹葉正上方那一格：" .. me)
+	core.remove_node(leaf)
+	core.remove_node(trunk)
+	T.remove(a)
+	T.remove(b)
+end)
