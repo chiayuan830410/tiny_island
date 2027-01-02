@@ -964,7 +964,8 @@ case("牽、拴、放開（三個動作，D70）：要寫繩子的編號；牽�
 	T.eq(T.count(st, "island_items:rope"), 0, "繩子在羊身上")
 	T.eq(island_animals.led_by(st.id), goat, "世界記著是誰牽著")
 	T.check(table.concat(island_actors.snapshot(st)["身體"], "｜"):find("手上用繩子牽著一隻山羊", 1, true), "身體欄看得到")
-	T.check(T.act(st, { action = "lead", target = "山羊" }):find("^手上已經牽著 %[%d+%] 山羊了，沒牽$"), "一次只牽一隻")
+	local twice = T.act(st, { action = "lead", target = "山羊" })
+	T.check(twice:find("^手上已經牽著%[%d+%] 山羊了，沒牽$"), "一次只牽一隻：" .. twice)
 	-- 走三十公尺：羊跟著
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 60)
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 60)
@@ -977,11 +978,11 @@ case("牽、拴、放開（三個動作，D70）：要寫繩子的編號；牽�
 		"拴在地上：R6")
 	local sp = vector.round(st.obj:get_pos())
 	core.set_node(vector.offset(sp, 1, 0, 0), { name = "island_nodes:wooden_post" })
-	w = T.act(st, { action = "tether", target = "山羊", to = "木柱" }, 60)
+	w = T.act(st, { action = "tether", target = "山羊", to = { "木柱", col = "看到" } }, 60)
 	T.check(w:find("^把山羊拴在%[%d+%] 木柱上了$"), "拴住：" .. w)
 	T.eq(island_animals.rope_state(goat), "tether", "拴著")
 	T.eq(island_animals.led_by(st.id), nil, "手上沒有牽著了")
-	T.check(T.act(st, { action = "tether", target = "山羊", to = "木柱" }):find("可是牠不是手上牽著的牲口，沒拴", 1, true),
+	T.check(T.act(st, { action = "tether", target = "山羊", to = { "木柱", col = "看到" } }):find("可是牠不是手上牽著的牲口，沒拴", 1, true),
 		"拴著的不是手上牽著的：R6")
 	local tied = goat.object:get_pos()
 	T.roam(goat) -- 這一段要看的就是牠自己走動時走不出繩長

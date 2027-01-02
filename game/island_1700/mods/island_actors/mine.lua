@@ -5,6 +5,8 @@
 local MINE = {
 	see_m = 20,    -- 【相容，待收尾移除】ore_named 找礦看多遠（公尺）；快照看礦點照「看到」欄的範圍
 	up_m = 6,      -- 找的時候上下各看幾格
+	reach_m = 3,   -- 【相容，待收尾移除】舊的挖法走到之後離那一格這麼近才挖（公尺）
+	stand_m = 1.2, -- 【相容，待收尾移除】舊的挖法走過去時停在離那一格多遠的地方（公尺）
 	eye_m = 1.5,   -- 眼睛離腳多高（公尺）
 	ray_step_m = 0.5, -- 看得到看不到，沿視線每隔多遠查一格（公尺）
 	look_max = 6,  -- 每一種只查最近的幾格有沒有被擋住（省計算）
@@ -170,6 +172,60 @@ local function short(item)
 	return (island_actors.item_zh(item):gsub("（.*）", ""))
 end
 
+-- 【相容，待收尾移除】D70 之前的挖法：身上最好的鎬、看得到就走到旁邊再挖。只給舊的呼叫法
+-- （actions.lua 舊的 do_dig 經 mine_named／mine_cell(st, m, cell) 進來，子任務 2）用；dig 改成編號之後整段刪
+local function legacy_mine_cell(st, m, cell)
+	local pos = st.obj:get_pos()
+	local pick, level = island_actors.best_pick(st)
+	if m.level > level then
+		-- 只講事實：它在哪、手上有沒有挖得動它的東西
+		local d = vector.distance(pos, cell)
+		local where = d < island_actors.NEAR_M and "就在旁邊"
+			or ("在" .. island_actors.dir_word(cell.x - pos.x, cell.z - pos.z) .. island_actors.dist_word(d))
+		st.wake = m.zh .. where .. (level == 0 and "；身上沒有鎬，空手敲不下來" or "；身上的鎬敲不動它")
+		st.act = { kind = "idle" }
+		return
+	end
+	local mins = island_nodes.mine_mins(m, level)
+	local work = { kind = "busy", effort = island_actors.EFFORT.dig, left = mins * 60, hand = m.level > 0 and pick and pick.name or nil, done = function(st2)
+		if core.get_node(cell).name ~= m.node then
+			st2.wake = "挖到一半，那一處已經被別人挖走了"
+			return
+		end
+		if m.spent then
+			core.set_node(cell, { name = m.spent })
+		else
+			core.remove_node(cell)
+		end
+		local fit = math.min(m.n, island_actors.fits(st2, m.item))
+		island_actors.add_to_held(st2, m.item, m.n)
+		st2.wake = ("挖了%s，得到%s %d"):format(m.zh, short(m.item), m.n)
+			.. (fit < m.n and fit > 0 and ("；身上只拿得動 " .. fit .. "，其餘的放在腳邊") or "")
+		-- 鎬照做了多久磨損（SPEC §4.6）；這一格挖完了才壞也算挖到
+		if m.level > 0 then
+			island_actors.wear_tool(st2, (island_actors.best_pick(st2)), mins)
+		end
+		island_actors.log_event(st2, "挖了一格" .. m.zh)
+		island_core.event("mine", { who = st2.name, what = m.key, x = cell.x, y = cell.y, z = cell.z })
+	end }
+	-- 到了才開工：走不到旁邊（岩壁擋著、在洞頂上）就不白挖
+	local function start(st2)
+		local p2 = st2.obj:get_pos()
+		if vector.distance(p2, cell) > MINE.reach_m then
+			st2.wake = "走不到" .. m.zh .. "旁邊，沒有挖"
+			return
+		end
+		st2.act = work
+	end
+	if vector.distance(pos, cell) > MINE.reach_m then
+		local dir = vector.direction(cell, { x = pos.x, y = cell.y, z = pos.z })
+		island_actors.walk_to(st, { x = cell.x + dir.x * MINE.stand_m, y = cell.y + 1, z = cell.z + dir.z * MINE.stand_m },
+			{ kind = "busy", effort = island_actors.EFFORT.dig, left = 0, done = start })
+	else
+		st.act = work
+	end
+end
+
 -- 這一件鎬的等級（物品資料的 pick 群組；不是鎬＝0）
 local function pick_level(entry)
 	local def = entry and core.registered_items[entry.name]
@@ -179,9 +235,9 @@ end
 -- 挖 pos 那一格（dig 的落地函式；分派與認對象在 actions.lua）。tool_entry＝with 寫的那把鎬（身上那一筆；nil＝空手）。
 -- 搆不到＝照實回報，不走過去（D70）；鎬敲不動、空手敲不下來＝照實講，不換身上別的鎬
 function island_actors.mine_cell(st, pos, tool_entry)
-	-- 【相容，待收尾移除】舊的呼叫法 mine_cell(st, m＝那一格的 _mine, cell)：換成 (st, cell, 身上最好的鎬)
+	-- 【相容，待收尾移除】舊的呼叫法 mine_cell(st, m＝那一格的 _mine, cell)：照舊的做法（身上最好的鎬、走到旁邊）
 	if type(pos) == "table" and pos.node and type(tool_entry) == "table" and tool_entry.x then
-		pos, tool_entry = tool_entry, (island_actors.best_pick(st))
+		return legacy_mine_cell(st, pos, tool_entry)
 	end
 	local cell = pos
 	local undone = island_refs.ACTIONS.dig.undone
@@ -237,7 +293,7 @@ function island_actors.mine_named(st, text)
 	local pos = st.obj:get_pos()
 	local cell, zh, m = island_actors.ore_named(pos, text)
 	if cell and m then
-		island_actors.mine_cell(st, cell, (island_actors.best_pick(st)))
+		legacy_mine_cell(st, m, cell)
 		return true
 	elseif cell then
 		local d = vector.distance(pos, cell)
