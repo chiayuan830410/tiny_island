@@ -22,6 +22,23 @@ local function built(w, zh, pos)
 	local want = ("做好了：" .. zh .. "，立在 " .. T.at(pos) .. "，是 "):gsub("%p", "%%%0")
 	return tostring(w):find("^" .. want .. "%[%d+%]$") ~= nil
 end
+-- 拆構件（D70）：target＝那一格構件的編號；回報帶他寫的那個號（「把 [412] 竹牆拆了下來，得回…」）。回傳 回報, 期望的開頭
+local function dismantle(st, pos, zh, timeout)
+	local no = T.cell(st, pos)
+	return T.act(st, { action = "pick_up", target = no }, timeout or 40), "把 " .. no .. " " .. zh .. "拆了下來，"
+end
+-- 撿地上的（D70）：target＝near 附近那一堆的編號、count＝那一堆有幾個。附近沒有、或不只一堆＝案例失敗（測試不許模糊）
+local function pick_drop(st, itemname, near, timeout)
+	local hit
+	for _, t in ipairs(T.drops(st, itemname)) do
+		if vector.distance(t.pos, near) < 2 then
+			T.check(not hit, itemname .. " 在 " .. T.at(near) .. " 附近不只一堆")
+			hit = t
+		end
+	end
+	T.check(hit, itemname .. " 在 " .. T.at(near) .. " 附近沒有一堆")
+	return T.act(st, { action = "pick_up", target = island_refs.tag(hit.no), count = tostring(hit.count) }, timeout or 40)
+end
 -- 生火（D70）：with＝取火的東西＋柴；營火寫 at、灶寫 target
 local function fire_at_cell(st, fuel, pos, timeout)
 	return T.act(st, { action = "start_fire", with = T.items(st, FLINT, fuel), at = T.at(pos) }, timeout or 40)
@@ -77,7 +94,8 @@ case("建造：寫哪一格就擺哪一格、那一格有東西不往上疊、�
 	T.check(txt:find("竹牆", 1, true) and txt:find("竹頂", 1, true), "快照看得到牆和頂：" .. txt)
 
 	-- 拆：得回的是竹竿，不是一整片竹頂；綁的繩收不回來
-	T.eq(T.intent(st, { action = "pick_up", target = "竹頂" }), "把竹頂拆了下來，得回竹竿×3；繩子收不回來", "拆竹頂")
+	local w2, head = dismantle(st, up, "竹頂")
+	T.eq(w2, head .. "得回竹竿×3；繩子收不回來", "拆竹頂")
 	T.eq(T.count(st, ROOF), 0, "拿回來的不是整片竹頂")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 3, "得回三根竹竿")
 	T.eq(core.get_node(vector.offset(base, 0, 2, 0)).name, "air", "頭頂空了")
@@ -103,7 +121,7 @@ case("意圖：同一件立刻失敗的事連做第三次起要多花時間", fu
 	T.remove(st)
 end)
 
-case("水裡：看得到岸在哪、說『岸邊』游得回去", function()
+case("水裡：看得到岸在哪；寫岸那一行的編號游得回去，寫「岸邊」（名字）不動", function()
 	T.ground(500, 0)
 	T.ground(528, 0)
 	local st = T.actor({ x = 528, y = 0.2, z = 0 }, {})
@@ -111,7 +129,11 @@ case("水裡：看得到岸在哪、說『岸邊』游得回去", function()
 	local snap = island_actors.snapshot(st)
 	local txt = table.concat(snap["看到"], "｜")
 	T.check(txt:find("露出水面的岸在西", 1, true), "快照講出岸的方向：" .. txt)
-	T.intent(st, { action = "walk", target = "岸邊" }, 90)
+	-- 走路（D70）：目的地寫編號、座標或方位詞；「岸邊」是名字＝R2，人不動
+	local p0 = st.obj:get_pos()
+	T.eq(T.intent(st, { action = "walk", target = "岸邊" }, 20), "對象寫的是「岸邊」，沒有編號，沒有動", "寫名字不走")
+	T.check(vector.distance(st.obj:get_pos(), p0) < 1, "人沒有朝岸游")
+	T.act(st, { action = "walk", target = "露出水面的岸" }, 90)
 	T.check(not st.dead, "沒有淹死")
 	T.check(not st.in_water, "上岸了（剛剛：" .. tostring(st.wake) .. "）")
 	T.remove(st)
@@ -277,13 +299,14 @@ case("土牆：土背不動就落在腳邊，就地砌在 at 寫的那一格；�
 	-- 土不夠：講缺什麼
 	T.eq(T.craft(st, "earth_wall", { at = vector.offset(north, 0, 1, 0), ground = true }), "with 沒寫土堆，什麼也沒做", "沒有土了")
 	-- 拆掉：得回兩擔土（茅草收不回來）
-	T.eq(T.intent(st, { action = "pick_up", target = "土牆" }, 40), "把土牆拆了下來，得回土堆×2；茅草收不回來", "拆土牆")
+	local w, head = dismantle(st, north, "土牆")
+	T.eq(w, head .. "得回土堆×2；茅草收不回來", "拆土牆")
 	T.eq(core.get_node(vector.offset(base, 0, 0, -1)).name, "air", "北邊空了")
 	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 2, "得回兩擔土")
 	T.eq(T.count(st, "island_items:thatch") + on_ground(base, "island_items:thatch"), 1, "和進泥裡的茅草沒回來")
-	-- 通則查得到做法，而且講明是就地砌、要加方位
+	-- 通則查得到做法，而且講明是就地砌、at 寫砌在哪一格（D70：不再用方位詞）
 	local guide = island_guide.lookup("土牆")
-	T.check(guide:find("加方位", 1, true) and guide:find("土堆×2", 1, true), "通則講得出土牆怎麼做：" .. guide)
+	T.check(guide:find("就地砌：at 寫砌在哪一格", 1, true) and guide:find("土堆×2", 1, true), "通則講得出土牆怎麼做：" .. guide)
 	T.check(guide:find("約要 4 個小時", 1, true), "通則講得出土牆要做多久：" .. guide)
 	T.remove(st)
 end)
@@ -329,10 +352,12 @@ case("夯土牆、石砌牆：就地築起來；夯土要夯具；拆掉得回�
 	island_weather.force = { rate = 0, temp = 20, wind = 8 }
 	T.eq(island_weather.env_at(base).wind, 6, "北面有牆：風剩四分之三")
 	island_weather.force = nil
-	-- 拆：先拆到的是上面的石砌牆還是下面的夯土牆都行，指名哪個拆哪個
-	T.eq(T.intent(st, { action = "pick_up", target = "石砌牆" }, 40), "把石砌牆拆了下來，得回石塊×8", "拆石砌牆")
+	-- 拆：寫哪一格的編號拆哪一格
+	local w, head = dismantle(st, above, "石砌牆")
+	T.eq(w, head .. "得回石塊×8", "拆石砌牆")
 	T.eq(T.count(st, STONE), 8, "得回八塊石")
-	T.eq(T.intent(st, { action = "pick_up", target = "夯土牆" }, 40), "把夯土牆拆了下來，得回土堆×3", "拆夯土牆")
+	w, head = dismantle(st, north, "夯土牆")
+	T.eq(w, head .. "得回土堆×3", "拆夯土牆")
 	T.eq(T.count(st, DIRT) + on_ground(base, DIRT), 3, "得回三擔土")
 	for _, name in ipairs({ "夯土牆", "石砌牆", "夯具" }) do
 		T.check(island_guide.lookup(name):find("做法", 1, true), "通則查得到" .. name .. "怎麼做")
@@ -414,7 +439,7 @@ case("竹門：開關寫那扇門的編號；關著擋風擋路、開著走得�
 		{ name = "island_items:rope", count = 1 }, { name = WALL, count = 1 } })
 	T.sleep(1)
 	local base = vector.round(st.obj:get_pos())
-	local here = ("樹#%d,%d"):format(base.x, base.z) -- 走回原位用（走路認得這種座標代號）
+	local here = T.at(base) -- 走回原位用（walk 的目的地寫座標）
 	local north = vector.offset(base, 0, 0, -1)
 	-- 一道東西向的長牆（五格高，人爬不過、繞不過），只在正北留一個兩格高的門口
 	for dx = -18, 18 do
@@ -494,7 +519,8 @@ case("竹門：開關寫那扇門的編號；關著擋風擋路、開著走得�
 	-- 開著的時候拆下來：得回竹竿，編進去的茅草、綁的繩收不回來
 	local old_no = door_no()
 	T.act(st, { action = "open", target = old_no }, 20)
-	T.eq(T.intent(st, { action = "pick_up", target = "竹門" }, 40), "把竹門拆了下來，得回竹竿×2；繩子、茅草收不回來", "拆門")
+	local w2, head = dismantle(st, north, "竹門")
+	T.eq(w2, head .. "得回竹竿×2；繩子、茅草收不回來", "拆門")
 	T.eq(T.count(st, DOOR), 0, "拿回來的不是一扇門")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 2, "得回兩根竹竿")
 	T.eq(core.get_node(north).name, "air", "門口空了")
@@ -573,7 +599,8 @@ case("灶：就地砌、對象寫灶的編號火就生在灶裡、燒得久一�
 	core.get_meta(north):set_float("out_at", island_clock.now()) -- 快轉到燒完的時刻
 	T.wait(function() return core.get_node(north).name == STOVE end, 10, "柴燒完，灶還在")
 	-- 拆：得回石塊，糊縫的泥收不回來
-	T.eq(T.intent(st, { action = "pick_up", target = "灶" }, 40), "把灶拆了下來，得回石塊×3；土堆收不回來", "拆灶")
+	local w, head = dismantle(st, north, "灶")
+	T.eq(w, head .. "得回石塊×3；土堆收不回來", "拆灶")
 	T.eq(T.count(st, STONE), 3, "得回三塊石")
 	T.eq(T.count(st, "island_items:dirt_pile"), 0, "沒有得回土")
 	T.check(island_guide.lookup("灶"):find("做法", 1, true), "通則查得到灶怎麼做")
@@ -656,8 +683,8 @@ case("拆除得回：每一種構件拆下來得回的是材料、有損耗；�
 		local node, zh, want, said = c[1], c[2], c[3], c[4]
 		st.held = {}
 		core.set_node(north, { name = node })
-		local w = T.intent(st, { action = "pick_up", target = zh }, 40)
-		T.eq(w, "把" .. zh .. "拆了下來，" .. said, zh .. "（" .. node .. "）的回報")
+		local w, head = dismantle(st, north, zh)
+		T.eq(w, head .. said, zh .. "（" .. node .. "）的回報")
 		T.eq(core.get_node(north).name, "air", zh .. "拆掉了")
 		local n_items = 0
 		for _, it in ipairs(st.held) do
@@ -686,7 +713,7 @@ case("拆一件 30 模擬分鐘：工時是構件資料裡的數，每一種構�
 		local node, zh = c[1], c[2]
 		T.eq(core.registered_nodes[node]._dismantle_s, 30 * 60, zh .. "（" .. node .. "）的資料：拆一件 30 模擬分鐘")
 		core.set_node(north, { name = node })
-		island_actors.apply_intent(st, { action = "pick_up", target = zh })
+		island_actors.apply_intent(st, { action = "pick_up", target = T.cell(st, north) })
 		T.eq(st.act.kind == "busy" and st.act.left, 30 * 60, zh .. "：動手拆就是 30 模擬分鐘")
 		st.act = { kind = "idle" } -- 不等拆完，下一件
 		core.set_node(north, { name = "air" })
@@ -694,7 +721,7 @@ case("拆一件 30 模擬分鐘：工時是構件資料裡的數，每一種構�
 	T.remove(st)
 end)
 
-case("就在旁邊同一把尺（構件）：快照說幾步外的門寫了編號也開不到、不走過去開；構件不指名不拆；指名的先走過去再拆", function()
+case("就在旁邊同一把尺（構件）：快照說幾步外的門寫了編號也開不到、拆不到，都不走過去；沒寫、寫名字都不拆；自己走到了才拆得成", function()
 	local DOOR = "island_nodes:door"
 	local g = T.flat(-200, -330, 12)
 	local st = T.actor(g, {}, { weight = 200 })
@@ -713,14 +740,18 @@ case("就在旁邊同一把尺（構件）：快照說幾步外的門寫了編�
 	T.check(w:find("竹門在" .. dw, 1, true) and w:find("伸手搆不到，沒開$"), "幾步外的門開不到（R5）：" .. w)
 	T.eq(core.get_node(door).name, DOOR, "門還關著")
 	T.check(vector.distance(st.obj:get_pos(), p0) < 0.1, "人沒有走過去")
-	-- 沒指名：只拆就在旁邊的，不會走過去拆
-	T.intent(st, { action = "pick_up" }, 20)
-	T.eq(core.get_node(door).name, DOOR, "沒指名不會走過去拆門（剛剛：" .. tostring(st.wake) .. "）")
-	-- 指名：看得到、不在旁邊＝先走過去再拆
-	island_actors.apply_intent(st, { action = "pick_up", target = "竹門" })
-	T.eq(st.act.kind, "walk", "先走過去")
-	T.wait(function() return st.act.kind == "idle" end, 60, "走過去拆完")
-	T.eq(st.wake, "把竹門拆了下來，得回竹竿×2；繩子、茅草收不回來", "走到門邊拆下來")
+	-- 拆（D70）：沒寫（R1）、寫名字（R2）、寫了編號但在幾步外（R5）＝照實講，門不動、人不走
+	T.eq(T.intent(st, { action = "pick_up" }, 20), "沒寫要拿哪一樣，沒拿", "沒寫拆哪一件")
+	T.eq(T.intent(st, { action = "pick_up", target = "竹門" }, 20), "對象寫的是「竹門」，沒有編號，沒拿", "寫了名字")
+	local door_no = T.cell(st, door)
+	w = T.act(st, { action = "pick_up", target = door_no }, 20)
+	T.check(w:find("竹門在" .. dw, 1, true) and w:find("伸手搆不到，沒拿$"), "幾步外的門拆不到（R5）：" .. w)
+	T.eq(core.get_node(door).name, DOOR, "三次都沒拆")
+	T.check(vector.distance(st.obj:get_pos(), p0) < 0.1, "人沒有走過去拆")
+	-- 自己走到門邊，再寫它的編號：拆得下來
+	T.intent(st, { action = "walk", target = door_no }, 60)
+	T.eq(T.act(st, { action = "pick_up", target = door_no }, 60), "把 " .. door_no .. " 竹門拆了下來，得回竹竿×2；繩子、茅草收不回來",
+		"走到門邊拆下來")
 	T.eq(core.get_node(door).name, "air", "門拆掉了")
 	-- 走到旁邊的門：快照說就在旁邊，開得到
 	local pos = st.obj:get_pos()
@@ -863,7 +894,7 @@ case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一�
 	T.eq(left_at(at, STUB), 1, "燒到熄剩一截殘柴")
 	T.eq(left_at(at, BR), 0, "沒有完好的柴留下")
 	-- 殘柴：撿得起來、通則講得出它是什麼、指名用它生火只燒十分之一久、燒完什麼都不剩
-	T.intent(st, { action = "pick_up", target = "殘柴" }, 40)
+	pick_drop(st, STUB, at)
 	T.eq(T.count(st, STUB), 1, "撿起殘柴")
 	local briefs = table.concat(island_actors.snapshot(st)["通則"] or {}, "｜")
 	T.check(briefs:find("殘柴", 1, true) and briefs:find("燒完什麼都不剩", 1, true), "快照的通則欄講得出殘柴是什麼：" .. briefs)
@@ -1201,7 +1232,7 @@ case("炭坑燒炭：挖坑寫做法編號＋哪一格、燒炭的 with 寫炭�
 	T.sleep(1)
 	T.eq(on_ground(fire, COAL, 2), 1, "澆熄在一半：剩下的變回 1 斤木炭")
 	T.eq(on_ground(fire, island_nodes.FIRE.stub_item, 2), 0, "木炭不留殘柴")
-	T.intent(st, { action = "pick_up", target = "木炭" }, 20)
+	pick_drop(st, COAL, fire)
 	T.check(at_tail(fire_at_cell(st, COAL, W), "火生起來了", W), "再生一堆炭火：" .. tostring(st.wake))
 	fire = core.find_node_near(base, 2, { "island_nodes:campfire" })
 	core.get_meta(fire):set_float("out_at", island_clock.now())

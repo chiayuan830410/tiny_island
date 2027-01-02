@@ -16,34 +16,150 @@ end
 local function placed(w, zh, pos)
 	return w == "把" .. zh .. "安好了，在 " .. T.at(pos) .. "，是 " .. (w:match("%[%d+%]$") or "?")
 end
+-- 字串照字面當 pattern 用（座標、編號裡的括號）
+local function lit(text)
+	return (text:gsub("%p", "%%%0"))
+end
 
-case("存放：竹籃擺出來放得進、拿得出東西；走近看得到裡面；放得下多重有限；空的整個拿得起來", function()
-	local BASKET = "island_nodes:basket"
+case("存放：竹籃擺出來放得進、拿得出東西；走近看得到裡面；放得下多重有限；空的整個拿得起來；沒寫、寫名字、不在手邊都不放不拿", function()
+	local BASKET, RICE = "island_nodes:basket", "island_items:rice"
 	local g = T.flat(-250, -350, 8)
-	local st = T.actor(g, { { name = BASKET, count = 1 }, { name = "island_items:rice", count = 5 },
+	local st = T.actor(g, { { name = BASKET, count = 1 }, { name = RICE, count = 5 },
 		{ name = "island_items:log", count = 2 } }, { weight = 200 })
 	T.sleep(1)
 	local bpos = north_of(st)
 	T.check(placed(put(st, BASKET, bpos), "竹籃", bpos), "竹籃擺在北邊：" .. tostring(st.wake))
 	T.eq(core.get_node(bpos).name, BASKET, "那一格是竹籃")
 	T.check(seen(st):find("一個竹籃（北就在旁邊，裡面是空的）", 1, true), "看得到空的竹籃：" .. seen(st))
-	T.eq(T.intent(st, { action = "put_down", target = "米 3 竹籃" }, 20), "把米（一斤裝）放進了竹籃", "米放進竹籃")
-	T.eq(T.count(st, "island_items:rice"), 2, "身上剩兩斤")
-	T.eq(island_crate.count(bpos, "island_items:rice"), 3, "籃裡三斤")
+	local basket, rice = T.cell(st, bpos), T.item(st, RICE)
+	-- 放進去（D70）：target＝身上那一行、count＝幾個、to＝容器的編號。沒寫（R1）、寫名字（R2）、籃子不在手邊（R5）：都沒放
+	T.eq(T.intent(st, { action = "put_down", count = "3", to = basket }, 20), "沒寫要放下哪一樣，沒放下", "沒寫放哪一樣")
+	T.eq(T.intent(st, { action = "put_down", target = "米（一斤裝）", count = "3", to = basket }, 20),
+		"對象寫的是「米（一斤裝）」，沒有編號，沒放下", "寫了名字")
+	local here = st.obj:get_pos()
+	st.obj:set_pos(vector.offset(here, 0, 0, 5))
+	T.sleep(1)
+	local far = T.act(st, { action = "put_down", target = rice, count = "3", to = basket }, 20)
+	T.check(far:find("竹籃在北", 1, true) and far:find("伸手搆不到，沒放下$"), "籃子在幾步外：" .. far)
+	T.check(vector.distance(st.obj:get_pos(), vector.offset(here, 0, 0, 5)) < 0.5, "人沒有走過去")
+	T.eq(T.count(st, RICE), 5, "三次都沒放，米都在身上")
+	T.eq(island_crate.count(bpos, RICE), 0, "籃裡是空的")
+	st.obj:set_pos(here)
+	T.sleep(1)
+	T.eq(T.act(st, { action = "put_down", target = rice, count = "3", to = basket }, 20),
+		"把 " .. rice .. " 米（一斤裝）放進了 " .. basket .. " 竹籃", "米放進竹籃")
+	T.eq(T.count(st, RICE), 2, "身上剩兩斤")
+	T.eq(island_crate.count(bpos, RICE), 3, "籃裡三斤")
 	T.check(seen(st):find("裡面有：米（一斤裝）×3", 1, true), "看得到籃裡的米：" .. seen(st))
-	T.eq(T.intent(st, { action = "pick_up", target = "竹籃裡的米 1" }, 20), "從竹籃拿了米（一斤裝） 1 個", "從竹籃拿一斤")
+	-- 拿出來（D70）：target＝籃裡那一行的編號、count＝幾個。走開了看不到籃裡有什麼（走近才看得到裡面）：
+	-- 那一行不在這一次的輸入裡（R3），不拿、不走過去
+	local inside = T.no(st, "米（一斤裝）", "竹籃裡")
+	st.obj:set_pos(vector.offset(here, 0, 0, 5))
+	T.sleep(1)
+	far = T.act(st, { action = "pick_up", target = inside, count = "1" }, 20)
+	T.eq(far, "這一次的輸入裡沒有 " .. inside .. "，沒拿", "走開了看不到籃裡，拿不到")
+	T.check(vector.distance(st.obj:get_pos(), vector.offset(here, 0, 0, 5)) < 0.5, "人沒有走過去拿")
+	T.eq(island_crate.count(bpos, RICE), 3, "籃裡還是三斤")
+	st.obj:set_pos(here)
+	T.sleep(1)
+	T.eq(T.act(st, { action = "pick_up", target = inside, count = "1" }, 20), "從竹籃拿了 " .. inside .. " 米（一斤裝） 1 個", "從竹籃拿一斤")
 	-- 竹籃放得下 20 公斤：裡面有 2 斤米（1.2 公斤），一段原木 20 公斤放不下
-	T.eq(T.intent(st, { action = "put_down", target = "原木 竹籃" }, 20), "竹籃裝不下了", "超過放得下的重量")
+	T.eq(T.act(st, { action = "put_down", target = T.item(st, "island_items:log"), count = "1", to = basket }, 20), "竹籃裝不下了", "超過放得下的重量")
 	T.eq(T.count(st, "island_items:log"), 2, "原木還在身上")
 	-- 裡面有東西：整個拿不起來；拿空了才拿得起來
-	T.eq(T.intent(st, { action = "pick_up", target = "竹籃" }, 20), "竹籃裡面還有東西，整個拿不起來", "有東西的籃子拿不起來")
-	T.eq(T.intent(st, { action = "pick_up", target = "竹籃裡的米 2" }, 20), "從竹籃拿了米（一斤裝） 2 個", "拿空")
-	T.eq(T.intent(st, { action = "pick_up", target = "竹籃" }, 20), "把竹籃拿了起來", "空的籃子整個拿起來")
+	T.eq(T.act(st, { action = "pick_up", target = basket }, 20), "竹籃裡面還有東西，整個拿不起來", "有東西的籃子拿不起來")
+	inside = T.no(st, "米（一斤裝）", "竹籃裡")
+	T.eq(T.act(st, { action = "pick_up", target = inside, count = "2" }, 20), "從竹籃拿了 " .. inside .. " 米（一斤裝） 2 個", "拿空")
+	T.eq(T.act(st, { action = "pick_up", target = basket }, 20), "把 " .. basket .. " 竹籃拿了起來", "空的籃子整個拿起來")
 	T.eq(core.get_node(bpos).name, "air", "籃子不在地上了")
 	T.eq(T.count(st, BASKET), 1, "籃子回到身上（是它自己，不是材料）")
-	-- 手上拿著籃子、對象只寫「竹籃」：放下的是籃子本身
-	T.check(T.intent(st, { action = "put_down", target = "竹籃" }, 20):find("竹籃", 1, true), "把籃子放下")
+	-- 身上那個籃子那一行：放在腳邊的是籃子本身
+	local held = T.item(st, BASKET)
+	local w = T.act(st, { action = "put_down", target = held, count = "1" }, 20)
+	T.check(w:find("^放下了 " .. lit(held) .. " 竹籃 1 個，在 %(%-?%d+, %-?%d+, %-?%d+%)，是 %[%d+%]$"), "把籃子放下：" .. w)
 	T.eq(T.count(st, BASKET), 0, "籃子放下了")
+	T.remove(st)
+end)
+
+case("同一種東西好幾件：放進容器、放在腳邊動到的是他寫的那一件，留在身上的是另一件", function()
+	local AXE, BASKET = "island_items:axe", "island_nodes:basket"
+	local g = T.flat(-280, -350, 8)
+	local st = T.actor(g, { { name = BASKET, count = 1 } }, { weight = 200 })
+	T.sleep(1)
+	local bpos = north_of(st)
+	T.check(placed(put(st, BASKET, bpos), "竹籃", bpos), "竹籃擺在北邊：" .. tostring(st.wake))
+	local basket = T.cell(st, bpos)
+	-- 兩把用舊程度不同的斧頭：一把一行、各有編號
+	local function two_axes()
+		st.held = {}
+		island_actors.add_to_held(st, AXE, 1, 0.1)
+		island_actors.add_to_held(st, AXE, 1, 0.6)
+		local rows = T.rows(st, AXE)
+		T.eq(#rows, 2, "兩把斧頭各一行")
+		T.check(rows[1].no ~= rows[2].no, "兩把各有自己的編號")
+		local used = {}
+		for _, e in ipairs(st.held) do
+			used[#used + 1] = e.used
+		end
+		T.check(#used == 2 and used[1] ~= used[2], "兩把用舊的程度不一樣")
+		return rows
+	end
+	local function left_used()
+		local rest = {}
+		for _, e in ipairs(st.held) do
+			if e.name == AXE then
+				rest[#rest + 1] = e
+			end
+		end
+		T.eq(#rest, 1, "身上剩一把斧頭")
+		return rest[1] and rest[1].used
+	end
+	-- 那一行是身上哪一把：用過的工具一件一個號，身上那一筆記著同一個號（不經 island_refs.entry，免得跟被測的走同一條路）
+	local function used_of(row)
+		for _, e in ipairs(st.held) do
+			if e.no == row.no then
+				return e.used
+			end
+		end
+		error("身上沒有編號 " .. tostring(row.no) .. " 的那一把")
+	end
+	-- 放進竹籃：寫哪一行的編號，放進去的就是那一把，身上留的是另一把（兩行各試一次：不是剛好輪到排前面的）
+	for _, pick in ipairs({ 1, 2 }) do
+		local rows = two_axes()
+		local want_in, want_left = used_of(rows[pick]), used_of(rows[3 - pick])
+		T.check(want_in ~= want_left, "兩行對到的是不同的兩把")
+		local no = island_refs.tag(rows[pick].no)
+		T.eq(T.act(st, { action = "put_down", target = no, count = "1", to = basket }, 20),
+			"把 " .. no .. " " .. rows[pick].zh .. "放進了 " .. basket .. " 竹籃", "放進竹籃（寫第 " .. pick .. " 行）")
+		T.eq(left_used(), want_left, "放進竹籃：身上留的是沒寫的那一把（寫第 " .. pick .. " 行）")
+		local stored = island_crate.contents(bpos)
+		T.eq(#stored, 1, "籃裡一把斧頭")
+		T.eq(stored[1] and stored[1].used, want_in, "籃裡的是他寫的那一把（寫第 " .. pick .. " 行）")
+		island_crate.spill(bpos) -- 清空籃子，下一輪再放
+		for _, o in ipairs(core.get_objects_inside_radius(bpos, 3)) do
+			local le = o:get_luaentity()
+			if le and le.name == "__builtin:item" then
+				o:remove()
+			end
+		end
+		T.sleep(1)
+	end
+	-- 放在腳邊：同一件事
+	for _, pick in ipairs({ 1, 2 }) do
+		local rows = two_axes()
+		local want_left = used_of(rows[3 - pick])
+		local no = island_refs.tag(rows[pick].no)
+		local w = T.act(st, { action = "put_down", target = no, count = "1" }, 20)
+		T.check(w:find("^放下了 " .. lit(no .. " " .. rows[pick].zh) .. " 1 個，在 "), "放在腳邊（寫第 " .. pick .. " 行）：" .. w)
+		T.eq(left_used(), want_left, "放在腳邊：身上留的是沒寫的那一把（寫第 " .. pick .. " 行）")
+		for _, o in ipairs(core.get_objects_inside_radius(st.obj:get_pos(), 3)) do
+			local le = o:get_luaentity()
+			if le and le.name == "__builtin:item" then
+				o:remove()
+			end
+		end
+		T.sleep(1)
+	end
 	T.remove(st)
 end)
 
@@ -52,12 +168,20 @@ case("存放：竹架的東西在「上面」；拆掉架子東西落在地上�
 	local st = T.actor(g, { { name = "island_nodes:bamboo_shelf", count = 1 }, { name = "island_items:rice", count = 2 },
 		{ name = "island_items:plank", count = 6 }, { name = "island_items:rattan", count = 2 } }, { weight = 200 })
 	T.sleep(1)
-	T.check(placed(put(st, "island_nodes:bamboo_shelf", north_of(st)), "竹架", north_of(st)), "竹架擺在北邊：" .. tostring(st.wake))
-	T.eq(T.intent(st, { action = "put_down", target = "米 竹架" }, 20), "把米（一斤裝）放到了竹架上", "架子是放在上面")
+	local spos = north_of(st)
+	T.check(placed(put(st, "island_nodes:bamboo_shelf", spos), "竹架", spos), "竹架擺在北邊：" .. tostring(st.wake))
+	local shelf, rice = T.cell(st, spos), T.item(st, "island_items:rice")
+	T.eq(T.act(st, { action = "put_down", target = rice, count = "2", to = shelf }, 20),
+		"把 " .. rice .. " 米（一斤裝）放到了 " .. shelf .. " 竹架上", "架子是放在上面")
 	T.check(seen(st):find("一座竹架（北就在旁邊，上面有：米（一斤裝）×2）", 1, true), "看得到架上的米：" .. seen(st))
-	T.eq(T.intent(st, { action = "pick_up", target = "竹架上的米 1" }, 20), "從竹架上拿了米（一斤裝） 1 個", "從架上拿")
-	T.eq(T.intent(st, { action = "pick_up", target = "竹架" }, 40), "把竹架拆了下來，得回竹竿×4；繩子收不回來", "拆架子")
-	T.intent(st, { action = "pick_up", target = "米" }, 20)
+	local on = T.no(st, "米（一斤裝）", "竹架上")
+	T.eq(T.act(st, { action = "pick_up", target = on, count = "1" }, 20), "從竹架上拿了 " .. on .. " 米（一斤裝） 1 個", "從架上拿")
+	T.eq(T.act(st, { action = "pick_up", target = shelf }, 40), "把 " .. shelf .. " 竹架拆了下來，得回竹竿×4；繩子收不回來", "拆架子")
+	-- 架上那一斤落在地上：寫地上那一堆的編號撿回來
+	local piles = T.drops(st, "island_items:rice")
+	T.eq(#piles, 1, "地上一堆米")
+	local pile = island_refs.tag(piles[1].no)
+	T.eq(T.act(st, { action = "pick_up", target = pile, count = "1" }, 20), "撿起了 " .. pile .. " 米（一斤裝） 1 個", "撿回落地的米")
 	T.eq(T.count(st, "island_items:rice"), 2, "架上那一斤落在地上、撿得回來")
 	-- 木櫃：36 公斤背不動，就地做在 at 寫的那一格；沒寫哪一格（R1）、那一格太遠（R5）、那一格有東西（R12）都不做、材料不扣
 	local east = vector.offset(vector.round(st.obj:get_pos()), 1, 0, 0)
@@ -203,7 +327,8 @@ case("草蓆、竹床：睡覺寫了那張空著的草蓆就睡到上面去，�
 	-- 叫醒、拿起草蓆
 	st.act = { kind = "idle" }
 	T.intent(st, { action = "walk", target = "西邊旁邊" }, 30)
-	T.eq(T.intent(st, { action = "pick_up", target = "草蓆" }, 20), "把草蓆拿了起來", "草蓆整張拿起來")
+	local mat_no = T.cell(st, mat)
+	T.eq(T.act(st, { action = "pick_up", target = mat_no }, 20), "把 " .. mat_no .. " 草蓆拿了起來", "草蓆整張拿起來")
 	T.eq(T.count(st, MAT), 1, "草蓆回到身上")
 	T.remove(st)
 end)
@@ -231,7 +356,7 @@ case("火把、油燈：擺好再點；要火石或身邊有火；油燈要燈�
 	T.eq(core.get_node(tpos).name, LIT, "火把燒著")
 	T.check(core.registered_nodes[LIT].light_source > 0 and (core.registered_nodes[LIT].groups.fire or 0) == 0, "有光、不是火")
 	T.check(seen(st):find("一支火把（北就在旁邊，燒著）", 1, true), "看得到火把燒著：" .. seen(st))
-	T.eq(T.intent(st, { action = "pick_up", target = "火把" }, 20), "火把還燒著，拿不起來", "燒著的拿不起來")
+	T.eq(T.act(st, { action = "pick_up", target = T.cell(st, tpos) }, 20), "火把還燒著，拿不起來", "燒著的拿不起來")
 	-- 油燈：沒有油點不了；有油、身邊有燒著的火把＝引火，不用火石
 	st.held = {}
 	T.eq(T.act(st, { action = "start_fire", target = T.cell(st, lpos), with = T.cell(st, tpos) }, 20), "with 沒寫燈油，沒生火", "沒有燈油")
@@ -267,7 +392,8 @@ case("火把、油燈：擺好再點；要火石或身邊有火；油燈要燈�
 		return core.get_node(lpos).name == LAMP
 	end, 20, "油燒完")
 	T.check(not island_nodes.lamp_has_fuel(lpos), "燈裡沒油了")
-	T.eq(T.intent(st, { action = "pick_up", target = "油燈" }, 20), "把油燈拿了起來", "沒點的油燈拿得起來")
+	local lamp = T.cell(st, lpos)
+	T.eq(T.act(st, { action = "pick_up", target = lamp }, 20), "把 " .. lamp .. " 油燈拿了起來", "沒點的油燈拿得起來")
 	island_weather.force = nil
 	T.remove(st)
 end)
