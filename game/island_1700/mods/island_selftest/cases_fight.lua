@@ -286,6 +286,29 @@ case("傷跟著存檔走：人讀檔回來傷還在；受傷的動物的紀錄�
 	T.remove(back)
 end)
 
+case("被動物抓咬傷的人：觀察者看他的傷勢（/who、檢視面板）不出錯，傷口的來源是那隻動物的叫法、不帶角色編號", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(300, -60, 30)
+	clear_animals(g)
+	local bear = T.animal("bear", vector.offset(g, 2, 0.5, 0))
+	T.check(bear, "黑熊放得上去")
+	-- 下面直接叫牠抓一下：不因為人突然出現在 5 m 內自己撲上來（那樣抓幾下看運氣）
+	bear._calm_until = math.huge
+	local st = T.actor(g, {}, { name = "丙某" })
+	local def = island_animals.SPECIES.bear
+	island_animals.strike_person(bear, def, st, true)
+	T.eq(#wounds(st), 1, "抓咬留下一個傷口")
+	local lines = island_body.injury_lines(st.body)
+	T.check(lines[1]:find("←" .. def.zh .. "$"), "來源是那隻動物的叫法：" .. lines[1])
+	T.check(not lines[1]:find("#", 1, true), "不帶角色編號：" .. lines[1])
+	local ok, _, who = pcall(core.registered_chatcommands.who.func, "x", "")
+	T.check(ok and who:find("丙某", 1, true), "/who 列得出他：" .. tostring(_) .. tostring(who))
+	local shown, err = pcall(island_observer_show, { get_player_name = function() return "不在線上的人" end }, st)
+	T.check(shown, "檢視面板組得出來：" .. tostring(err))
+	T.remove(st)
+	island_animals.remove(bear)
+end)
+
 case("打幾下由他決定：沒寫＝一下就停、回報打中哪裡與對方看起來怎樣；寫幾下打幾下；看不出幾下不動手；打獵同一套", function()
 	local g, a, b = pair(300, 140, 3)
 	T.eq(T.intent(a, { action = "attack", target = "乙某", times = "用力" }, 30), "看不出要打幾下，沒動手", "times 看不懂")

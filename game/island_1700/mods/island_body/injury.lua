@@ -361,13 +361,26 @@ function island_body.injury_looks(b, dead)
 	return out
 end
 
+-- 傷口是誰弄的（只給觀察者與死因）：被人打＝「名字#編號用什麼／徒手」；
+-- 動物抓咬的沒有角色編號（by 是 nil），只有那種動物的叫法；沒記來源＝nil
+function island_body.wound_source(w)
+	if not w.by_name then
+		return nil
+	end
+	if not w.by then
+		return w.by_name
+	end
+	return w.by_name .. "#" .. w.by .. (w.with and ("用" .. w.with) or "徒手")
+end
+
 -- 觀察者看的（角色看不到數字）：每個傷口一句、失血幾成
 function island_body.injury_lines(b)
 	local out = {}
 	for _, w in ipairs(b.wounds or {}) do
+		local src = island_body.wound_source(w)
 		out[#out + 1] = ("%s%s傷 %.2f%s%s"):format(PART_ZH[w.part], KIND_ZH[w.kind], w.dmg,
 			(w.major and "（大血管）" or (w.bleed and "（流血）" or "")) .. (w.dressed and "（包著布）" or ""),
-			w.by_name and ("←" .. w.by_name .. "#" .. w.by .. (w.with and ("用" .. w.with) or "徒手")) or "")
+			src and ("←" .. src) or "")
 	end
 	if #out > 0 or (b.blood_lost or 0) > 0 then
 		out[#out + 1] = ("傷 %d%%／失血 %d%%"):format(island_body.hurt_level(b) * 100 + 0.5, island_body.blood_frac(b) * 100 + 0.5)
