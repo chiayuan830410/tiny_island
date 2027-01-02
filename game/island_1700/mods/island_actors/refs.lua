@@ -1329,3 +1329,136 @@ function R.dropped_no(obj, pos, name, tool_no)
 	end
 	return le and R.heap_no(le, R.key.drop(pos, name), {}) or nil
 end
+
+-- ======================================================================
+-- 【子任務 3 新增】採集、解體、牽、爐、打、止血、穿戴共用的幾個小工具（只加新函式，上面的都沒動）
+-- ======================================================================
+-- 做法編號寫對了、卻不是這個動作的做法（gather 寫了搓繩的號）：「做#18 搓繩不是採集的做法，沒採」
+-- act_zh＝這個動作叫什麼（「採集」「冶煉」）
+function S.wrong_method(m, act_zh, undone)
+	return "做#" .. m.no .. " " .. (m.zh or "") .. "不是" .. act_zh .. "的做法，" .. undone
+end
+
+-- with 欄解出來的東西（q:with 的 { 角色 = thing }，或 q:with_all 的清單）→ 清單，照編號排（結果固定）
+function R.list_of(got)
+	local out = {}
+	for _, t in pairs(got or {}) do
+		if type(t) == "table" and t.no then
+			out[#out + 1] = t
+		end
+	end
+	table.sort(out, function(a, b) return a.no < b.no end)
+	return out
+end
+
+-- 這幾樣裡在自己身上的那幾筆（st.held 裡的 table）：取火表、材料的判斷只看他寫的這幾筆
+function R.entries_of(st, things)
+	local out = {}
+	for _, t in ipairs(things or {}) do
+		local e = t._entry or R.entry(st, t) -- _entry＝【相容，待收尾移除】舊呼叫法湊出來的 thing 直接帶著那一筆
+		if e then
+			out[#out + 1] = e
+		end
+	end
+	return out
+end
+
+-- 剛落在地上的那一堆（island_items.drop 回傳的物品實體）：{ no＝它的號, pos＝那一格 }；實體不在＝nil
+function R.heap_ref(obj, name)
+	local le = obj and obj:get_luaentity()
+	local p = obj and obj:get_pos()
+	if not le or not p then
+		return nil
+	end
+	local x, y, z = cell(p)
+	local at = { x = x, y = y, z = z }
+	return { no = R.heap_no(le, R.key.drop(at, name), {}), pos = at }
+end
+
+-- 用的就是他寫的那一件：一疊沒用過的（刀×2）先分出一件來用，之後磨損、壞掉都落在這同一件上
+-- （磨損 wear_tool 碰到一疊會每次分一件新的出來：一把刀解了一天，磨的卻是每一把）。回傳那一件
+function R.one_of(st, entry)
+	if (entry.count or 1) > 1 then
+		entry.count = entry.count - 1
+		local one = { name = entry.name, count = 1 }
+		st.held[#st.held + 1] = one
+		return one
+	end
+	return entry
+end
+
+-- 那一件還在他身上嗎（壞了、給人了、放下了＝不在；世界不拿同一種的另一件頂上）
+function R.has_entry(st, entry)
+	for _, it in ipairs(st.held) do
+		if it == entry then
+			return true
+		end
+	end
+	return false
+end
+
+-- with 寫的材料夠不夠（一爐的料、燒一輪的柴、重打要補的鐵）：need＝{ 物品 = 個數 }；things＝with 寫的那幾樣。
+-- 同一種寫了好幾行（身上的、腳邊地上那一堆）加在一起算；地上那一堆要伸手搆得到。
+-- 夠＝nil；不夠＝回報句：沒寫那一種＝R9（列出身上那一種有哪幾行）、寫了但不夠＝「[240] 枝柴只有 3 個，要 8 個，沒生火」
+function R.materials(st, things, need, undone)
+	local names = {}
+	for iname in pairs(need) do
+		names[#names + 1] = iname
+	end
+	table.sort(names)
+	local pos = st.obj and st.obj:get_pos() or st.last_pos
+	for _, iname in ipairs(names) do
+		local have, first = 0, nil
+		for _, t in ipairs(things) do
+			if t.name == iname and (t.kind == "held" and t.owner == st.id
+				or t.kind == "drop" and pos and vector.distance(pos, t.pos) < R.NEAR_M) then
+				have, first = have + (t._entry and (t._entry.count or 1) or R.have(st, t)), first or t
+			end
+		end
+		if not first then
+			local mine = {}
+			for _, t in pairs(st.refs or {}) do
+				if t.kind == "held" and t.owner == st.id and t.name == iname then
+					mine[#mine + 1] = t
+				end
+			end
+			table.sort(mine, function(a, b) return a.no < b.no end)
+			return S.role_missing(island_actors.short_zh(iname), mine, undone)
+		end
+		if have < need[iname] then
+			return name_of(first) .. "只有 " .. have .. " 個，要 " .. need[iname] .. " 個，" .. undone
+		end
+	end
+end
+
+-- 用掉 with 寫的材料 need（先用身上的，不夠再用寫了的地上那一堆；R.materials 核對過才叫）
+function R.use_materials(st, things, need)
+	for iname, n in pairs(need) do
+		local left = n
+		for _, t in ipairs(things) do
+			if left > 0 and t.name == iname and t.kind == "held" then
+				local k = math.min(left, R.have(st, t))
+				if k > 0 and island_actors.take_from_held(st, iname, k) then
+					left = left - k
+				end
+			end
+		end
+		for _, t in ipairs(things) do
+			if left > 0 and t.name == iname and t.kind == "drop" then
+				for _, o in ipairs(core.get_objects_inside_radius(t.pos, DROP_FIND_M)) do
+					local le = o:get_luaentity()
+					if left > 0 and le and le.name == "__builtin:item" and le._ref_no == t.no and le.itemstring ~= "" then
+						local nm, cnt, used, hw, no = island_items.parse_stack(le.itemstring)
+						local k = math.min(left, cnt)
+						if k >= cnt then
+							o:remove()
+						else
+							le:set_item(island_items.make_stack(nm, cnt - k, used, hw, no))
+						end
+						left = left - k
+					end
+				end
+			end
+		end
+	end
+end

@@ -236,31 +236,44 @@ case("捕魚磨漁網和尖竹竿：每出手一次磨一次的工時；用壞�
 	T.remove(st)
 end)
 
-case("打獵磨兵器：每揮中一下磨一次；舊的那把碎了接著用新的", function()
+case("打獵磨兵器：每揮中一下磨一次；寫的那一把碎了就停手，世界不替他換另一把；再寫另一把的編號接著打", function()
 	local p = T.flat(260, 40)
 	local sword = "island_items:stone_sword"
 	local st = T.actor(p, { { name = sword, count = 1 }, { name = sword, count = 1, used = W[sword].life - 2 } })
 	T.sleep(1)
-	local def = island_animals.SPECIES.buffalo
 	local cow = T.animal("buffalo", vector.offset(p, 2, 0.5, 0))
 	T.check(cow, "水牛放得上去")
+	-- 身上兩把石劍各一行：他寫用得最舊的那一把（碎了之後只剩另一把）
+	local function sword_row()
+		island_actors.snapshot(st)
+		local best, best_used
+		for no, t in pairs(st.refs_seen or {}) do
+			local e = t.kind == "held" and t.name == sword and island_refs.entry(st, t)
+			if e and (not best_used or (e.used or 0) > best_used) then
+				best, best_used = no, e.used or 0
+			end
+		end
+		return island_refs.tag(best)
+	end
 	-- 幾下倒、幾下死由受傷模型算（打中哪裡是固定種子的亂數），從回報裡讀。
 	-- 「打到倒下」打到牠倒了就停：倒了可能還沒死（SPEC §4.3 攻擊：「牠倒在地上不動了」），要不要再打是他的事，
 	-- 所以這裡一輪一輪接著打到死，每一輪的下數加起來
-	local hits, how, noted = 0, nil, ""
+	local hits, how, noted, broke_stop = 0, nil, "", false
 	for _ = 1, 20 do
-		local said = T.intent(st, { action = "attack", target = "水牛", with = "石劍", times = "打到倒下" }, 90)
+		local said = T.act(st, { action = "attack", target = { "水牛", col = "看到" }, with = sword_row(), times = "打到倒下" }, 90)
 		local n
-		for _, tail in ipairs({ "牠倒在地上不動了", "牠倒下了，屍體留在原地" }) do
+		for _, tail in ipairs({ "牠倒在地上不動了", "牠倒下了，屍體留在原地", "牠還站著；手上沒有石劍了，停手了",
+			"牠搖搖晃晃；手上沒有石劍了，停手了" }) do
 			local m = said:match("^用石劍打了水牛 (%d+) 下，打中.+，" .. tail .. "$")
 			if m then
 				n, how = m, tail
 			end
 		end
-		T.check(n, "每一輪都講打了幾下、牠倒了還是死了：" .. tostring(said))
+		T.check(n, "每一輪都講打了幾下、牠倒了還是死了、劍碎了停手：" .. tostring(said))
 		hits = hits + tonumber(n)
 		noted = noted .. just(st)
-		if how ~= "牠倒在地上不動了" then
+		broke_stop = broke_stop or how:find("手上沒有石劍了", 1, true) ~= nil
+		if how == "牠倒下了，屍體留在原地" then
 			break
 		end
 		T.check(cow.object:get_pos(), "倒著的牛還在原地，沒有變成屍體")
@@ -268,8 +281,9 @@ case("打獵磨兵器：每揮中一下磨一次；舊的那把碎了接著用�
 	T.eq(how, "牠倒下了，屍體留在原地", "打死")
 	T.check(hits > 2, "不只兩下（" .. hits .. "）")
 	T.eq(T.count(st, sword), 1, "舊的那把碎了，剩一把")
-	T.eq(useds(st, sword)[1], hits - 2, "新的那把接著揮了剩下的幾下")
+	T.eq(useds(st, sword)[1], hits - 2, "另一把揮了剩下的幾下（寫了它才用它）")
 	T.check(noted:find(W[sword].broken, 1, true), "剛剛講了石劍碎了：" .. noted)
+	T.check(broke_stop or hits == 2, "寫的那一把碎了就停手，沒有自己換另一把")
 	T.remove(st)
 end)
 

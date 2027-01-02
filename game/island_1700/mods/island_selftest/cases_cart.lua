@@ -1,4 +1,4 @@
--- 牛車（SPEC §3.5.4）：做車、放上車、牽牛套車（都是 lead，牽牛要繩子）、牽著走的地形限制。
+-- 牛車（SPEC §3.5.4）：做車、放上車、牽牛（lead，要寫繩子的編號）、套車（yoke）、卸車（unyoke）、牽著走的地形限制。
 -- 純計算的部分（拉不拉得動、走多快）在 cases_pure.lua。
 
 local case, T = island_selftest.case, island_selftest.T
@@ -30,6 +30,19 @@ local function buffalo(pos, k)
 	local le = T.animal("buffalo", vector.offset(pos, 0, 0.5, 0), { k = k or 2 })
 	coroutine.yield()
 	return le
+end
+
+-- 牽牛、套車、卸車、放開（D70：對象寫編號；牽牛的繩子寫在 with）
+local ROPE_W = { { "繩子", col = "身上" } }
+local OX, THE_CART = { "水牛", col = "看到" }, { "牛車", col = "看到" }
+local function lead_ox(st, with_rope)
+	return T.act(st, { action = "lead", target = OX, with = with_rope ~= false and ROPE_W or nil }, 60)
+end
+local function yoke(st)
+	return T.act(st, { action = "yoke", target = OX, to = THE_CART }, 90)
+end
+local function unyoke(st)
+	return T.act(st, { action = "unyoke", target = THE_CART }, 60)
 end
 
 local function cleanup(st, ox, cart_pos)
@@ -66,9 +79,9 @@ case("牛車：車輪、車架的材料放腳邊就做得出來，零件背不�
 	T.check(island_cart.is_cart(cpos), "北邊那一格是牛車")
 	T.eq(on_ground(base, WHEEL) + on_ground(base, FRAME), 0, "零件都用掉了")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 0, "編車籠的竹竿用掉了")
-	-- 牛車不是構件、也不是拿得起來的東西：pick_up 拿不走；手上沒牽著牛，lead 套不了
+	-- 牛車不是構件、也不是拿得起來的東西：pick_up 拿不走；沒寫套哪一頭牛，yoke 套不了
 	T.eq(T.intent(st, { action = "pick_up", target = "牛車" }, 40), "牛車太重，搬不動", "搬不動")
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 40), "手上沒有牽著牛，車套不了", "沒有牛")
+	T.eq(T.act(st, { action = "yoke", to = THE_CART }, 40), "沒寫要套哪一頭牛，沒套車", "R1 沒寫牛")
 	T.check(island_cart.is_cart(cpos), "牛車還在")
 	-- 通則查得到做法和載重
 	local guide = island_guide.lookup("牛車")
@@ -115,9 +128,13 @@ case("牛車：用繩子牽牛、套車、牽著走，牛和車跟在後面、�
 	local st = T.actor(start, { { name = ROPE, count = 1 } })
 	T.sleep(1)
 	local ox = buffalo(vector.offset(start, 4, 0, 2))
-	-- 牽牛是養牲口那一套（lead，要繩子）；沒套車時手上沒有牛車
-	T.eq(T.intent(st, { action = "lead", target = "卸下牛車" }, 40), "手上沒有牽著牛車", "還沒套車")
-	T.eq(T.intent(st, { action = "lead", target = "水牛" }, 60), "用繩子繫住了水牛，牽在手上", "牽牛")
+	-- 牽牛是養牲口那一套（lead，要寫繩子）；寫得不對照實回報、不走過去
+	T.eq(T.act(st, { action = "unyoke" }, 40), "沒寫要卸哪一輛車，沒卸車", "R1 沒寫卸哪一輛")
+	T.eq(T.intent(st, { action = "yoke", target = "水牛", to = "牛車" }, 40), "對象寫的是「水牛」，沒有編號，沒套車", "R2 寫名字")
+	T.check(lead_ox(st):find("伸手搆不到，沒牽", 1, true), "R5 牛不在手邊")
+	T.eq(island_animals.led_by(st.id), nil, "沒牽成")
+	T.go(st, "水牛", "看到")
+	T.eq(lead_ox(st), "用繩子繫住了水牛，牽在手上", "牽牛")
 	T.eq(island_animals.led_by(st.id), ox, "牛記著誰牽著牠")
 	T.check(not body_text(st):find("牛車", 1, true), "只牽著牛：" .. body_text(st))
 	-- 牽著牛走：牛跟在後面
@@ -125,12 +142,16 @@ case("牛車：用繩子牽牛、套車、牽著走，牛和車跟在後面、�
 	T.check(vector.distance(st.obj:get_pos(), ox.object:get_pos()) < 4, "牛跟在身邊")
 	-- 套車（車放在西邊：等一下往東走，車在身後）
 	local here = st.obj:get_pos()
-	local cpos = { x = math.floor(here.x + 0.5) - 3, y = g.y, z = math.floor(here.z + 0.5) }
+	local cpos = { x = math.floor(here.x + 0.5) - 5, y = g.y, z = math.floor(here.z + 0.5) }
 	core.set_node(cpos, { name = CART })
 	island_crate.put(cpos, RICE, 50)
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 90), "把水牛套上了牛車，牽在手上", "套車")
+	T.eq(T.act(st, { action = "yoke", target = OX }, 40), "沒寫要套哪一輛車，沒套車", "R8 沒寫套哪一輛車")
+	T.check(yoke(st):find("伸手搆不到，沒套車", 1, true), "R5 車不在手邊：回報、不走過去")
+	T.eq(island_actors.leading(st), nil, "沒套成")
+	T.go(st, "牛車", "看到")
+	T.eq(yoke(st), "把水牛套上了牛車，牽在手上", "套車")
 	T.check(body_text(st):find("手上用繩子牽著一隻水牛，牠套著牛車", 1, true), "快照講得出牛套著車：" .. body_text(st))
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 40), "手上已經牽著牛車了", "不能套兩輛")
+	T.eq(yoke(st), "手上已經牽著牛車了，沒套車", "不能套兩輛")
 	-- 牽著走 15 公尺：車離開原來那一格、跟在人後面，米還在車上
 	local p0, t0 = st.obj:get_pos(), island_clock.now()
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 120)
@@ -148,26 +169,29 @@ case("牛車：用繩子牽牛、套車、牽著走，牛和車跟在後面、�
 	T.check(moved / secs <= island_cart.CART.ox_mps * 1.1, ("牽著車每秒 %.2f 公尺"):format(moved / secs))
 	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(seen:find("套著牛，牽在我手上", 1, true), "自己牽著的車：" .. seen)
-	-- 別人不能再套這一輛
-	local other = T.actor(vector.offset(p1, 0, 0, 3))
-	T.eq(T.intent(other, { action = "lead", target = "牛車" }, 40), "那輛牛車已經有人牽著", "有人牽著的車")
+	-- 別人卸不了這一輛
+	local other = T.actor(vector.offset(p1, 0, 0, 1.5))
+	T.sleep(1)
+	T.check(unyoke(other):find("套著的牛在別人手上，沒卸車$"), "別人牽著的車")
 	T.remove(other)
-	-- 卸車：車停在原地，牛還在手上
-	T.eq(T.intent(st, { action = "lead", target = "卸下牛車" }, 60), "把水牛從車上卸下來了，牛車停在這裡；水牛還牽在手上", "卸車")
+	-- 卸車：車停在原地，牛還在手上。寫的不是牛車照實回報
+	T.check(T.act(st, { action = "unyoke", target = OX }, 40):find("可是牠不是套著牛的牛車，沒卸車$"), "R6 寫了牛")
+	T.eq(unyoke(st), "把水牛從車上卸下來了，牛車停在這裡；水牛還牽在手上", "卸車")
 	T.eq(island_animals.led_by(st.id), ox, "牛還牽在手上")
 	T.intent(st, { action = "walk", target = "北邊幾步" }, 60)
 	T.check(island_cart.is_cart(now_at), "卸了車，車不再跟著走")
-	T.eq(T.intent(st, { action = "lead", target = "卸下牛車" }, 40), "手上沒有牽著牛車", "已經卸了")
+	T.check(unyoke(st):find("牛車沒有套牛，沒卸車$"), "已經卸了")
 	-- 套著車的時候把牛放開：車留在原地，不算牽著了
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 120), "把水牛套上了牛車，牽在手上", "再套一次")
-	T.eq(T.intent(st, { action = "lead", target = "放開" }, 60), "把水牛身上的繩子解下來，放開了", "放開")
+	T.go(st, "牛車", "看到")
+	T.eq(yoke(st), "把水牛套上了牛車，牽在手上", "再套一次")
+	T.eq(T.act(st, { action = "release", target = OX }, 60), "把水牛身上的繩子解下來，放開了", "放開")
 	T.eq(island_animals.led_by(st.id), nil, "牛沒有人牽了")
 	T.eq(island_actors.leading(st), nil, "放開了牛就不算套著車")
 	T.check(island_cart.is_cart(now_at), "車留在原地")
 	-- 還沒長成的牛套不了車
-	T.eq(T.intent(st, { action = "lead", target = "水牛" }, 60), "用繩子繫住了水牛，牽在手上", "再牽起來")
+	T.eq(lead_ox(st), "用繩子繫住了水牛，牽在手上", "再牽起來")
 	ox._born = island_clock.now() / 86400 - 30
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 60), "水牛還沒長成，拉不動車", "小牛拉不動")
+	T.check(yoke(st):find("水牛還沒長成，拉不動車，沒套車$"), "小牛拉不動")
 	cleanup(st, ox, now_at)
 end)
 
@@ -186,10 +210,10 @@ case("牛車的地形限制：兩格高的坎上不去；滿載上不了陡坡�
 		("這頭牛（%d 公斤）滿載上不了 %.1f%% 的坡、空車上得了兩倍陡的"):format(ox_kg, SLOPE * 100))
 	local cpos = vector.offset(start, 0, 0, -2)
 	core.set_node(cpos, { name = CART })
-	-- 先用繩子牽牛，再套車（兩步都是 lead）
+	-- 先用繩子牽牛（lead），再套車（yoke）：牛、車都在兩公尺內
 	local function hitch()
-		T.eq(T.intent(st, { action = "lead", target = "水牛" }, 60), "用繩子繫住了水牛，牽在手上", "牽牛")
-		T.eq(T.intent(st, { action = "lead", target = "牛車" }, 90), "把水牛套上了牛車，牽在手上", "套車")
+		T.eq(lead_ox(st), "用繩子繫住了水牛，牽在手上", "牽牛")
+		T.eq(yoke(st), "把水牛套上了牛車，牽在手上", "套車")
 	end
 	local function cart_now()
 		return island_actors.leading(st).cart
@@ -277,8 +301,9 @@ case("牛車重開機：車停在原地、車上的東西還在；套著哪一�
 	local cpos = vector.offset(start, -3, 0, 0)
 	core.set_node(cpos, { name = CART })
 	island_crate.put(cpos, RICE, 30)
-	T.eq(T.intent(st, { action = "lead", target = "水牛" }, 60), "用繩子繫住了水牛，牽在手上", "牽牛")
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 90), "把水牛套上了牛車，牽在手上", "套車")
+	T.eq(lead_ox(st), "用繩子繫住了水牛，牽在手上", "牽牛")
+	T.go(st, "牛車", "看到")
+	T.eq(yoke(st), "把水牛套上了牛車，牽在手上", "套車")
 	T.intent(st, { action = "walk", target = "東邊幾步" }, 60)
 	local cart_at = island_actors.leading(st).cart
 	T.check(not vector.equals(cart_at, cpos), "車跟著走了幾步")
@@ -302,9 +327,11 @@ case("牛車重開機：車停在原地、車上的東西還在；套著哪一�
 	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(seen:find("一輛牛車", 1, true) and seen:find("沒有套牛", 1, true), "看到的是沒套牛的車：" .. seen)
 	-- 再牽（拿起牠身上那一條繩子，不用另外一條）、再套、接著走
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 40), "手上沒有牽著牛，車套不了", "要先牽牛")
-	T.eq(T.intent(st, { action = "lead", target = "水牛" }, 60), "拿起水牛身上的繩子，牽在手上", "再牽")
-	T.eq(T.intent(st, { action = "lead", target = "牛車" }, 90), "把水牛套上了牛車，牽在手上", "再套")
+	T.check(yoke(st):find("可是牠不是手上牽著的役牛，沒套車$"), "手上沒牽著牛：R6")
+	T.go(st, "水牛", "看到")
+	T.eq(lead_ox(st, false), "拿起水牛身上的繩子，牽在手上", "再牽（牠身上有繩子，with 不用寫）")
+	T.go(st, "牛車", "看到")
+	T.eq(yoke(st), "把水牛套上了牛車，牽在手上", "再套")
 	local p0 = st.obj:get_pos()
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 120)
 	T.check(vector.distance(p0, st.obj:get_pos()) > 8, "接著牽著走")

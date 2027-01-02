@@ -939,34 +939,53 @@ case("餵牲口：草料表每一列都對得上物種的食性；沒草的時�
 	hen.object:remove()
 end)
 
-case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快照看得到；放開拿回繩子；野的牽不了", function()
+case("牽、拴、放開（三個動作，D70）：要寫繩子的編號；牽著的跟著人走；拴在寫了編號的柱子上、走不遠、快照看得到；放開拿回繩子；野的牽不了；寫得不對照實回報", function()
 	local g = T.flat(-340, 280, 16)
 	T.set_day(41)
-	local goat = T.animal("goat", vector.offset(g, 3, 0.5, 0))
+	local goat = T.animal("goat", vector.offset(g, 5, 0.5, 0))
 	local st = T.actor(vector.offset(g, 0, 1, 0), {})
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "身上沒有繩子", "沒有繩子牽不了")
+	local at0 = vector.new(st.obj:get_pos())
+	-- 寫得不對：什麼都不做
+	T.eq(T.act(st, { action = "lead" }), "沒寫要牽哪一隻，沒牽", "R1 沒寫")
+	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "對象寫的是「山羊」，沒有編號，沒牽", "R2 寫名字")
+	T.eq(T.act(st, { action = "lead", target = "山羊" }), "with 沒寫繩子，沒牽", "沒有繩子：R9（身上一條都沒有）")
 	st.held[#st.held + 1] = { name = "island_items:rope", count = 1 }
-	local w = T.intent(st, { action = "lead", target = "山羊" }, 60)
+	T.check(T.act(st, { action = "lead", target = "山羊" }):find("^with 沒寫繩子；身上的繩子有 %[%d+%] 繩子，沒牽$"),
+		"身上有繩子也要寫（Q3）")
+	local far = T.act(st, { action = "lead", target = "山羊", with = { { "繩子", col = "身上" } } })
+	T.check(far:find("伸手搆不到，沒牽", 1, true), "R5 不在手邊：" .. far)
+	T.eq(island_animals.rope_state(goat), nil, "沒做成：羊身上沒有繩子")
+	T.eq(T.count(st, "island_items:rope"), 1, "沒做成：繩子還在身上")
+	T.check(vector.distance(st.obj:get_pos(), at0) < 0.5, "沒有走過去")
+	T.go(st, "山羊", "看到")
+	local w = T.act(st, { action = "lead", target = "山羊", with = { { "繩子", col = "身上" } } }, 60)
 	T.eq(w, "用繩子繫住了山羊，牽在手上", "牽起來")
 	T.eq(T.count(st, "island_items:rope"), 0, "繩子在羊身上")
 	T.eq(island_animals.led_by(st.id), goat, "世界記著是誰牽著")
 	T.check(table.concat(island_actors.snapshot(st)["身體"], "｜"):find("手上用繩子牽著一隻山羊", 1, true), "身體欄看得到")
-	T.eq(T.intent(st, { action = "lead", target = "山羊" }), "手上已經牽著山羊了", "一次只牽一隻")
+	local twice = T.act(st, { action = "lead", target = "山羊" })
+	T.check(twice:find("^手上已經牽著%[%d+%] 山羊了，沒牽$"), "一次只牽一隻：" .. twice)
 	-- 走三十公尺：羊跟著
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 60)
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 60)
 	T.sleep(2)
 	local d = vector.distance(goat.object:get_pos(), st.obj:get_pos())
 	T.check(d < 5, "羊跟在身邊（" .. d .. " 公尺）")
-	-- 拴：身邊沒有立著的東西拴不了；立一根木柱就行
-	T.eq(T.intent(st, { action = "lead", target = "拴起來" }), "身邊沒有立著、拴得住的東西", "沒東西可拴")
+	-- 拴：to 要寫拴在哪；寫的不是立著的東西照實講；立一根木柱、寫它的編號
+	T.eq(T.act(st, { action = "tether" }), "沒寫要拴哪一隻，沒拴", "R1 沒寫拴哪一隻")
+	T.eq(T.intent(st, { action = "tether", target = "山羊" }), "對象寫的是「山羊」，沒有編號，沒拴", "R2 寫名字")
+	T.eq(T.act(st, { action = "tether", target = "山羊" }), "沒寫要拴在哪裡，沒拴", "R8 沒寫拴在哪")
+	T.check(T.act(st, { action = "tether", target = "山羊", to = { "草地", col = "地勢" } }):find("不是立著、拴得住牲口的東西，沒拴", 1, true),
+		"拴在地上：R6")
 	local sp = vector.round(st.obj:get_pos())
 	core.set_node(vector.offset(sp, 1, 0, 0), { name = "island_nodes:wooden_post" })
-	w = T.intent(st, { action = "lead", target = "把羊拴在柱子上" }, 60)
-	T.eq(w, "把山羊拴在旁邊的木柱上了", "拴住")
+	w = T.act(st, { action = "tether", target = "山羊", to = { "木柱", col = "看到" } }, 60)
+	T.check(w:find("^把山羊拴在%[%d+%] 木柱上了$"), "拴住：" .. w)
 	T.eq(island_animals.rope_state(goat), "tether", "拴著")
 	T.eq(island_animals.led_by(st.id), nil, "手上沒有牽著了")
+	T.check(T.act(st, { action = "tether", target = "山羊", to = { "木柱", col = "看到" } }):find("可是牠不是手上牽著的牲口，沒拴", 1, true),
+		"拴著的不是手上牽著的：R6")
 	local tied = goat.object:get_pos()
 	T.roam(goat) -- 這一段要看的就是牠自己走動時走不出繩長
 	T.pass(6 * 3600, 120)
@@ -974,15 +993,24 @@ case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快�
 	T.still(goat)
 	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(snap:find("用繩子拴著", 1, true), "快照看得到拴著：" .. snap)
-	-- 放開：繩子回到手上
-	w = T.intent(st, { action = "lead", target = "放開山羊" }, 60)
+	-- 放開：繩子回到手上。寫得不對、不在手邊照實回報（拴著的羊在六小時裡走開了幾步也一樣：不走過去）
+	T.eq(T.act(st, { action = "release" }), "沒寫要放開哪一隻，沒放開", "R1 沒寫放開哪一隻")
+	T.eq(T.intent(st, { action = "release", target = "山羊" }), "對象寫的是「山羊」，沒有編號，沒放開", "R2 寫名字")
+	local far_goat = vector.distance(goat.object:get_pos(), st.obj:get_pos())
+	if far_goat >= island_refs.NEAR_M then
+		T.check(T.act(st, { action = "release", target = "山羊" }):find("伸手搆不到，沒放開$"), "R5 不在手邊")
+		T.eq(island_animals.rope_state(goat), "tether", "沒做成：還拴著")
+	end
+	T.go(st, "山羊", "看到")
+	w = T.act(st, { action = "release", target = "山羊" }, 60)
 	T.eq(w, "把山羊身上的繩子解下來，放開了", "放開")
 	T.eq(T.count(st, "island_items:rope"), 1, "繩子拿回來了")
 	T.eq(island_animals.rope_state(goat), nil, "羊身上沒有繩子")
+	T.check(T.act(st, { action = "release", target = "山羊" }):find("山羊身上沒有繩子，沒放開$"), "沒有繩子的放不開")
 	-- 野的牽不了
-	local deer = T.animal("deer", vector.offset(sp, 6, 0.5, 6))
-	w = T.intent(st, { action = "lead", target = "梅花鹿" })
-	T.check(w:find("不是養著的牲口", 1, true), "野生的牽不了：" .. w)
+	local deer = T.animal("deer", vector.offset(sp, 2, 0.5, 1))
+	w = T.act(st, { action = "lead", target = "梅花鹿", with = { { "繩子", col = "身上" } } })
+	T.check(w:find("不是養著的牲口，沒牽", 1, true), "野生的牽不了：" .. w)
 	-- 牲口死了，繩子掉在原地
 	island_animals.lead(goat, st.id)
 	local gp = goat.object:get_pos()
@@ -1002,18 +1030,27 @@ case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、�
 	T.sleep(1)
 	cow._cond = 1
 	T.eq(island_animals.milk_ready(cow), 0, "沒生過的沒有奶")
-	local w = T.intent(st, { action = "gather", target = "牛奶" })
-	T.check(w:find("沒有", 1, true), "沒有奶可擠：" .. w)
+	local MILK = T.method("gather:milk")
+	local w = T.act(st, { action = "gather", target = "水牛", with = MILK })
+	T.check(w:find("水牛身上現在沒有採得到的奶，沒採", 1, true), "沒有奶可擠：" .. w)
 	-- 生了小的：從這一天起有奶
 	local calf = island_animals.birth(cow, island_animals.SPECIES.buffalo)
 	T.check(calf and cow._milk_until, "生了小牛，母牛開始有奶")
+	if calf then
+		T.still(calf)
+	end
 	T.pass_days(1)
 	cow._cond = 1
 	T.check(math.abs(island_animals.milk_ready(cow) - 2) < 0.2, "一天漲兩公升（" .. island_animals.milk_ready(cow) .. "）")
-	w = T.intent(st, { action = "gather", target = "牛奶" }, 120)
-	T.eq(w, "身上沒有空的竹筒可以裝奶，沒有擠", "沒有竹筒")
+	-- 小牛也叫水牛：用母牛自己的號（拍一份快照，照牠的編號查）
+	island_actors.snapshot(st)
+	local cow_no = island_refs.tag(island_refs.peek(island_refs.key.animal(cow._id)))
+	w = T.act(st, { action = "gather", target = cow_no, with = MILK }, 120)
+	T.eq(w, "with 沒寫竹筒，沒採", "沒有竹筒：R9")
 	st.held[#st.held + 1] = { name = "island_items:bamboo_tube_empty", count = 3 }
-	w = T.intent(st, { action = "gather", target = "牛奶" }, 120)
+	T.check(T.act(st, { action = "gather", target = cow_no, with = MILK }, 120):find("^with 沒寫竹筒；身上的竹筒有"),
+		"身上有竹筒也要寫（Q3）")
+	w = T.act(st, { action = "gather", target = cow_no, with = { MILK, { "竹筒", col = "身上" } } }, 120)
 	T.check(w:find("裝滿了 2 個竹筒", 1, true) or w:find("裝滿了 1 個竹筒", 1, true), "擠奶：" .. w)
 	T.check(T.count(st, "island_items:bamboo_tube_buffalo_milk") >= 1, "牛奶入手")
 	T.check(island_animals.milk_ready(cow) < 0.3, "剛擠過，乳房是空的")
@@ -1033,5 +1070,72 @@ case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、�
 	if calf.object:get_pos() then
 		calf.object:remove()
 	end
+	T.remove(st)
+end)
+
+-- 放一隻、讓牠死，回傳牠的屍體（{ pos, rec, stage }）
+local function carcass_of(g, sp, dx, dz)
+	local le = island_animals.spawn_at(sp, vector.offset(g, dx, 0.5, dz), 1)
+	T.check(le, sp .. " 放得上去")
+	local t, at = island_clock.now(), le.object:get_pos()
+	island_animals.die(le, island_animals.SPECIES[sp], "被獵殺")
+	local best, bd
+	for _, c in ipairs(island_carcass.near(g, 14)) do
+		local d = vector.distance(c.pos, at)
+		if c.rec.sp == sp and c.rec.t >= t and (not bd or d < bd) then
+			best, bd = c, d
+		end
+	end
+	T.check(best, sp .. " 死了留下屍體")
+	return best
+end
+
+case("解體（D70）：target 寫那具屍體的編號、with 寫利器的編號；沒寫、寫名字、不在手邊、沒寫利器都照實回報不動手；扛在身上的動不了刀、不替他放下", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(-300, 360, 14)
+	for _, o in ipairs(core.get_objects_inside_radius(g, 40)) do
+		local le = o:get_luaentity()
+		if le and le._sp then
+			island_animals.remove(le)
+		end
+	end
+	local boar = carcass_of(g, "boar", 5, 0)
+	local st = T.actor(g, { { name = "island_items:knife", count = 1 } })
+	T.sleep(1)
+	local at0 = vector.new(st.obj:get_pos())
+	local function untouched(what)
+		T.eq(island_carcass.read(boar.pos).done_min, 0, what .. "：屍體上沒有進度")
+		T.check(vector.distance(st.obj:get_pos(), at0) < 0.5, what .. "：人沒有走過去")
+	end
+	T.eq(T.act(st, { action = "butcher" }), "沒寫要解體哪一具，沒動手", "R1 沒寫")
+	untouched("R1")
+	T.eq(T.intent(st, { action = "butcher", target = "山豬的屍體" }), "對象寫的是「山豬的屍體」，沒有編號，沒動手", "R2 寫名字")
+	untouched("R2")
+	local w = T.act(st, { action = "butcher", target = "山豬", with = { { "刀", col = "身上" } } })
+	T.check(w:find("伸手搆不到，沒動手", 1, true) and w:find(island_refs.xyz(boar.pos), 1, true), "R5 不在手邊：" .. w)
+	untouched("R5")
+	T.go(st, "山豬", "看到")
+	w = T.act(st, { action = "butcher", target = "山豬" })
+	T.check(w:find("^with 沒寫利器；身上的利器有 %[%d+%] 刀，沒動手$"), "R9 身上有刀也要寫：" .. w)
+	T.eq(island_carcass.read(boar.pos).done_min, 0, "R9：沒有進度")
+	w = T.act(st, { action = "butcher", target = "山豬", with = { { "刀", col = "身上" } } }, 120)
+	T.check(w:find("^解體了一陣山豬的屍體，得到"), "寫清楚了就動手：" .. w)
+	T.check(island_carcass.read(boar.pos).done_min > 0, "工記在屍體上")
+	T.check(island_items.wear_frac("island_items:knife", st.held[1].used) > 0, "磨的是寫的那一把刀")
+
+	-- 扛在身上的雞：照實講，不替他放下
+	local hen = carcass_of(g, "chicken", -3, 0)
+	st.carcass = island_carcass.take(hen.pos)
+	w = T.act(st, { action = "butcher", target = { "雞", col = "身上" } })
+	T.check(w:find("扛在身上，動不了刀，沒動手$"), "扛著的動不了刀：" .. w)
+	T.check(st.carcass ~= nil, "還扛在身上")
+	-- 活的動物不是屍體：R6
+	local crab = island_animals.spawn_at("crab", vector.offset(st.obj:get_pos(), 1, 0.5, 1), 1)
+	T.still(crab)
+	T.sleep(1)
+	w = T.act(st, { action = "butcher", target = "椰子蟹", with = { { "刀", col = "身上" } } })
+	T.check(w:find("可是牠不是動物的屍體，沒動手$"), "活的動物不能解體：" .. w)
+	island_animals.remove(crab)
+	st.carcass = nil
 	T.remove(st)
 end)

@@ -539,3 +539,24 @@ core.register_globalstep(function()
 		co = nil
 	end
 end)
+
+-- ======================================================================
+-- 【子任務 3 新增】
+-- ======================================================================
+-- 下一個動作、不等它做完（同 island_actors.apply_intent），target／to／with 寫名字就好、換成編號的規則同 T.act。
+-- 要看做到一半的樣子（追打的第一下、按著傷口的時候）用這個；回傳換好的 intent
+function T.start(st, intent)
+	local out = {}
+	for k, v in pairs(intent) do
+		out[k] = v
+	end
+	for _, field in ipairs({ "target", "to", "with" }) do
+		if out[field] ~= nil then
+			out[field] = to_no(st, out[field])
+		end
+	end
+	island_actors.snapshot(st) -- 他照的是這一份
+	T.body(st, "動作 " .. tostring(intent.action) .. " 之前")
+	island_actors.apply_intent(st, out)
+	return out
+end

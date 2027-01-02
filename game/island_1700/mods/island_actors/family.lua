@@ -78,6 +78,9 @@ local F = {
 	sleep_at = 0.6,           -- 睏到多少就睡（0–1）【假設】
 	follow_gap_m = 3,         -- 離跟著的大人超過這麼遠就跟上去（公尺）
 	follow_see_m = 24,        -- 大人在這麼近以內才跟得上（公尺；跟「一定看得到人」同一個距離）
+	-- 交孩子：兩個人要伸手搆得到（公尺；跟所有「伸手」的動作同一個數，refs.lua 的 NEAR_M）。
+	-- 以前寫死 4 m、又會先走過去；D70 之後不走過去，遠了照實回報
+	hand_over_m = island_refs.NEAR_M,
 	familiar_days = 30,       -- 在孩子身邊（聽得到說話的距離內）待過這麼多天的人，孩子會說話時認得【假設】
 	name_max_chars = 8,       -- 名字最多幾個字
 }
@@ -439,7 +442,7 @@ function island_family.hand_over(st, child, other)
 	st.act = { kind = "idle" }
 	local label, who = label_of(st, child), label_of(st, other)
 	local pos, op = island_actors.pos_of(st), island_actors.pos_of(other)
-	if not op or vector.distance(pos, op) > 4 then
+	if not op or vector.distance(pos, op) >= F.hand_over_m then
 		st.wake = who .. "走開了，孩子還在自己身上"
 	elseif other.act.kind == "sleep" then
 		st.wake = who .. "睡著了，孩子還在自己身上"
@@ -454,8 +457,9 @@ function island_family.hand_over(st, child, other)
 	end
 end
 
--- 對象欄講的是哪個孩子：先照自己記得的稱呼；沒有稱呼的用「孩子、嬰兒」這類字指——
--- 身上抱著的先，其次看得到的裡面最近的。mine＝只找自己抱著的
+-- 【相容，待收尾移除】對象欄照字講的是哪個孩子：先照自己記得的稱呼；沒有稱呼的用「孩子、嬰兒」這類字指——
+-- 身上抱著的先，其次看得到的裡面最近的（世界替他挑：D70 之前的做法）。mine＝只找自己抱著的。
+-- 只剩 perceive.lua 舊的分派（子任務 1）在叫；孩子是人，改成寫他的編號之後整段刪
 local CHILD_WORDS = { "孩子", "嬰兒", "幼兒", "小孩", "娃" }
 function island_family.find_child(st, text, mine)
 	if not text or text == "" then
@@ -745,8 +749,12 @@ local function nurse(child, carrier)
 end
 island_family.nurse = nurse
 
--- 把吃的、喝的餵給還不會自己拿的孩子（SPEC §4.3 give 的對象是孩子）。回傳「剛剛」那句
-function island_family.feed(st, child, itemname)
+-- 把吃的、喝的餵給還不會自己拿的孩子（SPEC §4.3 give 的對象是孩子）。回傳「剛剛」那句。
+-- what＝身上那一筆（island_refs.entry 解出來的，D70：餵的就是寫的那一行）；
+-- 【相容，待收尾移除】也收物品名（perceive.lua 舊的 give 分支還在傳名字）
+function island_family.feed(st, child, what)
+	local entry = type(what) == "table" and what or nil
+	local itemname = entry and entry.name or what
 	local label = label_of(st, child)
 	local years = island_actors.age_years(child)
 	if island_items.WATER_ITEM[itemname] then
@@ -768,7 +776,12 @@ function island_family.feed(st, child, itemname)
 	if years < F.solid_years then
 		return label .. "還太小，只會吃奶，餵不進去"
 	end
-	if not island_actors.take_from_held(st, itemname, 1) then
+	if entry then
+		if not island_refs.has_entry(st, entry) then
+			return island_actors.short_zh(itemname) .. "已經不在身上了，沒有給"
+		end
+		island_actors.take_entry(st, entry)
+	elseif not island_actors.take_from_held(st, itemname, 1) then
 		return "身上沒有那樣東西"
 	end
 	island_body.eat(child.body, food.kcal, food.ill_p, food.toxin_units)

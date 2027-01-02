@@ -4131,8 +4131,27 @@ case("穿上、脫下（SPEC §3.5.1「穿戴」）：穿上才算穿著；每�
 	local st = fake({ { name = I .. "leather_armor", count = 2 }, { name = I .. "iron_armor", count = 1 },
 		{ name = I .. "clothes", count = 1 }, { name = I .. "wooden_shield", count = 1 }, { name = I .. "knife", count = 1 } })
 	st.log, st.name = {}, "測試"
+	-- D70：target 寫身上那一行的編號。每次照現在身上的東西發號（穿著的與沒穿的分兩行，跟快照一樣）；
+	-- 這裡替角色寫下他會寫的那一行：穿上寫沒穿著的那一行、脫下寫穿著的那一行（沒有那一行就寫另一行）
+	local tags = {}
+	st.id, st.last_pos = st.id or 7, st.last_pos or vector.new(0, 0, 0) -- 身上的東西「在哪」＝這個人在哪
 	local function run(action, target)
-		island_actors.do_dress(st, target, action == "put_on")
+		local R = island_refs
+		local reg = R.begin()
+		local pick
+		for i, it in ipairs(st.held) do
+			local t = R.add(reg, { no = 100 + i, kind = "held", owner = st.id, name = it.name, worn = it.worn,
+				zh = island_actors.short_zh(it.name) })
+			if target ~= "" and t.zh == target then
+				local want = action == "take_off"
+				if not pick or (it.worn and true or false) == want then
+					pick = t
+				end
+			end
+		end
+		st.refs = reg
+		tags[target] = pick and R.tag(pick.no) or nil
+		island_actors.ACT[action](st, { action = action, target = pick and R.tag(pick.no) or target })
 		local secs = st.act.kind == "busy" and st.act.left or 0
 		if secs > 0 then
 			T.eq(st.act.effort, island_actors.EFFORT.dress, "穿脫有寫強度")
@@ -4144,9 +4163,11 @@ case("穿上、脫下（SPEC §3.5.1「穿戴」）：穿上才算穿著；每�
 	T.eq(island_actors.guard_of(st), nil, "做出來、拿到的一律沒穿")
 	T.eq(run("put_on", ""), "沒寫要穿戴哪一件，沒穿上", "沒寫哪一件：不替他挑")
 	T.eq(run("take_off", ""), "沒寫要脫下哪一件，沒脫下", "沒寫脫哪一件")
-	T.eq(run("put_on", "刀"), "刀不是穿戴在身上的東西，沒穿上", "不是穿戴的東西")
-	T.eq(run("take_off", "皮甲"), "皮甲帶在身上，沒有穿著", "沒穿著的脫不了")
-	local said, secs = run("put_on", "皮甲")
+	T.eq(run("put_on", "刀"), tags["刀"] .. " 刀在身上，可是它不是穿戴在身上的東西，沒穿上", "不是穿戴的東西")
+	local said = run("take_off", "皮甲")
+	T.eq(said, tags["皮甲"] .. " 皮甲帶在身上，沒有穿著，沒脫下", "沒穿著的脫不了")
+	local secs
+	said, secs = run("put_on", "皮甲")
 	T.eq(said, "穿上了皮甲", "穿上")
 	T.eq(secs, D.on_s, "穿上要 " .. D.on_s .. " 秒")
 	T.check(island_actors.guard_of(st).torso, "穿著的皮甲擋得到")
@@ -4155,7 +4176,8 @@ case("穿上、脫下（SPEC §3.5.1「穿戴」）：穿上才算穿著；每�
 	T.eq(run("put_on", "皮甲"), "身上已經穿著皮甲，皮甲沒穿上", "同一種的第二件也穿不上")
 	T.eq(run("put_on", "布衣"), "穿上了布衣", "不同層疊得起來")
 	T.eq(island_items.extra_clo(st.held), 0.47, "皮甲＋布衣的保暖加起來")
-	T.eq(run("put_on", "布衣"), "已經穿著布衣了", "已經穿著")
+	said = run("put_on", "布衣")
+	T.eq(said, tags["布衣"] .. " 布衣已經穿著了，沒穿上", "已經穿著（寫的是穿著的那一行）")
 	said, secs = run("put_on", "木盾")
 	T.eq(said .. secs, "舉起了木盾" .. D.hand_on_s, "舉盾是同一個動作，快得多")
 	T.eq(island_items.hands_busy(st.held), 1, "舉著佔一隻手")
@@ -4675,7 +4697,11 @@ case("編號：舊分派的橋（待子任務 1–3 移除）——編號翻成�
 	local none, why = R.legacy(st, { action = "give", target = "[99]", to = "[1]" })
 	T.eq(none, nil, "號不在輸入裡：不翻")
 	T.eq(why, "這一次的輸入裡沒有 [99]，東西沒給出去", "當場回報")
+	-- unyoke 已經登記在 island_actors.ACT（子任務 3）：這裡只驗橋本身的翻法，先拿掉登記再驗
+	local unyoke = island_actors.ACT.unyoke
+	island_actors.ACT.unyoke = nil
 	out = R.legacy(st, { action = "unyoke", target = "" })
+	island_actors.ACT.unyoke = unyoke
 	T.eq(out.action .. "/" .. out.target, "lead/卸下牛車", "unyoke 翻成舊的 lead 寫法")
 	out = R.legacy(st, { action = "drink", target = "溪水" })
 	T.eq(out.target, "溪水", "舊的名字寫法原樣交給舊分派（暫時還能動）")

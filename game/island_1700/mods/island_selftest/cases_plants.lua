@@ -143,19 +143,44 @@ case("摘果：摘苦楝子、採刺莓；摘過樹葉和灌叢換回沒果的�
 	T.check(seen:find("一棵樟樹（", 1, true), "樟樹只寫樹名：" .. seen)
 
 	local rubus = island_items.BUSH_SPECIES.rubus
-	local said = T.intent(st, { action = "gather", target = "刺莓" }, 200)
+	local BUSH, FRUIT = T.method("gather:bush"), T.method("gather:fruit")
+	-- 寫得不對：照實回報、什麼都不做（D70）——沒寫、寫名字、沒寫採哪一種、做法不是採集、不在手邊
+	local at0 = vector.new(st.obj:get_pos())
+	local function nothing_done(what)
+		T.eq(T.count(st, "island_items:fruit"), 0, what .. "：沒採到東西")
+		T.eq(core.get_node(bush).name, "island_nodes:bush_rubus_fruit", what .. "：刺莓叢還結著果")
+		T.check(vector.distance(st.obj:get_pos(), at0) < 0.5, what .. "：人沒有走開")
+	end
+	T.eq(T.act(st, { action = "gather", with = BUSH }), "沒寫要採哪一樣，沒採", "R1 沒寫採哪一樣")
+	nothing_done("R1")
+	T.eq(T.intent(st, { action = "gather", target = "刺莓", with = BUSH }), "對象寫的是「刺莓」，沒有編號，沒採", "R2 寫名字")
+	nothing_done("R2")
+	T.eq(T.act(st, { action = "gather", target = { "刺莓", col = "看到" } }), "沒寫要採哪一種，沒採", "沒寫採哪一種")
+	T.check(T.act(st, { action = "gather", target = { "刺莓", col = "看到" }, with = T.method("twine_fiber") }):find("不是採集的做法，沒採", 1, true),
+		"做法編號不是採集的")
+	local far = T.act(st, { action = "gather", target = { "刺莓", col = "看到" }, with = BUSH })
+	T.check(far:find("伸手搆不到，沒採", 1, true) and far:find(island_refs.xyz(bush), 1, true), "R5 不在手邊：回報它在哪：" .. far)
+	nothing_done("R5")
+
+	T.go(st, "刺莓", "看到")
+	local said = T.act(st, { action = "gather", target = { "刺莓", col = "看到" }, with = BUSH }, 200)
 	T.check(said and said:find("刺莓", 1, true), "採刺莓：" .. tostring(said))
 	T.eq(T.count(st, "island_items:fruit"), rubus.n, "得到刺莓")
 	T.eq(core.get_node(bush).name, "island_nodes:bush_rubus", "採過的那一叢換回沒果的樣子")
-	said = T.intent(st, { action = "gather", target = "刺莓" }, 60)
-	T.check(said and said:find("沒有採得到的", 1, true), "剛採過，沒得採：" .. tostring(said))
+	said = T.act(st, { action = "gather", target = { "刺莓", col = "看到" }, with = BUSH }, 60)
+	T.check(said and said:find("上現在沒有採得到的東西，沒採", 1, true), "剛採過，沒得採：" .. tostring(said))
 
-	said = T.intent(st, { action = "gather", target = "苦楝子" }, 200)
+	T.go(st, "苦楝", "看到")
+	said = T.act(st, { action = "gather", target = { "苦楝", col = "看到" }, with = FRUIT }, 200)
 	T.check(said and said:find("摘了苦楝子", 1, true), "摘苦楝子：" .. tostring(said))
 	T.eq(T.count(st, "island_items:melia_fruit"), melia.fruit.n, "得到苦楝子")
 	T.check(not looks_fruiting(mbase), "摘過的樹換回沒果的樣子")
-	said = T.intent(st, { action = "gather", target = "樟樹" }, 60)
-	T.check(said and said:find("上面現在沒有採得到的東西", 1, true), "樟樹沒東西可摘：" .. tostring(said))
+	T.go(st, "樟樹", "看到")
+	said = T.act(st, { action = "gather", target = { "樟樹", col = "看到" }, with = FRUIT }, 60)
+	T.check(said and said:find("樟樹上現在沒有採得到的果子，沒採", 1, true), "樟樹沒果可摘：" .. tostring(said))
+	-- 同一棵樹採哪一種寫做法編號：樟樹下撿枯枝
+	said = T.act(st, { action = "gather", target = { "樟樹", col = "看到" }, with = T.method("gather:deadwood") }, 200)
+	T.check(said and said:find("在樹下撿了枯枝", 1, true), "同一棵樹換一個做法編號＝撿枯枝：" .. tostring(said))
 
 	-- 吃：回報只有嘴裡嚐到的；毒進了肚子（之後怎麼發作在純計算案例驗）
 	T.eq(T.intent(st, { action = "eat", target = "苦楝子" }, 60), "吃了一把苦楝子，很苦", "吃苦楝子")
@@ -163,6 +188,40 @@ case("摘果：摘苦楝子、採刺莓；摘過樹葉和灌叢換回沒果的�
 	local guide = table.concat(island_actors.snapshot(st)["通則"] or {}, "｜")
 	T.check(not guide:find("毒", 1, true), "通則沒有告訴他有毒：" .. guide)
 	T.set_day(1)
+	T.remove(st)
+end)
+
+case("採地上的：target 寫「地勢」欄那一塊地的編號、with 寫做法編號——割茅草、撿石塊、沙灘撿貝殼；那塊地沒有這一種＝照實回報", function()
+	local g = T.flat(-440, 200, 10)
+	island_weather.force = { rate = 0, temp = 26, wind = 2 }
+	core.set_timeofday(0.5)
+	-- 西邊一格碎石地；東邊兩格沙、再過去是海（浪打得到的沙灘）
+	core.set_node(vector.offset(g, -1, -1, 0), { name = "island_nodes:gravel" })
+	for dx = 1, 2 do
+		core.set_node(vector.offset(g, dx, -1, 0), { name = "island_nodes:sand" })
+	end
+	for dx = 3, 5 do
+		for dz = -1, 1 do
+			core.set_node(vector.offset(g, dx, -1, dz), { name = "island_nodes:sea_water_source" })
+		end
+	end
+	local st = T.actor(g, {}, { weight = 120 })
+	T.sleep(1)
+	local said = T.act(st, { action = "gather", target = { "草地", col = "地勢" }, with = T.method("gather:thatch") }, 200)
+	T.check(said:find("割了茅草", 1, true), "腳下的草地割茅草：" .. said)
+	said = T.act(st, { action = "gather", target = { "碎石", col = "地勢" }, with = T.method("gather:stone") }, 200)
+	T.eq(said, "撿了石塊 2 塊", "西邊那一格碎石地撿石塊")
+	said = T.act(st, { action = "gather", target = { "沙", col = "地勢" }, with = T.method("gather:shell") }, 200)
+	T.eq(said, "在沙灘上撿了貝殼 6 斤", "東邊浪打得到的沙灘撿貝殼")
+	-- 那塊地上沒有這一種：照實講、不換一塊地
+	local stones = T.count(st, "island_items:stone")
+	said = T.act(st, { action = "gather", target = { "草地", col = "地勢" }, with = T.method("gather:stone") })
+	T.check(said:find("草地上現在沒有採得到的石塊，沒採", 1, true), "草地上撿石塊：照實回報：" .. said)
+	T.eq(T.count(st, "island_items:stone"), stones, "沒有替他改去碎石地撿")
+	-- 不是採得到東西的（身上的東西）：R6
+	said = T.act(st, { action = "gather", target = { "茅草", col = "身上" }, with = T.method("gather:thatch") })
+	T.check(said:find("在身上，可是它不是", 1, true) and said:find("，沒採", 1, true), "身上的茅草不是採的對象：" .. said)
+	island_weather.force = nil
 	T.remove(st)
 end)
 
