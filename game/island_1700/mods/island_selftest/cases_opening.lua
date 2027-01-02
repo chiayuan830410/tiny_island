@@ -6,6 +6,7 @@ local PREGEN_WAIT = core.settings:get_bool("island_opening_pregen", true) and 18
 
 -- 一船的貨箱裡現在有什麼：物品 id → 數量
 local CRATE_FIND_M = 20 -- 貨箱在登陸點四周多遠內找（公尺）
+local HEN_NEAR_M = 4    -- 「卸在貨箱旁」＝離貨箱多遠內（公尺）；程式放在 3 公尺的圈上
 local function crate_items(ship)
 	local at = { x = ship.x, y = 2, z = ship.z }
 	-- 找之前先把那一帶讀回記憶體：貨箱那一塊不一定是誰腳下的那一塊，人剛放上去、鎖定還沒生效的那一兩秒裡
@@ -188,6 +189,17 @@ case("開局放人：十個人站在岸外及腰的海水裡（頭上露天、�
 	local landed, err = island_opening.land(ship, plan, nil)
 	T.check(landed, "放人放貨：" .. tostring(err))
 	T.eq(#landed, 10, "十個人")
+	-- 牲口卸在哪要在放下去的這一步就量：沒有拴的雞照規則自己閒晃，測試的倍速下等兩秒就能走開十公尺以上
+	--（實測同一條在離箱 3、5、11 公尺都量到過，再遠一點就數不到）。量完當場站住（T.still），
+	-- 後面用這一船的檢查不跟著牠走到哪而變——這是測試的做法，世界裡的雞照舊自己走
+	local hens = {}
+	for _, o in ipairs(core.get_objects_inside_radius(select(2, crate_items(ship)), HEN_NEAR_M)) do
+		local le = o:get_luaentity()
+		if le and le._sp == "chicken" then
+			hens[#hens + 1] = le
+			T.still(le)
+		end
+	end
 	T.sleep(2)
 	local me = landed[1]
 	local pos = me.obj:get_pos()
@@ -217,12 +229,12 @@ case("開局放人：十個人站在岸外及腰的海水裡（頭上露天、�
 	local crate_at = island_opening.layout(ship)
 	T.eq(cpos.x .. "," .. cpos.z, crate_at.x .. "," .. crate_at.z, "貨箱在原本那一格")
 	T.check(not island_actors.SEAW[core.get_node(vector.offset(cpos, 0, -1, 0)).name], "貨箱在乾地上")
-	local hens = 0
-	for _, o in ipairs(core.get_objects_inside_radius(cpos, 12)) do
-		local le = o:get_luaentity()
-		hens = hens + ((le and le._sp == "chicken") and 1 or 0)
+	T.eq(#hens, 2, "兩隻雞卸在貨箱旁（沙灘上），不在海裡")
+	for _, le in ipairs(hens) do
+		local hp = le.object:get_pos()
+		T.check(vector.distance(hp, cpos) <= HEN_NEAR_M and not island_actors.SEAW[core.get_node(hp).name],
+			"雞還在卸下的地方、不在海裡：" .. core.pos_to_string(hp))
 	end
-	T.eq(hens, 2, "兩隻雞卸在貨箱旁（沙灘上），不在海裡")
 
 	-- 前面的案例已經把時鐘撥過好幾年；年紀＝上船時的 27 歲＋登島後過了幾年
 	local age = 27 + island_clock.years_since_landing()
