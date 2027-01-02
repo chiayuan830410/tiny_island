@@ -252,13 +252,21 @@ end)
 local SEA_X, SEA_Z = 3208, 8  -- 遠離島的海上（沒有動物會鎖到）、生成單位的正中央（隔壁生成時不會順手把這一柱讀回來）
 local SEA_STEP = 4000         -- 每試一次換一片沒生成過的海（公尺）
 local SEA_FLOOR_Y = 100       -- 海上沒有地面：自己放一塊石頭當地面
-local SEA_AGE_S = 24          -- 那一柱先閒置多久（秒）：期限 29 秒、每 2.95 秒檢查一次，再過一到兩次檢查就被卸
-local SEA_SLOW_W = { 960, 1440 } -- 那一大片海的邊長（公尺）；生成得太快（那一柱還沒被卸就全部回報完）就加大再試
+local SEA_AGE_S = 24          -- 那一柱先閒置多久（秒，從要它的那一刻算）：期限 29 秒、每 2.95 秒檢查一次，再過一到兩次檢查就被卸
+-- 那一大片海只要比那一柱剩下的壽命（約 5～8 秒）生成得久就夠，但不能久過等地形的期限（T.emerge 的 120 秒）。
+-- 要多久跟機器多忙成正比（實測邊長 960：機器平常 19 秒、限 0.3 顆 CPU 79 秒、限 0.2 顆 CPU 超過 120 秒逾時；2027-01-02 同時跑三四組完整測試時也是這樣逾時），
+-- 所以邊長不寫死：先用小的試，太快（那一柱還沒被卸就全部回報完）就照這一次量到的生成速度，挑預計生成 SEA_TARGET_S 秒的邊長再試
+local SEA_FIRST_W = 480       -- 第一次的邊長（公尺）：實測平常 6 秒、限 0.2 顆 CPU 39 秒、限 0.15 顆 64 秒
+local SEA_MAX_W = 1440        -- 邊長上限（公尺）
+local SEA_GROW_MIN = 1.5      -- 再試時邊長至少放大幾倍（量到的時間含固定開銷、偏長，單靠估的可能一直挑太小）
+local SEA_TARGET_S = 30       -- 再試時挑預計生成多久的（秒）：約為 8 秒與 120 秒的幾何平均，兩邊各留約四倍的餘裕
+local SEA_TRIES = 4           -- 最多試幾次；到了上限還是太快就放棄（報錯，不是當成通過）
 local COLUMN_Y = { -20, 170 } -- T.ground 要的高度範圍
 
 case("重現根因：emerge 先回報「已在記憶體」的區塊，其餘還沒生成完就閒置期滿被卸掉；找地面照樣找得到", function()
 	local real_emerge_area = core.emerge_area
-	for i, w in ipairs(SEA_SLOW_W) do
+	local w, tried = SEA_FIRST_W, {}
+	for i = 1, SEA_TRIES do
 		local x, z = SEA_X + (i - 1) * SEA_STEP, SEA_Z
 		local col_min, col_max = { x = x, y = COLUMN_Y[1], z = z }, { x = x, y = COLUMN_Y[2], z = z }
 		local function column_in_memory()
@@ -269,10 +277,13 @@ case("重現根因：emerge 先回報「已在記憶體」的區塊，其餘還�
 			end
 			return true
 		end
+		-- 閒置時間從那一柱生成的那一刻起算，不是從回報完起算：機器忙時那一柱要好幾秒才全部生成完，
+		-- 從回報完再睡滿 SEA_AGE_S，先生成的那幾塊已經過了 29 秒被卸掉。所以從要它的那一刻算
+		local t_req = core.get_us_time()
 		T.emerge(col_min, col_max, function()
 			core.set_node({ x = x, y = SEA_FLOOR_Y, z = z }, { name = "island_nodes:stone" })
 		end)
-		T.sleep(SEA_AGE_S)
+		T.sleep(math.max(0, SEA_AGE_S - (core.get_us_time() - t_req) / 1e6))
 		T.check(column_in_memory(), "那一柱閒置期滿之前還在記憶體裡")
 
 		-- 以下到 T.ground 為止在同一步裡排進佇列：先一小塊墊檔（生成線程各拿一塊就卡在等這一步結束，
@@ -301,14 +312,21 @@ case("重現根因：emerge 先回報「已在記憶體」的區塊，其餘還�
 		end
 		if gone_at_done then
 			T.eq(g.y, SEA_FLOOR_Y + 1, "那一柱被卸掉之後，地面還是找得到")
-			core.log("action", ("[selftest] 　重現到根因：emerge 回報全部完成時（%.1f 秒後）那一柱已經被卸掉")
-				:format((core.get_us_time() - t0) / 1e6))
+			core.log("action", ("[selftest] 　重現到根因：emerge 回報全部完成時（邊長 %d 的海，%.1f 秒後）那一柱已經被卸掉")
+				:format(w, (core.get_us_time() - t0) / 1e6))
 			return
 		end
-		core.log("action", ("[selftest] 　邊長 %d 的海 %.1f 秒就生成完，那一柱還沒被卸；加大再試")
-			:format(w, (core.get_us_time() - t0) / 1e6))
+		local secs = (core.get_us_time() - t0) / 1e6
+		tried[#tried + 1] = ("邊長 %d：%.1f 秒"):format(w, secs)
+		core.log("action", ("[selftest] 　邊長 %d 的海 %.1f 秒就生成完，那一柱還沒被卸；加大再試"):format(w, secs))
+		if w >= SEA_MAX_W then
+			break
+		end
+		-- 生成的量跟面積成正比：照這一次的速度，挑預計要 SEA_TARGET_S 秒的邊長
+		local want = w * math.sqrt(SEA_TARGET_S / math.max(secs, 0.1))
+		w = math.floor(math.min(SEA_MAX_W, math.max(want, w * SEA_GROW_MIN)))
 	end
-	error("沒有排到「回報完成時那一柱已被卸掉」，沒有重現到根因", 0)
+	error("沒有排到「回報完成時那一柱已被卸掉」，沒有重現到根因（" .. table.concat(tried, "、") .. "）", 0)
 end)
 
 -- 第二個洞：兩個要求落在同一個生成單位，慢一步的那個被引擎回報「取消」、照樣算完成，
