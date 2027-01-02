@@ -997,10 +997,12 @@ function island_family.feelings(st)
 end
 
 -- 別人眼裡 st 抱著誰（用看的人自己的叫法）
-function island_family.carrying_text(viewer, st)
+-- tag_of(c)（可省）＝那個孩子的編號怎麼印（「[41] 」）：別人抱著的孩子那一行也印孩子的號，
+-- 旁人才指得到他（替他取名、餵他；Ken 2027-01-02 定）
+function island_family.carrying_text(viewer, st, tag_of)
 	local out = {}
 	for _, c in ipairs(carried_list(st)) do
-		out[#out + 1] = label_of(viewer, c) .. (c.crying and "（在哭）" or c.act.kind == "sleep" and "（睡著）" or "")
+		out[#out + 1] = (tag_of and tag_of(c) or "") .. label_of(viewer, c) .. (c.crying and "（在哭）" or c.act.kind == "sleep" and "（睡著）" or "")
 	end
 	return #out > 0 and ("抱著" .. table.concat(out, "、")) or nil
 end

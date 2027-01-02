@@ -1005,8 +1005,7 @@ core.after(20, function()
 end)
 
 -- 動作的落地函式（D70）：動作名 → function(st, intent)。每個動作在**自己的檔案**登記；
--- intent 是模型寫的原樣（欄位裡是編號），用 island_refs.query 解。登記了的動作不再經過舊的照名字認對象的分派
--- （perceive.lua dispatch、island_refs.legacy）。全部動作登記完之後，dispatch 只剩查這張表
+-- intent 是模型寫的原樣（欄位裡是編號），用 island_refs.query 解。分派（perceive.lua dispatch）只查這張表
 island_actors.ACT = {}
 dofile(core.get_modpath("island_actors") .. "/refs.lua") -- 編號（SPEC §4.2、§4.3；D70）：快照與每個動作都用，要最先載入
 dofile(core.get_modpath("island_actors") .. "/names.lua")
@@ -1021,7 +1020,6 @@ dofile(core.get_modpath("island_actors") .. "/mine.lua")
 dofile(core.get_modpath("island_actors") .. "/smelt.lua")
 dofile(core.get_modpath("island_actors") .. "/husbandry.lua")
 dofile(core.get_modpath("island_actors") .. "/perceive.lua")
-dofile(core.get_modpath("island_actors") .. "/identify.lua")
 dofile(core.get_modpath("island_actors") .. "/fight.lua")
 dofile(core.get_modpath("island_actors") .. "/dress.lua")
 dofile(core.get_modpath("island_actors") .. "/aid.lua")

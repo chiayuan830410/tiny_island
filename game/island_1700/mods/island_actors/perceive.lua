@@ -189,7 +189,6 @@ local function go_beside(st, pos, p, kinds, zh, then_act)
 		end
 	end })
 end
-island_actors.go_beside = go_beside
 
 
 -- 是不是「地」：站得住、而且不是樹（樹和葉子不算地形）
@@ -757,31 +756,6 @@ local function known_spot(st, pos, kind)
 	end
 	return m and { pos = m, seen = false, zh = s.zh }
 end
-island_actors.known_spot = known_spot
-
--- 喝水、裝水要走向的水：看得到的淡水（溪、井）先，再來記得的淡水；
--- sea＝都沒有時看得到的海水也算（只有喝水用，SPEC §4.3 喝水的順序）。
--- 回傳 where, 方塊種類, 叫法（「水」「井」）；都沒有＝nil, nil, nil, gone（見 known_spot）
-local FRESH_ORDER = { { "fresh", "FRESH", "水" }, { "well", "WELL", "井" } }
-function island_actors.water_to_go(st, pos, sea)
-	local memo, gone
-	for _, k in ipairs(FRESH_ORDER) do
-		local w, g = known_spot(st, pos, k[1])
-		gone = gone or g
-		if w and w.seen then
-			return w, island_actors[k[2]], k[3]
-		end
-		memo = memo or (w and { w, island_actors[k[2]], k[3] })
-	end
-	if memo then
-		return memo[1], memo[2], memo[3]
-	end
-	local w = sea and known_spot(st, pos, "sea")
-	if w then
-		return w, island_actors.SEAW, "水"
-	end
-	return nil, nil, nil, gone
-end
 
 -- 遠處的地形大目標（SPEC §4.2 遠處的地形）：山頂、湖、海、沙灘、樹林、溪。
 -- 在哪、多大由 mapgen 的算式給（island_mapgen.landmarks），不載入地圖；看不看得到照樣問 island_sight。
@@ -893,7 +867,6 @@ function island_actors.snapshot(st)
 	local function thing(kind, no, zh, p, extra)
 		local t = extra or {}
 		t.kind, t.no, t.zh, t.pos = kind, no, zh, p
-		t.legacy = t.legacy or zh -- 舊分派認的叫法（island_refs.legacy；待子任務 1–3 移除）
 		return t
 	end
 	-- 一格一樣的東西（樹、構件、井、礦…）：那一格的號；格子裡換了一類東西就是新的號
@@ -907,10 +880,10 @@ function island_actors.snapshot(st)
 	-- 只有世界知道）。不能印它本來的號：遠遠一個「人」掛著阿福的號，等於沒看清臉就知道是誰。
 	-- 認出來、看不到了，暫時號就作廢（下面只留這一份快照裡還在的）
 	local far_nos, far_now = st.far_nos or {}, {}
-	local function far_ref(sub, zh, p, legacy)
+	local function far_ref(sub, zh, p)
 		far_nos[sub] = far_nos[sub] or Rf.fresh()
 		far_now[sub] = far_nos[sub]
-		return thing("far", far_nos[sub], zh, p, { legacy = legacy })
+		return thing("far", far_nos[sub], zh, p)
 	end
 	-- 這一份快照裡已經有主的「地上那一堆」的號（同一格、同一種有兩堆疊不起來時，第二堆另外一個號）
 	local heap_taken = {}
@@ -935,8 +908,7 @@ function island_actors.snapshot(st)
 				t = thing("stored", it.no or Rf.no(Rf.key.stored(store.no, it.name)),
 					island_items.label(it.name, it.used, it.hw), store.pos, {
 						name = it.name, count = 0, tool = it.no ~= nil, store = store.pos, store_zh = store.zh,
-						on = store.on or "裡", site = is_site, col = store.zh .. (store.on or "裡"),
-						legacy = island_actors.item_zh(it.name) })
+						on = store.on or "裡", site = is_site, col = store.zh .. (store.on or "裡") })
 				by[k] = t
 				order[#order + 1] = t
 			end
@@ -1031,7 +1003,15 @@ function island_actors.snapshot(st)
 					doing = "在哭"
 				end
 				-- 抱著誰、肚子看不看得出來（SPEC §4.2、§4.7）
-				local carrying, belly = island_family.carrying_text(st, other), island_family.belly(other)
+				-- 他抱著的孩子各印自己的號（D29：抱著的是觀察者自己時不會走到這裡——自己抱著的印在「身上」欄）
+				local kids = {}
+				local carrying = island_family.carrying_text(st, other, function(c)
+					local kid_zh = st.known[c.id] or island_family.stranger_word(c)
+					local kt = thing("person", Rf.no(Rf.key.person(c.id)), kid_zh, op, { id = c.id, col = "看到", line = kid_zh })
+					kids[#kids + 1] = kt
+					return Rf.tag(kt.no) .. " "
+				end)
+				local belly = island_family.belly(other)
 				if carrying or island_family.is_small(other) then
 					gkeys_people = true
 				end
@@ -1044,7 +1024,7 @@ function island_actors.snapshot(st)
 					.. "，" .. sight_dist(d) .. "）" .. doing .. (looks and ("，看起來" .. looks) or ""), op,
 					st.known[other.id] and { who } or { who, "陌生人" }, nil, Sg.PRI_PERSON,
 					thing("person", Rf.no(Rf.key.person(other.id)), who, op,
-						{ id = other.id, legacy = st.known[other.id] or "陌生人" }))
+						{ id = other.id }), #kids > 0 and kids or nil)
 			elseif lvl == Sg.RECOGNIZE then
 				-- 看得出是個人、看不出是誰（認識的人也一樣）；往哪邊走看得出來，樣子看不出來
 				sight["person_far"] = "遠處的人"
@@ -1143,7 +1123,6 @@ function island_actors.snapshot(st)
 		if lvl >= Sg.RECOGNIZE then
 			listed = listed + 1
 			local kind, names, zh
-			-- 舊的代號「樹#x,z」：快照不再印（由編號取代），只留給舊分派認（island_refs.legacy；待子任務 1 移除）
 			local code = string.format("樹#%d,%d", p.x, p.z)
 			if core.get_item_group(core.get_node(p).name, "bamboo") > 0 then
 				kind, zh = "一叢竹子", "竹子"
@@ -1161,7 +1140,7 @@ function island_actors.snapshot(st)
 				gkeys[#gkeys + 1] = "tree"
 			end
 			saw(d, kind .. "（" .. dir_word(p.x - pos.x, p.z - pos.z) .. "，" .. sight_dist(d) .. "）",
-				p, names, kind, nil, cell_thing("tree", zh, p, { legacy = code }))
+				p, names, kind, nil, cell_thing("tree", zh, p))
 		end
 	end
 
@@ -1242,7 +1221,7 @@ function island_actors.snapshot(st)
 						.. "（" .. dir_word(op.x - pos.x, op.z - pos.z) .. sight_dist(d) .. "）", op,
 						{ label, island_actors.item_zh(iname) }, sight[iname], nil,
 						thing("drop", tool and tool_no or Rf.heap_no(le, dkey, heap_taken), label, op,
-							{ name = iname, count = cnt, tool = tool, legacy = island_actors.item_zh(iname) }))
+							{ name = iname, count = cnt, tool = tool }))
 				elseif lvl >= Sg.DETECT then
 					far_thing(op, d, false, dkey)
 				end
@@ -1480,7 +1459,7 @@ function island_actors.snapshot(st)
 			local lno = lm.key == "sea" and Rf.no("sea") or lm.key == "stream" and Rf.zone_no("fresh", lp)
 				or Rf.no(Rf.key.landmark(lm.key, lp))
 			local lt = Rf.add(reg, thing(lm.key == "sea" and "water" or lm.key == "stream" and "water" or "landmark",
-				lno, LANDMARK_ZH[lm.key], lp, { col = "遠處", recalled = true, legacy = LANDMARK_NAMES[lm.key][1] }))
+				lno, LANDMARK_ZH[lm.key], lp, { col = "遠處", recalled = true }))
 			lt.line = LANDMARK_ZH[lm.key] .. "在" .. dir_word(lm.x - pos.x, lm.z - pos.z) .. "，" .. sight_dist(d)
 			land_txt[#land_txt + 1] = Rf.line(lt, lt.line)
 			-- 「遠處」欄的每一行也登記：走路的對象寫它就朝那裡走（SPEC §4.2「走路都認得」）
@@ -1499,7 +1478,7 @@ function island_actors.snapshot(st)
 		local fzh = (core.registered_nodes[core.get_node(fire).name] or {})._fire_zh
 		saw(d, "有" .. (fzh or "一堆火") .. "在" .. dir_word(fire.x - pos.x, fire.z - pos.z) .. sight_dist(d)
 			.. (fzh and "" or ("，" .. island_nodes.fire_size_zh(fire))), fire, { "火" }, "火", nil,
-			cell_thing("fire", fzh or "火", fire, { legacy = "火" }))
+			cell_thing("fire", fzh or "火", fire))
 	end
 	-- 延燒中的火（SPEC §3.5.4）：只講在哪、燒的是什麼
 	if wild then
@@ -1507,7 +1486,7 @@ function island_actors.snapshot(st)
 		gkeys[#gkeys + 1] = "wildfire"
 		saw(wild.d, dir_word(wild.pos.x - pos.x, wild.pos.z - pos.z) .. sight_dist(wild.d)
 			.. "有一片火在燒，燒的是" .. table.concat(wild.fuels, "、"), wild.pos, { "火" }, "火", nil,
-			thing("fire", Rf.zone_no("wildfire", wild.pos), "一片火", wild.pos, { legacy = "火" }))
+			thing("fire", Rf.zone_no("wildfire", wild.pos), "一片火", wild.pos))
 	end
 	local said = {}
 	for _, f in ipairs(fires_far) do
@@ -1552,7 +1531,7 @@ function island_actors.snapshot(st)
 		knew(d < NEAR_M and "我們的貨箱就在旁邊"
 			or ("我們的貨箱在" .. dir_word(st.crate.x - pos.x, st.crate.z - pos.z) .. "，" .. far_word(d)),
 			st.crate, { "我們的貨箱", "貨箱" }, nil,
-			thing("crate", Rf.cell_known(st.crate, "crate"), "我們的貨箱", st.crate, { legacy = "貨箱" }))
+			thing("crate", Rf.cell_known(st.crate, "crate"), "我們的貨箱", st.crate))
 	elseif st.origin then
 		knew("上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
 			.. far_word(vector.distance(pos, st.origin)), st.origin, { "上岸的地方" }, nil,
@@ -1646,7 +1625,7 @@ function island_actors.snapshot(st)
 		else
 			knew("最後看到" .. fs.zh .. "是在" .. dir_word(fs.x - pos.x, fs.z - pos.z)
 				.. "，" .. far_word(d), fs, { fs.zh, "火" }, "最後看到" .. fs.zh .. "的地方",
-				fs.no and thing("fire", fs.no, fs.zh, { x = fs.x, y = fs.y, z = fs.z }, { legacy = "火" }) or nil)
+				fs.no and thing("fire", fs.no, fs.zh, { x = fs.x, y = fs.y, z = fs.z }) or nil)
 		end
 	end
 	if #places == 0 then
@@ -1727,8 +1706,7 @@ function island_actors.snapshot(st)
 				local note = island_items.worn_note(it) -- 穿戴類的註明穿著沒有（SPEC §3.5.1「穿戴」）
 				t = thing("held", tool and it.no or Rf.no(Rf.key.held(me_no, it.name, it.worn)),
 					label, pos, { name = it.name, owner = st.id, tool = tool, worn = it.worn and true or nil, count = 0,
-						col = "身上", label = note and (label .. "〔" .. note .. "〕") or label,
-						legacy = island_actors.item_zh(it.name) })
+						col = "身上", label = note and (label .. "〔" .. note .. "〕") or label })
 				by[k] = t
 				order[#order + 1] = t
 			end
@@ -1754,7 +1732,7 @@ function island_actors.snapshot(st)
 		local tags = {}
 		for _, c in ipairs(island_family.carried(st)) do
 			local t = Rf.add(reg, thing("person", Rf.no(Rf.key.person(c.id)), st.known[c.id] or island_family.stranger_word(c),
-				nil, { id = c.id, col = "身上", line = carrying, legacy = st.known[c.id] or "孩子" }))
+				nil, { id = c.id, col = "身上", line = carrying }))
 			tags[#tags + 1] = Rf.tag(t.no)
 		end
 		held[#held + 1] = table.concat(tags, " ") .. " " .. carrying
@@ -1792,7 +1770,7 @@ function island_actors.snapshot(st)
 	end
 	-- 「自己」欄（SPEC §4.2）：初始事實。沒有這些資料的（測試假人）就沒有這一欄
 	-- 第一行印自己的編號與腳下那一格（SPEC §4.2「自己」欄，D70）：替自己止血寫它；擺、挖、生火要算落點，得知道自己在哪
-	local self_t = Rf.add(reg, thing("self", me_no, "自己", pos, { id = st.id, col = "自己", legacy = "自己" }))
+	local self_t = Rf.add(reg, thing("self", me_no, "自己", pos, { id = st.id, col = "自己" }))
 	local me
 	if not st.sex then
 		me = { Rf.line(self_t, st.name or "") } -- 沒有這些資料的（測試假人）只有這一行

@@ -26,7 +26,7 @@
 --   R.add(reg, thing)        → thing（登記進 reg；thing.no 要先有）
 --   R.adopt(st)              → 新的決定落地時叫：st.refs＝他這一次輸入的登記表（st.refs_seen）
 --   thing＝{ no=, kind=（R.KIND 的鍵）, zh=（回報裡叫它什麼）, pos=（登記時的位置，整數）, col=（快照哪一欄）,
---            line=（那一行的字）, 其餘照 kind：id／name／count／owner／store／cls／recalled／label／legacy }
+--            line=（那一行的字）, 其餘照 kind：id／name／count／owner／store／cls／recalled／label }
 --
 -- 【把動作欄位解成東西】一個動作的標準寫法（照抄）：
 --   local q = island_refs.query(st, intent, "drink")
@@ -60,7 +60,7 @@
 -- 【回報句】R.say.*（純字串函式；q 的方法會自己叫，別的檔不要自己拼）——清單見 R.say 的註解
 -- 【做法編號】R.method_no(id)／R.method_tag(id)／R.method_of(n)／R.recipe_tag(recipe)
 -- 【給人看】R.describe(st, text)：把「[214]」翻成「[214] 貨箱」（觀察者面板、儀表板、紀錄用）
--- 【舊路徑】R.LEGACY_NAMES、R.legacy(st, intent)：見檔尾。改好的動作登記在 island_actors.ACT（init.lua），就不再經過舊路徑
+-- 每個動作登記在 island_actors.ACT（init.lua）：分派把模型寫的原樣交給它，它用上面這幾個解
 
 island_refs = {}
 local R = island_refs
@@ -579,6 +579,10 @@ function S.absent(no, undone)
 	return "這一次的輸入裡沒有 " .. R.tag(no) .. "，" .. undone
 end
 -- R4 落地時東西已經不在：「[531] 枝柴已經不在 (-1, 6, 440) 了，沒拿」
+-- 「[530] 火已經熄了，沒添柴」
+function S.fire_out(thing, undone)
+	return name_of(thing) .. "已經熄了，" .. undone
+end
 function S.gone(thing, undone)
 	return name_of(thing) .. "已經不在" .. (thing.pos and (" " .. R.xyz(thing.pos) .. " ") or "那裡") .. "了，" .. undone
 end
@@ -862,6 +866,14 @@ local function things_of(q, field)
 		if not thing then
 			return miss(q, S.absent(no, undone_of(q)))
 		end
+		-- 快照上是一堆火、現在那一格已經不是火：照實講它熄了（每個動作、每一欄同一句；
+		-- 不講成「不是燒著的火」「不是這個動作用得上的東西」——他寫的時候它確實是火）
+		if thing.kind == "fire" and thing.cls and not thing.recalled then
+			local name = core.get_node(thing.pos).name
+			if name ~= "ignore" and core.get_item_group(name, "fire") == 0 then
+				return miss(q, S.fire_out(thing, undone_of(q)))
+			end
+		end
 		if not R.where(thing, q.st) then
 			return miss(q, S.gone(thing, undone_of(q)))
 		end
@@ -1107,120 +1119,6 @@ function R.gloss(st, intent)
 	for _, field in ipairs({ "target", "to", "with" }) do
 		if trim(intent[field]) ~= "" then
 			out[field] = R.describe(st, intent[field])
-		end
-	end
-	return out
-end
-
--- ======================================================================
--- 舊路徑（待子任務 1–3 移除）
--- ======================================================================
--- R.LEGACY_NAMES＝true：動作的分派還是舊的「用名字認對象、自動走過去」（perceive.lua dispatch 以下、actions.lua…）。
--- 在它們一個一個改成 island_refs.query 之前，這裡把新寫法翻成舊分派看得懂的名字，兩種寫法同時能用：
---   · 欄位裡的編號先照這一次輸入查（不在輸入裡＝R3、東西不在了＝R4，當場回報、不執行），
---     再換成那樣東西的舊叫法（thing.legacy）交給舊分派；
---   · count 接在對象後面（舊分派從對象欄讀數字）、at 換成方位詞、text 放回對象欄（write）、
---     做#n 換成做法的名字、tether／release／yoke／unyoke 換成 lead 加上舊的關鍵字。
--- 翻成名字之後，同名的東西舊分派還是會挑最近的——精確照編號做，要等那個動作改成 query。
--- 每個動作改成 query 之後，在**它自己的檔案**登記 `island_actors.ACT.動作名 = function(st, intent) … end`
--- （不用來改這個檔，也不用改 perceive.lua）：登記了的動作，分派把模型寫的原樣（編號）直接交給它，
--- 不經過這裡、也不經過舊的照名字認對象的分支。全部登記完之後刪這一段與 R.legacy 的呼叫（perceive.lua dispatch 開頭）。
-R.LEGACY_NAMES = true
--- 走路已經自己認編號與座標（R.walk_goal），不翻
-local NOT_BRIDGED = { walk = true }
-
--- 新動作名 → 舊的 lead 對象怎麼寫（husbandry.lua、cart.lua 認這幾個字）
-local LEGACY_LEAD = {
-	tether = function(t) return "拴 " .. t end,
-	release = function(t) return "放開 " .. t end,
-	yoke = function() return "牛車" end,
-	unyoke = function() return "卸下牛車" end,
-}
--- at → 方位詞：只翻得了緊鄰的四個方向與正上方（舊的放置、就地砌只認這幾個）
-local function legacy_dir(from, p)
-	local dx, dy, dz = p.x - math.floor(from.x + 0.5), p.y - math.floor(from.y + 0.5), p.z - math.floor(from.z + 0.5)
-	if dx == 0 and dz == 0 then
-		return dy > 0 and "上面" or ""
-	end
-	if math.abs(dx) >= math.abs(dz) then
-		return dx > 0 and "東邊" or "西邊"
-	end
-	return dz > 0 and "南邊" or "北邊"
-end
-
--- 回傳 舊分派用的意圖（新的一份 table，原本那份不動）；做不成＝nil, 回報句
-function R.legacy(st, intent)
-	local name = intent.action or ""
-	if intent.bridged or not R.LEGACY_NAMES or NOT_BRIDGED[name] or island_actors.ACT[name] then
-		return intent
-	end
-	local out = {}
-	for k, v in pairs(intent) do
-		out[k] = v
-	end
-	out.bridged = true
-	local act = intent.action or ""
-	local q = R.query(st, intent, act)
-	do
-		for _, field in ipairs({ "target", "to", "with" }) do
-			local text = trim(intent[field])
-			local nos, rest = R.parse_nos(text)
-			if #nos > 0 then
-				local list = things_of(q, field)
-				if not list then
-					return nil, q.err
-				end
-				local names = {}
-				for i, thing in ipairs(list) do
-					names[i] = thing.legacy or thing.zh or ""
-					-- 容器裡的東西：舊分派從對象欄的字認「哪個容器裡的」（「貨箱裡的米」「竹架上的魚」）
-					if thing.kind == "stored" and not thing.site and field == "target" then
-						names[i] = (thing.store_zh or "貨箱") .. (thing.on or "裡") .. "的" .. names[i]
-					end
-				end
-				out[field] = trim(table.concat(names, " ") .. " " .. rest)
-				out.refs = out.refs or {}
-				out.refs[field] = list
-			end
-		end
-		local n = R.parse_method(intent.target) or R.parse_method(intent.with)
-		if n then
-			local m = R.method_of(n)
-			if not m then
-				return nil, S.no_method("做#" .. n, q.A.undone)
-			end
-			out.method = m
-			if R.parse_method(intent.target) then
-				out.target = m.zh
-			else
-				out.with = nil
-				out.target = trim((out.target or "") .. " " .. m.zh)
-			end
-		end
-		if LEGACY_LEAD[act] then
-			out.action, out.target = "lead", LEGACY_LEAD[act](out.target or "")
-		end
-		-- 放下：to 寫的是容器（貨箱、箱籃架櫃、牛車、窯…）＝舊分派的「放進…」，寫在對象欄
-		local into = act == "put_down" and out.refs and out.refs.to and out.refs.to[1]
-		if into and into.kind ~= "person" and into.kind ~= "self" then
-			out.target = trim((out.target or "") .. " 放進" .. (into.legacy or into.zh))
-			out.to = nil
-		end
-		local cnt = R.parse_count(intent.count)
-		if cnt == "all" then
-			local thing = out.refs and out.refs.target and out.refs.target[1]
-			cnt = thing and R.have(st, thing) or nil
-		end
-		if cnt then
-			out.target = trim((out.target or "") .. " " .. cnt)
-		end
-		local p = R.parse_at(intent.at)
-		if p then
-			out.at_pos = p
-			out.target = trim((out.target or "") .. " " .. legacy_dir(q.pos, p))
-		end
-		if trim(intent.text) ~= "" and act == "write" then
-			out.target = intent.text
 		end
 	end
 	return out
