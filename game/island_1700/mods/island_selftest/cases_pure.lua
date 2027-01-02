@@ -2580,25 +2580,41 @@ case("量測：乾季一把火每模擬小時燒多大、整座島最壞要燒�
 	T.check(secs / events < 200e-6, "純計算每件事不到 200 微秒")
 end)
 
-case("燒傷（SPEC §4.1）：在火裡幾十秒就死、在火邊慢得多；離開後慢慢好；大片燒傷多失水；感覺與外表講得出來", function()
+case("燒傷（SPEC §4.1）：在火裡等滿模型最慢的一次回答還活著、傷得不輕，待滿二十分鐘才死；在火邊慢得多；離開後慢慢好；大片燒傷多失水；感覺與外表講得出來", function()
 	local function body()
 		local b = island_body.new(60, 30)
 		return b
 	end
+	-- 模型回一次最慢約 10 現實秒，1 倍速（一現實秒＝RATE 模擬秒）下人在原地站這麼久；跟引擎同一拍（每 10 模擬秒）結算
+	local think_s = 10 * island_clock.RATE
+	local TICK_S = 10
+	local flame = { temp = 27, rain = 0, wind = 0, heat = "flame" }
 	local b = body()
 	local cause
 	local secs = 0
-	while not cause and secs < 600 do
-		cause = island_body.tick(b, "rest", 1 / 3600, { temp = 27, rain = 0, wind = 0, heat = "flame" })
-		secs = secs + 1
+	while not cause and secs < think_s do
+		cause = island_body.tick(b, "rest", TICK_S / 3600, flame)
+		secs = secs + TICK_S
+	end
+	T.eq(cause, nil, "在火裡等滿一次最慢的回答（" .. think_s .. " 模擬秒）：還活著")
+	T.check(b.burn > island_body.BURN_LEVELS[2][1] and b.burn < island_body.CFG.burn_death * 0.75,
+		"這時候傷得不輕、離致死還有餘裕（" .. b.burn .. "）")
+	T.check(table.concat(island_body.feelings(b), "｜"):find(island_body.BURN_LEVELS[2][2], 1, true), "感覺：燒傷了好幾片")
+	while not cause and secs < 7200 do
+		cause = island_body.tick(b, "rest", TICK_S / 3600, flame)
+		secs = secs + TICK_S
 	end
 	T.eq(cause, "燒傷", "一直待在火裡：死因是燒傷")
-	T.check(secs >= 10 and secs <= 60, "在火裡 " .. secs .. " 秒")
+	T.check(secs >= 1100 and secs <= 1300, "在火裡 " .. secs .. " 模擬秒（約二十分鐘）才死")
+	-- 碰到火馬上受傷，不是等很久才開始算
+	local first = body()
+	island_body.tick(first, "rest", TICK_S / 3600, flame)
+	T.check(first.burn > 0, "在火裡第一拍就有燒傷")
 	local n = body()
-	for _ = 1, 60 do
-		island_body.tick(n, "rest", 1 / 3600, { temp = 27, rain = 0, wind = 0, heat = "near" })
+	for _ = 1, think_s / TICK_S do
+		island_body.tick(n, "rest", TICK_S / 3600, { temp = 27, rain = 0, wind = 0, heat = "near" })
 	end
-	T.check(n.burn > 0.01 and n.burn < 0.1, "在火邊一分鐘：有燙傷、不致命（" .. n.burn .. "）")
+	T.check(n.burn > island_body.BURN_LEVELS[1][1] and n.burn < 0.02, "在火邊等滿一次回答：有燙傷、不致命（" .. n.burn .. "）")
 	T.check(table.concat(island_body.feelings(n), "｜"):find("火就在旁邊", 1, true), "感覺：火就在旁邊")
 	T.check(table.concat(island_body.feelings(n), "｜"):find("燙傷", 1, true), "感覺：身上有燙傷")
 	local before = n.burn
