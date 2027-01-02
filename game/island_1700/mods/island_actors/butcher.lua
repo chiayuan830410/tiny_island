@@ -97,7 +97,7 @@ function island_actors.do_lift_carcass(st, t)
 		else
 			st2.carcass = island_carcass.take(t.pos)
 			island_actors.log_event(st2, "扛起" .. name_of(rec2))
-			st2.wake = "把" .. island_refs.name(t) .. "扛起來了"
+			st2.wake = "把 " .. island_refs.name(t) .. "扛起來了"
 		end
 	end }
 end

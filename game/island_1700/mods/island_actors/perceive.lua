@@ -2568,7 +2568,7 @@ island_actors.ACT.pick_up = function(st, intent)
 				else
 					core.remove_node(p)
 					island_actors.add_to_held(st2, n2, 1)
-					st2.wake = "把" .. island_refs.name(item) .. "拿了起來"
+					st2.wake = "把 " .. island_refs.name(item) .. "拿了起來"
 				end
 			else
 				-- 架子、櫃子拆掉：上面、裡面的東西落在地上
@@ -2581,7 +2581,7 @@ island_actors.ACT.pick_up = function(st, intent)
 					island_actors.add_to_held(st2, g[1], g[2])
 				end
 				-- 成了的（釀好的酒、曬好的肉乾）是收成品，不是拆東西：講法寫在方塊定義上
-				st2.wake = (def2._take_zh or ("把" .. island_refs.name(item) .. "拆了下來")) .. "，得回" .. island_items.salvage_zh(n2)
+				st2.wake = (def2._take_zh or ("把 " .. island_refs.name(item) .. "拆了下來")) .. "，得回" .. island_items.salvage_zh(n2)
 				island_actors.log_event(st2, "拆下" .. def2.description)
 			end
 		end }
