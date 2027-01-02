@@ -370,12 +370,6 @@ class BrainServerTest(unittest.TestCase):
         schema = json.load(open(os.path.join(HERE, 'action_schema.json'), encoding='utf-8'))
         enum, fields = schema['properties']['action']['enum'], set(schema['properties'])
         self.assertEqual(len(enum), len(set(enum)), '動作清單有重複')
-        # 【待「對象一律寫編號」（D70）的提示詞子任務拿掉】schema 先開放了新欄位與新動作（世界已經認得），
-        # 提示詞還沒改寫：這幾個暫時只在 schema 裡。提示詞一寫進去，下面兩行就要刪——留著會讓「漏寫」測不出來
-        pending_fields = {'count', 'at', 'text'}
-        pending_actions = {'tether', 'release', 'yoke', 'unyoke'}
-        self.assertTrue(pending_fields <= fields and pending_actions <= set(enum), 'schema 要有新欄位與新動作')
-        fields, enum = fields - pending_fields, [a for a in enum if a not in pending_actions]
         text = open(os.path.join(HERE, 'character_system.txt'), encoding='utf-8').read()
         field_part, action_part = text.split('每次回覆只能是一個 JSON', 1)[1].split('\n動作。', 1)
         listed = re.findall(r'^- ([a-z_]+)', field_part, re.M)

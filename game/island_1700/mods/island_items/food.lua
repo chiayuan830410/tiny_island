@@ -193,7 +193,7 @@ island_items.MILK = {
 	goat = { zh = "羊奶", item = "island_items:bamboo_tube_goat_milk", vessel = TUBE_EMPTY, vessel_l = TUBE_L },
 }
 for _, m in pairs(island_items.MILK) do
-	island_items.USE[m.item] = "從生過小的母畜身上擠來的（gather，對象寫「" .. m.zh .. "」，身上要有空竹筒）；喝完竹筒還在"
+	island_items.USE[m.item] = "從生過小的母畜身上擠來的（gather；身上要有空竹筒）；喝完竹筒還在"
 end
 island_items.USE["island_items:bamboo_tube_wine"] = "米嚼過、裝在竹筒裡放幾天發成的；喝完竹筒還在"
 

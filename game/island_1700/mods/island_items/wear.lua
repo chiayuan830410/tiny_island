@@ -295,7 +295,7 @@ function island_items.wear_line(name)
 			hl[#hl + 1] = l
 		end
 		s = "木柄" .. span_zh(w.per, w.handle.life) .. "就會壞，剩下" .. island_items.left_zh(hl)
-			.. (r and ("，鐵頭裝上新的木柄（craft，對象寫「" .. r.zh .. "」）還能接著用；柄還沒斷也能先換，拆下來的舊柄留著") or "")
+			.. (r and ("，鐵頭裝上新的木柄（craft，做法「" .. r.zh .. "」）還能接著用；柄還沒斷也能先換，拆下來的舊柄留著") or "")
 			.. "；鐵頭" .. whole
 	else
 		s = whole

@@ -455,11 +455,11 @@ case("鐵鍋也是裝水的容器：4 公升、一格 1 公升、開口、放得
 		and island_items.USE["island_items:iron_pot"]:find("裝得下 4 公升", 1, true), "空鍋的用法：煮飯＋裝水都講到")
 	T.check(island_items.USE[pot.full]:find("兩手端著慢慢走，水不會灑", 1, true)
 		and island_items.USE[pot.full]:find("掄斧頭砍樹", 1, true) and island_items.USE[pot.full]:find("水會灑光", 1, true)
-		and island_items.USE[pot.full]:find("鍋的水倒進水囊", 1, true), "滿鍋的用法講到端著走不灑、什麼時候灑、倒得進別的容器：" .. island_items.USE[pot.full])
+		and island_items.USE[pot.full]:find("裡面的水可以倒進別的裝水的容器（fill_waterskin，target 寫要倒進去的那個容器，with 寫這一個）", 1, true), "滿鍋的用法講到端著走不灑、什麼時候灑、倒得進別的容器：" .. island_items.USE[pot.full])
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		if not c.open_top then
 			T.check(not island_items.USE[c.full]:find("灑", 1, true), "閉口的容器不會灑：" .. c.zh)
-			T.check(island_items.USE[c.full]:find(c.zh .. "的水倒進鍋", 1, true), "閉口的容器講到倒得進鍋：" .. island_items.USE[c.full])
+			T.check(island_items.USE[c.full]:find("裡面的水可以倒進別的裝水的容器（fill_waterskin，target 寫要倒進去的那個容器，with 寫這一個）", 1, true), "閉口的容器講到倒得進別的容器：" .. island_items.USE[c.full])
 			-- 好幾格的（陶罐）一格一格倒
 			T.eq(c.pour_l, math.ceil(c.step_l or c.water_l), "倒水的帳面單位＝整公升：" .. c.zh)
 		end
@@ -3707,10 +3707,11 @@ case("牛車：三條配方的材料對得上；車輪、車架的材料放腳�
 	T.check((cdef.groups.crate or 0) > 0 and (cdef.groups.buildpart or 0) == 0, "牛車放得了東西、不是構件（拆不了）")
 	T.eq(cdef._store.kg, C.capacity_kg, "載重上限寫在 _store.kg")
 	T.check(cdef._store.on, "東西是放在車上")
-	-- 牽牛、套車都是 lead（不另做一種牽法）；只有役畜（物種資料 draught）套得上車
+	-- 只有役畜（物種資料 draught）套得上車；套車、卸車各是一個動作（D70：原本都是 lead，靠對象欄的字分）
 	T.check(island_animals.SPECIES.buffalo.draught and island_animals.SPECIES.buffalo.tame, "水牛牽得了、套得上車")
-	T.check(island_items.USE[island_cart.NODE]:find("lead", 1, true)
-		and not island_items.USE[island_cart.NODE]:find("pick_up 對象寫「牛車」", 1, true), "通則講的是 lead")
+	T.check(island_items.USE[island_cart.NODE]:find("套車（yoke，", 1, true)
+		and island_items.USE[island_cart.NODE]:find("卸車（unyoke，", 1, true)
+		and not island_items.USE[island_cart.NODE]:find("對象寫", 1, true), "通則講的是 yoke、unyoke")
 end)
 
 -- 方塊的樣子（SPEC §10）：建築與地面的方塊各用自己的貼圖、照實物畫，不拿別的貼圖染色湊

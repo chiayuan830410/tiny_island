@@ -774,8 +774,8 @@ item("egg", "雞蛋", "island_item_egg.png", 60)
 island_items.KG["island_items:egg"] = 0.04
 table.insert(island_items.FOOD, 2, { name = "island_items:egg", kcal = 46, ill_p = 0.02, done = "吃了一顆雞蛋" })
 
--- 兩種屋頂同一套規則（place 的支撐檢查：頭頂那一格的前後左右要有構件）
-local ROOF_USE = "可以搭在頭上當屋頂（place，寫「上面」）；頭頂那一格的旁邊要先有搭好的構件撐著"
+-- 兩種屋頂同一套規則（place 的支撐檢查：at 寫的那一格的前後左右要有構件）
+local ROOF_USE = "可以搭在高處當屋頂（place，at 寫搭在哪一格）；那一格的旁邊要先有搭好的構件撐著"
 	.. "（柱子、牆疊到那麼高，或另一片屋頂），不然擺不住；頭上有它就淋不到雨，底下的火也不會被雨澆熄"
 
 -- 鹽與石灰（SPEC §3.4、§3.5.1、附錄 B）。
@@ -825,7 +825,7 @@ end
 island_items.USE = {
 	["island_items:axe"] = "砍樹用（chop_tree）",
 	["island_items:stone_axe"] = ("砍樹用（chop_tree）；砍同一棵樹要花鐵斧 %s 倍的時間"):format(STONE_WORK_X),
-	["island_items:stone_sword"] = "石頭打出來的長刃，有刃有尖（attack 的 with 寫它）",
+	["island_items:stone_sword"] = "石頭打出來的長刃，有刃有尖",
 	["island_items:hoe"] = "整地用（till）；沒有它也能整地，慢四倍",
 	["island_items:iron_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水（水少煮成飯，水多煮成粥）；熬糖、蒸糕、烙餅也用它（craft）",
 	["island_items:clay_pot"] = "煮飯用（cook_rice），要在火邊、要有米、鍋裡要有水，跟鐵鍋一樣用；熬糖、蒸糕、烙餅也用它（craft）",
@@ -834,7 +834,7 @@ island_items.USE = {
 	["island_items:axe_head"] = "斧頭沒裝柄的鐵頭（木柄斷了剩下的，或鍛爐打出來的斧刃）；裝上木柄又是一把斧頭",
 	["island_items:hoe_head"] = "鋤頭沒裝柄的鐵頭（木柄斷了剩下的，或鍛爐打出來的鋤刃）；裝上木柄又是一把鋤頭",
 	["island_items:knife_blade"] = "沒裝柄的刀身（刀柄壞了剩下的，或鍛爐打出來的）；裝上木柄又是一把刀",
-	["island_items:broken_handle"] = ("能當柴生火（start_fire，對象寫「斷掉的木柄」），只燒得了一根完好枝柴的 %d 分之一那麼久，燒到火熄剩下一截殘柴")
+	["island_items:broken_handle"] = ("能當柴生火（start_fire），只燒得了一根完好枝柴的 %d 分之一那麼久，燒到火熄剩下一截殘柴")
 		:format(math.floor(1 / BROKEN_HANDLE_FRAC + 0.5)),
 	["island_items:fishing_net"] = "在有魚的水邊捕魚用（fish），比徒手捕得多",
 	["island_items:sharp_bamboo"] = "在有魚的水邊刺魚用（fish），比徒手捕得多",
@@ -849,14 +849,14 @@ island_items.USE = {
 		:format(math.floor(island_items.KG["island_items:log"] / island_items.KG[island_nodes.FIRE.whole_item] + 0.5)),
 	["island_items:branches"] = "生火的柴（start_fire），也能添進燒著的火（add_fuel）；砍倒樹會有（砍竹子沒有枝柴，竹竿本身能當柴）；一根燒到火熄，剩下一截殘柴",
 	["island_items:deadwood"] = "樹下撿來的（gather），不必有工具；能當柴生火（start_fire）或添進燒著的火（add_fuel）；也能削成木柄、火鑽",
-	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire）或添進燒著的火（add_fuel），對象寫「殘柴」；只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
+	["island_items:charred_wood"] = ("燒過的柴剩下的一截；還能當柴生火（start_fire）或添進燒著的火（add_fuel）；只燒得了一根完好枝柴的 %d 分之一那麼久，燒完什麼都不剩")
 		:format(math.floor(1 / island_nodes.FIRE.stub_frac + 0.5)),
 	["island_items:bamboo_pole"] = "砍倒竹子得到（chop_tree）；也能當柴生火（start_fire）、添進燒著的火（add_fuel），燒得跟一根枝柴一樣久",
 	["island_items:fruit"] = "刺莓叢上結的紅色小果（gather）",
 	["island_items:melia_fruit"] = "苦楝樹上結的黃色小果（gather）；味道很苦",
 	["island_items:handle"] = "枝柴削成的木柄",
-	["island_items:rope"] = "綁東西用，用一次少一條；做的時候對象寫「繩子」，就照身上有的材料挑一種做法；也能拿來牽牲口、拴牲口（lead），解下來還是一條繩子",
-	["island_items:cloth"] = "一匹布，能裁成布條（craft，對象寫「裁布條」）",
+	["island_items:rope"] = "綁東西用，用一次少一條；也能拿來牽牲口（lead）、拴牲口（tether），解下來（release）還是一條繩子",
+	["island_items:cloth"] = "一匹布，能裁成布條（craft，做法「裁布條」）",
 	["island_items:ramie_root"] = "苧麻的地下莖，種在整好的田裡（sow）；種一次年年割得到莖，旱的時候不長但不會死",
 	["island_items:ramie_stem"] = "在田裡割苧麻得到（harvest）；刮掉外皮剩下的是苧麻纖維",
 	["island_items:ramie_fiber"] = "苧麻莖刮出來的；績成苧麻線，也能搓成繩子",
@@ -864,9 +864,9 @@ island_items.USE = {
 	["island_items:cloth_strip"] = "背帶織機織出來的窄幅布，22 幅疊起來就是一匹布的份量；能縫成布衣",
 	["island_items:clothes"] = "穿上（put_on）才算數，帶在身上沒穿的不保暖；穿著、身上是乾的時候比只穿自己原本那身單薄衣褲暖一些，濕透了就不保暖；脫下用 take_off",
 	["island_items:net_panel"] = "苧麻線結成的一片網；八片加上石塊當網墜就是一張漁網",
-	["island_nodes:loom"] = "背帶織布機：挖空的圓木槽加竹木桿；可以擺在地上（place，要寫方位）；人坐在它旁邊才能把苧麻線織成布條",
+	["island_nodes:loom"] = "背帶織布機：挖空的圓木槽加竹木桿；可以擺在地上（place，at 寫擺在哪一格）；人坐在它旁邊才能把苧麻線織成布條",
 	["island_items:mortar"] = "舂米的工具",
-	["island_items:dirt_pile"] = "挖地得到（dig；土、草地、沙地、碎石地都挖得起來）；放下去變成一格土（place，要寫方位）",
+	["island_items:dirt_pile"] = "挖地得到（dig；土、草地、沙地、碎石地都挖得起來）；放下去變成一格土（place，at 寫擺在哪一格）",
 	["island_items:fish_raw"] = "捕魚得到（fish）",
 	["island_items:fiber"] = "從月桃、林投採來（gather）；搓成繩子；能當火絨",
 	["island_items:rattan"] = "從黃藤採來（gather）；兩條做得成一條繩子（藤繩）",
@@ -885,15 +885,15 @@ island_items.USE = {
 	["island_nodes:rammed_earth_wall"] = "土一層層夯實、就地築成的牆；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:stone_wall"] = "石塊就地一塊塊疊成的牆，不用泥；身邊哪一面有牆，那一面的風就吹不到；不怕雨",
 	["island_items:rammer"] = "築夯土牆的工具",
-	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，要寫方位）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
-	["island_nodes:door"] = "可以立在門口（place，要寫方位）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
-	["island_nodes:stove"] = ("石塊和泥就地砌成的爐；身邊有沒生火的灶時生火（start_fire），火會生在灶裡，一根柴燒得了 %d 個小時，"
+	["island_nodes:bamboo_fence"] = "可以立起來當籬笆（place，at 寫擺在哪一格）；一格半高，山豬、豬、羊、牛、雞過不去，鹿跳得過，人翻得過；不擋風",
+	["island_nodes:door"] = "可以立在門口（place，at 寫擺在哪一格）；有兩格高，上面那一格要空著；關著（close）跟牆一樣，擋風，人和牲口都過不去；開著（open）人和牲口都走得過，不擋風",
+	["island_nodes:stove"] = ("石塊和泥就地砌成的爐；在沒生火的灶裡生火（start_fire，target 寫灶的編號），一根柴燒得了 %d 個小時，"
 		.. "是露天火堆的 %d 倍久；灶裡燒著火時可以往裡面添柴（add_fuel）；灶裡的火一樣可以煮飯、烤東西、取暖，露天的話一樣會被雨澆熄；火熄了灶還在，可以再生火；不擋風")
 		:format(core.registered_nodes["island_nodes:stove_lit"]._burn_s / 3600,
 			core.registered_nodes["island_nodes:stove_lit"]._burn_s / core.registered_nodes["island_nodes:campfire"]._burn_s),
 	["island_items:egg"] = "母雞下的，在母雞附近的地上撿得到；可以生吃，也可以在火邊煨熟",
-	["island_nodes:wooden_post"] = "可以立在地上（place，要寫方位），同一個方位再放一根會往上疊",
-	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，要寫方位），同一個方位再放一片會往上疊；身邊哪一面有牆，那一面的風就吹不到",
+	["island_nodes:wooden_post"] = "可以立在地上（place，at 寫擺在哪一格）；一根疊得上另一根的頂上",
+	["island_nodes:bamboo_wall"] = "可以搭起來當牆（place，at 寫擺在哪一格）；一片疊得上另一片的頂上；身邊哪一面有牆，那一面的風就吹不到",
 	["island_nodes:bamboo_roof"] = ROOF_USE,
 }
 
@@ -925,21 +925,14 @@ island_items.closed_container = closed
 island_items.WATER_USE = {} -- 空容器 → 裝著水的時候怎麼用（不分水量的一句，通則用）
 for _, c in ipairs(island_items.WATER_CONTAINERS) do
 	local cap = fmt_l(c.water_l)
-	-- 裝水的規則（SPEC §4.3 裝水）：溪水、井水就在旁邊就裝滿；不在旁邊而 40 m 內有，會先走過去
-	local fill = "裝水（fill_waterskin）一次裝滿，裝得下 " .. cap .. " 公升；溪水、井水就在旁邊才裝得到，不在旁邊而附近有，會先走過去"
+	-- 裝水的規則（SPEC §4.3 裝水，D70）：水從哪裡來寫在 with；溪水、井水要伸手搆得到，世界不帶他走過去
+	local fill = "裝水（fill_waterskin，with 寫水從哪裡來）一次裝滿，裝得下 " .. cap .. " 公升；溪水、井水就在旁邊才裝得到"
 	if c.on_fire then
-		fill = fill .. "；裝了水、在燒著的火邊可以把水燒開（craft，對象寫「燒開水」）"
+		fill = fill .. "；裝了水、在燒著的火邊可以把水燒開（craft，做法「燒開水」）"
 	end
 	island_items.USE[c.empty] = island_items.USE[c.empty] and (island_items.USE[c.empty] .. "；" .. fill) or fill
-	-- 倒水：裝水的容器之間都能倒（另外幾種容器的名字照表）
-	local other
-	for _, o in ipairs(island_items.WATER_CONTAINERS) do
-		if o ~= c and (o.open_top or false) ~= (c.open_top or false) then
-			other = other or o
-		end
-	end
-	local pour_use = "裡面的水可以倒進別的容器（fill_waterskin，對象寫兩樣容器，例如「"
-		.. (c.short or c.zh) .. "的水倒進" .. (other.short or other.zh) .. "」）"
+	-- 倒水：裝水的容器之間都能倒（SPEC §4.3 裝水：target＝倒進去的、with＝倒出來的）
+	local pour_use = "裡面的水可以倒進別的裝水的容器（fill_waterskin，target 寫要倒進去的那個容器，with 寫這一個）"
 	-- 裝著水的這個容器怎麼用。head＝開頭那半句：一樣物品一句時講裡面有幾公升；
 	-- 通則把同一種容器併成一條（SPEC 附錄 G），那一條用不分水量的講法
 	local function held_use(head, boiled)
@@ -965,7 +958,7 @@ for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		end
 		s = s .. "；" .. pour_use
 		if c.on_fire and not boiled then
-			s = s .. "；在燒著的火邊可以燒開（craft，對象寫「燒開水」）"
+			s = s .. "；在燒著的火邊可以燒開（craft，做法「燒開水」）"
 		end
 		return s
 	end

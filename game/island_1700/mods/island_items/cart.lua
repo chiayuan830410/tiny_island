@@ -118,9 +118,9 @@ function island_cart.move(from, to, yaw)
 end
 
 -- 通則裡牛車那一條的第一句（數字從上面的資料印）
-island_items.USE[NODE] = ("套上長成的水牛、由人牽著走的車；東西放上去是 put_down 的對象加「牛車」，從車上拿用 pick_up；"
-	.. "最多載約 %d 斤；套車是 lead 對象寫「牛車」（手上要先用繩子牽著一頭長成的水牛），"
-	.. "卸車是 lead 對象寫「卸下牛車」，牛還牽在手上、車停在原地；牽著車走得比空手慢，載得越重越慢、越上不了坡，"
+island_items.USE[NODE] = ("套上長成的水牛、由人牽著走的車；東西放上去（put_down，to 寫牛車的編號），從車上拿（pick_up，target 寫「牛車上」那一行的編號）；"
+	.. "最多載約 %d 斤；套車（yoke，target 寫手上用繩子牽著的那頭長成的水牛，to 寫牛車）；"
+	.. "卸車（unyoke，target 寫牛車），牛還牽在手上、車停在原地；牽著車走得比空手慢，載得越重越慢、越上不了坡，"
 	.. "水深過一格、一格高以上的坎、樹擠得沒有兩步寬的地方都過不去；車搬不動、拆不了")
 	:format(CART.capacity_kg / JIN_KG + 0.5)
 island_items.USE["island_items:cart_wheel"] = "整片木板拼成的實心車輪，兩個加上車架組成牛車；很重，一個人背不動"

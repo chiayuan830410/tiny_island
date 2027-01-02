@@ -26,6 +26,21 @@ local function lines_of(e)
 	return out
 end
 
+-- 這一行有沒有印這個做法編號（「做#6」不能對到「做#61」：後面不能接著數字）
+local function has_tag(line, tag)
+	local from = 1
+	while true do
+		local _, e = line:find(tag, from, true)
+		if not e then
+			return false
+		end
+		if not line:sub(e + 1, e + 1):match("%d") then
+			return true
+		end
+		from = e + 1
+	end
+end
+
 -- 「約要 …」那一段換回分鐘（跟 island_guide.duration_zh 反過來算，拿來核對，不共用那支函式）
 local function parse_mins(line)
 	local s = line:match("約要 (.-)$")
@@ -128,12 +143,13 @@ case("通則：每條配方的工時、材料跟配方表一致（不四捨五�
 			want[#want + 1] = w and ("裝著 %s 公升%s的%s×%d"):format(island_items.fmt_l(w.l),
 				w.boiled and "燒開過的水" or "水", w.c.zh, n) or (item_zh_bare(name) .. "×" .. n)
 		end
-		-- 同一個名稱可以有好幾條配方（醃魚用鹽或粗鹽、刮皮分獸皮大小、燒炭分木頭，SPEC 附錄 G）：
-		-- 找「做法（craft，對象寫「名稱」…」開頭、材料跟這一條一樣的那一行。
-		-- 只看做法那幾行：「會用壞」那一行也會提到換柄的對象，不是做法
+		-- 每一條做法印著它自己的做法編號（D70，SPEC 附錄 G）：找「做法 做#n 名稱（craft」開頭的那一行——
+		-- 同一個名稱有好幾條配方（醃魚用鹽或粗鹽、刮皮分獸皮大小、燒炭分木頭）各有各的號，所以只會對到一行
+		local tag = island_refs.recipe_tag(r)
+		T.check(tag and tag:find("^做#%d+$"), r.zh .. " 有做法編號")
 		local line, same_name = nil, {}
 		for _, m in ipairs(entry.more) do
-			if m:find("做法（craft，對象寫「" .. r.zh .. "」", 1, true) == 1 then
+			if m:find("做法 " .. tag .. " " .. r.zh .. "（craft", 1, true) == 1 then
 				same_name[#same_name + 1] = m
 				local all = true
 				for _, s in ipairs(want) do
@@ -145,6 +161,90 @@ case("通則：每條配方的工時、材料跟配方表一致（不四捨五�
 		T.check(line, entry.zh .. " 有「" .. r.zh .. "」的做法，材料是 " .. table.concat(want, "、") .. "（"
 			.. table.concat(same_name, "｜") .. "）")
 		T.eq(parse_mins(line), r.mins, entry.zh .. " 的工時（" .. line .. "）")
+		T.eq(#same_name, 1, entry.zh .. " 裡「" .. tag .. "」只印在一行")
+		-- 用它當材料的那幾樣，「可以拿來做」那一行列得出這一條的號
+		for name in pairs(r.ingredients) do
+			local ok = false
+			for _, m in ipairs(lines_of(island_guide.entry(name))) do
+				ok = ok or (m:find("可以拿來做", 1, true) ~= nil and has_tag(m, tag))
+			end
+			T.check(ok, "「" .. island_guide.entry(name).zh .. "」的「可以拿來做」列得出 " .. tag)
+		end
+	end
+	-- 一個做法編號只當一條做法的開頭
+	local heads = {}
+	for _, e in ipairs(island_guide.entries()) do
+		for _, m in ipairs(e.more) do
+			local tag = m:match("^做法 (做#%d+) ")
+			if tag then
+				T.check(not heads[tag], tag .. " 是兩條做法的開頭：" .. e.zh .. "、" .. tostring(heads[tag]))
+				heads[tag] = e.zh
+			end
+		end
+	end
+end)
+
+case("通則：不是配方的做法（開井、挖炭坑、摘果、撕纖維、撿枯枝、採灌叢、割茅草、撿貝殼、撿珊瑚石、撿石塊、擠奶）號印在講它的那一條", function()
+	local e = by_key()
+	local function has(key, id, action)
+		local tag = island_refs.method_tag(id)
+		T.check(tag, id .. " 有做法編號")
+		local full = island_guide.full(e[key])
+		T.check(full:find("（" .. action .. "，", 1, true) and has_tag(full, "寫" .. tag),
+			e[key].zh .. " 講得出 " .. id .. " 的號（" .. tostring(tag) .. "）：" .. full)
+	end
+	has("well", "dig:well", "dig")
+	has("charcoal_pit", "dig:charcoal_pit", "dig")
+	has("grass", "gather:thatch", "gather")
+	has("gravel", "gather:stone", "gather")
+	has("sand", "gather:shell", "gather")
+	has("sand", "gather:coral_stone", "gather")
+	has("tree", "gather:fruit", "gather")
+	has("tree", "gather:deadwood", "gather")
+	for id, sp in pairs(island_items.TREE_SPECIES) do
+		has("tree:" .. id, "gather:deadwood", "gather")
+		if sp.fruit then
+			has("tree:" .. id, "gather:fruit", "gather")
+		end
+		if sp.fiber then
+			has("tree:" .. id, "gather:fiber", "gather")
+		end
+	end
+	for _, sp in pairs(island_items.BUSH_SPECIES) do
+		has("bush:" .. sp.zh, "gather:bush", "gather")
+	end
+	for id, sp in pairs(island_animals.SPECIES) do
+		if sp.life and sp.life.milk then
+			has("animal:" .. id, "gather:milk", "gather")
+		end
+	end
+	-- 扒開炭坑取炭：SPEC §4.3 挖掘那一列寫的是 target＝那個炭坑的編號（那時候坑已經在，有編號可寫）
+	T.check(island_guide.full(e.charcoal_pit):find("扒開蓋著土的炭坑取炭（dig，target 寫那個炭坑的編號）", 1, true), "扒開炭坑寫的是炭坑的編號")
+	-- 裝著水的容器那一條：鍋裡幾公升各一條燒開水，各印各的號
+	for _, c in ipairs(island_items.WATER_CONTAINERS) do
+		if c.on_fire then
+			local full = island_guide.full(e[c.empty])
+			for n = 1, c.steps do
+				for _, r in ipairs(island_items.RECIPES) do
+					if r.product == c.boiled[n] then
+						T.check(has_tag(full, island_refs.recipe_tag(r)), c.zh .. " 那一條有 " .. n .. " 格水的燒開水的號：" .. full)
+					end
+				end
+			end
+		end
+	end
+end)
+
+case("通則：對象怎麼寫照 D70 的欄位講——沒有「對象寫「X」」「不寫＝」「會先走過去」「照先後挑」這類世界替他決定的句子", function()
+	local text = island_guide.text() .. island_guide.full_text()
+	-- 裝著水的容器每一格水量的條目不在全文裡，快照的「通則」欄會附，一樣要查
+	for name in pairs(island_items.WATER_ITEM) do
+		text = text .. "\n" .. island_guide.full(island_guide.entry(name))
+	end
+	for _, bad in ipairs({ "對象寫", "對象加", "對象後面加", "不寫＝", "不寫就", "沒寫就", "不填", "會先走過去", "走過去",
+		"照上面的先後", "排在最前面", "挑一種", "要寫方位", "同一個方位", "寫「上面」", "最近的" }) do
+		local at = text:find(bad, 1, true)
+		T.check(not at, "通則不該有「" .. bad .. "」：" .. (at and text:sub(math.max(1, at - 60), at + 90) or ""))
 	end
 end)
 
@@ -155,12 +255,13 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	local list = island_items.water_container_names("、")
 	for _, k in ipairs({ "stream", "well" }) do
 		T.check(e[k].brief:find("可以把身上空的" .. list .. "裝滿（fill_waterskin）", 1, true), k .. "：" .. e[k].brief)
-		T.check(e[k].brief:find("會先走過去", 1, true), k .. " 講到會先走過去")
+		-- D70：不在旁邊就做不成，世界不帶他走過去
+		T.check(e[k].brief:find("不在旁邊就喝不到、裝不了", 1, true), k .. " 講明不在旁邊就做不成：" .. e[k].brief)
 	end
-	-- 空容器：裝水不在水邊也會先走過去（不是「站在淡水邊」才裝得到）
+	-- 空容器：水從哪裡來寫在 with，水要就在旁邊（D70；原本寫「不在旁邊會先走過去」）
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		local b = e[c.empty].brief
-		T.check(b:find("會先走過去", 1, true) and not b:find("站在淡水邊", 1, true), c.zh .. "：" .. b)
+		T.check(b:find("裝水（fill_waterskin，with 寫水從哪裡來）", 1, true) and b:find("就在旁邊才裝得到", 1, true), c.zh .. "：" .. b)
 	end
 	-- 鍋：煮飯鍋裡要有水（水少是飯、水多是粥，SPEC §4.3 煮飯）
 	T.check(e["island_items:iron_pot"].brief:find("鍋裡要有水", 1, true), "鐵鍋講到煮飯鍋裡要有水")
@@ -181,11 +282,16 @@ case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬�
 	local text = island_guide.text() .. island_guide.full_text()
 	-- 括號裡的動作名都是真的有的動作（brain/character_system.txt 的動作清單）
 	local ACTIONS = {}
-	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire write add_fuel put_out put_on take_off bellows lead cook_rice craft place open close "
+	for a in ("lie_with walk chop_tree pick_up put_down drink fill_waterskin eat start_fire write add_fuel put_out put_on take_off bellows lead tether release yoke unyoke cook_rice craft place open close "
 		.. "dig till sow harvest fish attack butcher stop_bleeding speak sleep rest observe consult gather give"):gmatch("%S+") do
 		ACTIONS[a] = true
 	end
 	for a in text:gmatch("（(%l[%l_]*)") do
 		T.check(ACTIONS[a], "通則裡的動作名是有的動作：" .. a)
+	end
+	-- 通則裡出現的英文小寫字只有動作名和欄位名（brain/action_schema.json 的那一組）
+	local FIELDS = { target = true, to = true, with = true, count = true, at = true, text = true, name_child = true }
+	for a in text:gmatch("%l[%l_]+") do
+		T.check(ACTIONS[a] or FIELDS[a], "通則裡的英文字是動作名或欄位名：" .. a)
 	end
 end)
