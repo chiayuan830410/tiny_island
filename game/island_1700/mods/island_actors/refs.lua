@@ -326,6 +326,12 @@ function R.meta_no(pos)
 	return no
 end
 
+-- 剛立起來、擺出來的那樣東西的號：跟快照登記它用的是同一個（牛車會被拉走，號記在它自己身上；其餘是那一格的號）。
+-- 回報句「…，是 [n]」印的號要跟他下一份輸入裡那一行的號一樣，不然他拿回報裡的號指不到它
+function R.built_no(pos)
+	return R.class_at(pos) == "cart" and R.meta_no(pos) or R.cell_no(pos)
+end
+
 local function zone_key(kind, pos)
 	return ("z:%s:%d,%d"):format(kind, math.floor(pos.x / R.ZONE_M), math.floor(pos.z / R.ZONE_M))
 end

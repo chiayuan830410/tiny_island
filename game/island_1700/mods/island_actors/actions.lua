@@ -2125,7 +2125,7 @@ island_actors.ACT.craft = function(st, intent)
 			if recipe.on_built then
 				recipe.on_built(cell) -- 石灰堆：堆好就點著
 			end
-			st2.wake = "做好了：" .. recipe.zh .. "，立" .. Rf.say.now_at(cell, Rf.cell_no(cell)):sub(#"，" + 1)
+			st2.wake = "做好了：" .. recipe.zh .. "，立" .. Rf.say.now_at(cell, Rf.built_no(cell)):sub(#"，" + 1)
 		else
 			island_actors.add_to_held(st2, recipe.product, recipe.count, kept, new_hw)
 			if old_handle then
@@ -2247,7 +2247,7 @@ island_actors.ACT.place = function(st, intent)
 		end
 		if take_n(st2, Rf.entry(st2, t), 1) then
 			core.set_node(at, { name = node_name })
-			st2.wake = "把" .. zh .. "安好了" .. Rf.say.now_at(at, Rf.cell_no(at))
+			st2.wake = "把" .. zh .. "安好了" .. Rf.say.now_at(at, Rf.built_no(at))
 			island_actors.log_event(st2, "放了" .. zh)
 		else
 			st2.wake = Rf.say.gone(t, q:undone_zh())
