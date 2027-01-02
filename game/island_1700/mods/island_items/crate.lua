@@ -109,6 +109,21 @@ function island_crate.contents(pos)
 	return load(pos)
 end
 
+-- 裡面用過的工具每一件都要有自己的編號（SPEC §4.2「編號」，D70）：還沒有的用 fresh() 發一個、寫回去。
+-- 回傳裡面的東西（同 contents）。fresh＝island_refs.fresh（這個 mod 比它早載入，所以用傳的）
+function island_crate.numbered(pos, fresh)
+	local items, changed = load(pos), false
+	for _, it in ipairs(items) do
+		if not it.no and not island_items.fresh(it.used, it.hw) then
+			it.no, changed = fresh(), true
+		end
+	end
+	if changed then
+		save(pos, items)
+	end
+	return items
+end
+
 -- 拿出最多 n 個（同一種有好幾筆就照順序拿）；回傳拿到的每一批 { {count=, used=, hw=}, ... }
 function island_crate.take(pos, name, n)
 	local items, out = load(pos), {}
@@ -117,7 +132,7 @@ function island_crate.take(pos, name, n)
 		local it = items[i]
 		if it.name == name then
 			local got = math.min(n, it.count)
-			out[#out + 1] = { count = got, used = it.used, hw = it.hw }
+			out[#out + 1] = { count = got, used = it.used, hw = it.hw, no = it.no }
 			it.count = it.count - got
 			n = n - got
 		end
@@ -168,7 +183,7 @@ function island_crate.fits(pos, name)
 end
 
 -- 放進去。used＝那一件用掉多少、hw＝柄用掉幾成（用過的工具一件一筆，不跟別的疊）。放不放得下由呼叫的人先問 fits
-function island_crate.put(pos, name, n, used, hw)
+function island_crate.put(pos, name, n, used, hw, no)
 	local items = load(pos)
 	if island_items.fresh(used, hw) then
 		for _, it in ipairs(items) do
@@ -178,16 +193,17 @@ function island_crate.put(pos, name, n, used, hw)
 				return
 			end
 		end
-		used, hw = nil, nil
+		used, hw, no = nil, nil, nil
 	end
-	items[#items + 1] = { name = name, count = n, used = used, hw = hw }
+	-- no＝用過的工具那一件的編號（SPEC §4.2「編號」）：進了箱子還是那個號
+	items[#items + 1] = { name = name, count = n, used = used, hw = hw, no = no }
 	save(pos, items)
 end
 
 -- 裡面的東西全部倒在地上（拆掉架子、櫃子的時候）
 function island_crate.spill(pos)
 	for _, it in ipairs(load(pos)) do
-		island_items.drop(pos, it.name, it.count, it.used, it.hw)
+		island_items.drop(pos, it.name, it.count, it.used, it.hw, it.no)
 	end
 	save(pos, {})
 end

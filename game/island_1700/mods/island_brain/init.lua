@@ -102,6 +102,7 @@ local function ask(st)
 	st.hit_fresh = nil
 	local snap = island_actors.snapshot(st)
 	local guide_keys = st.guide_pending -- 這一份快照附了哪幾條通則；等回覆期間別處再拿快照會蓋掉，先抄下來
+	local refs = st.refs_seen -- 這一份快照有哪些編號：他的決定只認這一份裡的（SPEC §4.3，D70）；同樣先抄下來
 	post("/decide", { name = island_actors.self_name(st), ship = st.ship, input = core.write_json(snap),
 		model = st.brain, system_extra = st.brain_extra, session = WORLD_KEY .. ":" .. st.id,
 		born = st.born_day and true or nil, -- 島上出生的人用另一份開場白（SPEC §11）
@@ -151,6 +152,7 @@ local function ask(st)
 		island_brain.cost = island_brain.cost + (resp.cost_usd or 0)
 		st.last_intent = resp.intent -- 給觀察者檢視「他在想什麼」
 		core.log("action", "[island_brain] " .. st.name .. " 意圖 " .. core.write_json(resp.intent))
+		st.refs_seen = refs -- 他照的是送出去的那一份，不是等回覆期間別處（觀察者面板）又拍的
 		island_actors.apply_intent(st, resp.intent)
 	end)
 end

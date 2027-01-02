@@ -196,7 +196,7 @@ function world.on_out(cell, how)
 	-- 貨箱燒掉：裡面燒不掉的東西（鐵器、石頭…）留在原地
 	for _, it in ipairs(cell.items or {}) do
 		if not flammable(it.name) then
-			items.drop(cell, it.name, it.count or 1, it.used)
+			items.drop(cell, it.name, it.count or 1, it.used, it.hw, it.no)
 		end
 	end
 end

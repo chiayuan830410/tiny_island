@@ -460,13 +460,14 @@ end
 -- ------------------------------------------------------------------
 -- 看：裡面有什麼、還燙不燙（快照用；只講看得到的）
 -- ------------------------------------------------------------------
-function M.state_zh(pos)
+-- fmt(items, pos, 叫法)（可省）＝裡面的東西怎麼列：快照傳進來替每一樣印編號（SPEC §4.2「編號」）
+function M.state_zh(pos, fmt)
 	local site, id = site_at(pos)
 	local rec = site and M.settle(pos)
 	if not site or (not rec and id == "stove") then
 		return nil -- 沒擺過東西的灶：不多講
 	end
-	local parts = island_items.list_zh(rec and rec.items or {}, true)
+	local parts = (fmt or island_items.list_zh)(rec and rec.items or {}, fmt and pos or true)
 	local s = #parts > 0 and ("裡面有" .. table.concat(parts, "、")) or "裡面是空的"
 	local _, _, def = site_at(pos)
 	if site.own_fire and not burning(def) and island_clock.now() < ((rec and rec.cool_until) or 0) then
@@ -476,7 +477,7 @@ function M.state_zh(pos)
 end
 
 -- r 公尺內不是構件的那幾種（擺在地上的坯、柴堆、灰堆）：{ d, pos, zh, state, keys＝通則要附的條目 }
-function M.look(pos, r)
+function M.look(pos, r, fmt)
 	local out = {}
 	for _, p in ipairs(sites_near(pos, r, function(_, _, _, def)
 		return (def.groups.buildpart or 0) == 0
@@ -488,7 +489,8 @@ function M.look(pos, r)
 		for _, it in ipairs(rec and rec.items or {}) do
 			keys[#keys + 1] = it.name
 		end
-		local parts = island_items.list_zh(rec and rec.items or {}, true)
+		local parts = fmt and fmt(rec and rec.items or {}, p, def and def.description)
+			or island_items.list_zh(rec and rec.items or {}, true)
 		-- names＝這一行裡的叫法（walk 的對象寫它就走得到；perceive 的 saw 登記用）
 		local e = { d = vector.distance(pos, p), pos = p, keys = keys, names = { "坯" } }
 		if not site then

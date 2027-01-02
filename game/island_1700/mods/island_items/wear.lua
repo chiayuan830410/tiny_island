@@ -325,17 +325,20 @@ end
 -- ------------------------------------------------------------------
 local META_USED = "used"
 local META_HW = "hw" -- 柄用掉幾成；舊的掉落物沒有這一欄＝照 used 推（handle_wear）
+local META_NO = "no" -- 用過的工具那一件的編號（SPEC §4.2「編號」，D70）：跟著那一件走；沒發過號＝沒有這一欄
 
--- itemstring → 物品 id、個數、用掉多少（沒用過＝nil）、柄用掉幾成（沒記＝nil）
+-- itemstring → 物品 id、個數、用掉多少（沒用過＝nil）、柄用掉幾成（沒記＝nil）、那一件的編號（沒有＝nil）
 function island_items.parse_stack(itemstring)
 	local stack = ItemStack(itemstring)
 	local meta = stack:get_meta()
 	local used = meta:get_float(META_USED)
 	local hw = meta:get_string(META_HW) ~= "" and meta:get_float(META_HW) or nil
-	return stack:get_name(), stack:get_count(), used > 0 and used or nil, hw
+	local no = meta:get_int(META_NO)
+	return stack:get_name(), stack:get_count(), used > 0 and used or nil, hw, no > 0 and no or nil
 end
 
-function island_items.make_stack(name, count, used, hw)
+-- no＝用過的工具那一件的編號（沒用過的一疊不帶號：一疊不是一件）
+function island_items.make_stack(name, count, used, hw, no)
 	local stack = ItemStack(name .. " " .. (count or 1))
 	if (used or 0) > 0 then
 		stack:get_meta():set_float(META_USED, used)
@@ -343,10 +346,13 @@ function island_items.make_stack(name, count, used, hw)
 	if hw and not island_items.fresh(used, hw) then
 		stack:get_meta():set_float(META_HW, hw)
 	end
+	if no and not island_items.fresh(used, hw) then
+		stack:get_meta():set_int(META_NO, no)
+	end
 	return stack
 end
 
 -- 放到地上
-function island_items.drop(pos, name, count, used, hw)
-	return core.add_item(pos, island_items.make_stack(name, count, used, hw))
+function island_items.drop(pos, name, count, used, hw, no)
+	return core.add_item(pos, island_items.make_stack(name, count, used, hw, no))
 end
