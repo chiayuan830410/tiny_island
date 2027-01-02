@@ -4717,6 +4717,30 @@ case("火繩槍淋雨：火繩還點著時，放槍那一步的檢查回報淋�
 	island_weather.sheltered = prev_sheltered
 end)
 
+-- 實局裡 at 都被寫成地面那一格實心的地：擺構件怎麼寫那一句只有一份（island_items.place_at），每一條都要帶著
+case("通則：能擺出來的東西（place）那一句只有一份、每一條都帶著「at 是它要佔的那一格，要是空的格子」；屋頂是「搭」；就地做的木櫃沒有這一句", function()
+	T.eq(island_items.place_at(), "（place，at 寫擺在哪一格——它要佔的那一格，要是空的格子）", "擺")
+	T.eq(island_items.place_at("搭"), "（place，at 寫搭在哪一格——它要佔的那一格，要是空的格子）", "搭（屋頂）")
+	local n = 0
+	for name, use in pairs(island_items.USE) do
+		if use:find("（place，", 1, true) then
+			n = n + 1
+			T.check(use:find(island_items.place_at(), 1, true) or use:find(island_items.place_at("搭"), 1, true),
+				name .. " 的通則講到 place，卻不是共用的那一句：" .. use)
+		end
+	end
+	T.check(n >= 20, "講到 place 的通則有 " .. n .. " 條")
+	for _, name in ipairs({ "island_nodes:bamboo_wall", "island_nodes:wooden_post", "island_nodes:door", "island_nodes:basket",
+		"island_nodes:torch", "island_nodes:straw_mat", "island_items:dirt_pile", island_nodes.CARGO_CRATE }) do
+		T.check(island_items.USE[name]:find(island_items.place_at(), 1, true), name .. " 帶著擺的那一句：" .. island_items.USE[name])
+	end
+	for _, name in ipairs({ "island_nodes:bamboo_roof", "island_nodes:thatch_roof", "island_nodes:tile_roof" }) do
+		T.check(island_items.USE[name]:find(island_items.place_at("搭"), 1, true), name .. " 帶著搭的那一句：" .. island_items.USE[name])
+	end
+	local cabinet = island_items.USE["island_nodes:cabinet"]
+	T.check(cabinet:find("^就地做成的大櫃子；") and not cabinet:find("place", 1, true), "木櫃是就地做的，沒有擺的那一句：" .. cabinet)
+end)
+
 -- 通則是全部載完才建的，建不起來整個伺服器開不了機（2027-01-01 整合時抓到：沒有成品的配方讓它拋錯）
 case("通則建得起來：每一樣東西、每一條做法都講得成話（開爐、重打這類沒有成品的也是）", function()
 	island_guide.build()
