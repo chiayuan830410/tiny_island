@@ -124,6 +124,13 @@ case("從黏土到陶鍋（露天堆燒）：捏坯→擺在地上晾十五天�
 		"沒寫沒燒過的坯要擺在哪一格晾，沒放下", "沒寫擺在哪一格（R1）")
 	local far = lay(st, RAW, 1, vector.offset(base, 0, 0, 7))
 	T.check(far:find("離這裡 %d+ 公尺，伸手搆不到，沒放下$") and not moved(st, was), "那一格太遠：不替他走過去（R5）：" .. far)
+	-- 寫成地面那一格、懸空的一格：跟擺構件同一份判斷與回報（R12a／R12b），世界不替他換一格
+	local spot_ground, spot_air = vector.offset(spot, 0, -1, 0), vector.offset(spot, 0, 1, 0)
+	T.eq(lay(st, RAW, 1, spot_ground), T.at(spot_ground) .. " 那一格是實心的草地，坯要擺在空的格子裡，它正上方 " .. T.at(spot) .. " 是空的，沒放下",
+		"at 寫地面那一格")
+	T.eq(lay(st, RAW, 1, spot_air), T.at(spot_air) .. " 那一格底下 " .. T.at(spot) .. " 是空的，沒有支撐，擺不住，往下第一個實心的是 "
+		.. T.at(spot_ground) .. " 的草地，沒放下", "at 寫懸空的一格")
+	T.eq(core.get_node(spot).name, "air", "沒有替他擺到別的格子")
 	T.eq(T.count(st, RAW), 1, "坯還在身上")
 	local wake, row = lay(st, RAW, 1, spot)
 	T.eq(wake, laid(st, row, "陶鍋坯（濕）", 1, spot), "擺在寫的那一格晾")

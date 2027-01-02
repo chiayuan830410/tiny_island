@@ -393,9 +393,10 @@ case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，�
 		"沒寫用什麼生：" .. tostring(st.wake))
 	T.check(T.act(st, { action = "start_fire", with = kit(st), at = T.at(vector.offset(S, 9, 0, 0)) }, 60)
 		:find("離這裡 %d+ 公尺，伸手搆不到，沒生火$"), "落點太遠：" .. tostring(st.wake))
-	local taken = T.act(st, { action = "start_fire", with = kit(st), at = T.at(vector.offset(S, 0, -1, 0)) }, 60)
-	T.check(taken:find(T.at(vector.offset(S, 0, -1, 0)) .. " 那一格有", 1, true) and taken:find("，沒生火$"),
-		"那一格有東西：不換一格、不清地：" .. taken)
+	local under = vector.offset(S, 0, -1, 0)
+	local taken = T.act(st, { action = "start_fire", with = kit(st), at = T.at(under) }, 60)
+	T.eq(taken, T.at(under) .. " 那一格是實心的" .. island_refs.cell_zh(under) .. "，火要生在空的格子裡，它正上方 " .. T.at(S) .. " 是空的，沒生火",
+		"那一格是地：不換一格、不清地")
 	T.eq(T.count(st, "island_items:branches"), 1, "柴沒動")
 	T.eq(name_at(S), "air", "還沒有火")
 	local lit = T.act(st, { action = "start_fire", with = kit(st), at = T.at(S) }, 60)
@@ -1358,4 +1359,47 @@ case("燒傷：身體佔著燒著的營火那一格就是人在火裡——躺�
 	core.remove_node(head)
 	cleanup()
 	T.remove(other)
+end)
+
+-- 一局 83 次生火 0 次成功：at 都寫成快照「地勢」欄那一格實心的地，回報只有「那一格有草地」，看不出錯在哪
+case("生火的 at 寫成地面那一格：回報講那一格是實心的什麼、它正上方那一格的座標與狀況，世界什麼都不做；寫正上方那一格才生得起來；懸空的一格講底下是什麼", function()
+	-- 外圍鋪沙、收場把火弄熄：這一案只看落點的回報，火不要燒到別的案例去
+	local p = arena(250, -120, 8)
+	dry_weather(0)
+	local st = T.actor(p, { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 2 } })
+	T.sleep(1)
+	local function fire(at)
+		return T.act(st, { action = "start_fire", with = T.items(st, "island_items:flint_steel", "island_items:branches"), at = T.at(at) }, 60)
+	end
+	-- 「自己」那一行的座標＝腳所在的那一格，「地勢」欄腳下那一句＝它正下方那一格實心的地（SPEC §4.2「座標指的是哪一格」）
+	local feet = vector.round(st.obj:get_pos())
+	local ground = vector.offset(feet, 0, -1, 0)
+	local snap = island_actors.snapshot(st)
+	T.check(snap["自己"][1]:find(T.at(feet), 1, true), "自己那一行是腳所在的那一格 " .. T.at(feet) .. "：" .. snap["自己"][1])
+	T.eq(name_at(feet), "air", "腳所在的那一格是空的")
+	T.check(table.concat(snap["地勢"], "｜"):find("腳下是草地 " .. T.at(ground), 1, true),
+		"地勢欄腳下那一句是地面那一格 " .. T.at(ground) .. "：" .. table.concat(snap["地勢"], "｜"))
+	-- 腳下那一格地：正上方是自己站的地方
+	T.eq(fire(ground), T.at(ground) .. " 那一格是實心的草地，火要生在空的格子裡，它正上方 " .. T.at(feet) .. " 是自己站的地方，沒生火",
+		"at 寫腳下那一格地")
+	-- 東邊那一格地：正上方是空的。世界不替他換成上面那一格
+	local east = vector.offset(feet, 1, 0, 0)
+	local east_ground = vector.offset(east, 0, -1, 0)
+	T.eq(fire(east_ground), T.at(east_ground) .. " 那一格是實心的草地，火要生在空的格子裡，它正上方 " .. T.at(east) .. " 是空的，沒生火",
+		"at 寫東邊那一格地")
+	T.eq(name_at(east), "air", "沒有替他生在上面那一格")
+	T.eq(name_at(east_ground), "island_nodes:grass", "地沒動")
+	T.eq(T.count(st, "island_items:branches"), 2, "柴沒動")
+	-- 懸空的一格：講它底下是什麼、往下第一個實心的是哪一格（搆得到才講）
+	local air = vector.offset(east, 0, 1, 0)
+	T.eq(fire(air), T.at(air) .. " 那一格底下 " .. T.at(east) .. " 是空的，前後左右也沒有搭起來的構件，沒有支撐，擺不住，往下第一個實心的是 "
+		.. T.at(east_ground) .. " 的草地，沒生火", "at 寫懸空的一格")
+	T.eq(name_at(air), "air", "懸空那一格沒有火")
+	-- 寫地面正上方那一格：生得起來
+	local lit = fire(east)
+	T.check(lit:find("^火生起來了，在 " .. T.at(east):gsub("%p", "%%%0") .. "，是 %[%d+%]$"), "at 寫地面正上方那一格：" .. lit)
+	T.eq(name_at(east), "island_nodes:campfire", "火在寫的那一格")
+	T.remove(st)
+	core.remove_node(east)
+	cleanup()
 end)
