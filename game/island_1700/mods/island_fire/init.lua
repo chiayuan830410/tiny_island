@@ -131,6 +131,243 @@ local function flammable(name)
 	return (items and items.FLAMMABLE and items.FLAMMABLE[name]) or fuel_of[name] ~= nil
 end
 
+-- 腳下那一格：跟走路同一格（island_move 用 floor(y+0.51)、floor(x+0.5)）
+local function foot_cell(pos)
+	return { x = math.floor(pos.x + 0.5), y = math.floor(pos.y + 0.51), z = math.floor(pos.z + 0.5) }
+end
+
+local function actors()
+	return rawget(_G, "island_actors")
+end
+
+-- 還在掉的爆竹：等落地再擺，不擺進半空（SPEC §3.5.1）
+local pending_crackers = {}
+local FALL_V = 0.05 -- 速度小過這個就當落地了（公尺／真實秒）【假設：只為了分辨還在掉】
+
+local function item_falling(obj)
+	local v = obj.get_velocity and obj:get_velocity()
+	if not v then
+		return false
+	end
+	return math.abs(v.y) > FALL_V or (v.x * v.x + v.z * v.z) > FALL_V * FALL_V
+end
+
+local function is_flame_at(pos)
+	local n = core.get_node(pos)
+	if n.name == FLAME then
+		return true
+	end
+	local def = core.registered_nodes[n.name]
+	return def and def.groups and (def.groups.flame or 0) > 0
+end
+
+-- 周圍 26 格（Chebyshev 距離 1，含斜上、斜下）有沒有火焰
+local function flame_in_26(cell)
+	for dx = -1, 1 do
+		for dy = -1, 1 do
+			for dz = -1, 1 do
+				if dx ~= 0 or dy ~= 0 or dz ~= 0 then
+					if is_flame_at({ x = cell.x + dx, y = cell.y + dy, z = cell.z + dz }) then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- 擺著的火藥包、火藥桶：拿掉那一格、在原地炸，不把那一格變成火焰
+local function detonate_placed(cell)
+	local def = core.registered_nodes[core.get_node(cell).name]
+	if not (def and def._blast_j) then
+		return false
+	end
+	core.remove_node(cell)
+	local A = actors()
+	if A and A.detonate then
+		A.detonate(nil, cell, def._blast_j)
+	end
+	dirty = true
+	return true
+end
+
+-- 這一格剛變成火焰：周圍擺著的火藥包、火藥桶立刻炸，不等那一格自己被點著
+local function blast_placed_around(flame_cell)
+	for dx = -1, 1 do
+		for dy = -1, 1 do
+			for dz = -1, 1 do
+				if dx ~= 0 or dy ~= 0 or dz ~= 0 then
+					detonate_placed({ x = flame_cell.x + dx, y = flame_cell.y + dy, z = flame_cell.z + dz })
+				end
+			end
+		end
+	end
+end
+
+function island_fire.maybe_blast_placed(cell)
+	if flame_in_26(cell) then
+		return detonate_placed(cell)
+	end
+	return false
+end
+
+-- 掉在地上的爆竹落地之後：擺回腳下那一格再燒；那一格有別的東西就留在地上
+local function place_landed_cracker(obj, name, ipos)
+	local under = foot_cell(ipos)
+	local under_name = core.get_node(under).name
+	-- 空氣、火焰以外才算佔著；當成有東西的話，已經在燒的格子永遠擺不回去
+	if under_name ~= "air" and under_name ~= FLAME then
+		return true
+	end
+	core.set_node(under, { name = name })
+	obj:remove()
+	local sim = island_fire.sim
+	local burning = sim and sim.cells[island_fire.Sim.hash(under.x, under.y, under.z)]
+	if burning then
+		-- 這一格已經在燒：改成竹構件從現在燒起，不能再 ignite（登記表裡已有這一格）
+		sim:reburn(burning, "bamboo_build", name)
+		core.set_node(under, { name = FLAME })
+	else
+		island_fire.ignite(under)
+	end
+	return true
+end
+
+-- 火碰到掉在地上的火藥包、火藥桶、爆竹（SPEC §3.5.1）。回傳 true＝這件已經處理過，不要再當一般燒掉
+local function touch_dropped(obj, name, ipos)
+	local items = rawget(_G, "island_items")
+	if not items then
+		return false
+	end
+	if items.POWDER_BLAST_IDS and items.POWDER_BLAST_IDS[name] then
+		-- 掉在地上的：在那個位置立刻炸，不是只把東西刪掉。距離仍是 1 m，不改成 26 格
+		local def = core.registered_nodes[name] or core.registered_items[name]
+		obj:remove()
+		local A = actors()
+		if A and A.detonate and def and def._blast_j then
+			A.detonate(nil, ipos, def._blast_j)
+		end
+		return true
+	end
+	if items.POWDER_BANG_IDS and items.POWDER_BANG_IDS[name] then
+		if item_falling(obj) then
+			pending_crackers[obj] = name
+			return true
+		end
+		return place_landed_cracker(obj, name, ipos)
+	end
+	return false
+end
+
+-- 容器燒掉、東西掉到地上之後：地上那條火焰條件若已成立，立刻套用
+local function apply_ground_after_drop(obj, name, pos)
+	if not obj or not obj:get_pos() then
+		return
+	end
+	local items = rawget(_G, "island_items")
+	if not items then
+		return
+	end
+	local ipos = obj:get_pos() or pos
+	if items.POWDER_BLAST_IDS and items.POWDER_BLAST_IDS[name] then
+		if island_fire.near(ipos, ITEM_BURN_M)[1] then
+			touch_dropped(obj, name, ipos)
+		end
+		return
+	end
+	if items.POWDER_BANG_IDS and items.POWDER_BANG_IDS[name] then
+		-- 地上那條火焰條件成立才套；沒有火焰就留在地上
+		if island_fire.near(ipos, ITEM_BURN_M)[1] then
+			touch_dropped(obj, name, ipos)
+		end
+	end
+end
+
+local function retry_pending_crackers()
+	for obj, name in pairs(pending_crackers) do
+		local ipos = obj.get_pos and obj:get_pos()
+		if not ipos then
+			pending_crackers[obj] = nil
+		elseif not item_falling(obj) then
+			pending_crackers[obj] = nil
+			place_landed_cracker(obj, name, ipos)
+		end
+	end
+end
+
+-- 掉在地上的火藥包、火藥桶、爆竹：只在這些東西還在的時候看它們，不掃每一格火焰、也不掃地圖。
+-- 火已經在燒、東西後來才進到 1 m 內：火藥包／火藥桶炸；爆竹仍等落地（SPEC §3.5.1）
+local dropped_powder = {}
+
+local function powder_drop_name(obj)
+	local le = obj.get_luaentity and obj:get_luaentity()
+	if not (le and le.name == "__builtin:item" and le.itemstring) then
+		return nil
+	end
+	return ItemStack(le.itemstring):get_name()
+end
+
+local function note_dropped_powder(obj)
+	local bag = rawget(_G, "island_items")
+	local name = obj and powder_drop_name(obj)
+	if bag and name and ((bag.POWDER_BLAST_IDS and bag.POWDER_BLAST_IDS[name])
+		or (bag.POWDER_BANG_IDS and bag.POWDER_BANG_IDS[name])) then
+		dropped_powder[obj] = true
+	end
+end
+
+-- 這裡還看不到底下的 local sim（宣告在後面），所以走 island_fire.near
+local function catch_dropped_powder()
+	if next(dropped_powder) == nil then
+		return
+	end
+	local bag = rawget(_G, "island_items")
+	if not bag then
+		return
+	end
+	for obj in pairs(dropped_powder) do
+		local ipos = obj.get_pos and obj:get_pos()
+		local name = ipos and powder_drop_name(obj)
+		if not ipos or not name then
+			dropped_powder[obj] = nil
+		elseif (bag.POWDER_BLAST_IDS and bag.POWDER_BLAST_IDS[name])
+			or (bag.POWDER_BANG_IDS and bag.POWDER_BANG_IDS[name]) then
+			-- 距離仍是掉落物那條 1 m，不改成擺著的 26 格
+			if island_fire.near(ipos, ITEM_BURN_M)[1] then
+				if bag.POWDER_BANG_IDS and bag.POWDER_BANG_IDS[name] then
+					if item_falling(obj) then
+						pending_crackers[obj] = name
+					elseif not pending_crackers[obj] then
+						touch_dropped(obj, name, ipos)
+						dropped_powder[obj] = nil
+					end
+				else
+					touch_dropped(obj, name, ipos)
+					dropped_powder[obj] = nil
+				end
+			end
+		else
+			dropped_powder[obj] = nil
+		end
+	end
+end
+
+-- 掉落物一出現就登記：之後每步只看這張表，費用跟著地上的火藥件數走
+core.register_on_mods_loaded(function()
+	local ent = core.registered_entities["__builtin:item"]
+	if not ent then
+		return -- 純計算測試沒有引擎內建的掉落物實體
+	end
+	local old = ent.on_activate
+	ent.on_activate = function(self, staticdata, dtime_s)
+		if old then
+			old(self, staticdata, dtime_s)
+		end
+		note_dropped_powder(self.object)
+	end
+end)
+
 function world.on_ignite(cell)
 	local node = core.get_node(cell)
 	if node.name ~= "air" and node.name ~= FLAME then
@@ -139,11 +376,29 @@ function world.on_ignite(cell)
 			cell.items = crate.contents(cell)
 		end
 	end
+	local def = core.registered_nodes[node.name]
+	-- 擺著的火藥包、火藥桶：這一格自己被點著也炸、拿掉，不把那一格變成火焰
+	if def and def._blast_j then
+		core.remove_node(cell)
+		cell.spent = true
+		local A = actors()
+		if A and A.detonate then
+			A.detonate(nil, cell, def._blast_j)
+		end
+		dirty = true
+		return
+	end
 	core.set_node(cell, { name = FLAME })
+	-- 周圍 26 格裡擺著的火藥包、火藥桶：火焰一到就炸，不等那一格自己被點著
+	blast_placed_around(cell)
 	-- 火焰旁邊地上會燒的東西（柴、竹竿、茅草…）一起燒掉。地上的東西只有在有人在附近的區塊才存在
 	for _, obj in ipairs(core.get_objects_inside_radius(cell, ITEM_BURN_M)) do
 		local le = obj:get_luaentity()
-		if le and le.name == "__builtin:item" and flammable(ItemStack(le.itemstring):get_name()) then
+		local ipos = obj:get_pos()
+		local name = le and le.name == "__builtin:item" and ItemStack(le.itemstring):get_name()
+		if name and ipos and touch_dropped(obj, name, ipos) then
+			-- 火藥包、火藥桶、爆竹走上面那一條
+		elseif name and flammable(name) then
 			obj:remove()
 		end
 	end
@@ -193,10 +448,24 @@ function world.on_out(cell, how)
 	if F.drop then
 		core.add_item(cell, F.drop[1] .. " " .. F.drop[2])
 	end
-	-- 貨箱燒掉：裡面燒不掉的東西（鐵器、石頭…）留在原地
+	-- 貨箱燒掉：火藥包、火藥桶、爆竹掉在地上再照地上的規則；燒不掉的東西留在原地；其餘會燒的一起沒了
 	for _, it in ipairs(cell.items or {}) do
-		if not flammable(it.name) then
+		local powder = items and ((items.POWDER_BLAST_IDS and items.POWDER_BLAST_IDS[it.name])
+			or (items.POWDER_BANG_IDS and items.POWDER_BANG_IDS[it.name]))
+		if powder then
+			local obj = items.drop(cell, it.name, it.count or 1, it.used)
+			apply_ground_after_drop(obj, it.name, cell)
+		elseif not flammable(it.name) then
 			items.drop(cell, it.name, it.count or 1, it.used)
+		end
+	end
+	-- 爆竹燒完才響；提早弄熄東西還在，不響（SPEC §3.5.1）
+	local was = cell.was and core.registered_nodes[cell.was]
+	if how == "burnt" and was and was._bang then
+		local A = actors()
+		local hear = island_items and island_items.RANGED["island_items:matchlock"]
+		if A and A.hear_bang and hear then
+			A.hear_bang(cell, hear.hear_m, "一聲爆竹響")
 		end
 	end
 end
@@ -373,6 +642,8 @@ local t_rain, t_retry, t_save, spark_round = 0, 0, 0, nil
 local t_wait, stuck_t = 0, nil -- 等地圖等了多久、卡在哪個時刻
 local was_burning = false
 core.register_globalstep(function(dtime)
+	catch_dropped_powder()
+	retry_pending_crackers()
 	local now = island_clock.now()
 	if sim.heap[1] and sim.heap[1].t <= math.min(now, sim.wait_t or now) then
 		local t0 = core.get_us_time()
