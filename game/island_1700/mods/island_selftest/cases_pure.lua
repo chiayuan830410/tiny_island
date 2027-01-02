@@ -619,24 +619,6 @@ case("生水每公升只擲一次骰，跟分幾口喝無關（SPEC §4.1、§4.
 	T.check(math.abs(hit / N - W.stream.ill_per_l) < 0.0012, ("一口一口喝的發病頻率 %.4f ≈ %.4f"):format(hit / N, W.stream.ill_per_l))
 end)
 
-case("倒水認容器（SPEC §3.5.1）：完整的名字先認；「鐵鍋」裡的「鍋」不另外算一口陶鍋；只寫「鍋」＝身上有的那一種", function()
-	local function zh(text, held)
-		local out = {}
-		for _, e in ipairs(island_actors.containers_in(text, { held = held or {} })) do
-			out[#out + 1] = e.c.zh
-		end
-		return table.concat(out, "、")
-	end
-	local IRON, CLAY = { { name = "island_items:iron_pot", count = 1 } }, { { name = "island_items:clay_pot", count = 1 } }
-	T.eq(zh("倒進鐵鍋，用竹筒的水", IRON), "鐵鍋、竹筒", "鐵鍋只算一樣")
-	T.eq(zh("鐵鍋的水倒進陶鍋"), "鐵鍋、陶鍋", "兩口鍋都寫了全名")
-	T.eq(zh("水囊的水倒進鍋", IRON), "水囊、鐵鍋", "只寫鍋：身上是鐵鍋")
-	T.eq(zh("水囊的水倒進鍋", CLAY), "水囊、陶鍋", "只寫鍋：身上是陶鍋")
-	T.eq(zh("水囊的水倒進鍋"), "水囊、鐵鍋", "只寫鍋、身上沒有鍋：照容器表的順序")
-	T.eq(zh("鐵鍋的水倒進鍋", CLAY), "鐵鍋、陶鍋", "全名之外另外寫的鍋是另一口")
-	T.eq(zh("水囊和竹筒"), "水囊、竹筒", "沒有簡稱的照舊")
-end)
-
 case("病程（SPEC §4.1）：喝下生水要兩天以上才發病；吃得飽的人幾天就好，餓到虛弱的人拖著好不了、會病死", function()
 	-- 潛伏期：染上的當下不算發病，最短 2 天（附錄 B）
 	local b = island_body.new(60, 30, 1)
@@ -715,41 +697,145 @@ local function fake(held)
 	return { held = held, act = { kind = "idle" }, body = island_body.new(58, 28), memory = {}, known = {} }
 end
 
+-- D70：動作的對象一律寫快照上的編號。這裡替假角色發一份號（island_refs.begin／add，跟快照同一套）：
+-- 身上每一行一個號（照現在身上的東西重發；穿著的另一行），extra＝身上以外的東西（水、火、地上那一格）照寫的登記。
+-- 回傳 物品 id（或 extra 的 zh）→ "[n]"。身上的東西「在哪」＝這個人在哪，所以補上 id 與位置
+local function held_refs(st, extra)
+	local R = island_refs
+	st.id, st.last_pos = st.id or 7, st.last_pos or vector.new(0, 1, 0)
+	local reg, tag = R.begin(), {}
+	for i, it in ipairs(st.held) do
+		local t = R.add(reg, { no = 100 + i, kind = "held", owner = st.id, name = it.name, worn = it.worn,
+			zh = island_actors.short_zh(it.name) })
+		tag[it.name] = tag[it.name] or R.tag(t.no)
+	end
+	for _, t in ipairs(extra or {}) do
+		R.add(reg, t)
+		tag[t.zh] = R.tag(t.no)
+	end
+	st.refs = reg
+	return tag
+end
+
+-- 要看方塊的案例（生火的落點、火堆、窯）：純計算的假 core 什麼方塊都沒有（get_node 回 nil），
+-- 暫時換上照表回答的 get_node——nodes[「(x, y, z)」]＝方塊名，其餘高度 0 以下是石頭地、以上是空氣；做完換回去
+local function on_ground(nodes, fn)
+	local saved, air = rawget(core, "get_node"), core.registered_nodes.air
+	rawset(core, "get_node", function(p)
+		return { name = nodes[island_refs.xyz(p)] or (p.y < 0.5 and "island_nodes:stone" or "air") }
+	end)
+	core.registered_nodes.air = air or { walkable = false, groups = {}, description = "" }
+	-- 假 core 也沒有查群組的函式：補上跟引擎一樣的查法（builtin：定義的 groups 裡那一項，沒有＝0）；引擎裡有的就不動
+	local had_group = rawget(core, "get_item_group")
+	if not had_group then
+		rawset(core, "get_item_group", function(name, g)
+			local def = core.registered_items[name] or core.registered_nodes[name]
+			return def and def.groups and def.groups[g] or 0
+		end)
+	end
+	local ok, err = xpcall(fn, debug.traceback)
+	rawset(core, "get_node", saved)
+	rawset(core, "get_item_group", had_group)
+	core.registered_nodes.air = air
+	if not ok then
+		error(err, 0)
+	end
+end
+
+case("倒水（SPEC §3.5.1）：target 寫倒進去的那一個、with 寫水從哪一個來；是哪一種容器照那一行的資料，寫名字照實回報", function()
+	-- D70：原本驗「從字裡認容器」（完整的名字先認、「鐵鍋」裡的「鍋」不另算一口陶鍋、只寫「鍋」＝身上有的那一種）。
+	-- 現在世界不從字裡認：兩口都叫「鍋」也各有一個號，倒的就是寫的那兩行；寫名字＝R2、什麼都不倒
+	local function of(empty)
+		for _, c in ipairs(island_items.WATER_CONTAINERS) do
+			if c.empty == empty then
+				return c
+			end
+		end
+	end
+	local IRON, CLAY = of("island_items:iron_pot"), of("island_items:clay_pot")
+	local IRON_FULL = island_items.water_item(IRON, IRON.steps, false)
+	local function pots()
+		local st = fake({ { name = IRON_FULL, count = 1 }, { name = CLAY.empty, count = 1 }, { name = "island_items:rice", count = 1 } })
+		return st, held_refs(st)
+	end
+	local has = island_actors.held_count
+	local st, tag = pots()
+	island_actors.ACT.fill_waterskin(st, { action = "fill_waterskin", target = tag[CLAY.empty], with = tag[IRON_FULL] })
+	T.eq(has(st, IRON.empty), 1, "鐵鍋倒空了（寫在 with 的那一口）")
+	T.eq(has(st, island_items.water_item(CLAY, CLAY.steps, false)), 1, "水進了陶鍋（寫在 target 的那一口）")
+	T.check(st.wake and st.wake:find("鐵鍋", 1, true) and st.wake:find("陶鍋", 1, true), "兩口都叫鍋：回報講全名：" .. tostring(st.wake))
+	-- 寫名字：一樣都不倒
+	for field, text in pairs({ target = "陶鍋", with = "鍋" }) do
+		st, tag = pots()
+		local intent = { action = "fill_waterskin", target = tag[CLAY.empty], with = tag[IRON_FULL] }
+		intent[field] = text
+		island_actors.ACT.fill_waterskin(st, intent)
+		T.eq(st.wake, island_refs.say.no_ref(field, text, "沒裝"), field .. " 寫「" .. text .. "」：R2")
+		T.eq(has(st, IRON_FULL), 1, field .. " 寫名字：鐵鍋還是滿的")
+		T.eq(has(st, CLAY.empty), 1, field .. " 寫名字：陶鍋還是空的")
+	end
+	-- 寫了不是容器的那一行（米）：照那一行的資料講它不是容器（R6）
+	st, tag = pots()
+	island_actors.ACT.fill_waterskin(st, { action = "fill_waterskin", target = tag["island_items:rice"], with = tag[IRON_FULL] })
+	T.check(st.wake and st.wake:find(tag["island_items:rice"], 1, true) and st.wake:find("可是它不是", 1, true), "米不是容器：" .. tostring(st.wake))
+	T.eq(has(st, IRON_FULL), 1, "寫了米：鐵鍋還是滿的")
+	-- 同一口倒進自己：照實講
+	st, tag = pots()
+	island_actors.ACT.fill_waterskin(st, { action = "fill_waterskin", target = tag[IRON_FULL], with = tag[IRON_FULL] })
+	T.eq(has(st, IRON_FULL), 1, "倒進自己：沒倒")
+	T.check(st.wake and st.wake:find("另一個裝著水的容器", 1, true), "倒進自己照實講：" .. tostring(st.wake))
+end)
+
 case("對象指名：指名熟鹿肉、身上只有生的，不會生吞生鹿肉", function()
-	local st = fake({ { name = "island_items:venison_raw", count = 30 } })
-	island_actors.do_eat(st, "熟鹿肉")
+	-- D70：吃的就是 target 寫的那一行。身上只有生的：寫熟鹿肉這個名字＝R2、寫一個不在輸入裡的號＝R3，都不會吃到生的
+	local RAW, COOKED = "island_items:venison_raw", "island_items:venison_cooked"
+	local st = fake({ { name = RAW, count = 30 } })
+	local tag = held_refs(st)
+	island_actors.ACT.eat(st, { action = "eat", target = "熟鹿肉" })
 	T.eq(st.act.kind, "idle", "沒有開始吃")
-	T.eq(st.wake, "身上沒有熟鹿肉", "照實回報沒有")
+	T.eq(st.wake, "對象寫的是「熟鹿肉」，沒有編號，沒吃", "寫名字照實回報（R2）")
+	island_actors.ACT.eat(st, { action = "eat", target = "[999]" })
+	T.eq(st.wake, "這一次的輸入裡沒有 [999]，沒吃", "號不在輸入裡（R3）")
 	T.eq(st.held[1].count, 30, "生鹿肉沒動")
-	-- 兩樣都有：吃熟的
-	st.held[2] = { name = "island_items:venison_cooked", count = 1 }
-	island_actors.do_eat(st, "熟鹿肉")
-	T.eq(st.act.hand, "island_items:venison_cooked", "拿的是熟鹿肉")
-	-- 指名生的：吃生的（「生鹿肉」不會因為也有「鹿肉」兩字被認成熟的）
+	T.eq(st.act.kind, "idle", "還是沒有開始吃")
+	-- 兩樣都有：寫熟的那一行就吃熟的
+	st.held[2] = { name = COOKED, count = 1 }
+	tag = held_refs(st)
+	island_actors.ACT.eat(st, { action = "eat", target = tag[COOKED] })
+	T.eq(st.act.hand, COOKED, "拿的是熟鹿肉")
+	-- 寫生的那一行：吃生的（他寫的就是那一行）
 	st.act = { kind = "idle" }
-	island_actors.do_eat(st, "生鹿肉（一塊）")
-	T.eq(st.act.hand, "island_items:venison_raw", "拿的是生鹿肉")
+	island_actors.ACT.eat(st, { action = "eat", target = tag[RAW] })
+	T.eq(st.act.hand, RAW, "拿的是生鹿肉")
 end)
 
 case("對象指名：指名吃刺莓、身上沒有，不會改成喝水囊", function()
 	local st = fake({ { name = "island_items:waterskin_full", count = 1 } })
-	island_actors.do_eat(st, "那叢上的刺莓")
-	T.eq(st.wake, "身上沒有刺莓", "照實回報沒有")
+	local tag = held_refs(st)
+	island_actors.ACT.eat(st, { action = "eat", target = "那叢上的刺莓" })
+	T.eq(st.wake, "對象寫的是「那叢上的刺莓」，沒有編號，沒吃", "寫名字照實回報（R2）")
 	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的")
+	-- 寫了水囊那一行去吃：它不是能直接吃的東西（R6），不替他改成喝
+	island_actors.ACT.eat(st, { action = "eat", target = tag["island_items:waterskin_full"] })
+	T.eq(st.wake, tag["island_items:waterskin_full"] .. " 水囊在身上，可是它不是能直接吃的東西，沒吃", "R6")
+	T.eq(st.act.kind, "idle", "沒有開始喝")
+	T.eq(st.held[1].name, "island_items:waterskin_full", "水囊還是滿的（寫了水囊）")
 end)
 
 -- 2027-01-01 Ken 裁示：吃和喝是兩個動作。以前沒指名、身上沒吃的時，世界替他把水囊喝了
 case("沒指名、身上只有一筒水：吃不會改成喝，水量不變，照實回報沒有吃的", function()
 	local st = fake({ { name = "island_items:bamboo_tube_full", count = 1 } })
 	st.body.water_deficit = 2
-	island_actors.do_eat(st, "")
+	local tag = held_refs(st)
+	island_actors.ACT.eat(st, { action = "eat", target = "" })
 	T.eq(st.act.kind, "idle", "沒有開始喝")
-	T.eq(st.wake, "身上沒有能直接吃的東西", "照實回報沒有吃的")
+	T.eq(st.wake, "沒寫要吃哪一樣，沒吃", "沒寫照實回報（R1）")
 	T.eq(st.held[1].name, "island_items:bamboo_tube_full", "竹筒還是滿的")
 	T.eq(st.held[1].count, 1, "竹筒還是一筒")
 	T.eq(st.body.water_deficit, 2, "身體的缺水沒變")
-	-- 指名裝著水的容器也一樣：它不是能直接吃的東西，不替他喝
-	island_actors.do_eat(st, "竹筒")
+	-- 寫了裝著水的竹筒那一行也一樣：它不是能直接吃的東西（R6），不替他喝
+	island_actors.ACT.eat(st, { action = "eat", target = tag["island_items:bamboo_tube_full"] })
+	T.eq(st.wake, tag["island_items:bamboo_tube_full"] .. " 竹筒在身上，可是它不是能直接吃的東西，沒吃", "R6")
 	T.eq(st.act.kind, "idle", "寫了竹筒也沒有開始喝")
 	T.eq(st.held[1].name, "island_items:bamboo_tube_full", "竹筒還是滿的（指名）")
 	T.eq(st.body.water_deficit, 2, "身體的缺水沒變（指名）")
@@ -759,9 +845,9 @@ end)
 local function drink_fake(deficit)
 	local st = fake({ { name = "island_items:waterskin_full", count = 1 } })
 	st.body.water_deficit = deficit
-	-- 指名水囊就只喝身上的水囊，不去看身邊的溪水（不必開引擎）；位置只是 do_drink 要讀
-	st.obj = { get_pos = function() return { x = 0, y = 0, z = 0 } end }
-	island_actors.do_drink(st, "水囊")
+	-- target 寫水囊那一行：喝的就是身上的水囊（不必開引擎）
+	local tag = held_refs(st)
+	island_actors.ACT.drink(st, { action = "drink", target = tag["island_items:waterskin_full"] })
 	return st
 end
 -- 照 dt 一小步一小步推到做完（或推滿 max 秒）
@@ -820,93 +906,139 @@ end)
 case("對象指名：要做的東西沒有做法，不會把提到的材料當成品", function()
 	local st = fake({ { name = "island_items:cloth", count = 1 }, { name = "island_items:rope", count = 1 },
 		{ name = "island_items:bamboo_pole", count = 4 } })
-	-- 水囊在島上做得出來了（皮囊，SPEC §3.5.3）；神像也雕得出來了（§4.5）；沒有做法的例子改用玉石（礦裡挖的，做不出來）
+	-- D70：craft 的 target 寫做法編號。玉石（礦裡挖的）沒有做法：寫名字（連著材料、說明）＝沒有做法編號，
+	-- 什麼也沒做、材料一樣不動——不會把提到的材料當成品，也不替他試做
+	local tag = held_refs(st)
 	for _, t in ipairs({ "玉石：用布、繩子", "玉石：用身上的竹竿和繩子試做", "用身上的布和繩子做玉石", "玉石" }) do
 		st.act = { kind = "idle" }
 		st.wake = nil
-		island_actors.do_craft(st, t)
-		T.eq(st.act.done_wake, "弄了半天，不成個樣子", "「" .. t .. "」是試做（得到 " .. tostring(st.wake) .. "）")
+		island_actors.ACT.craft(st, { action = "craft", target = t,
+			with = tag["island_items:cloth"] .. " " .. tag["island_items:rope"] })
+		T.eq(st.wake, "對象寫的是「" .. t .. "」，沒有做法編號，什麼也沒做", "「" .. t .. "」：R2（做法）")
+		T.eq(st.act.kind, "idle", "「" .. t .. "」：沒有開始做")
 	end
+	T.eq(#st.held, 3, "身上的東西一樣不少")
+	T.eq(st.held[1].count + st.held[2].count + st.held[3].count, 6, "材料沒有動")
+	-- 配方以外的做法編號（挖井）不是加工的做法：照實講
+	local well = island_refs.method_tag("dig:well")
+	island_actors.ACT.craft(st, { action = "craft", target = well })
+	T.check(st.wake and st.wake:find("不是加工的做法", 1, true), "寫挖井的號去加工：" .. tostring(st.wake))
+	T.eq(st.act.kind, "idle", "挖井的號：沒有開始做")
 end)
 
 case("對象指名：加工的成品照最先出現的配方名稱認，材料段、說明文字不算", function()
-	local function id(t)
-		local r = island_actors.craft_recipe(t)
-		return r and r.id or r
+	-- D70：世界不再從字裡認成品。做哪一條＝target 寫的做法編號指到的那一條（材料段、說明文字寫在別的欄也不影響）；
+	-- 原本靠字認的每一條，現在寫它的做法編號就是它、寫原本那串字＝沒有做法編號（R2），一樣都不做
+	local R = island_refs
+	local st = fake({})
+	held_refs(st)
+	local function id(target)
+		local q = R.query(st, { action = "craft", target = target }, "craft")
+		local m = q:method()
+		return m and m.recipe and m.recipe.id, q.err
 	end
-	T.eq(id("石斧：綁上木柄"), "stone_axe", "石斧：綁上木柄＝石斧")
-	T.eq(id("把竹竿削尖"), "sharp_bamboo", "只點到材料＝那一條")
-	T.eq(id("把稻穀舂成米"), "hull_rice", "舂成米")
-	T.eq(id("熟鹿肉（一塊）"), "roast_venison", "成品的全名也認")
-	T.eq(id("用纖維搓繩"), "twine_fiber", "材料段之後的是成品")
-	T.eq(id("竹牆片，放北邊"), "bamboo_wall", "竹牆片")
-	T.eq(id("用竹竿和繩子做竹籬"), "bamboo_fence", "「做」後面寫的是成品")
-	T.eq(id("玉石"), false, "沒有做法的東西＝試做")
-	T.eq(id("漁網"), "fishing_net", "漁網島上做得出來了（SPEC §3.5.3）")
-	T.eq(id("織布"), "weave_strip", "織布＝在織布機上織布條")
-	T.eq(id("布衣"), "sew_clothes", "布衣不是布")
-	T.eq(id("用苧麻纖維績麻"), "spin_thread", "績麻")
-	T.eq(id("繩子和布做玉石"), false, "「做」後面的玉石沒有做法")
-	T.eq(id("水囊（空）：用皮革、筋"), "leather_waterskin", "水囊有做法了：皮囊")
-	T.eq(id("用骨頭磨一根骨針"), "bone_needle", "「磨」後面的骨針")
-	T.eq(id("把石頭磨成鏡子"), nil, "一樣也認不出來")
+	local by_id = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		by_id[r.id] = r
+	end
+	for text, rid in pairs({ ["石斧：綁上木柄"] = "stone_axe", ["把竹竿削尖"] = "sharp_bamboo", ["把稻穀舂成米"] = "hull_rice",
+		["熟鹿肉（一塊）"] = "roast_venison", ["用纖維搓繩"] = "twine_fiber", ["竹牆片，放北邊"] = "bamboo_wall",
+		["用竹竿和繩子做竹籬"] = "bamboo_fence", ["漁網"] = "fishing_net", ["織布"] = "weave_strip", ["布衣"] = "sew_clothes",
+		["用苧麻纖維績麻"] = "spin_thread", ["水囊（空）：用皮革、筋"] = "leather_waterskin", ["用骨頭磨一根骨針"] = "bone_needle" }) do
+		T.check(by_id[rid], "有這條配方：" .. rid)
+		local tag = R.recipe_tag(by_id[rid])
+		T.eq(id(tag), rid, tag .. " 就是 " .. rid)
+		T.eq(id(tag .. " " .. text), rid, "做法編號後面多寫的字不影響：" .. rid)
+		local got, err = id(text)
+		T.eq(got, nil, "「" .. text .. "」不認成哪一條")
+		T.eq(err, "對象寫的是「" .. text .. "」，沒有做法編號，什麼也沒做", "「" .. text .. "」：R2（做法）")
+	end
+	for _, text in ipairs({ "玉石", "繩子和布做玉石", "把石頭磨成鏡子" }) do
+		T.eq(id(text), nil, "沒有做法的東西也一樣是 R2：" .. text)
+	end
 end)
 
-case("對象指名：名字互相包住時挑對的、指名了卻沒有就說沒有", function()
-	local held = fake({ { name = "island_items:waterskin_full", count = 1 }, { name = "island_items:waterskin_empty", count = 1 },
-		{ name = "island_items:venison_raw", count = 2 } })
-	T.eq(island_actors.pick_held(held, "水囊（空）"), "island_items:waterskin_empty", "水囊（空）")
-	T.eq(island_actors.pick_held(held, "水囊（滿）"), "island_items:waterskin_full", "水囊（滿）")
-	T.eq(island_actors.pick_held(held, "水囊"), "island_items:waterskin_full", "只寫水囊：照身上的先後")
-	T.eq(island_actors.pick_held(held, "鹿肉"), "island_items:venison_raw", "只寫一部分")
-	local got, named = island_actors.pick_held(held, "熟鹿肉")
-	T.check(got == nil and named == "熟鹿肉", "熟鹿肉不會認成生鹿肉：" .. tostring(got))
-	got, named = island_actors.pick_held(held, "拿那個東西")
-	T.check(got == nil and named == nil, "一樣也認不出來")
-	-- 統稱只在沒有正式叫法對得上時才算；被更長的名字包住的不算
-	local trees = { { key = "coconut", names = { "椰子", "椰子樹" }, loose = { "果" } },
-		{ key = "wild", names = { "野果", "九芎" }, loose = { "果" } } }
-	local i, n = island_actors.pick_named("摘野果", trees, { "coconut" })
-	T.check(i == nil and n == "野果", "附近只有椰子樹時「野果」不會摘到椰子")
-	T.eq(island_actors.pick_named("摘果子", trees, { "coconut", "wild" }), 1, "統稱：最近的")
-	T.eq(island_actors.pick_named("九芎上的野果", trees, { "coconut", "wild" }), 2, "說明文字裡的樹名")
-	local beasts = { { key = "pig", names = { "豬" } }, { key = "boar", names = { "山豬" }, loose = { "豬" } } }
-	i, n = island_actors.pick_named("山豬", beasts, { "pig" })
-	T.check(i == nil and n == "山豬", "指名山豬不會打到豬")
-	T.eq(island_actors.pick_named("豬", beasts, { "boar", "pig" }), 2, "豬＝豬")
-	-- 喝：要寫出「水囊」才算指名水囊（喝水的「水」不算）
-	local skins = { "island_items:waterskin_full", "island_items:waterskin_empty" }
-	local function names_skin(t)
-		return island_actors.pick_named(t, island_actors.entries_of(skins), skins,
-			{ strict = true, extra = island_actors.item_vocab() }) ~= nil
+case("對象指名：名字互相包住的兩樣各有各的號，寫哪一個就是哪一個；寫名字、寫錯樣都照實回報、什麼都不做", function()
+	-- D70：原本這裡驗「從字裡挑對名字」（水囊（空）／水囊（滿）、山豬／豬、椰子／野果）。現在世界不從字裡認：
+	-- 兩樣東西叫法互相包住也各有一個號，寫哪一個號就是哪一個；寫名字＝R2
+	local R = island_refs
+	local FULL, EMPTY, RAW = "island_items:waterskin_full", "island_items:waterskin_empty", "island_items:venison_raw"
+	local function skins()
+		local st = fake({ { name = FULL, count = 1 }, { name = EMPTY, count = 1 }, { name = RAW, count = 2 } })
+		return st, held_refs(st)
 	end
-	T.check(names_skin("喝水囊裡的水"), "喝水囊裡的水＝水囊")
-	T.check(not names_skin("水"), "喝水不算指名水囊")
-	T.check(not names_skin("溪水"), "溪水不算指名水囊")
-	-- 生火：指名的柴
-	local st = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 },
-		{ name = "island_items:bamboo_pole", count = 1 } })
-	-- 生火要看身邊的灶（假世界裡什麼都沒有）
-	st.obj = { get_pos = function() return vector.new(0, 0, 0) end }
-	island_actors.do_start_fire(st, "竹竿")
-	T.check(st.act.kind == "busy", "有竹竿就開始生火：" .. tostring(st.wake))
-	st.held[3] = nil
-	st.act = { kind = "idle" }
-	island_actors.do_start_fire(st, "竹竿")
-	T.eq(st.wake, "身上沒有竹竿", "沒有指名的柴就照實說，不改燒枝柴")
-	-- 原木點不著火（SPEC §3.5.1 添柴：只添得進燒得正旺的火）：指名照實講；沒指名不拿它生火
-	local st3 = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:log", count = 1 } })
-	st3.obj = st.obj
-	island_actors.do_start_fire(st3, "原木")
-	T.eq(st3.wake, "整根原木點不著火", "原木生不了火")
-	st3.act = { kind = "idle" }
-	island_actors.do_start_fire(st3, "")
-	T.eq(st3.wake, "手邊沒有柴（枝柴、枯枝、竹竿、斷掉的木柄或木炭）", "只有原木＝沒有生得了火的柴")
-	T.eq(st3.act.kind, "idle", "沒開始生火")
-	-- 吃：身上的東西不能吃
+	local st, tag = skins()
+	T.check(tag[FULL] ~= tag[EMPTY], "滿的、空的水囊各一個號")
+	island_actors.ACT.drink(st, { action = "drink", target = tag[FULL] })
+	T.eq(st.act.hand, FULL, "寫滿的那一行：喝的是滿的水囊")
+	st, tag = skins()
+	island_actors.ACT.drink(st, { action = "drink", target = tag[EMPTY] })
+	T.eq(st.wake, tag[EMPTY] .. " " .. island_actors.short_zh(EMPTY) .. "在身上，可是它不是水或裝著水的容器，沒喝",
+		"寫空的那一行：照實講它不是裝著水的（R6），不替他換成滿的")
+	T.eq(st.held[1].name, FULL, "滿的水囊沒動")
+	for _, text in ipairs({ "水囊（空）", "喝水囊裡的水", "水", "溪水", "拿那個東西" }) do
+		island_actors.ACT.drink(st, { action = "drink", target = text })
+		T.eq(st.wake, "對象寫的是「" .. text .. "」，沒有編號，沒喝", "「" .. text .. "」：R2")
+		T.eq(st.act.kind, "idle", "「" .. text .. "」：沒有開始喝")
+	end
+	T.eq(st.held[1].name, FULL, "寫名字：滿的水囊還是滿的")
+	-- 看得到的兩頭動物（山豬、豬）、兩棵樹（椰子樹、九芎）：號指到的就是那一個，不看叫法
+	local reg = st.refs
+	R.add(reg, { no = 301, kind = "animal", zh = "一頭豬", pos = { x = 2, y = 1, z = 0 } })
+	R.add(reg, { no = 302, kind = "animal", zh = "一頭山豬", pos = { x = 3, y = 1, z = 0 } })
+	-- 動物「還在不在」看世界裡的那一隻：純計算沒有實體，這裡擺兩個只回答位置的替身，做完拿掉
+	for no, sp in pairs({ [301] = "pig", [302] = "boar" }) do
+		local p = reg[no].pos
+		core.luaentities["pure_stand_in_" .. no] = { _sp = sp, _ref_no = no, object = { get_pos = function() return p end } }
+	end
+	R.add(reg, { no = 303, kind = "tree", zh = "椰子樹", pos = { x = 0, y = 1, z = 2 } })
+	R.add(reg, { no = 304, kind = "tree", zh = "九芎（結了野果）", pos = { x = 0, y = 1, z = 3 } })
+	local ok, err = pcall(function()
+		for no, action in pairs({ [301] = "attack", [302] = "attack", [303] = "gather", [304] = "gather" }) do
+			local got = R.query(st, { target = R.tag(no) }, action):target()
+			T.eq(got and got.no, no, action .. " 寫 " .. R.tag(no) .. "：就是那一個")
+		end
+		for text, action in pairs({ ["山豬"] = "attack", ["豬"] = "attack", ["摘野果"] = "gather", ["九芎上的野果"] = "gather" }) do
+			local q = R.query(st, { target = text }, action)
+			T.eq(q:target(), nil, "「" .. text .. "」不認成哪一個")
+			T.check(q.err and q.err:find("對象寫的是「" .. text .. "」，沒有編號", 1, true), "「" .. text .. "」：R2（" .. tostring(q.err) .. "）")
+		end
+	end)
+	core.luaentities.pure_stand_in_301, core.luaentities.pure_stand_in_302 = nil, nil
+	assert(ok, err)
+	-- 生火：with 寫的柴就是那一根。寫的那一行不在了＝照實講（R4），不改燒身上的枝柴
+	local AT = "(1, 1, 0)"
+	on_ground({}, function()
+		local fs = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 },
+			{ name = "island_items:bamboo_pole", count = 1 } })
+		local ft = held_refs(fs)
+		local with = ft["island_items:flint_steel"] .. " " .. ft["island_items:bamboo_pole"]
+		island_actors.ACT.start_fire(fs, { action = "start_fire", at = AT, with = with })
+		T.check(fs.act.kind == "busy", "with 寫了竹竿就用竹竿開始生火：" .. tostring(fs.wake))
+		fs.held[3] = nil
+		fs.act = { kind = "idle" }
+		island_actors.ACT.start_fire(fs, { action = "start_fire", at = AT, with = with })
+		T.eq(fs.wake, ft["island_items:bamboo_pole"] .. " 竹竿已經不在那裡了，沒生火", "寫的那根竹竿不在了：R4")
+		T.eq(fs.act.kind, "idle", "沒有改燒枝柴")
+		T.eq(fs.held[2].count, 1, "枝柴沒動")
+		-- 原木點不著火（SPEC §3.5.1 添柴：只添得進燒得正旺的火）：with 寫了原木照實講；沒寫柴＝R9
+		local lg = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:log", count = 1 } })
+		local lt = held_refs(lg)
+		island_actors.ACT.start_fire(lg, { action = "start_fire", at = AT,
+			with = lt["island_items:flint_steel"] .. " " .. lt["island_items:log"] })
+		T.eq(lg.wake, lt["island_items:log"] .. " 原木整根點不著火，沒生火", "原木生不了火")
+		T.eq(lg.act.kind, "idle", "原木：沒開始生火")
+		island_actors.ACT.start_fire(lg, { action = "start_fire", at = AT, with = lt["island_items:flint_steel"] })
+		T.eq(lg.wake, "with 沒寫柴；身上的柴有 " .. lt["island_items:log"] .. " 原木，沒生火", "沒寫柴：R9，不替他挑")
+		T.eq(lg.act.kind, "idle", "沒寫柴：沒開始生火")
+	end)
+	-- 吃：寫了米那一行，米不是能直接吃的東西（R6）
 	local st2 = fake({ { name = "island_items:rice", count = 1 } })
-	island_actors.do_eat(st2, "米")
-	T.eq(st2.wake, "米不能直接吃", "身上有米，但米不是能直接吃的")
+	local t2 = held_refs(st2)
+	island_actors.ACT.eat(st2, { action = "eat", target = t2["island_items:rice"] })
+	T.eq(st2.wake, t2["island_items:rice"] .. " " .. island_actors.short_zh("island_items:rice") .. "在身上，可是它不是能直接吃的東西，沒吃",
+		"身上有米，但米不是能直接吃的")
+	T.eq(st2.held[1].count, 1, "米沒動")
 end)
 
 case("遺體：階段照死後天數；叫法照認不認識與階段；身體的樣子只有新鮮時看得出來", function()
@@ -2022,24 +2154,46 @@ case("空手起步：採集得到的東西出發，照配方表做得出石斧�
 	st.held[#st.held + 1] = { name = "island_items:knife", count = 1 }
 	T.eq(island_actors.entry_by_group(st, "carve").name, "island_items:knife", "刀和尖石都有：用刀")
 
-	-- 生火的回報：沒有取火的東西、沒有火絨、沒有柴各講各的；火石不必火絨（原本的規則）
-	local bare = fake({ { name = "island_items:branches", count = 1 } })
-	island_actors.do_start_fire(bare, "")
-	T.eq(bare.wake, "身上沒有取得了火的東西，生不了火", "沒有取火的東西")
-	local d = fake({ { name = "island_items:fire_drill", count = 1 }, { name = "island_items:deadwood", count = 1 } })
-	island_actors.do_start_fire(d, "")
-	T.eq(d.wake, "手邊沒有火絨（茅草、纖維），生不了火", "火鑽要火絨")
-	d.held[#d.held + 1] = { name = "island_items:fiber", count = 1 }
-	island_actors.do_start_fire(d, "")
-	T.check(d.act.kind == "busy" and d.act.left == 24 * 60, "火鑽、火絨、柴都有：開始鑽，試一次 24 分鐘")
-	local f = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:fire_drill", count = 1 },
-		{ name = "island_items:deadwood", count = 1 } })
-	island_actors.do_start_fire(f, "")
-	T.check(f.act.kind == "busy" and f.act.hand == "island_items:flint_steel", "火石、火鑽都有：照表的順序先用火石，不必火絨")
-	f.act = { kind = "idle" }
-	f.held[#f.held + 1] = { name = "island_items:thatch", count = 1 }
-	island_actors.do_start_fire(f, "用火鑽")
-	T.eq(f.act.hand, "island_items:fire_drill", "對象寫了火鑽就用火鑽")
+	-- 生火的回報：沒寫取火的東西、沒寫火絨、沒寫柴各講各的；火石不必火絨（原本的規則）。
+	-- D70：用的就是 with 寫的那幾樣（一律寫編號），世界不從身上替他挑；火生在 at 寫的那一格
+	local AT = "(1, 1, 0)"
+	local f
+	on_ground({}, function()
+		local bare = fake({ { name = "island_items:branches", count = 1 } })
+		local bt = held_refs(bare)
+		island_actors.ACT.start_fire(bare, { action = "start_fire", at = AT, with = bt["island_items:branches"] })
+		T.eq(bare.wake, "with 沒寫取火的東西，沒生火", "沒有取火的東西（身上也沒有，不列）")
+		local d = fake({ { name = "island_items:fire_drill", count = 1 }, { name = "island_items:deadwood", count = 1 } })
+		local dt = held_refs(d)
+		local dw = dt["island_items:fire_drill"] .. " " .. dt["island_items:deadwood"]
+		island_actors.ACT.start_fire(d, { action = "start_fire", at = AT, with = dw })
+		T.eq(d.wake, "with 沒寫火絨，沒生火", "火鑽要火絨")
+		T.eq(d.act.kind, "idle", "沒火絨：沒開始鑽")
+		d.held[#d.held + 1] = { name = "island_items:fiber", count = 1 }
+		dt = held_refs(d)
+		island_actors.ACT.start_fire(d, { action = "start_fire", at = AT, with = dw })
+		T.eq(d.wake, "with 沒寫火絨；身上的火絨有 " .. dt["island_items:fiber"] .. " " .. island_actors.short_zh("island_items:fiber")
+			.. "，沒生火", "身上有火絨、with 沒寫：照實列出來，不替他拿")
+		island_actors.ACT.start_fire(d, { action = "start_fire", at = AT, with = dw .. " " .. dt["island_items:fiber"] })
+		T.check(d.act.kind == "busy" and d.act.left == 24 * 60, "火鑽、火絨、柴都寫了：開始鑽，試一次 24 分鐘")
+		f = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:fire_drill", count = 1 },
+			{ name = "island_items:deadwood", count = 1 } })
+		local ft = held_refs(f)
+		island_actors.ACT.start_fire(f, { action = "start_fire", at = AT,
+			with = ft["island_items:flint_steel"] .. " " .. ft["island_items:deadwood"] })
+		T.check(f.act.kind == "busy" and f.act.hand == "island_items:flint_steel", "寫火石：用火石，不必火絨")
+		f.act = { kind = "idle" }
+		f.held[#f.held + 1] = { name = "island_items:thatch", count = 1 }
+		ft = held_refs(f)
+		island_actors.ACT.start_fire(f, { action = "start_fire", at = AT,
+			with = ft["island_items:fire_drill"] .. " " .. ft["island_items:deadwood"] .. " " .. ft["island_items:thatch"] })
+		T.eq(f.act.hand, "island_items:fire_drill", "with 寫了火鑽就用火鑽（身上有火石也一樣）")
+		f.act = { kind = "idle" }
+		island_actors.ACT.start_fire(f, { action = "start_fire", at = AT,
+			with = ft["island_items:flint_steel"] .. " " .. ft["island_items:fire_drill"] .. " " .. ft["island_items:deadwood"] })
+		T.eq(f.act.kind, "idle", "火石、火鑽都寫了：不替他挑一樣")
+		T.check(f.wake and f.wake:find(ft["island_items:fire_drill"], 1, true), "照實講多寫的那一樣：" .. tostring(f.wake))
+	end)
 
 	-- 對外的判斷 can_kindle（炭坑、窯共用）：身邊的火排最前面、什麼都不用；要火絨的核過火絨；點不了講得出原因
 	local K = island_items.can_kindle
@@ -2739,32 +2893,35 @@ case("挖法：每一種礦挖得到的東西有名字有重量；石鎬是鎬�
 	T.eq(core.registered_nodes["island_nodes:stone"]._mine.item, "island_items:stone", "石頭地敲下來是石塊")
 end)
 
-case("挖礦的對象：寫出完整叫法才算指名（「土」不算硝土、人名裡的字不算）", function()
-	local entries = {}
-	for _, m in ipairs(island_nodes.MINABLE) do
-		entries[#entries + 1] = { key = m.key, names = m.names }
+case("挖礦的對象：寫的是那一格的編號；寫礦的名字（連「土」、人名裡的字）一律 R2；是不是礦照那一格方塊的資料", function()
+	-- D70：原本這裡驗「寫出完整叫法才算指名」（褐鐵礦、硝土；「土」不算、人名裡的「玉」不算）。
+	-- 現在世界不從字裡認：寫名字＝R2、什麼都不挖；寫那一格的號＝照那一格的方塊資料（_mine）挖
+	local R = island_refs
+	local st = fake({})
+	held_refs(st)
+	for _, text in ipairs({ "褐鐵礦", "挖鐵礦石", "硫磺 北邊", "砂金", "石英", "玉礦", "硝土", "銅礦", "石頭", "土", "北邊",
+		"阿玉旁邊的土", "石塊" }) do
+		island_actors.ACT.dig(st, { action = "dig", target = text })
+		T.eq(st.wake, "對象寫的是「" .. text .. "」，沒有編號，沒挖", "「" .. text .. "」：R2")
+		T.eq(st.act.kind, "idle", "「" .. text .. "」：沒挖")
 	end
-	local function named(text)
-		local keys = {}
-		for i, e in ipairs(entries) do
-			keys[i] = e.key
-		end
-		local i = island_actors.pick_named(text, entries, keys, { strict = true, extra = island_actors.item_vocab() })
-		return i and keys[i]
-	end
-	T.eq(named("褐鐵礦"), "iron_ore", "褐鐵礦")
-	T.eq(named("挖鐵礦石"), "iron_ore", "鐵礦石")
-	T.eq(named("硫磺 北邊"), "sulfur", "硫磺")
-	T.eq(named("砂金"), "gold_ore", "砂金")
-	T.eq(named("石英"), "quartz", "石英")
-	T.eq(named("玉礦"), "jade", "玉礦")
-	T.eq(named("硝土"), "niter_earth", "硝土")
-	T.eq(named("銅礦"), "copper_ore", "銅礦")
-	T.eq(named("石頭"), "rock", "石頭")
-	T.eq(named("土"), nil, "土")
-	T.eq(named("北邊"), nil, "只有方位")
-	T.eq(named("阿玉旁邊的土"), nil, "人名裡的玉")
-	T.eq(named("石塊"), nil, "石塊是物品，不是石頭地")
+	-- 寫了號：那一格是礦就照它自己的挖法（交給 mine_cell），不是礦＝R6。假世界裡換上一個記下呼叫的 mine_cell
+	local ORE, KILN = "(1, 1, 0)", "(0, 1, 1)"
+	local mined
+	local real = island_actors.mine_cell
+	island_actors.mine_cell = function(_, p) mined = R.xyz(p) end
+	local ok, err = pcall(on_ground, { [ORE] = "island_nodes:ore_iron_ore", [KILN] = "island_nodes:kiln" }, function()
+		R.add(st.refs, { no = 401, kind = "part", zh = "褐鐵礦", pos = { x = 1, y = 1, z = 0 } })
+		R.add(st.refs, { no = 402, kind = "part", zh = "窯", pos = { x = 0, y = 1, z = 1 } })
+		island_actors.ACT.dig(st, { action = "dig", target = "[401]" })
+		T.eq(mined, ORE, "寫礦那一格的號：挖的就是那一格")
+		mined = nil
+		island_actors.ACT.dig(st, { action = "dig", target = "[402]" })
+		T.eq(mined, nil, "窯不是礦：沒挖")
+		T.eq(st.wake, "[402] 窯在南 1 公尺外 " .. KILN .. "，可是它不是礦點、挖到一半的井或悶著炭的炭坑，沒挖", "R6")
+	end)
+	island_actors.mine_cell = real
+	assert(ok, err)
 end)
 
 case("取火：石英進了礦表之後，石英配鐵器那一列用得上（火鐮、刀都算鐵器；光有石英不行）", function()
@@ -2837,18 +2994,62 @@ case("陶與燒製的資料：每種坯有濕、乾、燒成三樣與做法；�
 	for _, c in ipairs(island_items.WATER_CONTAINERS) do
 		on_fire[c.empty] = c.on_fire or false
 	end
+	-- 煮飯（cook_rice）的 with 寫鍋那一行：認不認是鍋照容器表的 on_fire，不比名字。
+	-- 原本驗煮飯認得的鍋名單裡有這兩種鍋；D70 沒有名單了，改成真的拿這兩種鍋（和陶罐）去煮
+	local FIRE = "(1, 1, 0)"
+	local function cook_with(pot_empty)
+		local c
+		for _, row in ipairs(island_items.WATER_CONTAINERS) do
+			c = row.empty == pot_empty and row or c
+		end
+		local st = fake({ { name = island_items.water_item(c, c.steps, false), count = 1 }, { name = "island_items:rice", count = 1 } })
+		local tag = held_refs(st, { { no = 501, kind = "fire", zh = "一堆火", pos = { x = 1, y = 1, z = 0 } } })
+		on_ground({ [FIRE] = "island_nodes:campfire" }, function()
+			island_actors.ACT.cook_rice(st, { action = "cook_rice", target = "[501]",
+				with = tag[st.held[1].name] .. " " .. tag["island_items:rice"] })
+		end)
+		return st
+	end
 	for _, name in ipairs({ "island_items:iron_pot", "island_items:clay_pot" }) do
 		T.check(on_fire[name], "是鍋：" .. name)
-		T.check(island_actors.COOK_USES[2] == name or island_actors.COOK_USES[3] == name, "煮飯認得：" .. name)
+		local st = cook_with(name)
+		T.check(st.act.kind == "busy" and st.act.hand == name, "煮飯認得：" .. name .. "（" .. tostring(st.wake) .. "）")
 	end
 	T.check(on_fire["island_items:clay_jar"] == false, "陶罐不是鍋")
-	-- 對象裡提到擺東西的地方
-	local plain, site = island_firing.split_site("陶鍋坯 2 放進窯裡")
-	T.eq(site, "kiln", "認得出窯")
-	T.eq((plain:gsub("%s", "")), "陶鍋坯2", "去掉窯那幾個字")
-	T.eq(select(2, island_firing.split_site("沙 灶")), "stove", "認得出灶")
-	T.eq(select(2, island_firing.split_site("陶碗坯 柴堆")), "pile", "認得出柴堆")
-	T.eq(select(2, island_firing.split_site("陶碗坯")), nil, "沒提到就是沒有")
+	local jar = cook_with("island_items:clay_jar")
+	T.eq(jar.act.kind, "idle", "陶罐裝著水也不拿來煮飯")
+	T.check(jar.wake and jar.wake:find("不是這個動作用得上的東西", 1, true), "照實講陶罐用不上：" .. tostring(jar.wake))
+	-- 擺東西的地方：原本從對象的字裡認「窯」「灶」「柴堆」。D70：to 寫那一座的編號，
+	-- 是不是擺得了東西的地方照那一格方塊的資料（_site、貨箱群組），寫名字＝R2
+	local ware = island_items.WARES[1].dry
+	local st = fake({ { name = ware, count = 2 } })
+	local tag = held_refs(st, { { no = 601, kind = "part", zh = "窯", pos = { x = 1, y = 1, z = 0 } },
+		{ no = 602, kind = "part", zh = "灶", pos = { x = 0, y = 1, z = 1 } },
+		{ no = 603, kind = "part", zh = "柴堆", pos = { x = -1, y = 1, z = 0 } },
+		{ no = 604, kind = "part", zh = "石頭", pos = { x = 0, y = 1, z = -1 } } })
+	local SITE_NODE = {}
+	for name, def in pairs(core.registered_nodes) do
+		if def._site and not def._unlit and (def.groups.fire or 0) == 0 then
+			SITE_NODE[def._site] = SITE_NODE[def._site] or name
+		end
+	end
+	T.check(SITE_NODE.kiln and SITE_NODE.stove and SITE_NODE.pile, "窯、灶、柴堆都有方塊")
+	on_ground({ ["(1, 1, 0)"] = SITE_NODE.kiln, ["(0, 1, 1)"] = SITE_NODE.stove, ["(-1, 1, 0)"] = SITE_NODE.pile,
+		["(0, 1, -1)"] = "island_nodes:stone" }, function()
+		for _, no in ipairs({ 601, 602, 603 }) do
+			-- 認得出是擺東西的地方：往下走到數量那一關（沒寫幾個＝R10），不是 R6
+			island_actors.ACT.put_down(st, { action = "put_down", target = tag[ware], to = "[" .. no .. "]" })
+			T.eq(st.wake, tag[ware] .. " " .. island_actors.short_zh(ware) .. "有 2 個，沒寫幾個，沒放下",
+				"[" .. no .. "] " .. st.refs[no].zh .. " 照方塊資料認得是擺東西的地方")
+		end
+		island_actors.ACT.put_down(st, { action = "put_down", target = tag[ware], to = "[604]", count = "1" })
+		T.eq(st.wake, "[604] 石頭在北 1 公尺外 (0, 1, -1)，可是它不是放得了東西的容器，沒放下", "石頭不是擺東西的地方（R6）")
+		for _, text in ipairs({ "窯", "窯裡", "灶", "柴堆" }) do
+			island_actors.ACT.put_down(st, { action = "put_down", target = tag[ware], to = text, count = "1" })
+			T.eq(st.wake, "to寫的是「" .. text .. "」，沒有編號，沒放下", "to 寫「" .. text .. "」：R2")
+		end
+	end)
+	T.eq(st.held[1].count, 2, "一個都沒放出去")
 end)
 
 case("黏土地的位置：四個方向一模一樣；只在溪岸那一帶；溪床上沒有", function()
@@ -3452,18 +3653,42 @@ case("煉鐵的換算：礦石、木炭、皮革照它們登記的重量換算�
 		("礦表的礦石到鐵料比例 %.4f 對得上煉鐵這條鏈 %.4f"):format(island_nodes.ORE_BY_ID.iron_ore.metal_frac, frac))
 end)
 
-case("同一個成品有好幾種做法（SPEC §4.3.1）：寫「繩子」，挑身上材料湊得齊的那一條", function()
-	local st = fake({ { name = "island_items:rattan", count = 2 } })
-	island_actors.do_craft(st, "繩子")
-	T.eq(st.act.kind, "busy", "只有藤條也搓得成繩子（原本回「材料不夠，缺纖維」）")
-	T.eq(st.act.hand, "island_items:rattan", "用的是藤條")
-	st = fake({ { name = "island_items:ramie_fiber", count = 10 } })
-	island_actors.do_craft(st, "繩子")
-	T.eq(st.act.hand, "island_items:ramie_fiber", "只有苧麻纖維：用苧麻纖維搓")
-	st = fake({ { name = "island_items:ramie_fiber", count = 3 } })
-	island_actors.do_craft(st, "繩子")
-	T.eq(st.act.kind, "idle", "哪一條都湊不齊：不做")
+case("同一個成品有好幾種做法（SPEC §4.3.1）：每一條各有做法編號，寫哪一條就做哪一條；材料不齊照實回報，不換成湊得齊的另一條", function()
+	-- D70（Q4）：原本寫「繩子」，世界挑身上材料湊得齊的那一條。現在世界不挑：寫的做法編號是哪一條就做哪一條
+	local R = island_refs
+	local by_id = {}
+	for _, r in ipairs(island_items.RECIPES) do
+		by_id[r.id] = r
+	end
+	local RATTAN, RAMIE = "island_items:rattan", "island_items:ramie_fiber"
+	local rattan_tag, ramie_tag = R.recipe_tag(by_id.twine_rattan), R.recipe_tag(by_id.twine_ramie)
+	T.check(rattan_tag ~= ramie_tag and rattan_tag ~= R.recipe_tag(by_id.twine_fiber), "搓繩子的幾條做法各是不同的號")
+	local st = fake({ { name = RATTAN, count = 2 } })
+	local tag = held_refs(st)
+	island_actors.ACT.craft(st, { action = "craft", target = "繩子", with = tag[RATTAN] })
+	T.eq(st.wake, "對象寫的是「繩子」，沒有做法編號，什麼也沒做", "寫成品的名字：R2，不替他挑一條")
+	T.eq(st.act.kind, "idle", "寫名字：沒開始做")
+	island_actors.ACT.craft(st, { action = "craft", target = rattan_tag, with = tag[RATTAN] })
+	T.eq(st.act.kind, "busy", "寫藤繩那一條、with 寫藤條：搓得成")
+	T.eq(st.act.hand, RATTAN, "用的是藤條")
+	st = fake({ { name = RAMIE, count = 10 } })
+	tag = held_refs(st)
+	island_actors.ACT.craft(st, { action = "craft", target = ramie_tag, with = tag[RAMIE] })
+	T.eq(st.act.hand, RAMIE, "寫苧麻繩那一條：用苧麻纖維搓")
+	-- 寫了藤繩那一條、with 卻寫苧麻纖維：不替他換成苧麻繩那一條
+	st = fake({ { name = RAMIE, count = 10 } })
+	tag = held_refs(st)
+	island_actors.ACT.craft(st, { action = "craft", target = rattan_tag, with = tag[RAMIE] })
+	T.eq(st.act.kind, "idle", "材料是另一條做法的：不做")
+	T.check(st.wake and st.wake:find(tag[RAMIE], 1, true), "照實講 with 寫的那一樣用不上：" .. tostring(st.wake))
+	T.eq(st.held[1].count, 10, "苧麻纖維沒動")
+	-- 寫的那一條材料不夠：照實回報，不做
+	st = fake({ { name = RAMIE, count = 3 } })
+	tag = held_refs(st)
+	island_actors.ACT.craft(st, { action = "craft", target = ramie_tag, with = tag[RAMIE] })
+	T.eq(st.act.kind, "idle", "湊不齊：不做")
 	T.check(st.wake and st.wake:find("材料不夠", 1, true), "回報缺材料：" .. tostring(st.wake))
+	T.eq(st.held[1].count, 3, "材料沒扣")
 end)
 
 case("苧麻、線、布（SPEC §3.5.3）：一條條配方接得起來，份量前後對得上", function()
@@ -3682,12 +3907,23 @@ case("睡在草蓆、床上比較不冷：只有睡著時算，暖幾度照方�
 	T.eq(cold("rest", bed), cold("rest", 0), "坐著歇不算")
 end)
 
-case("對象指名：點火把、油燈要寫出名字；生火不寫就是一般的生火", function()
-	local st = { held = { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } },
-		act = { kind = "idle" } }
-	-- 沒寫「火把」「油燈」：不去找身邊的火把（這個假角色沒有身體，去找就會出錯）
-	island_actors.do_start_fire(st, "")
-	T.eq(st.act.kind, "busy", "一般的生火照原樣")
+case("對象指名：點火把、油燈要寫它的編號；只寫了落點就是一般的生火", function()
+	-- D70：原本驗「沒寫火把、油燈的名字就不去找身邊的火把」。現在點燈要 target 寫那一盞的號；
+	-- 沒寫 target、at 寫一格地＝在那一格生一堆火；target 寫「火把」這個名字＝R2，什麼都不做
+	local st = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } })
+	local tag = held_refs(st)
+	local with = tag["island_items:flint_steel"] .. " " .. tag["island_items:branches"]
+	on_ground({}, function()
+		for _, text in ipairs({ "火把", "油燈" }) do
+			island_actors.ACT.start_fire(st, { action = "start_fire", target = text, with = with })
+			T.eq(st.wake, "對象寫的是「" .. text .. "」，沒有編號，沒生火", "寫「" .. text .. "」：R2")
+			T.eq(st.act.kind, "idle", "寫「" .. text .. "」：沒開始")
+		end
+		island_actors.ACT.start_fire(st, { action = "start_fire", with = with })
+		T.eq(st.wake, "沒寫火生在哪裡，沒生火", "target、at 都沒寫：R1，不替他找地方")
+		island_actors.ACT.start_fire(st, { action = "start_fire", at = "(1, 1, 0)", with = with })
+		T.eq(st.act.kind, "busy", "一般的生火照原樣")
+	end)
 end)
 
 case("牛車：載重、空車重量從資料算；牛拉不拉得動、走多快照體重、載重、坡度算（SPEC §3.5.4）", function()
@@ -4187,8 +4423,7 @@ case("穿上、脫下（SPEC §3.5.1「穿戴」）：穿上才算穿著；每�
 	st.act = { kind = "idle" }
 	T.check(math.abs(island_actors.carried_kg(st) - kg0) < 1e-9, "穿著、帶著一樣重")
 	-- 穿著的不會被順手拿走
-	island_actors.do_put_down(st, I .. "clothes")
-	T.eq(st.wake, "布衣穿著，沒有脫下，沒放下", "放下：只剩穿著的那一件，照實講")
+	T.eq(run("put_down", "布衣"), "布衣穿著，沒有脫下，沒放下", "放下：寫的是穿著的那一件，照實講")
 	T.eq(island_actors.take_units(st, I .. "leather_armor", 2), nil, "兩件皮甲裡穿著的那一件拿不走")
 	-- 存檔：穿著的狀態跟著那一筆走
 	st.last_pos = vector.new(0, 0, 0)
@@ -4687,34 +4922,127 @@ case("編號：寫得不對的每一種回報（R1–R13）——只講他寫了
 	T.eq(R.describe(st, "[20] 給 [1]"), "[20] 米（一斤裝） 給 [1] 自己", "面板上把編號翻成名字")
 end)
 
-case("編號：舊分派的橋（待子任務 1–3 移除）——編號翻成舊叫法、count 接在對象後、新的牽繩動作翻成 lead；號不在輸入裡就不翻、不做", function()
-	local st, R = refs_st()
-	local out = R.legacy(st, { action = "give", target = "[20]", to = "[1]", count = "2" })
-	T.check(out and out.bridged, "翻好了")
-	T.eq(out.action, "give", "動作照舊")
-	T.check(out.target:find("2", 1, true), "數量接在對象後面：" .. out.target)
-	T.eq(out.to, "自己", "to 翻成叫法")
-	T.eq(R.legacy(st, out), out, "翻過的不再翻")
-	local none, why = R.legacy(st, { action = "give", target = "[99]", to = "[1]" })
-	T.eq(none, nil, "號不在輸入裡：不翻")
-	T.eq(why, "這一次的輸入裡沒有 [99]，東西沒給出去", "當場回報")
-	-- unyoke 已經登記在 island_actors.ACT（子任務 3）：這裡只驗橋本身的翻法，先拿掉登記再驗
-	local unyoke = island_actors.ACT.unyoke
-	island_actors.ACT.unyoke = nil
-	out = R.legacy(st, { action = "unyoke", target = "" })
-	island_actors.ACT.unyoke = unyoke
-	T.eq(out.action .. "/" .. out.target, "lead/卸下牛車", "unyoke 翻成舊的 lead 寫法")
-	out = R.legacy(st, { action = "drink", target = "溪水" })
-	T.eq(out.target, "溪水", "舊的名字寫法原樣交給舊分派（暫時還能動）")
-	none, why = R.legacy(st, { action = "craft", target = "做#99999" })
-	T.eq(why, "通則裡沒有「做#99999」這個做法，什麼也沒做", "做法編號不存在")
-	out = R.legacy(st, { action = "walk", target = "[10]" })
-	T.eq(out.target, "[10]", "走路自己認編號，不翻")
-	-- 改好的動作登記在 island_actors.ACT：它收到的是模型寫的原樣，不經過橋
-	island_actors.ACT.give = function() end
-	local raw = { action = "give", target = "[99]", to = "[1]" }
-	local same, refused = R.legacy(st, raw)
-	island_actors.ACT.give = nil
-	T.eq(same, raw, "登記了的動作原樣交出去（號不對也由它自己回報）")
-	T.eq(refused, nil, "橋不替它回報")
+-- ------------------------------------------------------------------
+-- 切中文（island_refs.before／strip）：Lua 的字元集 [...] 一個 byte 一個 byte 比，中文一個字是好幾個 byte，
+-- 全形字放進字元集去切會把別的字切成半個（2027-01-02：「田裡的稻」的叫法被切壞、刻字結尾的「一」少一個 byte）
+-- ------------------------------------------------------------------
+case("切中文：照整個字比——切在全形標點前面、去掉頭尾的引號，不會把別的字切成半個", function()
+	local R = island_refs
+	local text = "田裡的稻：剛種下（還沒發芽）"
+	T.eq(R.before(text, { "：", "（" }), "田裡的稻", "切在「：」前面，整個叫法留著")
+	T.eq(R.before("田裡的稻（剛種下）", { "：", "（" }), "田裡的稻", "先出現的是「（」")
+	T.eq(R.before("田裡的稻", { "：", "（" }), "田裡的稻", "一個都沒有＝整串")
+	-- 舊寫法（字元集）在同一串上切壞了：「的」的第二個 byte 跟「：」的第三個 byte 一樣（拆開寫：這一行也在下面掃描的範圍裡）
+	local old = text:match("^[^" .. "：（]+")
+	T.check(old ~= "田裡的稻", "舊寫法會切壞（重現 bug）：" .. #old .. " 個 byte")
+	local QUOTES = { "「", "」", "『", "』", "\"" }
+	T.eq(R.strip("「一」", QUOTES), "一", "去掉引號，「一」整個字留著")
+	T.eq(R.strip("  『「一」』 ", QUOTES), "一", "好幾層引號、頭尾空白")
+	T.eq(R.strip("\"平安\"", QUOTES), "平安", "半形引號")
+	T.eq(R.strip("一", QUOTES), "一", "沒有引號照原樣")
+	local old2 = ("「一」"):gsub("^[" .. "「『\"]+", ""):gsub("[" .. "」』\"]+$", "")
+	T.check(old2 ~= "一", "舊寫法會把「一」最後一個 byte 削掉（重現 bug）：" .. #old2 .. " 個 byte")
+end)
+
+case("切中文：mod 裡的 pattern 不把全形字放進字元集 [...]（放了就是一個 byte 一個 byte 比，會切壞中文）", function()
+	-- 掃每個 mod 的 .lua：字串裡的字元集含非 ASCII 的 byte，而且後面接 + * - ?，或那一行是 gsub／match／find／gmatch 的 pattern。
+	-- 明寫 byte 範圍的 UTF-8 寫法（[\1-\127\194-\244][\128-\191]*）原始碼裡是跳脫字，不含非 ASCII，不算
+	local root = core.get_modpath("island_core"):match("^(.*)/[^/]+$")
+	local files = {}
+	local function walk(dir)
+		for _, f in ipairs(core.get_dir_list(dir, false) or {}) do
+			if f:match("%.lua$") then
+				files[#files + 1] = dir .. "/" .. f
+			end
+		end
+		for _, d in ipairs(core.get_dir_list(dir, true) or {}) do
+			walk(dir .. "/" .. d)
+		end
+	end
+	local top = core.get_dir_list(root, true)
+	if type(top) == "table" then
+		walk(root) -- 引擎裡
+	else
+		-- 假 core 沒有 get_dir_list：純計算測試直接問檔案系統
+		local p = assert(io.popen("find '" .. root .. "' -name '*.lua'"), "列不出 mod 的檔案")
+		for line in p:lines() do
+			files[#files + 1] = line
+		end
+		p:close()
+	end
+	-- 一行程式碼（註解之前）裡的每一個字串常值
+	local function strings_of(line)
+		local out, i, n = {}, 1, #line
+		while i <= n do
+			local c = line:sub(i, i)
+			if c == "-" and line:sub(i + 1, i + 1) == "-" then
+				break
+			elseif c == "\"" or c == "'" then
+				local j, buf = i + 1, {}
+				while j <= n and line:sub(j, j) ~= c do
+					if line:sub(j, j) == "\\" then
+						buf[#buf + 1] = line:sub(j, j + 1)
+						j = j + 2
+					else
+						buf[#buf + 1] = line:sub(j, j)
+						j = j + 1
+					end
+				end
+				out[#out + 1] = table.concat(buf)
+				i = j + 1
+			else
+				i = i + 1
+			end
+		end
+		return out
+	end
+	-- 字串裡的字元集：回傳 { body＝[ ] 裡面的字, after＝緊接在後面的那個字 }
+	local function classes_of(s)
+		local out, i = {}, 1
+		while true do
+			local a = s:find("[", i, true)
+			if not a then
+				break
+			end
+			if a > 1 and s:sub(a - 1, a - 1) == "%" then
+				i = a + 1
+			else
+				local j = a + 1
+				if s:sub(j, j) == "^" then
+					j = j + 1
+				end
+				j = j + 1 -- 字元集的第一個字可以是 ]
+				while j <= #s and s:sub(j, j) ~= "]" do
+					j = j + (s:sub(j, j) == "%" and 2 or 1)
+				end
+				if j > #s then
+					break
+				end
+				out[#out + 1] = { body = s:sub(a + 1, j - 1), after = s:sub(j + 1, j + 1) }
+				i = j + 1
+			end
+		end
+		return out
+	end
+	local bad, scanned = {}, 0
+	for _, f in ipairs(files) do
+		local fh = assert(io.open(f, "r"))
+		local n = 0
+		for line in fh:lines() do
+			n = n + 1
+			local is_pattern = line:find(":g?sub%(") or line:find(":g?match%(") or line:find(":find%(")
+				or line:find("string%.g?sub%(") or line:find("string%.g?match%(") or line:find("string%.find%(")
+			for _, s in ipairs(strings_of(line)) do
+				for _, cl in ipairs(classes_of(s)) do
+					if cl.body:find("[\128-\255]") and (cl.after:find("^[%+%*%-%?]") or is_pattern) then
+						bad[#bad + 1] = f:match("[^/]+/[^/]+$") .. ":" .. n .. " [" .. cl.body .. "]"
+					end
+				end
+			end
+		end
+		fh:close()
+		scanned = scanned + 1
+	end
+	T.check(scanned >= 50, "掃過每個 mod 的 .lua（" .. scanned .. " 個）")
+	T.check(#bad == 0, "字元集裡放了全形字（改用 island_refs.before／strip）：" .. table.concat(bad, "、"))
 end)
