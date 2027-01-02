@@ -6,6 +6,11 @@ local case, T = island_selftest.case, island_selftest.T
 local CART, LOG, WHEEL, FRAME = island_cart.NODE, "island_items:log", "island_items:cart_wheel", "island_items:cart_frame"
 local RICE, ROPE = "island_items:rice", "island_items:rope"
 
+-- 回報句裡的編號換成 [n]（號每次跑都不一樣；句子其餘照原樣比）
+local function nos(text)
+	return (tostring(text):gsub("%[%d+%]", "[n]"))
+end
+
 local function body_text(st)
 	return table.concat(island_actors.snapshot(st)["身體"], "｜")
 end
@@ -63,24 +68,28 @@ case("牛車：車輪、車架的材料放腳邊就做得出來，零件背不�
 	local base = vector.round(st.obj:get_pos())
 	-- 原木 11 根（一根 20 公斤，人一次只背得動一根）：全放在腳邊
 	island_items.drop(base, LOG, 11)
-	local lack = T.intent(st, { action = "craft", target = "牛車 北邊" }, 40)
-	T.check(lack == "材料不夠，缺車輪" or lack == "材料不夠，缺車架", "沒有零件組不起來：" .. lack)
-	T.eq(T.intent(st, { action = "craft", target = "車輪" }, 160), "做好了：車輪", "第一個車輪")
+	-- 材料在腳邊的地上也算：with 寫地上那幾堆（T.craft 的 ground）；組裝寫 at（北邊那一格，第三個數越大越南）
+	local north = vector.offset(base, 0, 0, -1)
+	local lack = T.craft(st, "ox_cart", { at = north, ground = true, timeout = 40 })
+	T.check((lack:find("車輪", 1, true) or lack:find("車架", 1, true)) and lack:find("什麼也沒做$"), "沒有零件組不起來：" .. lack)
+	T.eq(T.craft(st, "cart_wheel", { ground = true, timeout = 160 }), "做好了：車輪", "第一個車輪")
 	T.eq(on_ground(base, WHEEL), 1, "車輪背不動，落在腳邊")
 	T.eq(T.count(st, WHEEL), 0, "車輪不在身上")
-	T.eq(T.intent(st, { action = "craft", target = "車輪" }, 160), "做好了：車輪", "第二個車輪")
+	T.eq(T.craft(st, "cart_wheel", { ground = true, timeout = 160 }), "做好了：車輪", "第二個車輪")
 	T.eq(on_ground(base, LOG), 3, "兩個車輪用掉八根原木")
-	T.eq(T.intent(st, { action = "craft", target = "車架" }, 160), "做好了：車架", "車架")
+	T.eq(T.craft(st, "cart_frame", { ground = true, timeout = 160 }), "做好了：車架", "車架")
 	T.eq(on_ground(base, LOG), 0, "車架用掉三根原木")
 	T.eq(T.count(st, "island_items:rope"), 1, "車架用掉一條繩")
-	T.eq(T.intent(st, { action = "craft", target = "牛車" }, 40), "要說清楚擺哪邊（北、南、東、西，或上面）", "沒寫方位")
-	T.eq(T.intent(st, { action = "craft", target = "牛車 北邊" }, 160), "做好了：牛車，就立在那裡", "組裝")
-	local cpos = vector.offset(base, 0, 0, -1)
+	T.eq(T.craft(st, "ox_cart", { ground = true, timeout = 40 }), "沒寫做在哪一格，什麼也沒做", "沒寫 at")
+	local made = T.craft(st, "ox_cart", { at = north, ground = true, timeout = 160 })
+	T.eq(made, "做好了：牛車，立在 " .. T.at(north) .. "，是 " .. T.no(st, "牛車", "看到"), "組裝")
+	local cpos = north
 	T.check(island_cart.is_cart(cpos), "北邊那一格是牛車")
 	T.eq(on_ground(base, WHEEL) + on_ground(base, FRAME), 0, "零件都用掉了")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 0, "編車籠的竹竿用掉了")
 	-- 牛車不是構件、也不是拿得起來的東西：pick_up 拿不走；沒寫套哪一頭牛，yoke 套不了
-	T.eq(T.intent(st, { action = "pick_up", target = "牛車" }, 40), "牛車太重，搬不動", "搬不動")
+	local cart_no = T.no(st, THE_CART[1], THE_CART.col)
+	T.eq(T.act(st, { action = "pick_up", target = cart_no }, 40), cart_no .. " 牛車太重，搬不動，沒拿", "搬不動")
 	T.eq(T.act(st, { action = "yoke", to = THE_CART }, 40), "沒寫要套哪一頭牛，沒套車", "R1 沒寫牛")
 	T.check(island_cart.is_cart(cpos), "牛車還在")
 	-- 通則查得到做法和載重
@@ -93,31 +102,38 @@ end)
 case("牛車：東西放得上去、拿得下來；走近看得到車上有什麼；載滿了就放不上去；車上的東西跟著存在方塊上", function()
 	local g = T.flat(-190, -240, 8)
 	core.set_timeofday(0.5)
-	local cpos = vector.offset(g, 3, 0, 0)
+	-- 車放在伸手搆得到的地方（2 m；3 m 上下看站的位置差一點就搆不到）
+	local cpos = vector.offset(g, 2, 0, 0)
 	core.set_node(cpos, { name = CART })
 	local st = T.actor(g, { { name = RICE, count = 10 }, { name = LOG, count = 1 } })
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "put_down", target = "米 4 牛車" }, 40), "把米（一斤裝）放到了牛車上", "放上車")
+	local MY_RICE, MY_LOG = { "米（一斤裝）", col = "身上" }, { "原木", col = "身上" }
+	T.eq(nos(T.act(st, { action = "put_down", target = MY_RICE, count = "4", to = THE_CART }, 40)), "把 [n] 米（一斤裝）放到了 [n] 牛車上",
+		"放上車")
 	T.eq(island_crate.count(cpos, RICE), 4, "車上四斤米")
 	T.eq(T.count(st, RICE), 6, "身上剩六斤")
 	-- 牛車在「看到」欄是一行，走近了同一行接著講車上有什麼（跟箱籃架櫃一樣不另開一欄）
 	local seen = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(seen:find("一輛牛車", 1, true) and seen:find("沒有套牛", 1, true), "看得到牛車：" .. seen)
 	T.check(seen:find("車上有", 1, true) and seen:find("米", 1, true), "走近看得到車上的米：" .. seen)
-	local took = T.intent(st, { action = "pick_up", target = "牛車上的米 2" }, 40)
-	T.check(took:find("米", 1, true), "從車上拿：" .. tostring(took))
+	local took = T.act(st, { action = "pick_up", target = { "米（一斤裝）", col = "牛車上" }, count = "2" }, 40)
+	T.eq(nos(took), "從牛車上拿了 [n] 米（一斤裝） 2 個", "從車上拿")
 	T.eq(T.count(st, RICE), 8, "拿回兩斤")
 	T.eq(island_crate.count(cpos, RICE), 2, "車上剩兩斤")
 	-- 載重上限 420 公斤：車上已經有 400 公斤的原木＋2 斤米（1.2 公斤），再放一根原木（20 公斤）就超過
 	island_crate.put(cpos, LOG, 20)
-	T.eq(T.intent(st, { action = "put_down", target = "原木 牛車" }, 40), "牛車上擺不下了", "載滿了")
+	T.eq(T.act(st, { action = "put_down", target = MY_LOG, count = "1", to = THE_CART }, 40), "牛車上擺不下了", "載滿了")
 	T.eq(T.count(st, LOG), 1, "原木還在身上")
 	-- 放得上一部分：還剩 18.8 公斤的空，米放得上去
-	T.eq(T.intent(st, { action = "put_down", target = "米 牛車" }, 40), "把米（一斤裝）放到了牛車上", "輕的還放得上")
+	T.eq(nos(T.act(st, { action = "put_down", target = MY_RICE, count = "全部", to = THE_CART }, 40)),
+		"把 [n] 米（一斤裝）放到了 [n] 牛車上", "輕的還放得上")
 	T.check(island_crate.kg(cpos) <= island_cart.CART.capacity_kg, "車上不超過載重上限")
-	-- 附近沒有牛車
+	-- 車不在了：他照的那一份快照裡還有那輛車（號先查好，再拿掉車）
+	local log_no, cart_no = T.no(st, MY_LOG[1], "身上"), T.no(st, THE_CART[1], "看到")
 	core.remove_node(cpos)
-	T.eq(T.intent(st, { action = "put_down", target = "原木 牛車" }, 40), "這附近沒有牛車", "車不在了")
+	T.eq(T.intent(st, { action = "put_down", target = log_no, count = "1", to = cart_no }, 40),
+		cart_no .. " 牛車已經不在 " .. T.at(cpos) .. " 了，沒放下", "車不在了：R4")
+	T.eq(T.count(st, LOG), 1, "原木還在身上")
 	cleanup(st)
 end)
 

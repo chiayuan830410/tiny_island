@@ -605,7 +605,9 @@ case("護甲：穿上才擋（帶著沒穿不算）；護住的部位傷得輕�
 	T.eq(wear("put_on", "皮褲", 300), "穿上了皮褲", "穿上皮褲")
 	T.check(wear("put_on", "鐵盔", 30):find("^%[%d+%] 鐵盔已經戴著了，沒穿上$"), "已經穿著")
 	T.check(txt(island_actors.snapshot(b)["身上"]):find("鐵盔〔戴著〕", 1, true), "身上欄：戴著：" .. txt(island_actors.snapshot(b)["身上"]))
-	T.eq(T.intent(b, { action = "put_down", target = "鐵盔" }, 30), "鐵盔戴著，沒有脫下，沒放下", "穿著的不會被順手放下")
+	T.eq(T.act(b, { action = "put_down", target = { "鐵盔", col = "身上" }, count = "1" }, 30), "鐵盔戴著，沒有脫下，沒放下",
+		"穿著的不會被順手放下")
+	T.check(txt(island_actors.snapshot(b)["身上"]):find("鐵盔〔戴著〕", 1, true), "鐵盔還戴著")
 	local guard = island_actors.guard_of(b)
 	local blocked = 0
 	for _ = 1, 6 do

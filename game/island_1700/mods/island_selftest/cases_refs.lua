@@ -253,10 +253,14 @@ case("走路的目的地：寫編號走到那樣東西旁邊、寫座標走到�
 	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) < island_actors.NEAR_M, "走到乙某身邊")
 	-- 動作寫編號（新欄位 count）：從貨箱拿 2 個米、給乙某 1 個
 	T.go(a, "貨箱")
-	T.act(a, { action = "pick_up", target = { "米（一斤裝）", col = "貨箱裡" }, count = "2" })
+	-- 成功的回報帶他寫的那一行的編號（SPEC §4.3 拿取/放下、給）
+	local in_box = T.no(a, "米（一斤裝）", "貨箱裡")
+	T.eq(T.act(a, { action = "pick_up", target = in_box, count = "2" }), "從貨箱拿了 " .. in_box .. " 米（一斤裝） 2 個", "從貨箱拿：回報帶編號")
 	T.eq(T.count(a, "island_items:rice"), 2, "從貨箱拿了 2 個米")
 	T.go(a, "乙某")
-	T.act(a, { action = "give", target = { "米（一斤裝）", col = "身上" }, to = "乙某", count = "1" })
+	local on_me, who = T.no(a, "米（一斤裝）", "身上"), T.no(a, "乙某")
+	T.eq(T.act(a, { action = "give", target = on_me, to = who, count = "1" }), "把 " .. on_me .. " 米（一斤裝） 1 個給了 " .. who .. " 乙某",
+		"給：回報帶編號")
 	T.eq(T.count(b, "island_items:rice"), 1, "給了乙某 1 個")
 	-- 放進容器：to 寫容器的編號。容器不在手邊＝回報它在哪，不走過去；to 不是容器＝不放
 	local mine = { "米（一斤裝）", col = "身上" }
@@ -266,7 +270,9 @@ case("走路的目的地：寫編號走到那樣東西旁邊、寫座標走到�
 	T.check(wake:find("，可是他不是放得了東西的容器，沒放下$"), "to 寫的不是容器：" .. wake)
 	T.eq(T.count(a, "island_items:rice"), 1, "米還在身上")
 	T.go(a, "貨箱")
-	T.act(a, { action = "put_down", target = mine, to = "貨箱", count = "1" })
+	local rice_no, box = T.no(a, mine[1], mine.col), T.no(a, "貨箱", "看到")
+	T.eq(T.act(a, { action = "put_down", target = rice_no, to = box, count = "1" }), "把 " .. rice_no .. " 米（一斤裝）放進了 " .. box .. " 貨箱",
+		"放進容器：回報帶編號")
 	T.eq(T.count(a, "island_items:rice"), 0, "放進去了")
 	T.eq(island_crate.count(at(4, 0, 0), "island_items:rice"), 4, "貨箱裡多了一個（5 − 2 ＋ 1）")
 	T.remove(a)
@@ -341,6 +347,11 @@ case("搆不搆得到照同一把尺（island_refs.query）：就在旁邊做得
 end)
 
 -- 那棵樹在他這一份快照裡的編號（樹的叫法在平台外的天然林裡會重複，照位置認）
+-- 字串當 pattern 用時把標點跳脫（編號的方括號、座標的括號）
+local function esc(text)
+	return (text:gsub("%p", "%%%0"))
+end
+
 local function tree_no(st, base)
 	island_actors.snapshot(st)
 	for no, t in pairs(st.refs_seen) do
@@ -405,16 +416,19 @@ case("拿與放照編號指到的那一樣落地：構件＝拆、屍體＝整�
 	local wake = T.act(a, { action = "pick_up", target = { "竹牆", col = "看到" } })
 	T.check(wake:find("^%[%d+%] 竹牆在西 4 公尺外 %(.+%)，伸手搆不到，沒拿$"), "竹牆在四公尺外：" .. wake)
 	T.go(a, "竹牆", "看到")
-	wake = tostring(T.act(a, { action = "pick_up", target = { "竹牆", col = "看到" } }, 300))
-	T.check(wake:find("拆了下來", 1, true), "拆下來了：" .. wake)
+	local wall = T.no(a, "竹牆", "看到")
+	wake = tostring(T.act(a, { action = "pick_up", target = wall }, 300))
+	T.check(wake:find("^把 " .. esc(wall) .. " 竹牆拆了下來，得回"), "拆下來了：回報帶編號：" .. wake)
 	T.check(core.get_node(at(-4, 0, 0)).name ~= "island_nodes:bamboo_wall", "竹牆不在了")
 	-- 動物的屍體：整具扛起來、放下
 	T.check(island_carcass.place(at(-4, 0, 4), island_carcass.new("deer", "梅花鹿", 10, "island_items:venison_raw", 10, true,
 		"測試", island_clock.now())), "屍體放得上去")
 	T.sleep(1)
 	T.go(a, "梅花鹿", "看到")
-	wake = tostring(T.act(a, { action = "pick_up", target = { "梅花鹿", col = "看到" } }, 60))
+	local deer = T.no(a, "梅花鹿", "看到")
+	wake = tostring(T.act(a, { action = "pick_up", target = deer }, 60))
 	T.check(a.carcass and #island_carcass.near(a.obj:get_pos(), 6) == 0, "扛起來了：" .. wake)
+	T.eq(wake, "把 " .. deer .. " 梅花鹿的屍體扛起來了", "扛起來：回報帶編號")
 	wake = tostring(T.act(a, { action = "pick_up", target = { "梅花鹿", col = "身上" } }, 30))
 	T.check(wake:find("已經扛在身上了，沒拿$"), "已經扛著的：" .. wake)
 	wake = tostring(T.act(a, { action = "put_down", target = { "梅花鹿", col = "身上" } }, 30))
@@ -423,15 +437,28 @@ case("拿與放照編號指到的那一樣落地：構件＝拆、屍體＝整�
 	local DRY = "island_items:pot_clay_dry"
 	a.held[#a.held + 1] = { name = DRY, count = 2 }
 	local ware = { "陶鍋坯（乾）", col = "身上" }
-	T.eq(T.act(a, { action = "put_down", target = ware, count = "1" }, 30), "把陶鍋坯（乾）×1擺在地上了", "不寫 to＝擺著晾")
+	-- 不寫 to 也沒寫 at＝照實回報、沒放下（世界不替他挑一格）
+	T.eq(T.act(a, { action = "put_down", target = ware, count = "1" }, 30), "沒寫沒燒過的坯要擺在哪一格晾，沒放下", "不寫 to、不寫 at")
+	T.eq(T.count(a, DRY), 2, "坯還在身上")
+	local here = vector.round(a.obj:get_pos())
+	local dry_at = { x = here.x + 1, y = g.y, z = here.z + 1 } -- 腳邊旁邊那一格（地面上的那一格，不是地面本身）
+	local ware_no = T.no(a, ware[1], ware.col)
+	wake = T.act(a, { action = "put_down", target = ware_no, count = "1", at = T.at(dry_at) }, 30)
+	T.check(wake:find("^把 " .. esc(ware_no) .. " 陶鍋坯（乾） 1 個擺在地上晾，在 " .. esc(T.at(dry_at)) .. "，是 %[%d+%]$"),
+		"不寫 to、寫 at＝擺著晾：" .. wake)
 	local kiln = vector.round(vector.offset(a.obj:get_pos(), 2, 0, -2))
 	core.set_node(kiln, { name = "island_nodes:kiln" })
 	T.sleep(1)
-	T.eq(T.act(a, { action = "put_down", target = ware, to = { "窯", col = "看到" }, count = "1" }, 30), "把陶鍋坯（乾）×1放進窯裡了", "to 寫窯")
+	local kiln_no = T.no(a, "窯", "看到")
+	ware_no = T.no(a, ware[1], ware.col)
+	T.eq(T.act(a, { action = "put_down", target = ware_no, to = kiln_no, count = "1" }, 30),
+		"把 " .. ware_no .. " 陶鍋坯（乾） 1 個放進了 " .. kiln_no .. " 窯", "to 寫窯")
 	T.eq(island_firing.count(kiln, DRY), 1, "在窯裡")
 	T.eq(T.count(a, DRY), 0, "身上沒有了")
-	wake = tostring(T.act(a, { action = "pick_up", target = { "陶鍋坯（乾）", col = "窯裡" }, count = "1" }, 30))
+	local in_kiln = T.no(a, "陶鍋坯（乾）", "窯裡")
+	wake = tostring(T.act(a, { action = "pick_up", target = in_kiln, count = "1" }, 30))
 	T.eq(T.count(a, DRY), 1, "從窯裡那一行拿出來：" .. wake)
+	T.eq(wake, "從窯裡拿了 " .. in_kiln .. " 陶鍋坯（乾） 1 個", "從窯拿：回報帶編號")
 	core.remove_node(kiln)
 	island_weather.force = nil
 	T.remove(a)

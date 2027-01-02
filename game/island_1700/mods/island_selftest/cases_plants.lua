@@ -183,7 +183,7 @@ case("摘果：摘苦楝子、採刺莓；摘過樹葉和灌叢換回沒果的�
 	T.check(said and said:find("在樹下撿了枯枝", 1, true), "同一棵樹換一個做法編號＝撿枯枝：" .. tostring(said))
 
 	-- 吃：回報只有嘴裡嚐到的；毒進了肚子（之後怎麼發作在純計算案例驗）
-	T.eq(T.intent(st, { action = "eat", target = "苦楝子" }, 60), "吃了一把苦楝子，很苦", "吃苦楝子")
+	T.eq(T.act(st, { action = "eat", target = T.item(st, "island_items:melia_fruit") }, 60), "吃了一把苦楝子，很苦", "吃苦楝子")
 	T.check(st.body.tox_gut > 0, "毒吃進肚子了")
 	local guide = table.concat(island_actors.snapshot(st)["通則"] or {}, "｜")
 	T.check(not guide:find("毒", 1, true), "通則沒有告訴他有毒：" .. guide)

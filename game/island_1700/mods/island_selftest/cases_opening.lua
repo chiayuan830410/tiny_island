@@ -32,6 +32,11 @@ local function ground_items(pos, r)
 	return out
 end
 
+-- 回報句裡的編號換成 [n]、座標換成 (x, y, z)（號、座標每次跑都不一樣；句子其餘照原樣比）
+local function nos(text)
+	return (tostring(text):gsub("%[%d+%]", "[n]"):gsub("%(%-?%d+, %-?%d+, %-?%d+%)", "(x, y, z)"))
+end
+
 case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊、放下指定數量", function()
 	local p = T.flat(300, 160)
 	local st = T.actor(p, {}, { weight = 58 }) -- 上限 29 公斤
@@ -48,15 +53,17 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	local wake = T.act(st, { action = "pick_up", target = axe })
 	T.check(wake:find("斧頭有 4 個，沒寫幾個，沒拿$"), "沒寫幾個不拿：" .. wake)
 	T.eq(T.count(st, "island_items:axe"), 0, "沒寫幾個：一把都沒拿")
-	T.eq(T.act(st, { action = "pick_up", target = axe, count = "1" }), "撿起了地上的東西", "指名拿一把斧頭")
+	-- 成功的回報帶他寫的那一行的編號（SPEC §4.3 拿取/放下）
+	T.eq(nos(T.act(st, { action = "pick_up", target = axe, count = "1" })), "撿起了 [n] 斧頭 1 個", "指名拿一把斧頭")
 	T.eq(T.count(st, "island_items:axe"), 1, "只拿一把")
 	T.eq(ground_items(p, 6)["island_items:axe"], 3, "地上還有三把")
 	T.eq(T.count(st, "island_items:rice"), 0, "沒指名的米沒被順手拿走")
 
-	T.eq(T.act(st, { action = "pick_up", target = rice, count = "10" }), "撿起了地上的東西", "拿十斤米")
+	T.eq(nos(T.act(st, { action = "pick_up", target = rice, count = "10" })), "撿起了 [n] 米（一斤裝） 10 個", "拿十斤米")
 	T.eq(T.count(st, "island_items:rice"), 10, "十斤")
 	-- 現在身上 1.5＋6＝7.5 公斤；再拿米：拿得動 (29−7.5)/0.6＝35 斤
-	T.eq(T.act(st, { action = "pick_up", target = rice, count = "全部" }), "拿了拿得動的份量，其餘的還在地上", "拿到拿不動為止")
+	T.eq(nos(T.act(st, { action = "pick_up", target = rice, count = "全部" })), "撿起了 [n] 米（一斤裝） 35 個，其餘的拿不動，還在地上",
+		"拿到拿不動為止")
 	T.eq(T.count(st, "island_items:rice"), 45, "共 45 斤")
 	T.eq(ground_items(p, 6)["island_items:rice"], 1755, "地上的米一斤都沒憑空消失")
 	T.check(island_actors.carried_kg(st) <= 29, "沒有超過體重的一半")
@@ -72,9 +79,9 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	wake = T.act(st, { action = "put_down", target = log, count = "1" })
 	T.check(wake:find("，不在身上，沒放下$"), "地上的東西放不下：" .. wake)
 	T.eq(T.count(st, "island_items:rice"), 45, "寫得不對：米都還在身上")
-	T.eq(T.act(st, { action = "put_down", target = mine, count = "40" }), "放下了米（一斤裝）", "放下四十斤")
+	T.eq(nos(T.act(st, { action = "put_down", target = mine, count = "40" })), "放下了 [n] 米（一斤裝） 40 個，在 (x, y, z)，是 [n]", "放下四十斤")
 	T.eq(T.count(st, "island_items:rice"), 5, "身上剩五斤")
-	T.eq(T.act(st, { action = "pick_up", target = log, count = "全部" }), "拿了拿得動的份量，其餘的還在地上", "現在拿得動一根原木")
+	T.eq(nos(T.act(st, { action = "pick_up", target = log, count = "全部" })), "撿起了 [n] 原木 1 個，其餘的拿不動，還在地上", "現在拿得動一根原木")
 	T.eq(T.count(st, "island_items:log"), 1, "只拿得動一根")
 	T.eq(ground_items(p, 6)["island_items:log"], 2, "另外兩根還在地上")
 

@@ -283,7 +283,7 @@ case("家畜與野獸：船上帶來的雞在貨箱旁、母雞下蛋、山豬�
 	T.check(pig and pig:find("一胎", 1, true), "豬的條目講一胎幾隻：" .. tostring(pig))
 	T.check(island_guide.lookup("烤豬肉"):find("生豬肉×1", 1, true), "查得到烤豬肉的做法")
 	local st = T.actor(vector.offset(g, 0, 0, -4), { { name = "island_items:egg", count = 2 } })
-	T.intent(st, { action = "eat", target = "雞蛋" }, 30)
+	T.act(st, { action = "eat", target = T.item(st, "island_items:egg") }, 30)
 	T.eq(T.count(st, "island_items:egg"), 1, "雞蛋能吃")
 	T.remove(st)
 	for _, a in ipairs({ hen, cock }) do
