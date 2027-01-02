@@ -82,90 +82,147 @@ case("看人：走路的人看得出往哪邊走；走出視線後記得他那�
 	snap = island_actors.snapshot(a)
 	T.check(not txt(snap["看到"]):find("乙某", 1, true), "走遠了認不出是他：" .. txt(snap["看到"]))
 	T.check(txt(snap["方位"]):find("最後看到乙某是在東", 1, true), "方位欄：" .. txt(snap["方位"]))
-	-- 去找他：走到最後看到他的地方，沒看到人；之後就不知道他在哪了
-	local wake = T.intent(a, { action = "walk", target = "乙某" }, 120)
+	-- 去找他：目的地寫「方位」欄那一行的編號。走到最後看到他的地方，沒看到人；那一句就拿掉
+	local no = T.no(a, "乙某", "方位")
+	local wake = T.intent(a, { action = "walk", target = no }, 120)
 	T.eq(wake, "走到最後看到乙某的地方，沒看到他", "走到了沒看到人")
 	T.check(a.obj:get_pos().x > g.x + 10, "真的走過去了")
 	snap = island_actors.snapshot(a)
 	T.check(not txt(snap["方位"]):find("最後看到乙某", 1, true), "那句拿掉了：" .. txt(snap["方位"]))
+	-- 那一行不在了，他的號也就不在這一次的輸入裡：不動
+	local p1 = a.obj:get_pos()
+	wake = T.intent(a, { action = "walk", target = no }, 30)
+	T.eq(wake, "這一次的輸入裡沒有 " .. no .. "，沒有動", "那個號不在輸入裡了")
+	-- 寫名字：世界不從字裡認人
 	wake = T.intent(a, { action = "walk", target = "乙某" }, 30)
-	T.eq(wake, "不知道乙某現在在哪裡，沒有動", "不知道他在哪")
+	T.eq(wake, "對象寫的是「乙某」，沒有編號，沒有動", "寫名字不認")
+	T.check(vector.distance(a.obj:get_pos(), p1) < 0.3, "沒有動")
 	T.remove(a)
 	T.remove(b)
 end)
 
-case("走向人：看得到的熟人在幾十步外，說要去找他就一路走到他身邊", function()
+case("走向人：看得到的熟人在幾十步外，目的地寫他的編號就一路走到他身邊", function()
 	local _, a, b = pair(230, -280, 44)
-	island_actors.snapshot(a)
-	local wake = T.intent(a, { action = "walk", target = "乙某" }, 120)
+	local wake = T.go(a, "乙某", "看到", 120)
 	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) < 3, "走到他身邊：" .. tostring(wake))
 	T.remove(a)
 	T.remove(b)
 end)
 
-case("說話：指名的人在幾十步外會先走近才開口；不知道他在哪就照說並回報他聽不到；沒人聽到也照實講", function()
+case("說話：to 寫那個人的編號；他不在聽得到的地方＝照說、不走過去、回報他在哪；睡著的聽不到；to 寫得不對話沒說出口；沒人聽到也照實講", function()
 	local g, a, b = pair(230, -360, 40)
-	island_actors.snapshot(a)
-	local wake = T.intent(a, { action = "speak", say = "分我一口水", to = "乙某" }, 120)
-	T.eq(wake, "話說完了", "他聽到了")
-	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) <= island_actors.HEAR_M, "走到聽得到的距離才說")
-	T.check(txt(b.heard):find("分我一口水", 1, true), "乙聽到了：" .. txt(b.heard))
-	-- 乙不見了，甲也不知道他在哪（直接搬走的：甲沒有看著他走遠）
-	b.obj:set_pos(T.ground(g.x + 150, g.z))
-	a.seen, a.tracked = nil, nil
+	local p0 = a.obj:get_pos()
+	-- 四十公尺外：照說，不走過去，回報他在哪（D70）
+	local wake = T.act(a, { action = "speak", say = "分我一口水", to = { "乙某", col = "看到" } }, 60)
+	T.check(wake:find("^話說完了；%[%d+%] 乙某在東 %d+ 公尺外 %(") and wake:find("，不在聽得到的地方$"), "回報他在哪：" .. wake)
+	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "沒有走過去")
+	T.check(not txt(b.heard):find("分我一口水", 1, true), "乙沒聽到：" .. txt(b.heard))
+	T.check(txt(a.memory):find("分我一口水", 1, true), "話是說了的：" .. txt(a.memory))
+	-- 聽得到的距離
+	b.obj:set_pos(vector.offset(p0, 10, 0, 0))
 	T.sleep(1)
-	wake = T.intent(a, { action = "speak", say = "你在哪", to = "乙某" }, 60)
-	T.eq(wake, "話說完了；乙某不在聽得到的地方", "指名的人聽不到")
+	wake = T.act(a, { action = "speak", say = "聽得到嗎", to = { "乙某", col = "看到" } }, 60)
+	T.eq(wake, "話說完了", "他聽到了")
+	T.check(txt(b.heard):find("聽得到嗎", 1, true), "乙聽到了：" .. txt(b.heard))
+	-- 在聽得到的距離卻睡著了
+	b.act = { kind = "sleep" }
+	wake = T.act(a, { action = "speak", say = "醒著嗎", to = { "乙某", col = "看到" } }, 60)
+	T.check(wake:find("^話說完了；%[%d+%] 乙某睡著了，沒有聽到$"), "睡著的人聽不到：" .. wake)
+	T.check(not txt(b.heard):find("醒著嗎", 1, true), "乙沒聽到")
+	b.act = { kind = "idle" }
+	-- to 寫名字（R2）、寫這一次輸入裡沒有的號（R3）：話沒說出口
+	wake = T.intent(a, { action = "speak", say = "喂", to = "乙某" }, 30)
+	T.eq(wake, "to寫的是「乙某」，沒有編號，話沒說出口", "寫名字不認")
+	wake = T.intent(a, { action = "speak", say = "喂", to = "[99999999]" }, 30)
+	T.eq(wake, "這一次的輸入裡沒有 [99999999]，話沒說出口", "沒有的號")
+	T.check(not txt(b.heard):find("喂", 1, true) and not txt(a.memory):find("喂", 1, true), "真的沒說")
+	-- 乙走遠了：「方位」欄記得的那一句也可以寫，講的是記得的位置
+	b.obj:set_pos(T.ground(g.x + 150, g.z))
+	a.tracked = nil -- 直接搬走的：甲沒有看著他走遠
+	T.sleep(1)
+	wake = T.act(a, { action = "speak", say = "你在哪", to = { "乙某", col = "方位" } }, 60)
+	T.check(wake:find("^話說完了；最後看到 %[%d+%] 乙某是在東 %d+ 公尺外 %(") and wake:find("，不在聽得到的地方$"),
+		"記得的位置：" .. wake)
+	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "還是沒有走過去")
+	-- to 不寫＝對著四周說
 	wake = T.intent(a, { action = "speak", say = "有人嗎" }, 60)
 	T.eq(wake, "話說完了；附近沒有人聽到", "沒人聽到")
 	T.remove(a)
 	T.remove(b)
 end)
 
-case("就在旁邊的人（3 m 內）：說去找他＝已經在他身邊、給東西不用走；不在旁邊才走過去", function()
+case("就在旁邊的人（3 m 內）：走向他＝照實講就在旁邊、不動，給東西做得成；幾步外給東西＝回報他在哪、不走過去", function()
 	local _, a, b = pair(60, -400, 2.6)
 	a.held = { { name = "island_items:rice", count = 2 } }
 	local p0 = a.obj:get_pos()
 	T.check(vector.distance(p0, b.obj:get_pos()) < island_actors.NEAR_M, "兩人就在旁邊")
 	T.check(txt(island_actors.snapshot(a)["看到"]):find("乙某（東，就在旁邊）", 1, true), "快照說乙就在旁邊")
-	T.eq(T.intent(a, { action = "walk", target = "乙某" }, 30), "就在乙某身邊", "就在旁邊：不用走")
+	local who = T.no(a, "乙某", "看到")
+	T.eq(T.intent(a, { action = "walk", target = who }, 30), who .. " 乙某就在旁邊", "就在旁邊：不用走")
 	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "沒有動")
-	T.eq(T.intent(a, { action = "give", target = "米 1", to = "乙某" }, 30), "把米（一斤裝） 1 個給了乙某", "就在旁邊直接給")
+	local rice = { "米（一斤裝）", col = "身上" }
+	T.eq(T.act(a, { action = "give", target = rice, to = "乙某", count = "1" }, 30), "把米（一斤裝） 1 個給了乙某", "就在旁邊直接給")
 	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "給的時候也沒有走")
-	-- 不在旁邊（幾步外）：走過去，停在他前面一臂之外
+	-- 不在旁邊（幾步外）：給不成，回報他在哪；世界不替他走過去
 	b.obj:set_pos(vector.offset(b.obj:get_pos(), 3, 0, 0))
 	T.sleep(1)
 	T.check(txt(island_actors.snapshot(a)["看到"]):find("乙某（東，幾步外）", 1, true), "快照說乙在幾步外")
-	T.intent(a, { action = "walk", target = "乙某" }, 60)
+	local wake = T.act(a, { action = "give", target = rice, to = "乙某", count = "1" }, 30)
+	T.check(wake:find("^%[%d+%] 乙某在東 %d+ 公尺外 %(") and wake:find("，伸手搆不到，東西沒給出去$"), "不在手邊：" .. wake)
+	T.eq(T.count(a, "island_items:rice"), 1, "米還在身上")
+	T.eq(T.count(b, "island_items:rice"), 1, "乙沒有多拿到")
+	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "沒有走過去")
+	-- 走過去是另一個動作：停在他前面一臂之外
+	T.go(a, "乙某", "看到", 60)
 	local d = vector.distance(a.obj:get_pos(), b.obj:get_pos())
 	T.check(d < island_actors.NEAR_M, "走到他旁邊了（" .. d .. " m）")
 	T.remove(a)
 	T.remove(b)
 end)
 
-case("給東西：對方在幾十步外會先走過去再給，收到的人記得誰給的；找不到人東西還在身上", function()
+case("給東西：對方要伸手搆得到，幾十步外＝回報他在哪；走到身邊再給，收到的人記得誰給的；欄位沒寫、寫得不對，東西都還在身上", function()
 	local g, a, b = pair(140, -390, 40)
 	a.held = { { name = "island_items:waterskin_full", count = 3 } }
-	island_actors.snapshot(a)
-	local wake = T.intent(a, { action = "give", target = "水囊 2", to = "乙某" }, 120)
+	local skin = { "水囊（滿）", col = "身上" }
+	local FULL = "island_items:waterskin_full"
+	local p0 = a.obj:get_pos()
+	-- 不在手邊（R5）
+	local wake = T.act(a, { action = "give", target = skin, to = "乙某", count = "2" }, 60)
+	T.check(wake:find("^%[%d+%] 乙某在東 %d+ 公尺外 %(") and wake:find("，伸手搆不到，東西沒給出去$"), "四十公尺外：" .. wake)
+	T.eq(T.count(a, FULL), 3, "東西還在身上")
+	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "沒有走過去")
+	-- 走到身邊再給
+	T.go(a, "乙某", "看到", 120)
+	wake = T.act(a, { action = "give", target = skin, to = "乙某", count = "2" }, 60)
 	T.eq(wake, "把水囊（滿） 2 個給了乙某", "給出去了")
-	T.eq(T.count(a, "island_items:waterskin_full"), 1, "甲剩一個")
-	T.eq(T.count(b, "island_items:waterskin_full"), 2, "乙有兩個")
-	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) < island_actors.NEAR_M, "走到身邊（就在旁邊）才給")
+	T.eq(T.count(a, FULL), 1, "甲剩一個")
+	T.eq(T.count(b, FULL), 2, "乙有兩個")
 	T.check(txt(b.memory):find("甲某給了我水囊（滿） 2 個", 1, true), "乙記得：" .. txt(b.memory))
-	-- 沒寫幾個＝一個
-	wake = T.intent(a, { action = "give", target = "水囊", to = "乙某" }, 60)
-	T.eq(T.count(b, "island_items:waterskin_full"), 3, "沒寫幾個就給一個：" .. tostring(wake))
-	-- 身上沒有、找不到人
-	wake = T.intent(a, { action = "give", target = "水囊", to = "乙某" }, 60)
-	T.eq(wake, "身上沒有水囊", "沒有東西可給：照實講沒有哪樣")
-	a.held = { { name = "island_items:rice", count = 1 } }
-	b.obj:set_pos(T.ground(g.x + 150, g.z))
-	a.seen, a.tracked = nil, nil -- 直接搬走的：甲沒有看著他走遠
+	-- 每一種寫得不對的都不給：沒寫幾個、寫得比有的多、不是數字（R10）
+	local function refused(intent, want, why)
+		wake = intent.raw and T.intent(a, intent, 30) or T.act(a, intent, 30)
+		T.check(wake:find(want), why .. "：" .. wake)
+		T.eq(T.count(a, FULL), 1, why .. "：東西還在身上")
+		T.eq(T.count(b, FULL), 2, why .. "：乙沒有多拿到")
+	end
+	refused({ action = "give", target = skin, to = "乙某" }, "水囊（滿）有 1 個，沒寫幾個，東西沒給出去$", "沒寫幾個")
+	refused({ action = "give", target = skin, to = "乙某", count = "5" }, "水囊（滿）只有 1 個，count 寫的是 5，東西沒給出去$", "寫得比有的多")
+	refused({ action = "give", target = skin, to = "乙某", count = "一些" }, "^count 寫的是「一些」，不是數字，東西沒給出去$", "不是數字")
+	-- 沒寫要給哪一樣（R1）、沒寫要給誰（R8）
+	refused({ action = "give", to = "乙某", count = "1" }, "^沒寫要給哪一樣，東西沒給出去$", "沒寫東西")
+	refused({ action = "give", target = skin, count = "1" }, "^沒寫要給誰，東西沒給出去$", "沒寫給誰")
+	-- 寫名字（R2）、這一次輸入裡沒有的號（R3）
+	refused({ raw = true, action = "give", target = "水囊", to = "乙某", count = "1" }, "^對象寫的是「水囊」，沒有編號，東西沒給出去$", "寫名字")
+	refused({ action = "give", target = skin, to = "[99999999]", count = "1" }, "^這一次的輸入裡沒有 %[99999999%]，東西沒給出去$", "沒有的號")
+	-- 不在身上的東西（R7）、對象不是人（R6）、給自己
+	core.add_item(vector.offset(a.obj:get_pos(), 0, 0.5, 1.5), "island_items:rice 2")
 	T.sleep(1)
-	wake = T.intent(a, { action = "give", target = "米", to = "乙某" }, 60)
-	T.eq(wake, "不知道乙某現在在哪裡，東西沒給出去", "找不到人")
-	T.eq(T.count(a, "island_items:rice"), 1, "米還在身上")
+	refused({ action = "give", target = { "米（一斤裝）", col = "看到" }, to = "乙某", count = "1" }, "，不在身上，東西沒給出去$", "地上的東西")
+	refused({ action = "give", target = skin, to = { "米（一斤裝）", col = "看到" }, count = "1" }, "，可是它不是人，東西沒給出去$", "給的不是人")
+	refused({ action = "give", target = skin, to = { "自己", col = "自己" }, count = "1" }, "^%[%d+%] 是自己，東西沒給出去$", "給自己")
+	-- 寫對了：給得出去
+	wake = T.act(a, { action = "give", target = skin, to = "乙某", count = "全部" }, 60)
+	T.eq(T.count(b, FULL), 3, "寫「全部」＝那一行全部：" .. tostring(wake))
 	T.remove(a)
 	T.remove(b)
 end)
@@ -209,27 +266,56 @@ case("一路走下去：有人指名叫他就停下來；別人隨口說話不�
 	T.check(a.act.kind == "walk", "別人隨口說話，他照走：" .. tostring(a.wake))
 	b.obj:set_pos(vector.offset(a.obj:get_pos(), 0, 0, 3))
 	T.sleep(0.5)
-	island_actors.do_speak(b, "等我一下", "甲某", nil)
+	island_actors.apply_intent(b, { action = "speak", say = "等我一下", to = T.no(b, "甲某", "看到") })
 	T.wait(function() return a.act.kind == "idle" end, 30, "甲停下來")
 	T.eq(a.wake, "走到一半，聽到有人叫我，停下來了", "被叫住了")
 	T.remove(a)
 	T.remove(b)
 end)
 
-case("觀察只停一下；從貨箱拿東西沒寫幾個就拿一個", function()
+case("觀察只停一下；從貨箱拿東西：寫「貨箱裡」那一行的編號與幾個；沒寫幾個、寫得不對、不在手邊＝照實回報、不拿", function()
 	local g = T.flat(140, -310)
 	local st = T.actor(g, {})
 	local t0 = core.get_us_time()
 	local wake = T.intent(st, { action = "observe" }, 60)
 	T.eq(wake, "四周看了一圈", "觀察的回報")
 	T.check((core.get_us_time() - t0) / 1e6 < 14, "觀察不到十四秒")
-	local cpos = vector.offset(g, 3, 0, 0)
-	island_crate.place(cpos, { { name = "island_items:waterskin_full", count = 4 } })
-	wake = T.intent(st, { action = "pick_up", target = "水囊" }, 60)
+	local FULL = "island_items:waterskin_full"
+	local cpos = vector.offset(g, 2, 0, 0)
+	island_crate.place(cpos, { { name = FULL, count = 4 } })
+	T.sleep(1)
+	local skin = { "水囊（滿）", col = "貨箱裡" }
+	-- 沒做成的每一種：箱裡的數目、身上的數目都不變
+	local function refused(intent, want, why)
+		wake = intent.raw and T.intent(st, intent, 30) or T.act(st, intent, 30)
+		T.check(wake:find(want), why .. "：" .. wake)
+		T.eq(T.count(st, FULL), 0, why .. "：身上沒有多東西")
+		T.eq(island_crate.count(cpos, FULL), 4, why .. "：箱裡沒有少")
+	end
+	refused({ action = "pick_up", target = skin }, "水囊（滿）有 4 個，沒寫幾個，沒拿$", "沒寫幾個")
+	refused({ action = "pick_up", target = skin, count = "5" }, "水囊（滿）只有 4 個，count 寫的是 5，沒拿$", "寫得比有的多")
+	refused({ action = "pick_up", target = skin, count = "很多" }, "^count 寫的是「很多」，不是數字，沒拿$", "不是數字")
+	refused({ raw = true, action = "pick_up", count = "1" }, "^沒寫要拿哪一樣，沒拿$", "沒寫對象")
+	refused({ raw = true, action = "pick_up", target = "水囊", count = "1" }, "^對象寫的是「水囊」，沒有編號，沒拿$", "寫名字")
+	refused({ raw = true, action = "pick_up", target = "[99999999]", count = "1" }, "^這一次的輸入裡沒有 %[99999999%]，沒拿$", "沒有的號")
+	-- 不在手邊（R5）：回報它在哪，不走過去
+	local here = st.obj:get_pos()
+	-- （五公尺：看得到箱裡有什麼的距離是六公尺，再遠那一行就不在輸入裡了）
+	st.obj:set_pos(vector.offset(g, -3, 0, 0))
+	T.sleep(1)
+	local away = st.obj:get_pos()
+	refused({ action = "pick_up", target = skin, count = "1" }, "，伸手搆不到，沒拿$", "貨箱在五公尺外")
+	T.check(vector.distance(st.obj:get_pos(), away) < 0.3, "沒有走過去")
+	st.obj:set_pos(here)
+	T.sleep(1)
+	-- 寫對了
+	wake = T.act(st, { action = "pick_up", target = skin, count = "1" }, 60)
 	T.eq(wake, "從貨箱拿了水囊（滿） 1 個", "回報寫明拿了幾個")
-	T.eq(T.count(st, "island_items:waterskin_full"), 1, "只拿一個")
-	wake = T.intent(st, { action = "pick_up", target = "水囊 2" }, 60)
-	T.eq(T.count(st, "island_items:waterskin_full"), 3, "寫了兩個就拿兩個：" .. tostring(wake))
+	T.eq(T.count(st, FULL), 1, "只拿一個")
+	wake = T.act(st, { action = "pick_up", target = skin, count = "2" }, 60)
+	T.eq(T.count(st, FULL), 3, "寫了兩個就拿兩個：" .. tostring(wake))
+	wake = T.act(st, { action = "pick_up", target = skin, count = "全部" }, 60)
+	T.eq(T.count(st, FULL), 4, "寫「全部」＝那一行全部：" .. tostring(wake))
 	core.remove_node(cpos)
 	T.remove(st)
 end)
@@ -425,21 +511,23 @@ case("火光與煙：火熄了就看不到、方位欄記得最後看到的地�
 	island_core.fires.reload()
 	T.check(no_far_fire(look(a)), "重讀後熄掉的火沒有回來")
 
-	-- 走到那裡卻沒有火：照實回報，不再記得
-	a.obj:set_pos(vector.offset(fire, 3, 0, 0))
+	-- 走到那裡卻沒有火：照實回報，不再記得。目的地寫「方位」欄那一行的編號
+	-- （人先搬到離那裡二十公尺的地方：再近，看一眼就已經知道那裡沒有火，那一句會先被拿掉）
+	a.obj:set_pos(T.ground(fire.x + 20, fire.z))
 	T.sleep(1)
-	T.eq(T.intent(a, { action = "walk", target = "火光" }), "走到最後看到火光的地方，沒看到火", "到了沒有火")
+	T.eq(T.go(a, "最後看到火光", "方位", 120), "走到最後看到火光的地方，沒看到火", "到了沒有火")
+	T.check(vector.distance(a.obj:get_pos(), fire) < 8, "真的走到了那裡")
 	T.check(not txt(look(a)["方位"]):find("最後看到火光", 1, true), "那句記憶拿掉了")
 	core.set_timeofday(0.5)
 	T.remove(a)
 end)
 
-case("火光與煙：對象寫火光，朝看得到的火光走；近了走到火邊", function()
+case("火光與煙：目的地寫火光那一行的編號，朝看得到的火光走；近了走到火邊", function()
 	local a, fire = beach_and_hill_fire()
 	core.set_timeofday(0)
 	look(a)
 	local d0 = vector.distance(a.obj:get_pos(), fire)
-	island_actors.apply_intent(a, { action = "walk", target = "火光" })
+	island_actors.apply_intent(a, { action = "walk", target = T.no(a, "火光", "看到") })
 	T.wait(function()
 		return a.act.kind == "idle" or vector.distance(a.obj:get_pos(), fire) < d0 - 30
 	end, 90, "朝火光走")
@@ -459,7 +547,7 @@ case("火光與煙：對象寫火光，朝看得到的火光走；近了走到�
 	T.sleep(1)
 	-- 原本白天 20 公尺外就只看得到煙；照火焰的大小算，白天六十幾公尺內看得出是一堆火
 	T.check(txt(look(a)["看到"]):find("有一堆火在西幾十步外", 1, true), "二十八公尺外白天看得出是一堆火：" .. txt(look(a)["看到"]))
-	T.intent(a, { action = "walk", target = "火" }, 60)
+	T.go(a, "一堆火", "看到", 60)
 	local d = vector.distance(a.obj:get_pos(), by)
 	T.check(d < 3.5 and d > 0.8, "停在火邊：離火 " .. d)
 	island_weather.force = nil
@@ -556,7 +644,8 @@ case("遺體：人死了原地留下遺體和身上的東西；認識的人認�
 
 	-- 別人拿得走他的東西（照原本的拿取與負重）
 	local axe_zh = island_actors.item_zh("island_items:axe"):gsub("（.*）", "")
-	T.intent(a, { action = "pick_up", target = axe_zh }, 60)
+	T.go(a, axe_zh, "看到", 60)
+	T.act(a, { action = "pick_up", target = { axe_zh, col = "看到" }, count = "1" }, 60)
 	T.eq(T.count(a, "island_items:axe"), 1, "斧頭拿走了")
 	T.check(not has(island_actors.snapshot(c)["看到"], "地上有" .. island_actors.item_zh("island_items:axe")), "地上沒有斧頭了")
 
@@ -566,16 +655,16 @@ case("遺體：人死了原地留下遺體和身上的東西；認識的人認�
 	T.check(not has(snap["看到"], "一具") and not has(snap["看到"], "甲某"), "看不到自己的遺體：" .. txt(snap["看到"]))
 	core.remove_node(vector.offset(g, 0, 0, 4))
 
-	-- 走遠了：方位欄講遺體在哪；說要去就走得回去
+	-- 走遠了：方位欄講遺體在哪；目的地寫那一行的編號就走得回去
 	a.obj:set_pos(vector.offset(g, -66, 0, 0))
 	T.sleep(1)
 	snap = island_actors.snapshot(a)
 	T.check(not has(snap["看到"], "遺體"), "太遠看不到：" .. txt(snap["看到"]))
 	T.check(has(snap["方位"], "乙某的遺體在東，幾十步外"), "方位欄：" .. txt(snap["方位"]))
-	-- 稱呼裡有「水」字、身邊又有流水：還是走回遺體，不是走去水邊
+	-- 稱呼裡有「水」字、身邊又有流水：走回的是編號指的那具遺體，不是水邊
 	a.known[b.id] = "乙阿水"
 	core.set_node(vector.offset(g, -66, -1, 6), { name = "island_nodes:water_source" })
-	island_actors.apply_intent(a, { action = "walk", target = "乙阿水的遺體" })
+	island_actors.apply_intent(a, { action = "walk", target = T.no(a, "乙阿水的遺體", "方位") })
 	T.wait(function()
 		return vector.distance(a.obj:get_pos(), rpos) < 3 and a.act.kind == "idle"
 	end, 90, "走回遺體那裡")
@@ -682,8 +771,9 @@ case("日數全專案一致：登島當天＝第 0 天，全島面板、/weather
 	T.check(island_observer.hud_text():find("登島第 3 天", 1, true), "第 3 天：" .. island_observer.hud_text())
 end)
 
-case("對死了的人說話、給東西：看過他遺體的人得到「已經死了」，不是對活人的講法；沒看過的照舊去找", function()
+case("對死了的人說話、給東西：寫遺體的編號＝話照說、回報它不是聽得到話的人，東西沒給出去；沒看過遺體的人照他記得的位置回報，不會從回報知道他死了", function()
 	core.set_timeofday(0.5)
+	T.fine_weather()
 	local g = T.flat(360, -160, 20)
 	clear_animals(g)
 	local a = T.actor(vector.offset(g, -3, 0, 0), { { name = "island_items:fruit", count = 1 } }, { name = "甲某" })
@@ -691,22 +781,32 @@ case("對死了的人說話、給東西：看過他遺體的人得到「已經�
 	local c = T.actor(vector.offset(g, 0, 0, -15), { { name = "island_items:fruit", count = 1 } }, { name = "丙某" })
 	a.known[b.id], c.known[b.id] = "乙某", "乙某"
 	T.sleep(1)
+	-- 丙某看過活著的乙某，然後走遠了（直接搬走：沒有看著誰走遠）
+	T.check(txt(island_actors.snapshot(c)["看到"]):find("乙某（", 1, true), "丙某看過活著的乙某")
+	c.obj:set_pos(T.ground(g.x + 90, g.z))
+	c.tracked = nil
 	island_actors.die(b, "測試")
 	T.sleep(1)
 	island_actors.snapshot(a) -- 看到遺體、認出來
 	T.check(a.dead_seen and a.dead_seen[b.id], "甲某認出了乙某的遺體")
-	island_actors.apply_intent(a, { action = "speak", say = "乙某，醒醒", to = "乙某" })
-	T.wait(function() return a.act.kind == "idle" end, 30, "話說完")
-	T.eq(a.wake, "話說完了；乙某已經死了", "說話的回報")
-	T.eq(T.intent(a, { action = "give", target = "野果", to = "乙某" }), "乙某已經死了，東西沒給出去", "給東西的回報")
+	local fruit = { island_actors.item_zh("island_items:fruit"), col = "身上" }
+	local wake = T.act(a, { action = "speak", say = "乙某，醒醒", to = { "乙某的遺體", col = "看到" } }, 30)
+	T.check(wake:find("^話說完了；%[%d+%] 乙某的遺體在東 %d+ 公尺外 %(") and wake:find("，可是它不是聽得到話的人$"), "說話的回報：" .. wake)
+	T.check(txt(a.memory):find("乙某，醒醒", 1, true), "話照說了")
+	wake = T.act(a, { action = "give", target = fruit, to = { "乙某的遺體", col = "看到" }, count = "1" }, 30)
+	T.check(wake:find("^%[%d+%] 乙某的遺體在東") and wake:find("，可是它不是人，東西沒給出去$"), "給東西的回報：" .. wake)
 	T.eq(T.count(a, "island_items:fruit"), 1, "東西還在身上")
-	-- 重開機後死者不在角色表裡了：照看過的遺體認，講法一樣
+	-- 重開機後死者不在角色表裡了：講法一樣
 	island_actors.forget(b.id)
-	T.eq(T.intent(a, { action = "give", target = "野果", to = "乙某" }), "乙某已經死了，東西沒給出去", "重開機後也一樣")
-	-- 丙某沒看過遺體、不知道他死了：世界不替他揭曉
+	wake = T.act(a, { action = "give", target = fruit, to = { "乙某的遺體", col = "看到" }, count = "1" }, 30)
+	T.check(wake:find("，可是它不是人，東西沒給出去$"), "重開機後也一樣：" .. wake)
+	-- 丙某沒看過遺體、不知道他死了：「方位」欄還是最後看到他那一句，世界不替他揭曉
 	T.check(not (c.dead_seen and c.dead_seen[b.id]), "丙某沒看過遺體")
-	local w = T.intent(c, { action = "give", target = "野果", to = "乙某" }, 60)
-	T.check(not w:find("死", 1, true), "沒看過遺體的人不會從回報知道他死了：" .. w)
+	local w = T.act(c, { action = "speak", say = "乙某，你在哪", to = { "乙某", col = "方位" } }, 30)
+	T.check(w:find("^話說完了；最後看到 %[%d+%] 乙某是在") and not w:find("死", 1, true), "說話：" .. w)
+	w = T.act(c, { action = "give", target = fruit, to = { "乙某", col = "方位" }, count = "1" }, 60)
+	T.check(w:find("，伸手搆不到，東西沒給出去$") and not w:find("死", 1, true), "沒看過遺體的人不會從回報知道他死了：" .. w)
+	T.eq(T.count(c, "island_items:fruit"), 1, "丙某的東西還在身上")
 	T.remove(a)
 	T.remove(c)
 end)
@@ -738,25 +838,25 @@ case("最後看到的人：順路經過那個地方、人不在，那一句就�
 	b.obj:set_pos(vector.offset(g, 0, 0, 200))
 	T.sleep(1)
 	T.check(txt(island_actors.snapshot(a)["方位"]):find("最後看到乙某", 1, true), "看不到了，方位欄記得")
+	local no = T.no(a, "乙某", "方位")
 	-- 甲某自己走到那附近（不是為了找乙某）：人不在那裡
 	a.obj:set_pos(vector.offset(last, -3, 0, 0))
 	T.sleep(1)
 	local snap = island_actors.snapshot(a)
 	T.check(not txt(snap["方位"]):find("最後看到乙某", 1, true), "到了那裡沒看到人，這句拿掉：" .. txt(snap["方位"]))
 	T.eq(a.seen[b.id], nil, "不再記得他在那裡")
-	-- 接著說要去找他：剛失去線索，回報的是走到了沒看到
-	T.eq(T.intent(a, { action = "walk", target = "乙某" }, 30), "走到最後看到乙某的地方，沒看到他", "去找他")
-	T.eq(T.intent(a, { action = "walk", target = "乙某" }, 30), "不知道乙某現在在哪裡，沒有動", "再找一次：不知道他在哪")
+	-- 那一句拿掉了，他的號也就不在這一次的輸入裡：寫那個號走不了
+	T.eq(T.intent(a, { action = "walk", target = no }, 30), "這一次的輸入裡沒有 " .. no .. "，沒有動", "去找他：號不在輸入裡了")
 	T.remove(a)
 	T.remove(b)
 end)
 
 -- ------------------------------------------------------------------
--- 快照講到的東西，走路都認得（SPEC §4.2「走路都認得」）。
+-- 快照講到的東西，走路都走得過去（SPEC §4.2「編號與座標」、§4.3 移動）。
 -- 起因：2027-01-01 一局 32 次，快照寫著看得到火、月桃、竹子、竹牆，走路對象寫它卻回「看不到那個地方」。
--- 這條把快照「看到」「方位」欄實際出現的每一行都拿來走：快照加了新東西、忘了登記或忘了接走路，這裡就失敗
+-- 這條把快照「看到」「遠處」「方位」欄實際出現的每一行都拿來走：快照加了新東西、忘了給編號或走路沒接上，這裡就失敗
 -- ------------------------------------------------------------------
-case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、方位欄每一行的叫法和整行原文都走得過去", function()
+case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、方位欄每一行都有編號，寫那個編號都走得過去", function()
 	core.set_timeofday(0.5)
 	T.fine_weather() -- 火要燒著、煙要看得到：固定成晴天
 	local g = T.flat(-200, 230, 16)
@@ -794,6 +894,7 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	-- 已經在旁邊的照實講。看完停下來、放回原地，每一行都從同一個地方出發
 	local function goes_to(target, p, tag)
 		local p0 = st.obj:get_pos()
+		island_actors.snapshot(st) -- 他照的是這一份
 		island_actors.apply_intent(st, { action = "walk", target = target })
 		local a, wake = st.act, st.wake
 		local ok
@@ -802,42 +903,30 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 			local d1 = math.sqrt((p.x - a.target.x) ^ 2 + (p.z - a.target.z) ^ 2)
 			ok = d1 < 3 or d1 < d0 - 3
 		else
-			ok = wake and (wake:find("已經在", 1, true) or wake:find("就在", 1, true) or wake:find("腳邊", 1, true)) ~= nil
+			ok = wake and (wake:find("已經在", 1, true) or wake:find("就在旁邊", 1, true)) ~= nil
 		end
 		st.act, st.queue, st.wake, st.instant_key = { kind = "idle" }, nil, nil, nil -- 不累積「碰壁重試」
 		st.obj:set_pos(p0)
 		T.check(ok, tag .. "：對象「" .. target .. "」沒有往那裡走（" .. tostring(a.kind) .. "，剛剛：" .. tostring(wake) .. "；要去 " .. core.pos_to_string(vector.round(p))
 			.. "，實際往 " .. (a.target and core.pos_to_string(vector.round(a.target)) or "（沒有目的地）") .. "）")
 	end
-	-- 快照每一欄的每一行都有登記它講的地方；登記的叫法就是那一行裡的字；叫法和整行原文都走得過去
-	local function every_line(col, list, tag)
+	-- 快照每一欄的每一行都有編號，編號登記了它講的地方；寫那個編號就往那裡走
+	local function every_line(col, tag)
 		local lines = island_actors.snapshot(st)[col] or {}
-		local regs = list()
-		for i, line in ipairs(lines) do
-			local e = regs[i]
-			T.check(e and e.line == line, tag .. col .. "欄第 " .. i .. " 行有登記：" .. line)
-			T.check(e.place ~= nil, tag .. "這一行講的地方沒登記（快照加新東西要接上走路）：" .. line)
-			if e.place then
-				T.check(line:find(e.place.names[1], 1, true), tag .. "叫法「" .. e.place.names[1] .. "」是這一行裡的字：" .. line)
-				-- 只寫叫法：同一欄有好幾個同樣叫法的（天然長的兩叢月桃），走向最近的那一個；整行照抄才是指定那一個
-				local here = st.obj:get_pos()
-				local nearest = e.place.pos
-				for _, o in ipairs(regs) do
-					if o.place and o.place.names[1] == e.place.names[1]
-						and vector.distance(here, o.place.pos) < vector.distance(here, nearest) then
-						nearest = o.place.pos
-					end
-				end
-				goes_to(e.place.names[1], nearest, tag .. line)
-				goes_to(line, e.place.pos, tag .. line)
-			end
+		for _, line in ipairs(lines) do
+			local no = tonumber(line:match("^%[(%d+)%]"))
+			T.check(no, tag .. col .. "欄這一行沒有編號（快照加新東西要給編號）：" .. line)
+			local thing = st.refs_seen[no]
+			local p = thing and (island_refs.where(thing, st) or thing.pos)
+			T.check(p, tag .. "這一行的編號沒登記它講的地方：" .. line)
+			goes_to(island_refs.tag(no), p, tag .. line)
 		end
 		return lines
 	end
 
-	local seen = txt(every_line("看到", function() return st.sight_at end, "在場景中間："))
+	local seen = txt(every_line("看到", "在場景中間："))
 	-- 「遠處」欄（山、海、樹林；視覺函式加的）每一行也要登記、也走得過去
-	every_line("遠處", function() return st.far_at end, "在場景中間：")
+	every_line("遠處", "在場景中間：")
 	for _, want in ipairs({ "一棵", "一叢竹子", "一叢月桃", "豬", "地上有原木", "一個貨箱", "整好的空田",
 		"竹牆", "有流水", "一口井", "是大海", "有一堆火", "丁某", "一個陌生人" }) do
 		T.check(seen:find(want, 1, true), "場景裡的東西看得到（" .. want .. "）：" .. seen)
@@ -851,12 +940,12 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	local far = T.flat(-155, 230, 8)
 	st.obj:set_pos(far)
 	T.sleep(1)
-	local where = txt(every_line("方位", function() return st.recall_at end, "走遠了："))
+	local where = txt(every_line("方位", "走遠了："))
 	for _, want in ipairs({ "我們的貨箱在", "看過流水的地方在", "看過井的地方在", "最後看到丁某", "最後看到豬", "最後看到火" }) do
 		T.check(where:find(want, 1, true), "方位欄記得（" .. want .. "）：" .. where)
 	end
-	every_line("看到", function() return st.sight_at end, "走遠了：")
-	every_line("遠處", function() return st.far_at end, "走遠了：")
+	every_line("看到", "走遠了：")
+	every_line("遠處", "走遠了：")
 	island_weather.force = nil
 	T.remove(stranger)
 	T.remove(st)

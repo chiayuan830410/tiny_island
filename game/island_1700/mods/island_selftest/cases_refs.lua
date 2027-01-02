@@ -222,7 +222,7 @@ case("只認這一次輸入裡的號：沒有的號、別人那裡的號、已�
 	T.remove(b)
 end)
 
-case("走路的目的地：寫編號走到那樣東西旁邊、寫座標走到那一格；動作用編號指的就是那一樣（經舊分派照做）", function()
+case("走路的目的地：寫編號走到那樣東西旁邊、寫座標走到那一格、方位詞只認方位字；沒寫、寫名字＝不動；拿、給用編號指的就是那一樣", function()
 	local g, a, b, at = scene(-300, 180)
 	a.obj:set_pos(at(-8, 0, 8))
 	T.sleep(1)
@@ -232,6 +232,22 @@ case("走路的目的地：寫編號走到那樣東西旁邊、寫座標走到�
 	local p = vector.round(at(-6, 0, -6))
 	T.intent(a, { action = "walk", target = ("(%d, %d, %d)"):format(p.x, p.y, p.z) }, 120)
 	T.check(vector.distance(a.obj:get_pos(), p) < 2, "走到座標那一格：" .. core.pos_to_string(a.obj:get_pos()))
+	-- 不是編號、座標、方位詞：不動（世界不從字裡認目的地，也不從名字裡挑出一個方向）
+	local here = a.obj:get_pos()
+	T.eq(T.intent(a, { action = "walk" }), "沒寫要走去哪裡，沒有動", "沒寫")
+	T.eq(T.intent(a, { action = "walk", target = "貨箱" }), "對象寫的是「貨箱」，沒有編號，沒有動", "寫名字")
+	T.eq(T.intent(a, { action = "walk", target = "東邊的貨箱" }), "對象寫的是「東邊的貨箱」，沒有編號，沒有動", "方位詞裡夾了別的字")
+	T.eq(T.intent(a, { action = "walk", target = "游" }), "沒寫要走去哪裡，沒有動", "只寫了游")
+	T.check(vector.distance(a.obj:get_pos(), here) < 0.3, "都沒有動")
+	-- 已經在旁邊的＝照實講、不動
+	T.go(a, "貨箱")
+	here = a.obj:get_pos()
+	local crate = T.no(a, "貨箱", "看到")
+	T.eq(T.intent(a, { action = "walk", target = crate }), crate .. " 貨箱就在旁邊", "已經在旁邊")
+	T.check(vector.distance(a.obj:get_pos(), here) < 0.3, "沒有動")
+	-- 方位詞：朝那邊走
+	T.intent(a, { action = "walk", target = "西邊幾步" }, 60)
+	T.check(a.obj:get_pos().x < here.x - 3, "往西走了幾步")
 	-- 走向人：寫他的號
 	T.go(a, "乙某")
 	T.check(vector.distance(a.obj:get_pos(), b.obj:get_pos()) < island_actors.NEAR_M, "走到乙某身邊")
@@ -242,6 +258,17 @@ case("走路的目的地：寫編號走到那樣東西旁邊、寫座標走到�
 	T.go(a, "乙某")
 	T.act(a, { action = "give", target = { "米（一斤裝）", col = "身上" }, to = "乙某", count = "1" })
 	T.eq(T.count(b, "island_items:rice"), 1, "給了乙某 1 個")
+	-- 放進容器：to 寫容器的編號。容器不在手邊＝回報它在哪，不走過去；to 不是容器＝不放
+	local mine = { "米（一斤裝）", col = "身上" }
+	local wake = T.act(a, { action = "put_down", target = mine, to = "貨箱", count = "1" })
+	T.check(wake:find("^%[%d+%] 貨箱在.+，伸手搆不到，沒放下$"), "貨箱不在手邊：" .. wake)
+	wake = T.act(a, { action = "put_down", target = mine, to = "乙某", count = "1" })
+	T.check(wake:find("，可是他不是放得了東西的容器，沒放下$"), "to 寫的不是容器：" .. wake)
+	T.eq(T.count(a, "island_items:rice"), 1, "米還在身上")
+	T.go(a, "貨箱")
+	T.act(a, { action = "put_down", target = mine, to = "貨箱", count = "1" })
+	T.eq(T.count(a, "island_items:rice"), 0, "放進去了")
+	T.eq(island_crate.count(at(4, 0, 0), "island_items:rice"), 4, "貨箱裡多了一個（5 − 2 ＋ 1）")
 	T.remove(a)
 	T.remove(b)
 end)
@@ -310,5 +337,102 @@ case("搆不搆得到照同一把尺（island_refs.query）：就在旁邊做得
 	q = R.query(a, { target = top }, "pick_up")
 	T.check(not q:reach(q:target()), "頭頂 4 公尺的竹牆搆不到")
 	T.eq(q.err, top .. " 竹牆在上面，太高了，搆不到，沒拿", "R5'")
+	T.remove(a)
+end)
+
+-- 那棵樹在他這一份快照裡的編號（樹的叫法在平台外的天然林裡會重複，照位置認）
+local function tree_no(st, base)
+	island_actors.snapshot(st)
+	for no, t in pairs(st.refs_seen) do
+		if t.kind == "tree" and vector.distance(t.pos, base) < 1.5 then
+			return R.tag(no)
+		end
+	end
+	error("快照裡沒有那棵樹", 2)
+end
+
+case("砍樹：target 寫那棵樹的編號、with 寫身上那把斧頭的編號；沒寫、寫名字、不在手邊、不是樹、沒寫斧頭＝照實回報，樹還在、人沒有動", function()
+	core.set_timeofday(0.5)
+	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	local g = T.flat(-300, 380, 16)
+	T.keep(g)
+	clear_animals(g)
+	local base = vector.offset(g, 6, 0, 0)
+	island_nodes.place_tree(vector.offset(base, 0, -1, 0), "camphor", 4)
+	local a = T.actor(g, { { name = "island_items:axe", count = 2 }, { name = "island_items:knife", count = 1 } }, { name = "甲某" })
+	T.sleep(1)
+	local tree = tree_no(a, base)
+	local axe, knife = T.no(a, "斧頭", "身上"), T.no(a, "刀", "身上")
+	local from = a.obj:get_pos()
+	local function refused(intent, want, why)
+		island_actors.snapshot(a) -- 他照的是這一份
+		local wake = tostring(T.intent(a, intent, 30))
+		T.check(wake:find(want), why .. "：" .. wake)
+		T.check(island_items.collect_tree(base) and a.act.kind == "idle", why .. "：樹還在、沒有在砍")
+		T.check(vector.distance(a.obj:get_pos(), from) < 0.3, why .. "：人沒有動")
+	end
+	refused({ action = "chop_tree", with = axe }, "^沒寫要砍哪一棵，沒砍$", "沒寫哪一棵")
+	refused({ action = "chop_tree", target = "樟樹", with = axe }, "^對象寫的是「樟樹」，沒有編號，沒砍$", "寫名字")
+	refused({ action = "chop_tree", target = "[99999999]", with = axe }, "^這一次的輸入裡沒有 %[99999999%]，沒砍$", "沒有的號")
+	refused({ action = "chop_tree", target = tree, with = axe }, "在東 6 公尺外 %(.+%)，伸手搆不到，沒砍$", "六公尺外的樹")
+	-- 走到樹旁（另一個動作）
+	T.intent(a, { action = "walk", target = tree }, 60)
+	from = a.obj:get_pos()
+	T.check(vector.distance(from, base) < island_actors.NEAR_M, "走到樹旁")
+	refused({ action = "chop_tree", target = tree }, "^with 沒寫斧頭；身上的斧頭有 %[%d+%] 斧頭.*，沒砍$", "沒寫斧頭：世界不替他從身上找")
+	refused({ action = "chop_tree", target = tree, with = knife }, "^with 寫的 %[%d+%] 刀不是這個動作用得上的東西，沒砍$", "with 寫的是刀")
+	refused({ action = "chop_tree", target = axe, with = axe }, "，可是它不是樹或竹子，沒砍$", "對象不是樹")
+	T.eq(#a.held, 2, "斧頭那一疊沒有被分開、也沒有磨")
+	-- 寫對了：砍倒；磨的是寫的那一把（一疊裡分出一件來用，另一件還是新的）
+	island_actors.snapshot(a)
+	local wake = T.intent(a, { action = "chop_tree", target = tree, with = axe }, 300)
+	T.check(not island_items.collect_tree(base), "樹砍倒了：" .. tostring(wake))
+	T.eq(T.count(a, "island_items:axe"), 2, "兩把斧頭都還在")
+	local used = 0
+	for _, it in ipairs(a.held) do
+		used = used + ((it.name == "island_items:axe" and (it.used or 0) > 0) and 1 or 0)
+	end
+	T.eq(used, 1, "只有一把磨到")
+	island_weather.force = nil
+	T.remove(a)
+end)
+
+case("拿與放照編號指到的那一樣落地：構件＝拆、屍體＝整具扛起再放下、沒燒過的坯不寫 to＝擺著晾、to 寫窯＝放進窯、窯裡那一行拿得出來", function()
+	local g, a, b, at = scene(-300, 440)
+	T.remove(b)
+	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 露天晾著的坯淋到雨會化
+	-- 搭起來的構件：拆（不在手邊＝回報它在哪）
+	local wake = T.act(a, { action = "pick_up", target = { "竹牆", col = "看到" } })
+	T.check(wake:find("^%[%d+%] 竹牆在西 4 公尺外 %(.+%)，伸手搆不到，沒拿$"), "竹牆在四公尺外：" .. wake)
+	T.go(a, "竹牆", "看到")
+	wake = tostring(T.act(a, { action = "pick_up", target = { "竹牆", col = "看到" } }, 300))
+	T.check(wake:find("拆了下來", 1, true), "拆下來了：" .. wake)
+	T.check(core.get_node(at(-4, 0, 0)).name ~= "island_nodes:bamboo_wall", "竹牆不在了")
+	-- 動物的屍體：整具扛起來、放下
+	T.check(island_carcass.place(at(-4, 0, 4), island_carcass.new("deer", "梅花鹿", 10, "island_items:venison_raw", 10, true,
+		"測試", island_clock.now())), "屍體放得上去")
+	T.sleep(1)
+	T.go(a, "梅花鹿", "看到")
+	wake = tostring(T.act(a, { action = "pick_up", target = { "梅花鹿", col = "看到" } }, 60))
+	T.check(a.carcass and #island_carcass.near(a.obj:get_pos(), 6) == 0, "扛起來了：" .. wake)
+	wake = tostring(T.act(a, { action = "pick_up", target = { "梅花鹿", col = "身上" } }, 30))
+	T.check(wake:find("已經扛在身上了，沒拿$"), "已經扛著的：" .. wake)
+	wake = tostring(T.act(a, { action = "put_down", target = { "梅花鹿", col = "身上" } }, 30))
+	T.check(not a.carcass and #island_carcass.near(a.obj:get_pos(), 3) == 1, "放下了：" .. wake)
+	-- 沒燒過的坯：不寫 to＝擺在腳邊的地上晾；to 寫窯＝放進窯
+	local DRY = "island_items:pot_clay_dry"
+	a.held[#a.held + 1] = { name = DRY, count = 2 }
+	local ware = { "陶鍋坯（乾）", col = "身上" }
+	T.eq(T.act(a, { action = "put_down", target = ware, count = "1" }, 30), "把陶鍋坯（乾）×1擺在地上了", "不寫 to＝擺著晾")
+	local kiln = vector.round(vector.offset(a.obj:get_pos(), 2, 0, -2))
+	core.set_node(kiln, { name = "island_nodes:kiln" })
+	T.sleep(1)
+	T.eq(T.act(a, { action = "put_down", target = ware, to = { "窯", col = "看到" }, count = "1" }, 30), "把陶鍋坯（乾）×1放進窯裡了", "to 寫窯")
+	T.eq(island_firing.count(kiln, DRY), 1, "在窯裡")
+	T.eq(T.count(a, DRY), 0, "身上沒有了")
+	wake = tostring(T.act(a, { action = "pick_up", target = { "陶鍋坯（乾）", col = "窯裡" }, count = "1" }, 30))
+	T.eq(T.count(a, DRY), 1, "從窯裡那一行拿出來：" .. wake)
+	core.remove_node(kiln)
+	island_weather.force = nil
 	T.remove(a)
 end)

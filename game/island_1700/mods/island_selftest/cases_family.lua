@@ -121,16 +121,16 @@ end
 case("同房：一方表示不算數，對方也表示了才成立；過了時限要重來", function()
 	T.set_day(3)
 	local _, w, m = couple(140, 60)
-	local wake = T.intent(m, { action = "lie_with", to = "阿珠" })
+	local wake = T.act(m, { action = "lie_with", to = "阿珠" })
 	T.eq(wake, "向阿珠表示了想同房；他還沒有同樣表示", "一方表示")
 	T.check(txt(w.heard):find("阿石向我表示想同房", 1, true), "對方聽到了：" .. txt(w.heard))
 	T.check(m.act.kind == "idle" and w.act.kind == "idle", "沒有成立：兩個人都還站著")
 	-- 過了時限才回應：不算
 	island_clock.advance(F.consent_s + 60)
-	wake = T.intent(w, { action = "lie_with", to = "阿石" })
+	wake = T.act(w, { action = "lie_with", to = "阿石" })
 	T.eq(wake, "向阿石表示了想同房；他還沒有同樣表示", "過了時限，變成她單方面表示")
 	-- 時限內回應：成立，兩個人都花那段時間
-	island_actors.apply_intent(m, { action = "lie_with", target = "阿珠" })
+	island_actors.apply_intent(m, { action = "lie_with", to = T.no(m, "阿珠") })
 	T.check(m.act.kind == "busy" and w.act.kind == "busy", "成立了：兩個人都在忙")
 	T.wait(function() return m.act.kind == "idle" and w.act.kind == "idle" end, 30, "同房結束")
 	T.eq(m.wake, "跟阿珠同房了", "男方的回報")
@@ -143,16 +143,33 @@ case("同房：一方表示不算數，對方也表示了才成立；過了時�
 	cleanup(w, m)
 end)
 
-case("同房：沒說跟誰、對方睡著、有一方未成年，都不成立", function()
+case("同房：沒寫跟誰、寫得不對、對方不在手邊、對方睡著、有一方未成年，都不成立", function()
 	T.set_day(4)
-	local _, w, m = couple(140, 100, { 17, 28 })
-	T.eq(T.intent(m, { action = "lie_with" }), "沒說清楚要跟誰，沒有表示", "沒寫對象")
-	T.eq(T.intent(m, { action = "lie_with", to = "阿珠" }), "阿珠年紀還小，沒有成立", "對方十七歲")
-	T.eq(T.intent(w, { action = "lie_with", to = "阿石" }), "年紀還小，沒有成立", "自己十七歲")
+	local g, w, m = couple(140, 100, { 17, 28 })
+	T.eq(T.intent(m, { action = "lie_with" }), "沒寫要跟誰，沒有表示", "沒寫對象")
+	island_actors.snapshot(m)
+	T.eq(T.intent(m, { action = "lie_with", to = "阿珠" }), "to寫的是「阿珠」，沒有編號，沒有表示", "寫名字不認")
+	T.eq(T.intent(m, { action = "lie_with", to = "[99999999]" }), "這一次的輸入裡沒有 [99999999]，沒有表示", "沒有的號")
+	local wake = T.act(m, { action = "lie_with", to = { "自己", col = "自己" } })
+	T.check(wake:find("^%[%d+%] 是自己，沒有表示$"), "寫自己：" .. wake)
+	T.check(not m.consent and #(w.heard or {}) == 0, "寫得不對：沒有留下表示，對方什麼都沒聽到")
+	T.eq(T.act(m, { action = "lie_with", to = "阿珠" }), "阿珠年紀還小，沒有成立", "對方十七歲")
+	T.eq(T.act(w, { action = "lie_with", to = "阿石" }), "年紀還小，沒有成立", "自己十七歲")
 	T.check(not m.consent and not w.consent, "沒有留下任何表示")
 	w.age = 25
+	-- 不在手邊：回報他在哪，不走過去，對方沒有聽到任何表示
+	local home, stood = w.obj:get_pos(), m.obj:get_pos()
+	w.obj:set_pos(vector.offset(g, -8, 0, 0))
+	T.sleep(1)
+	w.heard = {}
+	wake = T.act(m, { action = "lie_with", to = "阿珠" })
+	T.check(wake:find("^%[%d+%] 阿珠在西 %d+ 公尺外 %(") and wake:find("，伸手搆不到，沒有表示$"), "不在手邊：" .. wake)
+	T.check(not m.consent and #w.heard == 0, "沒有表示出去")
+	T.check(vector.distance(m.obj:get_pos(), stood) < 0.3, "沒有走過去")
+	w.obj:set_pos(home)
+	T.sleep(1)
 	w.act = { kind = "sleep" }
-	T.eq(T.intent(m, { action = "lie_with", to = "阿珠" }), "阿珠睡著了，沒有表示", "對方睡著")
+	T.eq(T.act(m, { action = "lie_with", to = "阿珠" }), "阿珠睡著了，沒有表示", "對方睡著")
 	cleanup(w, m)
 end)
 
@@ -165,8 +182,8 @@ case("受孕：排卵那幾天同房才懷得上；懷上了誰都沒被告知�
 	-- 排卵當天，走完整的動作
 	T.set_day(day)
 	T.check(island_family.would_conceive(w, day) and island_family.would_conceive(w, day), "同一天問幾次都一樣")
-	T.intent(m, { action = "lie_with", to = "阿珠" })
-	island_actors.apply_intent(w, { action = "lie_with", to = "阿石" })
+	T.act(m, { action = "lie_with", to = "阿珠" })
+	island_actors.apply_intent(w, { action = "lie_with", to = T.no(w, "阿石") })
 	T.wait(function() return m.act.kind == "idle" and w.act.kind == "idle" end, 30, "同房結束")
 	T.check(w.preg and w.preg.father == m.id, "懷上了，父親記的是他")
 	local days = w.preg.due - w.preg.day0
@@ -367,8 +384,8 @@ case("紀錄：同房、懷上、陣痛、出生、取名、接模型、孩子�
 		-- 排卵後一天同房：沒懷上，紀錄裡寫得出為什麼
 		local day = fertile_day(w, 2000)
 		T.set_day(day + 1)
-		T.intent(m, { action = "lie_with", to = "阿珠" })
-		island_actors.apply_intent(w, { action = "lie_with", to = "阿石" })
+		T.act(m, { action = "lie_with", to = "阿珠" })
+		island_actors.apply_intent(w, { action = "lie_with", to = T.no(w, "阿石") })
 		T.wait(function() return m.act.kind == "idle" and w.act.kind == "idle" end, 30, "同房結束")
 		local e = last("lie_with")
 		T.check(e and (e.a.id == m.id or e.a.id == w.id) and (e.b.id == m.id or e.b.id == w.id) and e.a.id ~= e.b.id,
@@ -380,8 +397,8 @@ case("紀錄：同房、懷上、陣痛、出生、取名、接模型、孩子�
 		T.set_day(day + F.cycle_days)
 		local d2 = fertile_day(w, day + 2)
 		T.set_day(d2)
-		T.intent(m, { action = "lie_with", to = "阿珠" })
-		island_actors.apply_intent(w, { action = "lie_with", to = "阿石" })
+		T.act(m, { action = "lie_with", to = "阿珠" })
+		island_actors.apply_intent(w, { action = "lie_with", to = T.no(w, "阿石") })
 		T.wait(function() return m.act.kind == "idle" and w.act.kind == "idle" end, 30, "同房結束")
 		e = last("conception")
 		T.check(e and e.mother.id == w.id and e.father.id == m.id and e.father.name == "阿石", "懷上：母、父")
@@ -400,7 +417,7 @@ case("紀錄：同房、懷上、陣痛、出生、取名、接模型、孩子�
 		T.check(math.abs(e.blood["claude-haiku-5-5"] - 0.5) < 1e-9, "出生：血統成分")
 		local child = island_actors.get(e.child.id)
 		-- 取名
-		T.intent(w, { action = "speak", say = "叫你阿明", to = "孩子", name_child = "阿明" })
+		T.act(w, { action = "speak", say = "叫你阿明", to = { "孩子", col = "身上" }, name_child = "阿明" })
 		e = last("child_named")
 		T.check(e and e.child.id == child.id and e.name == "阿明" and e.by.id == w.id and e.own == true, "取名")
 		-- 接上模型
@@ -478,7 +495,7 @@ case("沒有人照顧的嬰兒：會哭，附近的人聽得到；一直沒人�
 	local g, w, m = couple(220, 140)
 	with_cfg(SAFE, function()
 		local child = deliver(w, m)
-		T.intent(w, { action = "put_down", target = "孩子" })
+		T.act(w, { action = "put_down", target = { "孩子", col = "身上" } })
 		T.eq(w.wake, "把我的孩子放在腳邊的地上", "放下孩子")
 		T.check(not child.carried_by and #island_family.carried(w) == 0, "孩子不在她身上了")
 		m.heard = {}
@@ -505,31 +522,55 @@ case("抱孩子：抱起、算重量、跟著走、交給別人、抱的人死�
 	local g, w, m = couple(220, 180)
 	with_cfg(SAFE, function()
 		local child = deliver(w, m)
-		T.intent(w, { action = "put_down", target = "我的孩子" })
-		-- 父親不知道這孩子怎麼叫：用「嬰兒」指
-		T.eq(T.intent(m, { action = "pick_up", target = "嬰兒" }), "把一個嬰兒抱了起來", "抱起來")
+		-- 身上沒有抱著的、不是孩子的：放不了、抱不了（都沒有動到誰）
+		local wake = T.act(m, { action = "pick_up", target = "阿珠" })
+		T.check(wake:find("，可是他不是") and wake:find("，沒拿$"), "大人抱不起來：" .. wake)
+		T.act(w, { action = "put_down", target = { "我的孩子", col = "身上" } })
+		T.check(not child.carried_by, "放下了")
+		local kid = T.no(w, "我的孩子", "看到")
+		-- 父親不知道這孩子怎麼叫：他的快照裡是「一個嬰兒」那一行
+		T.eq(T.act(m, { action = "pick_up", target = { "嬰兒", col = "看到" } }), "把一個嬰兒抱了起來", "抱起來")
 		T.eq(child.carried_by, m.id, "在他身上")
 		T.check(math.abs(island_actors.carried_kg(m) - child.body.weight) < 1e-6, "孩子的體重算進負重")
 		T.check(txt(island_actors.snapshot(m)["身上"]):find("抱著一個嬰兒", 1, true), "身上欄")
-		T.eq(T.intent(w, { action = "pick_up", target = "我的孩子" }), "我的孩子在別人身上抱著，沒有抱過來", "搶不走別人抱著的")
+		-- 別人抱著的孩子跟抱他的人寫在同一行、沒有自己的號（SPEC §4.2）：原本那個號不在她這一次的輸入裡
+		island_actors.snapshot(w)
+		T.eq(T.intent(w, { action = "pick_up", target = kid }), "這一次的輸入裡沒有 " .. kid .. "，沒拿", "搶不走別人抱著的")
+		T.eq(child.carried_by, m.id, "還在他身上")
 		-- 抱著走：孩子跟著
 		T.intent(m, { action = "walk", target = "東邊幾步" }, 60)
 		T.sleep(0.3)
 		T.check(vector.distance(island_actors.pos_of(child), island_actors.pos_of(m)) < 1.5, "孩子跟著抱他的人走")
-		-- 交給母親（要走過去）
-		T.eq(T.intent(m, { action = "give", target = "嬰兒", to = "阿珠" }, 60), "把一個嬰兒交給了阿珠", "交給別人")
+		-- 交給母親：她要伸手搆得到；幾步外＝回報她在哪，孩子還在自己身上
+		local baby = { "嬰兒", col = "身上" }
+		wake = T.act(m, { action = "give", target = baby, to = "阿珠" }, 60)
+		T.check(wake:find("^%[%d+%] 阿珠在西 %d+ 公尺外 %(") and wake:find("，伸手搆不到，孩子還在自己身上$"), "不在手邊：" .. wake)
+		T.eq(child.carried_by, m.id, "孩子還在他身上")
+		wake = T.act(m, { action = "give", target = baby }, 60)
+		T.eq(wake, "沒寫要給誰，東西沒給出去", "沒寫交給誰")
+		T.go(m, "阿珠", "看到", 60)
+		T.eq(T.act(m, { action = "give", target = baby, to = "阿珠" }, 60), "把一個嬰兒交給了阿珠", "交給別人")
 		T.eq(child.carried_by, w.id, "到了母親身上")
 		T.check(txt(w.memory):find("把我的孩子交給我抱", 1, true), "收到的人記得：" .. txt(w.memory))
 		-- 身上太重抱不動
-		T.intent(w, { action = "put_down", target = "孩子" })
+		T.act(w, { action = "put_down", target = { "孩子", col = "身上" } })
 		m.held = { { name = "island_items:log", count = 1 } }
 		local free = island_actors.free_kg(m)
 		T.check(free < 10, "先背到快滿")
 		m.held = { { name = "island_items:rice", count = math.floor((58 * 0.5 - 1) / 0.6) } }
-		T.eq(T.intent(m, { action = "pick_up", target = "嬰兒" }), "身上的東西已經重得拿不動了，抱不起一個嬰兒", "太重抱不起來")
+		T.eq(T.act(m, { action = "pick_up", target = { "嬰兒", col = "看到" } }), "身上的東西已經重得拿不動了，抱不起一個嬰兒", "太重抱不起來")
 		m.held = {}
+		-- 不在手邊：抱不到，回報他在哪
+		local near = m.obj:get_pos()
+		m.obj:set_pos(vector.offset(near, 6, 0, 0))
+		T.sleep(1)
+		wake = T.act(m, { action = "pick_up", target = { "嬰兒", col = "看到" } })
+		T.check(wake:find("，伸手搆不到，沒拿$") and not child.carried_by, "不在手邊抱不到：" .. wake)
+		m.obj:set_pos(near)
+		T.sleep(1)
 		-- 抱的人死了：孩子落在他腳邊，還活著
-		T.intent(m, { action = "pick_up", target = "嬰兒" })
+		T.act(m, { action = "pick_up", target = { "嬰兒", col = "看到" } })
+		T.eq(child.carried_by, m.id, "抱起來了")
 		island_actors.die(m, "測試")
 		T.check(not child.dead and not child.carried_by, "孩子落地、還活著")
 		T.check(vector.distance(island_actors.pos_of(child), island_actors.pos_of(w)) < 12, "就在原地")
@@ -542,9 +583,10 @@ case("餵孩子：太小只會吃奶；大一點餵得進吃食和水，東西�
 	local _, w, m = couple(260, 60)
 	with_cfg(SAFE, function()
 		local child = deliver(w, m)
-		T.intent(w, { action = "put_down", target = "孩子" })
+		T.act(w, { action = "put_down", target = { "孩子", col = "身上" } })
 		m.held = { { name = "island_items:cooked_rice", count = 2 }, { name = "island_items:waterskin_full", count = 1 } }
-		T.eq(T.intent(m, { action = "give", target = "熟飯", to = "嬰兒" }), "一個嬰兒還太小，只會吃奶，餵不進去", "新生兒吃不下飯")
+		local rice, skin, baby = { "熟飯", col = "身上" }, { "水囊", col = "身上" }, { "嬰兒", col = "看到" }
+		T.eq(T.act(m, { action = "give", target = rice, to = baby, count = "1" }), "一個嬰兒還太小，只會吃奶，餵不進去", "新生兒吃不下飯")
 		T.eq(T.count(m, "island_items:cooked_rice"), 2, "飯沒少")
 		-- 半歲了
 		child.born_day = island_clock.now() / DAY - 200
@@ -552,13 +594,16 @@ case("餵孩子：太小只會吃奶；大一點餵得進吃食和水，東西�
 		child.body.reserve = child.body.cap * 0.3
 		child.body.water_deficit = 0.3
 		local before = child.body.reserve
-		T.eq(T.intent(m, { action = "give", target = "熟飯", to = "嬰兒" }), "餵一個嬰兒吃了熟飯", "半歲吃得下")
+		local wake = T.act(m, { action = "give", target = rice, to = baby })
+		T.check(wake:find("有 2 個，沒寫幾個，東西沒給出去$"), "沒寫幾個：" .. wake)
+		T.eq(T.count(m, "island_items:cooked_rice"), 2, "沒寫幾個：飯沒少")
+		T.eq(T.act(m, { action = "give", target = rice, to = baby, count = "1" }), "餵一個嬰兒吃了熟飯", "半歲吃得下")
 		T.eq(T.count(m, "island_items:cooked_rice"), 1, "飯少了一份")
 		T.check(child.body.reserve > before, "孩子吃進去了")
-		T.eq(T.intent(m, { action = "give", target = "水囊", to = "嬰兒" }), "餵一個嬰兒喝了水囊裡的水", "餵水")
+		T.eq(T.act(m, { action = "give", target = skin, to = baby, count = "1" }), "餵一個嬰兒喝了水囊裡的水", "餵水")
 		T.check(child.body.water_deficit < 0.01, "孩子不渴了")
 		T.eq(T.count(m, "island_items:waterskin_empty"), 1, "水囊還在大人手上，空了")
-		T.eq(T.intent(m, { action = "give", target = "水囊", to = "嬰兒" }), "一個嬰兒還太小，拿不住東西，沒有給", "不是吃的喝的給不了")
+		T.eq(T.act(m, { action = "give", target = skin, to = baby, count = "1" }), "一個嬰兒還太小，拿不住東西，沒有給", "不是吃的喝的給不了")
 	end)
 	cleanup(w, m)
 end)
@@ -571,22 +616,31 @@ case("取名：生他的人取的才是他自己的名字；聽到的人從此�
 	with_cfg(SAFE, function()
 		local child = deliver(w, m)
 		child.father = nil -- 這一段看的是「不是生他的人」取名
+		-- 別人抱著的孩子沒有自己的號（跟抱他的人寫在同一行，SPEC §4.2）：先放下來，別人才指得到他
+		T.act(w, { action = "put_down", target = { "孩子", col = "身上" } })
 		-- 別人先叫了一個名字：只是他自己的叫法
-		T.intent(far, { action = "speak", say = "這孩子就叫阿狗吧", to = "嬰兒", name_child = "阿狗" })
+		T.act(far, { action = "speak", say = "這孩子就叫阿狗吧", to = { "嬰兒", col = "看到" }, name_child = "阿狗" })
 		T.eq(child.named, false, "不是生他的人取的，不算他的名字")
 		T.eq(far.known[child.id], "阿狗", "取的人自己這樣叫他")
 		T.eq(w.known[child.id], "阿狗", "聽到的人也這樣叫他")
 		-- 母親取名
-		T.intent(w, { action = "speak", say = "就叫你阿明", to = "阿狗", name_child = "阿明" })
+		-- to 寫的不是還不會說話的孩子：話照說，名字沒有取成
+		T.act(w, { action = "speak", say = "叫你阿明", to = "阿石", name_child = "阿明" })
+		T.check(island_actors.snapshot(w)["剛剛"]:find("不是還不會說話的孩子，名字沒有取成", 1, true),
+			"對大人取不了名：" .. island_actors.snapshot(w)["剛剛"])
+		T.eq(child.named, false, "孩子還沒有名字")
+		T.act(w, { action = "speak", say = "就叫你阿明", to = { "阿狗", col = "看到" }, name_child = "阿明" })
 		T.eq(child.name, "阿明", "母親取的是他的名字")
 		T.eq(child.named, true, "有名字了")
 		T.eq(far.known[child.id], "阿明", "聽到的人改口")
 		T.check(txt(island_actors.snapshot(w)["自己"]):find("你生的孩子：阿明（", 1, true), "自己欄用名字")
+		T.eq(T.act(w, { action = "pick_up", target = { "阿明", col = "看到" } }), "把阿明抱了起來", "再抱起來")
 		T.check(txt(island_actors.snapshot(far)["看到"]):find("抱著阿明", 1, true), "別人看到的用名字")
 		-- 沒有孩子在旁邊：取不成
 		T.remove(child)
-		T.intent(w, { action = "speak", say = "叫阿土", to = "孩子", name_child = "阿土" })
-		T.check(island_actors.snapshot(w)["剛剛"]:find("名字沒有取成", 1, true), "沒有孩子可取名")
+		T.intent(w, { action = "speak", say = "叫阿土", name_child = "阿土" })
+		T.check(island_actors.snapshot(w)["剛剛"]:find("沒寫要替哪個孩子取名，名字沒有取成", 1, true),
+			"沒寫是哪個孩子：" .. island_actors.snapshot(w)["剛剛"])
 	end)
 	cleanup(w, m, far)
 end)
@@ -596,7 +650,7 @@ case("會走的孩子跟著大人；長大了體重與快慢跟著變", function
 	local g, w, m = couple(260, 140)
 	with_cfg(SAFE, function()
 		local child = deliver(w, m)
-		T.intent(w, { action = "put_down", target = "孩子" })
+		T.act(w, { action = "put_down", target = { "孩子", col = "身上" } })
 		-- 還不會走：大人走遠了也不動
 		w.obj:set_pos(vector.offset(g, 10, 0, 0))
 		T.sleep(0.5)

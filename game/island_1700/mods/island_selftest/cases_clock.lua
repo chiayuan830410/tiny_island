@@ -251,7 +251,8 @@ case("時鐘：最高倍速走路不穿牆、不掉進水裡、停在目的地",
 	T.check(not st.in_water and st.obj:get_pos().x < g.x + 3.5, "停在岸上（x 差 " .. (st.obj:get_pos().x - g.x) .. "）")
 	T.check(tostring(wake):find("水", 1, true), "回報講到水：" .. tostring(wake))
 	-- 明講要游：下了水是浮著的，頭在水面上
-	T.intent(st, { action = "walk", target = "往東邊游幾步" }, 30)
+	-- 「游」是目的地後面明寫的選項（SPEC §4.3 移動）
+	T.intent(st, { action = "walk", target = "東邊幾步 游" }, 30)
 	T.pass(5)
 	T.check(st.in_water and not st.head_under and not st.on_bottom, "下水後浮著、頭在水面上")
 	T.remove(st)
@@ -384,10 +385,12 @@ case("動作紀錄：開始與結束各一行，帶船、編號、身體在做�
 	end
 	T.intent(st, { action = "walk", target = "東邊不遠處" }, 30)
 	T.intent(st, { action = "walk", target = "那個地方" }, 30) -- 立刻就有結果的
+	-- 其餘的欄位（to、with、count、at、text）照他寫的原樣記；沒寫的不出現
+	T.intent(st, { action = "give", target = "[99999999]", to = "[99999998]", count = "2" }, 30)
 	st.body.water_deficit = 100
 	T.wait(function() return st.dead end, 30, "渴死")
 	island_actors.act_log = real_log
-	T.eq(#lines, 5, "走路兩行、沒動的兩行、死亡一行")
+	T.eq(#lines, 7, "走路兩行、沒動的兩行、給東西兩行、死亡一行")
 	local a, b = lines[1], lines[2]
 	T.check(a.ev == "start" and a.action == "walk" and a.target == "東邊不遠處" and a.state == "walk", "開始：" .. core.write_json(a))
 	T.check(a.ship == "south" and a.id == st.id and a.name == "同名" and a.speed == "1", "帶船、編號、名字、倍速檔：" .. core.write_json(a))
@@ -395,9 +398,15 @@ case("動作紀錄：開始與結束各一行，帶船、編號、身體在做�
 	T.check(math.abs(b.sim_s - 15 / mps) < 1.1 and math.abs(b.states.walk - b.sim_s) < 1.1,
 		("15 公尺走了 %.1f 模擬秒（應為 %.1f），都在走"):format(b.sim_s, 15 / mps))
 	T.check(lines[3].ev == "start" and lines[3].state == "stand" and lines[4].ev == "end" and lines[4].sim_s == 0
-		and lines[4].result:find("不知道往哪邊走", 1, true), "沒動的那次：" .. core.write_json(lines[4]))
-	T.check(lines[5].ev == "death" and lines[5].cause == "脫水" and lines[5].ship == "south" and lines[5].id == st.id,
-		"死亡：" .. core.write_json(lines[5]))
+		and lines[4].result == "對象寫的是「那個地方」，沒有編號，沒有動", "沒動的那次：" .. core.write_json(lines[4]))
+	T.check(a.to == nil and a.count == nil and a.with == nil and a.at == nil and a.text == nil, "沒寫的欄位不記：" .. core.write_json(a))
+	for i = 5, 6 do
+		local l = lines[i]
+		T.check(l.ev == (i == 5 and "start" or "end") and l.action == "give" and l.target == "[99999999]"
+			and l.to == "[99999998]" and l.count == "2" and l.with == nil, "其餘欄位照原樣記：" .. core.write_json(l))
+	end
+	T.check(lines[7].ev == "death" and lines[7].cause == "脫水" and lines[7].ship == "south" and lines[7].id == st.id,
+		"死亡：" .. core.write_json(lines[7]))
 end)
 
 -- 擋模型亂試的等待（SPEC §5）：數字照 SPEC 寫死，程式改了數字要先改 SPEC

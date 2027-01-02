@@ -1192,3 +1192,29 @@ function R.legacy(st, intent)
 	end
 	return out
 end
+
+-- ======================================================================
+-- 【子任務 1 新增】分派（perceive.lua）用的回報句與小工具。只加新函式，上面的都沒動。
+-- ======================================================================
+-- 「[12] 黃阿生」：回報裡帶編號的叫法（動作自己的事實句開頭用；上面的 name_of 是這個檔自己用的）
+function R.name(thing)
+	return name_of(thing)
+end
+-- 說話的對象是「方位」欄記得的那一句：講的是記得的位置（SPEC §4.3 說話）
+-- 「最後看到 [12] 黃阿生是在北 40 公尺外 (-4, 6, 402)，不在聽得到的地方」
+function S.last_seen(thing, from, p, how)
+	return "最後看到 " .. name_of(thing) .. "是在" .. far_zh(from, p) .. "，" .. how
+end
+-- 說話的對象在聽得到的距離、卻沒聽到（睡著的人聽不到）：「[12] 黃阿生睡著了，沒有聽到」
+function S.asleep(thing)
+	return name_of(thing) .. "睡著了，沒有聽到"
+end
+-- R6 不帶句尾：動作照做了，只是對象不是那一類（對遺體說話＝照說）
+-- 「[88] 黃阿生的遺體在東 2 公尺外 (…)，可是它不是聽得到話的人」
+function S.not_kind(thing, where, kind_zh, it)
+	return name_of(thing) .. where .. "，可是" .. (it or "它") .. "不是" .. kind_zh
+end
+-- 要寫別人的欄位寫了自己的號：「[7] 是自己，東西沒給出去」
+function S.is_self(thing, undone)
+	return R.tag(thing.no) .. " 是自己，" .. undone
+end

@@ -289,6 +289,10 @@ local function act_log(st, ev, fields)
 end
 island_actors.act_log = act_log
 
+-- 紀錄裡除了 action、target 之外還照抄的欄位（SPEC §7 動作紀錄；D70 之後對象分寫在這幾欄）：
+-- 他寫了才記（沒寫的不出現在那一行），記的是他寫的原樣（編號）
+local ACT_LOG_FIELDS = { "to", "with", "count", "at", "text" }
+
 -- 手上這個決定結束了（做完、做不成、被打斷、人死了）
 function island_actors.act_end(st, result)
 	local cur = st.cur
@@ -298,6 +302,9 @@ function island_actors.act_end(st, result)
 	st.cur = nil
 	st.last_act = { action = cur.action, target = cur.target, result = result or st.wake or "",
 		sim_s = math.floor((island_clock.now() - cur.t0) * 10 + 0.5) / 10, states = cur.by }
+	for _, f in ipairs(ACT_LOG_FIELDS) do
+		st.last_act[f] = cur[f]
+	end
 	island_actors.act_log(st, "end", table.copy(st.last_act))
 end
 
@@ -305,7 +312,17 @@ end
 function island_actors.act_begin(st, intent)
 	island_actors.act_end(st, "被新的決定打斷")
 	st.cur = { action = intent.action or "", target = intent.target or "", t0 = island_clock.now(), by = {} }
-	island_actors.act_log(st, "start", { action = st.cur.action, target = st.cur.target, state = island_actors.body_state(st) })
+	local start = { action = st.cur.action, target = st.cur.target, state = island_actors.body_state(st) }
+	for _, f in ipairs(ACT_LOG_FIELDS) do
+		local v = intent[f]
+		if type(v) == "number" then
+			v = tostring(v)
+		end
+		if type(v) == "string" and v ~= "" then
+			st.cur[f], start[f] = v, v
+		end
+	end
+	island_actors.act_log(st, "start", start)
 	if st.act.kind == "idle" then
 		island_actors.act_end(st) -- 立刻就有結果的事
 	end
@@ -345,43 +362,25 @@ function island_actors.walk_to(st, target, then_act)
 	st.queue = then_act
 end
 
-function island_actors.chop(st, tree_base)
+-- 就地開砍（SPEC §4.3 砍伐）：tree_base＝那棵樹的那一格、axe＝他在 with 寫的那一把（身上的那一筆）。
+-- 樹搆不搆得到、斧頭在不在身上由分派先查（island_refs.query）；這裡不走路、不替他找斧頭。
+-- 那一格已經沒有能砍的樹＝回傳 false（什麼都沒做）
+function island_actors.chop(st, tree_base, axe)
 	local tree = island_items.collect_tree(tree_base)
 	if not tree then
-		st.wake = "那裡沒有能砍的樹"
-		st.act = { kind = "idle" }
-		return
+		return false
 	end
-	local axe = island_actors.entry_by_group(st, "axe")
-	if not axe then
-		st.wake = "手上沒有斧頭，砍不了樹"
-		st.act = { kind = "idle" }
-		return
+	-- 一疊沒用過的：分出一件來用（磨的是這一件，其餘還是新的）。不先分開的話每一步都會從那一疊再分一件新的出來磨
+	if (axe.count or 1) > 1 then
+		axe.count = axe.count - 1
+		axe = { name = axe.name, count = 1 }
+		st.held[#st.held + 1] = axe
 	end
 	-- 揮斧總秒數 ~ 幹高（近似胸徑）；竹子快得多。石斧要幾倍的時間（island_items.WORK_X；SPEC §4.6）
 	local secs = (tree.is_bamboo and CHOP_S_BAMBOO or (#tree.trunk * CHOP_S_PER_TRUNK))
 		* island_items.work_x(axe.name)
-	-- 站位：樹基四鄰裡挑「腳下有地、身位是空」的格子
-	local stand = vector.offset(tree.base, 1, 0, 0)
-	for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
-		local p = vector.offset(tree.base, d[1], 0, d[2])
-		local here = core.get_node(p).name
-		local above = core.get_node(vector.offset(p, 0, 1, 0)).name
-		local below = core.get_node(vector.offset(p, 0, -1, 0)).name
-		local bdef = core.registered_nodes[below]
-		-- 站位要容得下一個人：腳、頭兩格都是空的
-		if here == "air" and above == "air" and bdef and bdef.walkable then
-			stand = p
-			break
-		end
-	end
-	island_actors.walk_to(st, stand, {
-		kind = "chop", base = tree.base, left = secs, total = secs,
-	})
-end
-
-function island_actors.pick_up_nearby(st)
-	st.act = { kind = "pickup", left = PICKUP_S }
+	st.act = { kind = "chop", base = tree.base, left = secs, total = secs, tool = axe }
+	return true
 end
 
 function island_actors.holds(st, itemname)
@@ -397,12 +396,7 @@ end
 local function hand_item_now(st)
 	local a = st.act
 	if a.kind == "chop" then
-		for _, it in ipairs(st.held) do
-			local def = core.registered_craftitems[it.name]
-			if def and def.groups and (def.groups.axe or 0) > 0 then
-				return it.name
-			end
-		end
+		return a.tool.name -- 他寫的那一把
 	elseif a.kind == "hunt" then
 		return a.with -- 拿來打的那一樣（徒手＝nil）
 	elseif a.kind == "busy" or a.kind == "work" then
@@ -435,6 +429,28 @@ function island_actors.holds_group(st, group)
 	return false
 end
 
+-- 從容器拿「那一行」的東西（SPEC §4.3「指到的就是那一樣」）：line.tool＝用過的那一件（照號認）；不然＝沒用過的那幾個。
+-- island_crate.take 只認種類，所以整種先拿出來，要的留下、其餘原樣放回去。
+-- 回傳拿到的每一批 { {count=, used=, hw=, no=}, ... }、那一行原本共有幾個
+local function take_line(cpos, name, n, line)
+	local out, there = {}, 0
+	for _, c in ipairs(island_crate.take(cpos, name, island_crate.count(cpos, name))) do
+		local take = 0
+		if line.tool and c.no == line.no or not line.tool and not c.no then
+			there = there + c.count
+			take = math.min(n, c.count)
+			n = n - take
+		end
+		if take > 0 then
+			out[#out + 1] = { count = take, used = c.used, hw = c.hw, no = c.no }
+		end
+		if c.count > take then
+			island_crate.put(cpos, name, c.count - take, c.used, c.hw, c.no)
+		end
+	end
+	return out, there
+end
+
 -- ------------------------------------------------------------------
 -- 逐步執行：由世界時鐘一小步一小步推（island_clock.on_tick）
 -- ------------------------------------------------------------------
@@ -462,12 +478,6 @@ local function walk_blocked(st, a, pos, why)
 	if why == "steep" and not st.in_water then
 		stop_walk(st, lead and "前面的坎太高，牛車上不去"
 			or "前面的地勢太陡，爬不上去")
-		return false
-	end
-	-- 走不到樹邊、但已在掄斧可及的距離：就地開砍，不用硬擠進去
-	if st.queue and st.queue.kind == "chop" and vector.distance(pos, st.queue.base) < island_actors.NEAR_M then
-		st.act = st.queue
-		st.queue = nil
 		return false
 	end
 	-- 小障礙世界自己繞：左右輪流、越繞越遠（人在林子裡本來就會繞樹）
@@ -714,7 +724,11 @@ function island_actors.step(st, dt, real_dt, first)
 		local swing = dt * (st.body and island_body.stamina_factor(st.body) or 1) -- 累了掄斧變慢（模擬秒）
 		a.left = a.left - swing
 		-- 斧頭照揮了多久磨損（SPEC §4.6）；砍到一半用壞了，樹沒倒
-		local axe = island_actors.entry_by_group(st, "axe")
+		-- 磨的是他寫的那一把（a.tool）；那一把不在身上了就停，不換身上另一把
+		local axe
+		for _, it in ipairs(st.held) do
+			axe = axe or (it == a.tool and it or nil)
+		end
 		if not axe or island_actors.wear_tool(st, axe, island_actors.secs_to_min(swing)) then
 			st.act = { kind = "idle" }
 			st.wake = axe and "砍到一半停下了，樹還沒倒" or "斧頭不在手上了，樹還沒倒"
@@ -800,53 +814,52 @@ function island_actors.step(st, dt, real_dt, first)
 	if a.kind == "pickup" then
 		a.left = a.left - dt
 		if a.left <= 0 then
-			-- a.want＝只拿這一種（nil＝伸手構得到的都拿）；a.n＝最多幾個。
+			-- 拿的就是他寫的那一行（SPEC §4.3「指到的就是那一樣」）：a.want＝哪一種、a.n＝幾個、
+			-- a.line＝{ no＝那一行的號, tool＝是不是用過的那一件 }；a.crate＝容器的位置（沒有＝地上的那一堆）。
 			-- 拿得動多少算多少，其餘留在原地（SPEC §3.5.1 負重）
-			local pos = obj:get_pos()
-			local got, taken, left_behind = {}, 0, false
-			-- 從貨箱拿（a.crate＝箱子的位置）：一樣拿得動多少算多少
-			if a.crate and island_crate.is_crate(a.crate) then
-				local there = island_crate.count(a.crate, a.want)
-				local wanted = math.min(a.n or there, there)
-				local take = math.min(wanted, island_actors.fits(st, a.want))
-				left_behind = take < wanted
-				for _, c in ipairs(island_crate.take(a.crate, a.want, take)) do
-					island_actors.add_raw(st, a.want, c.count, c.used, c.hw, c.no)
-					taken = taken + c.count
+			local taken, left_behind = 0, false
+			if a.crate then
+				if island_crate.is_crate(a.crate) then
+					local fit = island_actors.fits(st, a.want)
+					local got, there = take_line(a.crate, a.want, math.min(a.n, fit), a.line)
+					left_behind = fit < math.min(a.n, there)
+					for _, c in ipairs(got) do
+						island_actors.add_raw(st, a.want, c.count, c.used, c.hw, c.no)
+						taken = taken + c.count
+					end
 				end
-				if taken > 0 then
-					got[1] = a.want .. " " .. taken
-				end
-			end
-			for _, o in ipairs(a.crate and {} or island_actors.objects_at_hand(pos)) do
-				local le = o:get_luaentity()
-				if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
-					local iname, cnt, used, hw, tool_no = island_items.parse_stack(le.itemstring)
-					if (not a.want or iname == a.want) and (not a.n or taken < a.n) then
-						local take = math.min(cnt, island_actors.fits(st, iname), a.n and (a.n - taken) or cnt)
-						if take < cnt and not (a.n and taken + take >= a.n) then
-							left_behind = true
-						end
-						if take > 0 then
-							island_actors.add_raw(st, iname, take, used, hw, tool_no)
-							taken = taken + take
-							got[#got + 1] = iname .. " " .. take
-							if take >= cnt then
-								o:remove() -- 這一堆拿光了：它的號跟著作廢（island_refs 掛在物品實體的 on_deactivate）
-							else
-								le:set_item(island_items.make_stack(iname, cnt - take, used, hw, tool_no))
+			else
+				for _, o in ipairs(island_actors.objects_at_hand(obj:get_pos())) do
+					local le = o:get_luaentity()
+					if le and le.name == "__builtin:item" and le.itemstring and le.itemstring ~= "" then
+						local iname, cnt, used, hw, tool_no = island_items.parse_stack(le.itemstring)
+						-- 就是那一堆（那一件）：旁邊另一堆同一種的不拿（跟 island_refs.have 同一個認法）
+						local it_is = iname == a.want
+							and (a.line.tool and tool_no == a.line.no or not a.line.tool and le._ref_no == a.line.no)
+						if it_is and taken < a.n then
+							local take = math.min(cnt, island_actors.fits(st, iname), a.n - taken)
+							if take < math.min(cnt, a.n - taken) then
+								left_behind = true
+							end
+							if take > 0 then
+								island_actors.add_raw(st, iname, take, used, hw, tool_no)
+								taken = taken + take
+								if take >= cnt then
+									o:remove() -- 這一堆拿光了：它的號跟著作廢（island_refs 掛在物品實體的 on_deactivate）
+								else
+									le:set_item(island_items.make_stack(iname, cnt - take, used, hw, tool_no))
+								end
 							end
 						end
 					end
 				end
 			end
-			if #got > 0 then
-				log_event(st, "撿起：" .. table.concat(got, "、"))
-				local gname, gn = (got[1] or ""):match("^(%S+) (%d+)$")
+			if taken > 0 then
+				log_event(st, "撿起：" .. a.want .. " " .. taken)
 				-- 從哪裡拿的照實講（貨箱、木箱、竹籃…；架子是「從竹架上」）
 				local from = a.crate and ("從" .. island_crate.zh(a.crate) .. (island_crate.inside_zh(a.crate) == "上" and "上" or ""))
 				st.wake = a.crate and (left_behind and (from .. "拿了拿得動的份量")
-						or ("%s拿了%s %s 個"):format(from, island_actors.item_zh(gname or a.want), gn or "?"))
+						or ("%s拿了%s %d 個"):format(from, island_actors.item_zh(a.want), taken))
 					or left_behind and "拿了拿得動的份量，其餘的還在地上" or "撿起了地上的東西"
 			elseif left_behind then
 				st.wake = "身上的東西已經重得拿不動了"
@@ -893,37 +906,67 @@ end)
 -- ------------------------------------------------------------------
 -- 開發用的示範（/actortest）：在東岸沙灘放一個測試角色，走向最近的樹、砍倒、撿拾。
 -- 用 /actortest 觸發（也可在 Ken 不在時由 core.after 自跑）。
+-- 跟角色走同一條路：每一步下一個動作（apply_intent），對象寫編號（SPEC §4.3，D70）——號當場從他的快照查。
 -- ------------------------------------------------------------------
+-- 示範用：拍一份快照，回傳符合 match(thing) 的東西裡最近那一樣的編號（"[12]"）與那樣東西；沒有＝nil。
+-- 「挑最近的」是示範腳本替自己做的決定，不是世界替角色做的
+function island_actors.demo_ref(st, match)
+	island_actors.snapshot(st)
+	local pos = st.obj:get_pos()
+	local best, bd
+	for _, thing in pairs(st.refs_seen or {}) do
+		local p = match(thing) and island_refs.where(thing, st)
+		local d = p and vector.distance(pos, p)
+		if d and (not bd or d < bd) then
+			best, bd = thing, d
+		end
+	end
+	return best and island_refs.tag(best.no), best
+end
+
 local function run_selftest(origin)
 	local st = island_actors.spawn("測試甲", origin, "blue")
 	if not st then
 		return "spawn 失敗"
 	end
 	st.held = { { name = "island_items:axe", count = 1 } }
-	-- 找最近的樹幹基部
-	local trees = core.find_nodes_in_area(
-		vector.offset(origin, -25, -8, -25), vector.offset(origin, 25, 8, 25),
-		island_nodes.TRUNK_GROUPS)
-	if #trees == 0 then
-		return "附近沒有樹"
-	end
-	table.sort(trees, function(p, q)
-		return vector.distance(origin, p) < vector.distance(origin, q)
+	local tree_no, tree_t = island_actors.demo_ref(st, function(t)
+		return t.kind == "tree" and not t.recalled
 	end)
-	island_actors.chop(st, trees[1])
-	-- 樹倒之後自動去撿（自測專用的小排程，非角色行為）
+	if not tree_no then
+		return "附近沒有看得到的樹"
+	end
+	-- 一步一步下：走到樹旁 → 砍 → 走到地上的東西旁 → 撿。每一步等上一步做完（idle）
+	local stage = 0
 	local function poll()
-		if st.wake == "樹倒了，東西散落在地上" then
-			st.wake = ""
-			island_actors.walk_to(st, trees[1], { kind = "pickup", left = PICKUP_S })
-		elseif st.wake == "撿起了地上的東西" then
-			log_event(st, "自測完成；手上：" .. core.write_json(st.held))
+		if st.dead or not st.obj:get_pos() then
 			return
 		end
+		if st.act.kind ~= "idle" then
+			core.after(1, poll)
+			return
+		end
+		stage = stage + 1
+		local intent
+		if stage == 1 then
+			intent = { action = "walk", target = tree_no }
+		elseif stage == 2 then
+			intent = { action = "chop_tree", target = tree_no,
+				with = island_actors.demo_ref(st, function(t) return t.kind == "held" end) }
+		elseif stage == 3 or stage == 4 then
+			local no = island_actors.demo_ref(st, function(t) return t.kind == "drop" end)
+			intent = no and { action = stage == 3 and "walk" or "pick_up", target = no, count = stage == 4 and "全部" or nil }
+		end
+		if not intent then
+			log_event(st, "自測完成（剛剛：" .. tostring(st.wake) .. "）；手上：" .. core.write_json(st.held))
+			return
+		end
+		island_actors.snapshot(st) -- 他照的是這一份
+		island_actors.apply_intent(st, intent)
 		core.after(1, poll)
 	end
 	core.after(1, poll)
-	return "自測開始：目標樹在 " .. core.pos_to_string(trees[1])
+	return "自測開始：目標樹在 " .. core.pos_to_string(tree_t.pos)
 end
 
 core.register_chatcommand("actortest", {
