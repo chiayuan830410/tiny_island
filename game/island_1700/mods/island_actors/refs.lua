@@ -1192,3 +1192,116 @@ function R.legacy(st, intent)
 	end
 	return out
 end
+
+-- ======================================================================
+-- 【子任務 2 新增】actions.lua 的動作要用的回報句與小工具（只加新函式，上面的不動）
+-- ======================================================================
+-- 「[440] 灶」：各動作自己的事實句前面帶的編號與叫法
+function R.name(thing)
+	return name_of(thing)
+end
+
+-- 一樣東西自己的事實：「[440] 灶已經燒著火了，沒生火」。undone＝nil＝後面不接「沒做成」（「[420] 竹門本來就開著」）
+function S.fact(thing, fact, undone)
+	return name_of(thing) .. fact .. (undone and ("，" .. undone) or "")
+end
+-- 一格地自己的事實：「(-4, 6, 446) 那一格沒有支撐，擺不住，沒擺」
+function S.at_fact(p, fact, undone)
+	return R.xyz(p) .. " 那一格" .. fact .. (undone and ("，" .. undone) or "")
+end
+-- 不指哪一樣東西的事實：「材料不夠，缺纖維，什麼也沒做」
+function S.plain(fact, undone)
+	return fact .. (undone and ("，" .. undone) or "")
+end
+-- 太重，落在腳邊（SPEC §4.3 加工、§3.5.1 負重；裁定第 6 條）：只述事實——東西是什麼、幾個、落在哪一格、它的編號。
+-- 「身上拿不動了，木箱 1 個落在腳邊 (-3, 6, 443)，是 [612]」；no＝nil（那一堆沒放成實體）＝不講編號
+function S.heavy(zh, n, p, no)
+	return ("身上拿不動了，%s %d 個落在腳邊 %s"):format(zh, n, R.xyz(p)) .. (no and ("，是 " .. R.tag(no)) or "")
+end
+-- 東西擺出來、放下之後在哪、是幾號：「，在 (2, 6, 445)，是 [612]」（接在「把竹牆安好了」「做好了：灶」後面）
+function S.now_at(p, no)
+	return "，在 " .. R.xyz(p) .. (no and ("，是 " .. R.tag(no)) or "")
+end
+
+function Q:fact(thing, fact, bare)
+	self.err = S.fact(thing, fact, not bare and undone_of(self) or nil)
+	return self:fail()
+end
+function Q:at_fact(p, fact)
+	self.err = S.at_fact(p, fact, undone_of(self))
+	return self:fail()
+end
+function Q:plain(fact)
+	self.err = S.plain(fact, undone_of(self))
+	return self:fail()
+end
+-- 這個動作的「沒做成」（動作自己要接句尾時用）
+function Q:undone_zh()
+	return undone_of(self)
+end
+-- 欄位沒寫（R1／R8），由動作自己決定什麼時候問（start_fire 的 target 與 at 二擇一）
+function Q:empty(field)
+	self.err = S.empty(self.A.ask[field] or field, undone_of(self))
+	return self:fail()
+end
+-- 他身上（這一次輸入裡）符合 is(thing) 的每一行，照編號排（R9 列出來用）
+function Q:held_like(is)
+	local have = {}
+	for _, thing in pairs(self.reg) do
+		if thing.kind == "held" and thing.owner == self.st.id and is(thing) then
+			have[#have + 1] = thing
+		end
+	end
+	table.sort(have, function(a, b) return a.no < b.no end)
+	return have
+end
+-- R9：with 少了一類（角色要等別的欄位解出來才知道缺不缺的，動作自己問）。回傳 nil（q.err 已寫好，還沒 fail）
+function Q:lacks(role_zh, is)
+	self.err = S.role_missing(role_zh, self:held_like(is), undone_of(self))
+	return nil
+end
+-- with 寫了用不上的東西（同上，動作自己分角色時用）
+function Q:unused(thing)
+	self.err = S.role_unused(thing, undone_of(self))
+	return nil
+end
+
+-- 那一格現在有什麼（R12「那一格有…」）：方塊的叫法；門這類兩格高的，上面那一格講的是下面那個構件
+function R.cell_zh(p)
+	local def = core.registered_nodes[core.get_node(p).name]
+	if def and def.description and def.description ~= "" and core.get_node(p).name ~= "air" then
+		return def.description
+	end
+	local below = core.registered_nodes[core.get_node({ x = p.x, y = p.y - 1, z = p.z }).name]
+	if below and (below.groups.tall or 0) > 0 then
+		return below.description
+	end
+	return "東西"
+end
+
+-- 地上那一堆（drop）現在的實體（同一堆可能不只一個實體：疊不起來的工具）；不在了＝{}
+function R.heap(thing)
+	local out = {}
+	if thing.kind ~= "drop" then
+		return out
+	end
+	for _, o in ipairs(core.get_objects_inside_radius(thing.pos, DROP_FIND_M)) do
+		local le = o:get_luaentity()
+		if le and le.name == "__builtin:item" and le.itemstring ~= "" then
+			local name, _, _, _, no = island_items.parse_stack(le.itemstring)
+			if name == thing.name and (thing.tool and no == thing.no or not thing.tool and le._ref_no == thing.no) then
+				out[#out + 1] = le
+			end
+		end
+	end
+	return out
+end
+
+-- 剛落到地上的那一堆的號（obj＝island_items.drop 回傳的實體）：用過的工具＝它自己的號，其餘＝那一格＋那一種
+function R.dropped_no(obj, pos, name, tool_no)
+	local le = obj and obj:get_luaentity()
+	if tool_no then
+		return tool_no
+	end
+	return le and R.heap_no(le, R.key.drop(pos, name), {}) or nil
+end
