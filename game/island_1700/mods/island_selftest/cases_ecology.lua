@@ -973,6 +973,8 @@ case("牽、拴、放開（三個動作，D70）：要寫繩子的編號；牽�
 	local d = vector.distance(goat.object:get_pos(), st.obj:get_pos())
 	T.check(d < 5, "羊跟在身邊（" .. d .. " 公尺）")
 	-- 拴：to 要寫拴在哪；寫的不是立著的東西照實講；立一根木柱、寫它的編號
+	T.eq(T.act(st, { action = "tether" }), "沒寫要拴哪一隻，沒拴", "R1 沒寫拴哪一隻")
+	T.eq(T.intent(st, { action = "tether", target = "山羊" }), "對象寫的是「山羊」，沒有編號，沒拴", "R2 寫名字")
 	T.eq(T.act(st, { action = "tether", target = "山羊" }), "沒寫要拴在哪裡，沒拴", "R8 沒寫拴在哪")
 	T.check(T.act(st, { action = "tether", target = "山羊", to = { "草地", col = "地勢" } }):find("不是立著、拴得住牲口的東西，沒拴", 1, true),
 		"拴在地上：R6")
@@ -991,7 +993,14 @@ case("牽、拴、放開（三個動作，D70）：要寫繩子的編號；牽�
 	T.still(goat)
 	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(snap:find("用繩子拴著", 1, true), "快照看得到拴著：" .. snap)
-	-- 放開：繩子回到手上
+	-- 放開：繩子回到手上。寫得不對、不在手邊照實回報（拴著的羊在六小時裡走開了幾步也一樣：不走過去）
+	T.eq(T.act(st, { action = "release" }), "沒寫要放開哪一隻，沒放開", "R1 沒寫放開哪一隻")
+	T.eq(T.intent(st, { action = "release", target = "山羊" }), "對象寫的是「山羊」，沒有編號，沒放開", "R2 寫名字")
+	local far_goat = vector.distance(goat.object:get_pos(), st.obj:get_pos())
+	if far_goat >= island_refs.NEAR_M then
+		T.check(T.act(st, { action = "release", target = "山羊" }):find("伸手搆不到，沒放開$"), "R5 不在手邊")
+		T.eq(island_animals.rope_state(goat), "tether", "沒做成：還拴著")
+	end
 	T.go(st, "山羊", "看到")
 	w = T.act(st, { action = "release", target = "山羊" }, 60)
 	T.eq(w, "把山羊身上的繩子解下來，放開了", "放開")

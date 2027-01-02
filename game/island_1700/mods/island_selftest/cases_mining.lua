@@ -258,3 +258,115 @@ case("通則：每一種礦、石頭地、噴氣孔各有一條；礦石各有�
 	T.check(island_guide.lookup("噴氣孔"):find("挖不動", 1, true), "噴氣孔")
 	T.check(island_guide.lookup("石鎬"):find("dig", 1, true), "石鎬的用法")
 end)
+
+-- ------------------------------------------------------------------
+-- 煉爐（SPEC §4.6.1、§4.3 生火與鼓風；D70）：爐是寫了編號的那一座，料、取火的東西、風箱、鎚都是 with 寫的那幾樣。
+-- 生火、開爐的分派歸別的子任務（start_fire、craft），這裡直接叫落地函式，只看「給了哪一座、哪幾樣就做哪一座、用哪幾樣」
+-- ------------------------------------------------------------------
+case("煉爐（D70）：生火、鼓風、開爐都是寫了編號的那一座，料和工具只用 with 寫的；寫得不對、不在手邊照實回報，不找最近的", function()
+	local g = T.flat(-400, -360, 12)
+	T.set_day(1)
+	core.set_timeofday(0.5)
+	T.fine_weather()
+	-- 一爐的料最少的那一種冶煉（料湊得齊的；銅礦沒登記就是煉鐵）
+	local sm
+	for _, s in ipairs(island_items.SMELTS) do
+		local n = 0
+		for _, c in pairs(s.charge or {}) do
+			n = n + c
+		end
+		if s.charge and (not sm or n < sm.n) then
+			sm = { s = s, n = n }
+		end
+	end
+	sm = sm.s
+	local C = "island_items:charcoal"
+	local ore
+	for iname in pairs(sm.charge) do
+		if iname ~= C then
+			ore = iname
+		end
+	end
+	local near_at, far_at = vector.offset(g, 2, 0, 0), vector.offset(g, -7, 0, 0)
+	for _, p in ipairs({ near_at, far_at }) do
+		core.set_node(p, { name = "island_nodes:bloomery" })
+		core.get_meta(p):set_float("built_at", island_clock.now() - 30 * 86400) -- 早就乾透了
+	end
+	local st = T.actor(g, { { name = ore, count = sm.charge[ore] }, { name = C, count = sm.charge[C] },
+		{ name = "island_items:flint_steel", count = 1 }, { name = "island_items:bellows", count = 1 } })
+	T.sleep(0.6)
+	-- 那一格的那一行（兩座煉爐名字一樣，用位置分）
+	local function no_at(p)
+		island_actors.snapshot(st)
+		for no, t in pairs(st.refs_seen or {}) do
+			if t.pos and vector.equals(t.pos, p) then
+				return island_refs.tag(no), t
+			end
+		end
+		error("快照裡沒有 " .. island_refs.xyz(p) .. " 那一格")
+	end
+	local function mine_of(...)
+		local out = {}
+		for i, name in ipairs({ ... }) do
+			out[i] = T.no(st, island_actors.short_zh(name), "身上")
+		end
+		return table.concat(out, " ")
+	end
+	local function things(with)
+		return island_refs.query(st, { with = with }, "start_fire"):with_all()
+	end
+	local p0 = vector.new(st.obj:get_pos())
+	-- 鼓風：寫得不對照實回報
+	T.eq(T.act(st, { action = "bellows" }, 20), "沒寫要鼓哪一座爐，沒鼓風", "鼓風 R1")
+	T.eq(T.intent(st, { action = "bellows", target = "煉爐" }, 20), "對象寫的是「煉爐」，沒有編號，沒鼓風", "鼓風 R2")
+	local near_no = no_at(near_at)
+	T.check(T.intent(st, { action = "bellows", target = near_no }, 20):find("^with 沒寫風箱；身上的風箱有 %[%d+%] 皮囊風箱，沒鼓風$"),
+		"鼓風 R9：身上有也要寫")
+	local bellows_no = mine_of("island_items:bellows")
+	T.check(T.intent(st, { action = "bellows", target = bellows_no }, 20):find("可是它不是煉爐，沒鼓風$"), "鼓風 R6")
+	T.check(T.intent(st, { action = "bellows", target = near_no, with = bellows_no }, 20):find("煉爐沒有燒著，沒鼓風$"),
+		"還沒點火的爐鼓不了")
+	-- 生火：沒寫礦、爐不在手邊、沒寫取火的東西，都照實回報、什麼都沒動
+	local _, near_t = no_at(near_at)
+	island_firing.start_fire(st, near_t, things(mine_of(C, "island_items:flint_steel")))
+	T.check(st.wake:find("^with 沒寫要煉的礦；身上的要煉的礦有 %[%d+%] "), "生火 R9 沒寫礦：" .. st.wake)
+	local _, far_t = no_at(far_at)
+	island_firing.start_fire(st, far_t, things(mine_of(ore, C, "island_items:flint_steel")))
+	T.check(st.wake:find("伸手搆不到，沒生火$"), "生火 R5：遠的那一座不走過去：" .. st.wake)
+	_, near_t = no_at(near_at)
+	island_firing.start_fire(st, near_t, things(mine_of(ore, C)))
+	T.check(st.wake:find("煉爐點不著：", 1, true), "沒寫取火的東西：不從身上拿火石：" .. st.wake)
+	T.eq(T.count(st, ore), sm.charge[ore], "料都還在")
+	T.eq(core.get_node(near_at).name, "island_nodes:bloomery", "近的那一座沒點")
+	T.eq(core.get_node(far_at).name, "island_nodes:bloomery", "遠的那一座沒點")
+	-- 寫齊了：點的是寫的那一座
+	_, near_t = no_at(near_at)
+	island_firing.start_fire(st, near_t, things(mine_of(ore, C, "island_items:flint_steel")))
+	T.eq(st.act.kind, "busy", "開始裝爐點火")
+	T.wait(function() return st.act.kind == "idle" end, island_items.METAL.light_min / RATE_MIN + 30, "點完")
+	T.eq(st.wake, "料裝進煉爐，火生起來了", "點著了")
+	T.eq(core.get_node(near_at).name, "island_nodes:bloomery_lit", "寫的那一座燒起來了")
+	T.eq(T.count(st, ore), 0, "料裝進去了")
+	-- 開爐：燒著的開不得；遠的那一座不走過去
+	local open = island_actors.CRAFT_SPECIAL.open_furnace
+	local recipe
+	for _, r in ipairs(island_items.RECIPES) do
+		recipe = recipe or (r.special == "open_furnace" and r)
+	end
+	_, near_t = no_at(near_at)
+	open(st, recipe, { near_t })
+	T.check(st.wake:find("^%[%d+%] .*還燒著，開不得，什麼也沒做$"), "燒著的開不得：" .. st.wake)
+	_, far_t = no_at(far_at)
+	open(st, recipe, { far_t })
+	T.check(st.wake:find("伸手搆不到，什麼也沒做$"), "開爐 R5：" .. st.wake)
+	-- 鼓風：寫齊了就鼓那一座，用的是寫的那一個風箱
+	T.start(st, { action = "bellows", target = near_no, with = bellows_no })
+	T.eq(st.act.kind, "work", "鼓起風來了")
+	T.eq(st.act.hand, "island_items:bellows", "手上拿的是風箱")
+	st.act = { kind = "idle" }
+	T.check(vector.distance(st.obj:get_pos(), p0) < 0.5, "從頭到尾沒有走動")
+	for _, p in ipairs({ near_at, far_at }) do
+		core.remove_node(p)
+	end
+	T.remove(st)
+end)

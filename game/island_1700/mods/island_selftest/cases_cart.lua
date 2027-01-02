@@ -175,7 +175,8 @@ case("牛車：用繩子牽牛、套車、牽著走，牛和車跟在後面、�
 	T.sleep(1)
 	T.check(unyoke(other):find("套著的牛在別人手上，沒卸車$"), "別人牽著的車")
 	T.remove(other)
-	-- 卸車：車停在原地，牛還在手上
+	-- 卸車：車停在原地，牛還在手上。寫的不是牛車照實回報
+	T.check(T.act(st, { action = "unyoke", target = OX }, 40):find("可是牠不是套著牛的牛車，沒卸車$"), "R6 寫了牛")
 	T.eq(unyoke(st), "把水牛從車上卸下來了，牛車停在這裡；水牛還牽在手上", "卸車")
 	T.eq(island_animals.led_by(st.id), ox, "牛還牽在手上")
 	T.intent(st, { action = "walk", target = "北邊幾步" }, 60)
