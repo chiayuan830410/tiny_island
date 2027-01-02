@@ -1146,9 +1146,11 @@ case("火已經在燒：後來掉進 1 m 內的火藥包會炸", function()
 	T.check(ox, "水牛放得上去")
 	local hold = ox.object:get_pos()
 	T.wait(function()
-		if ox.object and ox.object:get_pos() then
+		local now = ox.object and ox.object:get_pos()
+		if now then
 			ox._dir, ox._bout, ox._timer = nil, 0, 1e9
-			ox.object:set_pos(hold)
+			-- 只按住東西、南北：牠是放在半格高的地方，高度要讓牠自己落到地上，每一步按回放下的高度就永遠站不穩
+			ox.object:set_pos({ x = hold.x, y = now.y, z = hold.z })
 		end
 		local p = ox.object and ox.object:get_pos()
 		return p and math.floor(p.y + 0.51) == g.y
