@@ -1004,7 +1004,7 @@ function island_family.carrying_text(viewer, st, tag_of)
 	for _, c in ipairs(carried_list(st)) do
 		out[#out + 1] = (tag_of and tag_of(c) or "") .. label_of(viewer, c) .. (c.crying and "（在哭）" or c.act.kind == "sleep" and "（睡著）" or "")
 	end
-	return #out > 0 and ("抱著" .. table.concat(out, "、")) or nil
+	return #out > 0 and ("抱著" .. (tag_of and " " or "") .. table.concat(out, "、")) or nil
 end
 
 -- 別人眼裡懷孕看得出來的樣子

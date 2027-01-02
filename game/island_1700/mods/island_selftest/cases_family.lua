@@ -314,7 +314,10 @@ case("生產：到了日子陣痛、生下來的孩子在母親懷裡；孩子�
 		T.check(txt(snap["自己"]):find("你生的孩子：還沒取名", 1, true), "自己欄：" .. txt(snap["自己"]))
 		T.check(txt(snap["通則"]):find("孩子（還不會說話的）", 1, true), "附上孩子那條通則")
 		local seen = txt(island_actors.snapshot(m)["看到"])
-		T.check(seen:find("抱著一個嬰兒", 1, true), "別人看到她抱著一個嬰兒：" .. seen)
+		-- 別人抱著的孩子那一行也印孩子的號（Ken 2027-01-02 定）：旁人才指得到他
+		local kid_no = seen:match("抱著 (%[%d+%]) 一個嬰兒")
+		T.check(kid_no, "別人看到她抱著一個嬰兒，印著孩子的號：" .. seen)
+		T.eq(m.refs_seen[island_refs.parse_nos(kid_no)[1]].id, island_family.carried(w)[1].id, "那個號指的是那個孩子")
 		T.check(not seen:find("一個嬰兒（", 1, true), "抱著的孩子不另外列一行")
 		-- 第二胎的陣痛比較短
 		make_pregnant(w, m, 267)
@@ -533,9 +536,9 @@ case("抱孩子：抱起、算重量、跟著走、交給別人、抱的人死�
 		T.eq(child.carried_by, m.id, "在他身上")
 		T.check(math.abs(island_actors.carried_kg(m) - child.body.weight) < 1e-6, "孩子的體重算進負重")
 		T.check(txt(island_actors.snapshot(m)["身上"]):find("抱著一個嬰兒", 1, true), "身上欄")
-		-- 別人抱著的孩子跟抱他的人寫在同一行、沒有自己的號（SPEC §4.2）：原本那個號不在她這一次的輸入裡
+		-- 別人抱著的孩子跟抱他的人寫在同一行、印著他的號（SPEC §4.2）：指得到，可是搶不過來
 		island_actors.snapshot(w)
-		T.eq(T.intent(w, { action = "pick_up", target = kid }), "這一次的輸入裡沒有 " .. kid .. "，沒拿", "搶不走別人抱著的")
+		T.eq(T.intent(w, { action = "pick_up", target = kid }), "我的孩子在別人身上抱著，沒有抱過來", "搶不走別人抱著的")
 		T.eq(child.carried_by, m.id, "還在他身上")
 		-- 抱著走：孩子跟著
 		T.intent(m, { action = "walk", target = "東邊幾步" }, 60)
@@ -604,6 +607,13 @@ case("餵孩子：太小只會吃奶；大一點餵得進吃食和水，東西�
 		T.check(child.body.water_deficit < 0.01, "孩子不渴了")
 		T.eq(T.count(m, "island_items:waterskin_empty"), 1, "水囊還在大人手上，空了")
 		T.eq(T.act(m, { action = "give", target = skin, to = baby, count = "1" }), "一個嬰兒還太小，拿不住東西，沒有給", "不是吃的喝的給不了")
+		-- 孩子在別人懷裡：抱著他的人那一行印著孩子的號，旁人寫那個號照樣餵得到（Ken 2027-01-02 定）
+		T.act(w, { action = "pick_up", target = { "孩子", col = "看到" } })
+		T.eq(child.carried_by, w.id, "母親抱起來了")
+		child.body.reserve = child.body.cap * 0.3
+		local held_baby = { "一個嬰兒", col = "看到" }
+		T.eq(T.act(m, { action = "give", target = rice, to = held_baby, count = "1" }), "餵一個嬰兒吃了熟飯", "別人抱著的孩子也餵得到")
+		T.eq(T.count(m, "island_items:cooked_rice"), 0, "飯又少了一份")
 	end)
 	cleanup(w, m)
 end)
@@ -635,7 +645,7 @@ case("取名：生他的人取的才是他自己的名字；聽到的人從此�
 		T.eq(far.known[child.id], "阿明", "聽到的人改口")
 		T.check(txt(island_actors.snapshot(w)["自己"]):find("你生的孩子：阿明（", 1, true), "自己欄用名字")
 		T.eq(T.act(w, { action = "pick_up", target = { "阿明", col = "看到" } }), "把阿明抱了起來", "再抱起來")
-		T.check(txt(island_actors.snapshot(far)["看到"]):find("抱著阿明", 1, true), "別人看到的用名字")
+		T.check(txt(island_actors.snapshot(far)["看到"]):find("抱著 %[%d+%] 阿明"), "別人看到的用名字")
 		-- 沒有孩子在旁邊：取不成
 		T.remove(child)
 		T.intent(w, { action = "speak", say = "叫阿土", name_child = "阿土" })
