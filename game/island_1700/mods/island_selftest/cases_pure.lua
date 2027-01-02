@@ -3145,29 +3145,28 @@ case("死因：火引爆的火藥只在這一炸致死時用；後來另一處�
 		"被陳石#3用刀打傷，失血而死", "失血若還有別的傷，不寫炸死")
 end)
 
-case("生火對象：寫「火」不當成點火繩；認出火藥叫法卻還剩字＝沒點、不改去生營火；真的寫了好幾樣火藥東西才算好幾樣", function()
+case("生火對象寫編號：寫了字沒有編號（「火」「枯枝，用火繩引火」「北邊的火藥包」…）＝照實回報、沒點、不改去生營火；target 寫身上那一行火繩才是點火繩，取火的東西寫在 with", function()
+	local CORD = "island_items:matchcord"
 	local st = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 },
-		{ name = "island_items:matchcord", count = 1 }, { name = "island_items:deadwood", count = 1 } })
-	st.obj = { get_pos = function() return vector.new(0, 0, 0) end }
-	T.check(not island_actors.try_powder_fire(st, "火"), "「火」不是點火繩")
-	st.act = { kind = "idle" }
-	T.check(island_actors.try_powder_fire(st, "枯枝，用火繩引火"), "枯枝用火繩引火沒點、不改去生營火")
-	T.eq(st.wake, "對象沒寫清楚，沒點", "枯枝用火繩引火：" .. tostring(st.wake))
-	st.act = { kind = "idle" }
-	T.check(island_actors.try_powder_fire(st, "北邊的火藥包"), "北邊的火藥包沒點、不改去生營火")
-	T.eq(st.wake, "對象沒寫清楚，沒點", "北邊的火藥包：" .. tostring(st.wake))
-	st.act = { kind = "idle" }
-	T.check(island_actors.try_powder_fire(st, "點火繩"), "點火繩沒點、不改去生營火")
-	T.eq(st.wake, "對象沒寫清楚，沒點", "點火繩：" .. tostring(st.wake))
-	st.act = { kind = "idle" }
-	T.check(island_actors.try_powder_fire(st, "火藥包和火藥桶"), "火藥包和火藥桶沒點、不改去生營火")
-	T.eq(st.wake, "對象沒寫清楚，沒點", "火藥包和火藥桶：" .. tostring(st.wake))
-	st.act = { kind = "idle" }
-	T.check(island_actors.try_powder_fire(st, "火繩"), "寫火繩才是點火繩")
-	T.eq(st.act.kind, "busy", "開始點火繩：" .. tostring(st.wake))
-	st.act = { kind = "idle" }
-	T.check(island_actors.try_powder_fire(st, "火藥包、火藥桶"), "好幾樣")
-	T.eq(st.wake, "對象寫了好幾樣，沒點", "好幾樣不挑")
+		{ name = CORD, count = 1 }, { name = "island_items:deadwood", count = 1 } })
+	st.obj = { get_pos = function() return vector.new(0, 1, 0) end }
+	local tag = held_refs(st)
+	local function fire(intent)
+		st.act, st.wake = { kind = "idle" }, nil
+		intent.action = "start_fire"
+		island_actors.ACT.start_fire(st, intent)
+		return st.wake
+	end
+	-- 對象是編號（D70）：字裡有沒有「火繩」「火藥包」世界都不去認，一律是「沒有編號」
+	for _, text in ipairs({ "火", "枯枝，用火繩引火", "北邊的火藥包", "點火繩", "火藥包和火藥桶", "火繩", "火藥包、火藥桶" }) do
+		T.eq(fire({ target = text }), "對象寫的是「" .. text .. "」，沒有編號，沒生火", "寫字沒有編號：" .. text)
+		T.eq(st.act.kind, "idle", "沒點、也沒去生營火：" .. text)
+	end
+	T.check(tostring(fire({ target = tag[CORD] })):find("^with 沒寫取火的東西"), "沒寫取火的東西：" .. tostring(st.wake))
+	T.eq(st.act.kind, "idle", "沒寫取火的東西：沒點")
+	fire({ target = tag[CORD], with = tag["island_items:flint_steel"] })
+	T.eq(st.act.kind, "busy", "target 寫火繩那一行才是點火繩：" .. tostring(st.wake))
+	T.eq(island_actors.held_count(st, CORD), 1, "還在點：火繩還沒換成點著的")
 end)
 
 case("觀察者的傷勢行：動物抓咬的傷只寫是哪種動物（沒有角色編號、不寫徒手）；被人打的照舊寫誰#編號用什麼", function()

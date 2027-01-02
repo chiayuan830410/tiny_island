@@ -563,7 +563,7 @@ case("旁邊已經有火焰時擺火藥包：立刻炸，回報不是安好了",
 	end, 40, "身邊的火讓人警覺")
 	T.check(not st.dead and st.act.kind ~= "down", "警覺之後人還活著、還能做事：" .. tostring(st.wake))
 	-- 炸可能把人打倒：T.intent 只等 idle／死，倒下會等到逾時，所以自己等做完
-	island_actors.apply_intent(st, { action = "place", target = "火藥包 北邊" })
+	T.start(st, { action = "place", target = T.item(st, PACK), at = T.at(pack) })
 	-- 擺之前那一格本來就是空的：只看「不是火藥包」會把沒擺成就當成炸了
 	local saw_pack = false
 	T.wait(function()
@@ -952,11 +952,11 @@ case("斜角鄰格的火焰引爆擺著的火藥包；隔兩格的火焰不炸",
 end)
 
 case("斜上鄰格的火焰引爆擺著的火藥包", function()
-	assert_diag_blast(540, 260, 1, 1, 0, "斜上鄰格")
+	assert_diag_blast(420, 200, 1, 1, 0, "斜上鄰格")
 end)
 
 case("斜下鄰格的火焰引爆擺著的火藥包", function()
-	assert_diag_blast(540, 290, 1, -1, 0, "斜下鄰格")
+	assert_diag_blast(450, 230, 1, -1, 0, "斜下鄰格")
 end)
 
 case("木箱燒掉：裡面的火藥包掉在地上；旁邊還有火焰就照地上的規則炸", function()
@@ -1073,7 +1073,7 @@ case("兩包掉在地上的火藥包：看會不會疊成一件", function()
 end)
 
 case("木箱燒完：旁邊沒有火焰，掉出來的火藥包留在地上不炸", function()
-	local g = kept_arena(570, 200, 8)
+	local g = kept_arena(360, 230, 8)
 	clear_animals(g)
 	dry_weather(0)
 	local chest = vector.offset(g, 0, 0, 0)
@@ -1097,7 +1097,7 @@ case("木箱燒完：旁邊沒有火焰，掉出來的火藥包留在地上不�
 end)
 
 case("木箱燒完：旁邊沒有火焰，掉出來的爆竹留在地上，不擺成方塊", function()
-	local g = kept_arena(570, 230, 8)
+	local g = kept_arena(390, 90, 8)
 	clear_animals(g)
 	dry_weather(0)
 	local chest = vector.offset(g, 0, 0, 0)
@@ -1127,7 +1127,7 @@ case("木箱燒完：旁邊沒有火焰，掉出來的爆竹留在地上，不�
 end)
 
 case("火已經在燒：後來掉進 1 m 內的火藥包會炸", function()
-	local g = arena(570, 260, 10)
+	local g = arena(420, 90, 10)
 	clear_animals(g)
 	dry_weather(0)
 	local st = T.actor(vector.offset(g, 6, 0, 0), {})
@@ -1172,7 +1172,7 @@ case("火已經在燒：後來掉進 1 m 內的火藥包會炸", function()
 end)
 
 case("火已經在燒：掉在 1 m 外的火藥包不炸", function()
-	local g = arena(570, 290, 10)
+	local g = arena(450, 90, 10)
 	clear_animals(g)
 	dry_weather(0)
 	local st = T.actor(vector.offset(g, 6, 0, 0), {})
@@ -1203,7 +1203,7 @@ case("火已經在燒：掉在 1 m 外的火藥包不炸", function()
 end)
 
 case("疊在一起的兩包火藥包：火碰到只炸一次", function()
-	local g = arena(600, 200, 10)
+	local g = arena(330, 90, 10)
 	clear_animals(g)
 	dry_weather(0)
 	local st = T.actor(vector.offset(g, 6, 0, 0), {})
@@ -1230,7 +1230,7 @@ case("疊在一起的兩包火藥包：火碰到只炸一次", function()
 end)
 
 case("旁邊已經有火焰時擺火藥包：擺的人不在七格內，回報火藥包炸了", function()
-	local g = arena(600, 230, 10)
+	local g = arena(510, 200, 10)
 	clear_animals(g)
 	dry_weather(0)
 	local pack = vector.offset(g, 0, 0, -1)
@@ -1250,7 +1250,7 @@ case("旁邊已經有火焰時擺火藥包：擺的人不在七格內，回報�
 			or (st.wake or ""):find("火燒到身邊了，熱得皮膚發痛", 1, true)
 	end, 40, "身邊的火讓人警覺")
 	T.check(not st.dead and st.act.kind ~= "down", "警覺之後人還活著、還能做事：" .. tostring(st.wake))
-	island_actors.apply_intent(st, { action = "place", target = "火藥包 北邊" })
+	T.start(st, { action = "place", target = T.item(st, PACK), at = T.at(pack) })
 	-- 擺要 60 模擬秒：同一拍就把人移出七格，不靠炸之前剛好走開
 	local away = vector.offset(g, 0, 0, 6)
 	st.obj:set_pos({ x = away.x, y = st.obj:get_pos().y, z = away.z })

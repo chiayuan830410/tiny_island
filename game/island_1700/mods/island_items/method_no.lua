@@ -239,6 +239,20 @@ island_items.METHOD_NO = {
 	["gather:coral_stone"] = 230, -- 沙灘撿珊瑚石
 	["gather:stone"] = 231,       -- 碎石地撿石塊
 	["gather:milk"] = 232,        -- 擠奶
+	-- 火藥與鳥槍（SPEC §3.5.1「火藥與鳥槍」；D66–D68）
+	["recipe:niter"] = 233, -- 熬硝
+	["recipe:gunpowder"] = 234, -- 配火藥
+	["recipe:matchcord"] = 235, -- 做火繩
+	["recipe:shot_stone"] = 236, -- 打石丸
+	["recipe:powder_pack"] = 237, -- 裝火藥包
+	["recipe:powder_barrel"] = 238, -- 裝火藥桶
+	["recipe:firecracker"] = 239, -- 做爆竹
+	["recipe:matchlock"] = 240, -- 火繩槍
+	["recipe:matchlock_scrap"] = 241, -- 火繩槍
+	["recipe:quartz_musket"] = 242, -- 石英鳥槍
+	["recipe:quartz_musket_scrap"] = 243, -- 石英鳥槍
+	["recipe:shot_iron"] = 244, -- 鐵丸
+	["recipe:shot_iron_scrap"] = 245, -- 鐵丸
 }
 
 -- 不是配方的做法叫什麼（回報與通則用；配方的名字在配方表）

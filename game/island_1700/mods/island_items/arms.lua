@@ -202,15 +202,15 @@ local CORD_KG = 0.0375 + NITER_KG -- 苧麻線一團＋硝石一份
 local SHOT_KG = 0.02
 add("niter", "硝石", "salt", 60, nil, NITER_KG, "硝土熬出來的；配火藥、做火繩要用")
 add("gunpowder", "火藥", "charcoal", 60, nil, POWDER_KG, "硝石、硫磺、木炭配成的；放槍、裝火藥包、做爆竹要用")
-add("matchcord", "火繩", "rope", 20, nil, CORD_KG, "苧麻線泡過硝石的；點著了才能放火繩槍、點火藥包和爆竹（start_fire，對象寫「火繩」）")
-add("matchcord_lit", "火繩（點著）", "rope", 20, nil, CORD_KG, "點著的火繩；放火繩槍、點引信要用它；淋到雨、頭上沒有遮蔽就滅")
-add("shot_stone", "石丸", "stone", 60, { shot = 1 }, SHOT_KG, "石頭打的彈丸；裝在槍上放（attack，with 寫槍）")
-add("shot_iron", "鐵丸", "scrap_iron", 60, { shot = 1 }, SHOT_KG, "鐵打的彈丸；裝在槍上放（attack，with 寫槍）")
+add("matchcord", "火繩", "rope", 20, nil, CORD_KG, "苧麻線泡過硝石的；點著了才能放火繩槍、點火藥包和爆竹（start_fire，target 寫它的編號，with 寫取火的東西）")
+add("matchcord_lit", "火繩（點著）", "rope", 20, nil, CORD_KG, "點著的火繩；放火繩槍、點引信要用它（start_fire，target 寫擺著的火藥包、火藥桶、爆竹的編號，with 寫它的編號）；淋到雨、頭上沒有遮蔽就滅")
+add("shot_stone", "石丸", "stone", 60, { shot = 1 }, SHOT_KG, "石頭打的彈丸；裝在槍上放（attack，with 寫槍和它兩個編號）")
+add("shot_iron", "鐵丸", "scrap_iron", 60, { shot = 1 }, SHOT_KG, "鐵打的彈丸；裝在槍上放（attack，with 寫槍和它兩個編號）")
 -- 槍的攜帶重量用數字表 3 kg；§4.6.1 那一列的 1.5 kg 是打器物的含鐵量，跟劍同一欄
 add("matchlock", "火繩槍", "bamboo_pole", 1, nil, 3,
-	"鐵打的槍管、木頭槍托；要火藥、彈丸、點著的火繩才放得出去（attack，with 寫它）")
+	"鐵打的槍管、木頭槍托；要火藥、彈丸、點著的火繩才放得出去（attack，with 寫它和彈丸兩個編號）")
 add("quartz_musket", "石英鳥槍", "bamboo_pole", 1, nil, 3,
-	"鐵打的槍管、木頭槍托，火鐮做進槍裡；要火藥、彈丸、石英才放得出去（attack，with 寫它；石英不扣）")
+	"鐵打的槍管、木頭槍托，火鐮做進槍裡；要火藥、彈丸、石英才放得出去（attack，with 寫它和彈丸兩個編號；石英不扣）")
 -- 彈丸利度跟鐵鏃一樣 0.85（SPEC 數字表）；長度【假設：一顆小圓粒】
 island_items.STRIKE[P .. "shot_stone"] = { len = 0.02, point = true, sharp = 0.85 }
 island_items.STRIKE[P .. "shot_iron"] = { len = 0.02, point = true, sharp = 0.85 }
@@ -247,8 +247,7 @@ island_items.FLAMMABLE[PACK] = true
 island_items.FLAMMABLE[BARREL] = true
 island_items.FLAMMABLE[CRACKER] = true
 
--- 生火對象認這張表，不拿「火繩」兩個字去套「火繩槍」（SPEC §3.5.1 點火繩）。
--- 順序固定：對象寫了好幾樣時照這個順序看，不靠 pairs
+-- start_fire 的 target 寫的那一樣是不是火繩、擺著的火藥包／火藥桶／爆竹，查這張表的物品、方塊 id（SPEC §3.5.1 點火繩；D70）
 island_items.POWDER_FIRE = {
 	{ kind = "cord", names = { "火繩", "火繩（點著）" },
 		items = { "island_items:matchcord", "island_items:matchcord_lit" } },
@@ -266,16 +265,6 @@ island_items.POWDER_FIRE_IDS = {
 -- 火碰到會立刻炸的（一份火藥、火繩、槍只是燒掉）
 island_items.POWDER_BLAST_IDS = { [PACK] = true, [BARREL] = true }
 island_items.POWDER_BANG_IDS = { [CRACKER] = true }
-
-function island_items.powder_fire_plain()
-	local out = {}
-	for _, row in ipairs(island_items.POWDER_FIRE) do
-		for _, n in ipairs(row.names) do
-			out[#out + 1] = n
-		end
-	end
-	return out
-end
 
 -- ------------------------------------------------------------------
 -- 劍（Ken：「只做石頭、木頭、鐵、銅的劍」「劍最利，砍人最強」）。石劍在 init.lua／strike.lua

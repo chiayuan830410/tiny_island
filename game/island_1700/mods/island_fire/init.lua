@@ -366,6 +366,13 @@ core.register_on_mods_loaded(function()
 		end
 		note_dropped_powder(self.object)
 	end
+	-- 剛丟到地上的（core.add_item）是先生出實體、之後才 set_item：on_activate 那一刻還沒有物品，
+	-- 認不出是不是火藥包、爆竹，所以 set_item 之後再登記一次（讀檔回來的在 on_activate 就有物品）
+	local old_set = ent.set_item
+	ent.set_item = function(self, ...)
+		old_set(self, ...)
+		note_dropped_powder(self.object)
+	end
 end)
 
 function world.on_ignite(cell)

@@ -56,6 +56,23 @@ local function mine(...)
 end
 local B = eye("乙某")
 
+-- 擺一個構件（place）：target＝身上那一行、at＝那一格。回報帶它在哪、幾號（「把火藥包安好了，在 (x, y, z)，是 [n]」）
+local function put(st, item, pos)
+	return T.act(st, { action = "place", target = T.item(st, item), at = T.at(pos) }, 40)
+end
+local function put_ok(w, zh, pos)
+	local want = ("把" .. zh .. "安好了，在 " .. T.at(pos) .. "，是 "):gsub("%p", "%%%0")
+	return tostring(w):find("^" .. want .. "%[%d+%]$") ~= nil
+end
+-- 人站的那一格的北邊一格（第三個數越大越南）
+local function north_of(st)
+	return vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+end
+-- 點引信（start_fire）：target＝擺著的那一個、with＝身上那一行火繩
+local function fuse(st, pos, cord)
+	return { action = "start_fire", target = T.cell(st, pos), with = T.item(st, cord) }
+end
+
 case("打人：寫他的編號就追上去打；被打的人知道是誰、用什麼、打中哪裡，手上的事停下來；寫了打到倒下就打到倒下，過一陣子醒來", function()
 	local g, a, b = pair(230, -120, 8)
 	-- 用最慢的檔：要看得到「挨了第一下」的那一刻
@@ -704,14 +721,21 @@ case("放槍：with 寫火繩槍＝站在原地放、不追；缺火藥、火繩
 	local I = "island_items:"
 	local g, a, b = pair(230, 200, 1, { { name = GUN, count = 1 } },
 		{ { name = I .. "iron_helmet", count = 1 }, { name = I .. "iron_armor", count = 1 } })
-	T.eq(T.intent(b, { action = "put_on", target = "鐵盔" }, 300), "戴上了鐵盔", "乙某戴上鐵盔")
-	T.eq(T.intent(b, { action = "put_on", target = "鐵甲" }, 300), "穿上了鐵甲", "乙某穿上鐵甲")
-	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "身上沒有彈丸，沒放", "有槍沒彈丸")
+	T.eq(T.act(b, { action = "put_on", target = T.item(b, I .. "iron_helmet") }, 300), "戴上了鐵盔", "乙某戴上鐵盔")
+	T.eq(T.act(b, { action = "put_on", target = T.item(b, I .. "iron_armor") }, 300), "穿上了鐵甲", "乙某穿上鐵甲")
+	-- 槍和彈丸兩個編號都要寫（D70，跟弓和箭同一條）：只寫槍＝R9，世界不從身上挑一種彈丸
+	T.eq(T.act(a, { action = "attack", target = B, with = mine("火繩槍") }, 30), "with 沒寫彈丸，沒動手", "R9 有槍沒彈丸")
 	a.held[#a.held + 1] = { name = SHOT, count = 3 }
-	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "身上沒有火藥，沒放", "沒有火藥")
+	T.check(T.act(a, { action = "attack", target = B, with = mine("火繩槍") }, 30):find("^with 沒寫彈丸；身上的彈丸有 %[%d+%] 鐵丸，沒動手$"),
+		"R9 身上有彈丸也要寫：世界不替他挑：" .. tostring(a.wake))
+	T.eq(T.intent(a, { action = "attack", target = T.no(a, "乙某", "看到"), with = "火繩槍" }, 30),
+		"with寫的是「火繩槍」，沒有編號，沒動手", "R2 with 寫名字")
+	T.eq(T.count(a, SHOT), 3, "寫得不對：彈丸沒動")
+	local GUN_SHOT = mine("火繩槍", "鐵丸")
+	T.eq(T.act(a, { action = "attack", target = B, with = GUN_SHOT }, 30), "身上沒有火藥，沒放", "沒有火藥")
 	a.held[#a.held + 1] = { name = POWDER, count = 3 }
 	a.held[#a.held + 1] = { name = CORD, count = 1 }
-	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "火繩沒點著，沒放", "火繩沒點著")
+	T.eq(T.act(a, { action = "attack", target = B, with = GUN_SHOT }, 30), "火繩沒點著，沒放", "火繩沒點著")
 	a.held[#a.held] = { name = LIT, count = 1 }
 	-- 淋雨、火繩還點著：attack 裝填要 20 秒，會跟熄滅那一步搶，所以直接叫放槍用的同一條檢查
 	island_weather.force = { rate = 5, temp = 20, wind = 0 }
@@ -724,13 +748,13 @@ case("放槍：with 寫火繩槍＝站在原地放、不追；缺火藥、火繩
 	T.wait(function()
 		return T.count(a, LIT) == 0 and T.count(a, CORD) == 1
 	end, 10, "淋雨後手上的火繩滅了")
-	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "火繩沒點著，沒放", "淋雨後火繩已滅，不能放")
+	T.eq(T.act(a, { action = "attack", target = B, with = GUN_SHOT }, 30), "火繩沒點著，沒放", "淋雨後火繩已滅，不能放")
 	T.eq(T.count(a, POWDER), 3, "淋雨沒扣火藥")
 	T.eq(T.count(a, SHOT), 3, "淋雨沒扣彈丸")
 	island_weather.force = { rate = 0, temp = 20, wind = 0 }
 	a.held[#a.held] = { name = LIT, count = 1 }
 	local p0 = island_actors.pos_of(a)
-	local said = T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 90)
+	local said = T.act(a, { action = "attack", target = B, with = GUN_SHOT }, 90)
 	T.check(said:find("^用火繩槍放了乙某 1 發，打中"), "放槍的人的回報要打中：" .. tostring(said))
 	T.check(not said:find("放中", 1, true), "不寫放中：" .. tostring(said))
 	T.check(vector.distance(p0, island_actors.pos_of(a)) < 0.5, "站在原地放，沒有追上去")
@@ -748,7 +772,7 @@ case("放槍：with 寫火繩槍＝站在原地放、不追；缺火藥、火繩
 	T.remove(b)
 end)
 
-case("兩把槍都在身上：with 寫鳥槍＝火繩槍", function()
+case("兩把槍都在身上：with 寫火繩槍的編號＝用的就是火繩槍，另一把不動", function()
 	local GUN, QUARTZ, POWDER, SHOT, LIT, QZ = "island_items:matchlock", "island_items:quartz_musket",
 		"island_items:gunpowder", "island_items:shot_iron", "island_items:matchcord_lit", "island_items:quartz"
 	island_weather.force = { rate = 0, temp = 20, wind = 0 }
@@ -756,8 +780,8 @@ case("兩把槍都在身上：with 寫鳥槍＝火繩槍", function()
 		{ name = GUN, count = 1 }, { name = QUARTZ, count = 1 }, { name = POWDER, count = 2 },
 		{ name = SHOT, count = 2 }, { name = LIT, count = 1 }, { name = QZ, count = 1 },
 	})
-	local said = T.intent(a, { action = "attack", target = "乙某", with = "鳥槍" }, 90)
-	T.check(said:find("^用火繩槍放了乙某 1 發，打中"), "鳥槍認成火繩槍：" .. tostring(said))
+	local said = T.act(a, { action = "attack", target = B, with = mine("火繩槍", "鐵丸") }, 90)
+	T.check(said:find("^用火繩槍放了乙某 1 發，打中"), "寫火繩槍的編號用的是火繩槍：" .. tostring(said))
 	T.eq(island_actors.entry_by_name(a, GUN).used, 1, "用的是火繩槍")
 	T.check(not island_actors.entry_by_name(a, QUARTZ).used, "石英鳥槍沒動")
 	T.remove(a)
@@ -771,9 +795,9 @@ case("石英鳥槍：乾天要石英才放得出去；一公尺外打中是刺�
 	island_weather.force = { rate = 0, temp = 20, wind = 0 }
 	local g, a, b = pair(270, 200, 1, { { name = QUARTZ, count = 1 }, { name = POWDER, count = 2 },
 		{ name = SHOT, count = 2 } })
-	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "石英鳥槍" }, 30), "身上沒有石英，沒放", "沒有石英")
+	T.eq(T.act(a, { action = "attack", target = B, with = mine("石英鳥槍", "鐵丸") }, 30), "身上沒有石英，沒放", "沒有石英")
 	a.held[#a.held + 1] = { name = QZ, count = 1 }
-	local said = T.intent(a, { action = "attack", target = "乙某", with = "石英鳥槍" }, 90)
+	local said = T.act(a, { action = "attack", target = B, with = mine("石英鳥槍", "鐵丸") }, 90)
 	T.check(said:find("^用石英鳥槍放了乙某 1 發，打中"), "石英鳥槍的回報：" .. tostring(said))
 	T.check(#wounds(b) >= 1 and wounds(b)[1].kind == "stab", "打中是刺傷")
 	T.eq(T.count(a, QZ), 1, "石英不扣")
@@ -782,7 +806,7 @@ case("石英鳥槍：乾天要石英才放得出去；一公尺外打中是刺�
 	island_weather.force = nil
 end)
 
-case("點火繩：身邊有火＝把火繩點著；對象寫火繩槍不會去點火繩", function()
+case("點火繩：target 寫身上那一行火繩、with 寫身邊的火＝把火繩點著；沒寫取火的、寫名字都不點；target 寫火繩槍不會去點火繩", function()
 	local CORD, LIT, GUN = "island_items:matchcord", "island_items:matchcord_lit", "island_items:matchlock"
 	island_weather.force = { rate = 0, temp = 20, wind = 0 }
 	local g = T.flat(160, 220, 8)
@@ -790,12 +814,20 @@ case("點火繩：身邊有火＝把火繩點著；對象寫火繩槍不會去�
 	local st = T.actor(g, { { name = CORD, count = 1 }, { name = GUN, count = 1 } })
 	core.set_node(vector.offset(g, 1, 0, 0), { name = "island_nodes:campfire" })
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "start_fire", target = "火繩" }, 120), "把火繩點著了", "點火繩")
+	local fire = vector.offset(g, 1, 0, 0)
+	T.eq(T.intent(st, { action = "start_fire", target = "火繩", with = T.cell(st, fire) }, 40),
+		"對象寫的是「火繩」，沒有編號，沒生火", "R2 寫名字")
+	T.eq(T.act(st, { action = "start_fire", target = T.item(st, CORD) }, 40), "with 沒寫取火的東西，沒生火",
+		"R9 沒寫取火的東西：身邊有火也不替他拿來引")
+	T.eq(T.count(st, CORD), 1, "寫得不對：火繩還是沒點著的")
+	T.eq(T.count(st, LIT), 0, "寫得不對：沒有點著的火繩")
+	T.eq(T.act(st, { action = "start_fire", target = T.item(st, CORD), with = T.cell(st, fire) }, 120), "把火繩點著了", "點火繩")
 	T.eq(T.count(st, LIT), 1, "火繩點著了")
 	T.eq(T.count(st, CORD), 0, "沒點著的火繩換成點著的")
 	-- 火繩槍不是點火繩的對象
 	st.held = { { name = CORD, count = 1 }, { name = GUN, count = 1 } }
-	local said = T.intent(st, { action = "start_fire", target = "火繩槍" }, 40)
+	local said = T.act(st, { action = "start_fire", target = T.item(st, GUN), with = T.cell(st, fire) }, 40)
+	T.check(said:find("可是它不是.+，沒生火$"), "R6 火繩槍不是生火的對象：" .. tostring(said))
 	T.check(said ~= "把火繩點著了", "寫火繩槍不會點火繩：" .. tostring(said))
 	T.eq(T.count(st, CORD), 1, "火繩還是沒點著的")
 	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
@@ -848,7 +880,7 @@ case("槍響：看得到放槍的人＝知道是誰；看不到的人在聽得�
 		island_actors.sight_cond()), "丙某看得到甲某")
 	T.check(not island_actors.sees_person(hearer, island_actors.pos_of(hearer), a, island_actors.pos_of(a),
 		island_actors.sight_cond()), "丁某隔牆看不到甲某")
-	local said = T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 90)
+	local said = T.act(a, { action = "attack", target = B, with = mine("火繩槍", "鐵丸") }, 90)
 	T.check(said:find("^用火繩槍放了乙某 1 發，打中"), "放槍：" .. tostring(said))
 	T.check(txt(seer.memory):find("看到甲某用火繩槍放乙某", 1, true),
 		"看得到的人知道是誰：" .. txt(seer.memory))
@@ -873,14 +905,17 @@ case("火藥桶：點引信炸了是鈍傷；穿著的護甲照常擋", function
 		{ name = I .. "iron_helmet", count = 1 }, { name = I .. "iron_armor", count = 1 },
 		{ name = I .. "leather_bracers", count = 1 }, { name = I .. "leather_trousers", count = 1 },
 		{ name = I .. "leather_boots", count = 1 } })
-	T.eq(T.intent(st, { action = "put_on", target = "鐵盔" }, 300), "戴上了鐵盔", "戴上鐵盔")
-	T.eq(T.intent(st, { action = "put_on", target = "鐵甲" }, 300), "穿上了鐵甲", "穿上鐵甲")
-	T.eq(T.intent(st, { action = "put_on", target = "護臂" }, 300), "戴上了護臂", "戴上護臂")
-	T.eq(T.intent(st, { action = "put_on", target = "皮褲" }, 300), "穿上了皮褲", "穿上皮褲")
-	T.eq(T.intent(st, { action = "put_on", target = "皮靴" }, 300), "穿上了皮靴", "穿上皮靴")
-	T.eq(T.intent(st, { action = "place", target = "火藥桶 北邊" }, 40), "把火藥桶安好了", "火藥桶擺在北邊")
-	local ppos = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
-	T.eq(T.intent(st, { action = "start_fire", target = "火藥桶" }, 120), "火藥桶炸了", "點火藥桶")
+	local function wear(id)
+		return T.act(st, { action = "put_on", target = T.item(st, I .. id) }, 300)
+	end
+	T.eq(wear("iron_helmet"), "戴上了鐵盔", "戴上鐵盔")
+	T.eq(wear("iron_armor"), "穿上了鐵甲", "穿上鐵甲")
+	T.eq(wear("leather_bracers"), "戴上了護臂", "戴上護臂")
+	T.eq(wear("leather_trousers"), "穿上了皮褲", "穿上皮褲")
+	T.eq(wear("leather_boots"), "穿上了皮靴", "穿上皮靴")
+	local ppos = north_of(st)
+	T.check(put_ok(put(st, BARREL, ppos), "火藥桶", ppos), "火藥桶擺在北邊：" .. tostring(st.wake))
+	T.eq(T.act(st, fuse(st, ppos, LIT), 120), "火藥桶炸了", "點火藥桶")
 	T.eq(core.get_node(ppos).name, "air", "炸了就沒了")
 	T.check(#wounds(st) >= 1 and wounds(st)[1].kind == "blunt", "炸到是鈍傷")
 	local worn = 0
@@ -900,10 +935,10 @@ case("火藥包炸到動物：走同一個受傷模型", function()
 	local g = T.flat(200, 260, 8)
 	clear_animals(g)
 	local st = T.actor(g, { { name = PACK, count = 1 }, { name = LIT, count = 1 } })
-	T.eq(T.intent(st, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "擺火藥包")
-	local ppos = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+	local ppos = north_of(st)
+	T.check(put_ok(put(st, PACK, ppos), "火藥包", ppos), "擺火藥包：" .. tostring(st.wake))
 	-- 先點引信：水牛早放的話，三百模擬秒會走出七格；炸的規則不改
-	island_actors.apply_intent(st, { action = "start_fire", target = "火藥包" })
+	T.start(st, fuse(st, ppos, LIT))
 	T.check(st.act.kind ~= "idle", "開始點火藥包：" .. tostring(st.wake))
 	-- 引信一開始就放：三百模擬秒裡水牛會走開。凍住不讓牠走，炸的規則不改
 	local ox = T.animal("buffalo", vector.offset(ppos, 0, 0.5, 0))
@@ -935,7 +970,7 @@ case("火藥包炸到動物：走同一個受傷模型", function()
 	T.remove(st)
 end)
 
-case("火藥包、爆竹：先擺在地上，再用點著的火繩點；火繩沒點著什麼也不做；爆竹不傷人；火藥包炸到是鈍傷", function()
+case("火藥包、爆竹：先擺在地上，再用點著的火繩點（target 寫擺著的那一個、with 寫火繩）；沒寫火繩、寫名字、不在手邊、火繩沒點著都什麼也不做；爆竹不傷人；火藥包炸到是鈍傷", function()
 	local PACK, CRACKER = "island_nodes:powder_pack", "island_nodes:firecracker"
 	local LIT, CORD = "island_items:matchcord_lit", "island_items:matchcord"
 	island_weather.force = { rate = 0, temp = 20, wind = 0 }
@@ -943,22 +978,35 @@ case("火藥包、爆竹：先擺在地上，再用點著的火繩點；火繩�
 	clear_animals(g)
 	local st = T.actor(g, { { name = PACK, count = 1 }, { name = CRACKER, count = 1 }, { name = CORD, count = 1 } })
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "火藥包擺在北邊")
 	local me = vector.round(st.obj:get_pos())
 	local ppos = vector.offset(me, 0, 0, -1)
+	T.check(put_ok(put(st, PACK, ppos), "火藥包", ppos), "火藥包擺在北邊：" .. tostring(st.wake))
 	T.eq(core.get_node(ppos).name, PACK, "那一格是火藥包")
-	T.eq(T.intent(st, { action = "start_fire", target = "火藥包" }, 20), "火繩沒點著", "火繩沒點著")
+	T.eq(T.act(st, fuse(st, ppos, CORD), 20), "火繩沒點著", "火繩沒點著")
 	T.eq(core.get_node(ppos).name, PACK, "沒點著：火藥包還在")
 	st.held = { { name = LIT, count = 1 }, { name = CRACKER, count = 1 } }
-	T.eq(T.intent(st, { action = "start_fire", target = "火藥包" }, 120), "火藥包炸了", "點著的火繩點火藥包")
+	-- 寫得不對：照實回報、什麼也不做（世界不挑最近的一包、不從身上拿火繩、不走過去）
+	T.check(T.act(st, { action = "start_fire", target = T.cell(st, ppos) }, 20):find("^with 沒寫火繩；身上的火繩有 %[%d+%] 火繩（點著），沒生火$"),
+		"R9 沒寫火繩：" .. tostring(st.wake))
+	T.eq(T.intent(st, { action = "start_fire", target = "火藥包", with = T.item(st, LIT) }, 20),
+		"對象寫的是「火藥包」，沒有編號，沒生火", "R2 寫名字")
+	local far = vector.offset(me, 0, 0, -6)
+	core.set_node(far, { name = PACK })
+	local p0 = island_actors.pos_of(st)
+	T.check(T.act(st, fuse(st, far, LIT), 20):find("伸手搆不到，沒生火$"), "R5 不在手邊：回報它在哪：" .. tostring(st.wake))
+	T.check(vector.distance(p0, island_actors.pos_of(st)) < 0.5, "不在手邊：人沒走過去")
+	T.eq(core.get_node(far).name, PACK, "不在手邊：那一包還在")
+	T.eq(core.get_node(ppos).name, PACK, "寫得不對：身邊這一包也還在")
+	core.remove_node(far)
+	T.eq(T.act(st, fuse(st, ppos, LIT), 120), "火藥包炸了", "點著的火繩點火藥包")
 	T.eq(core.get_node(ppos).name, "air", "炸了就沒了")
 	T.eq(T.count(st, LIT), 1, "點著的火繩不扣")
 	T.check(#wounds(st) >= 1 and wounds(st)[1].kind == "blunt", "點的人在旁邊，炸到是鈍傷")
 	-- 爆竹：同一條路，響一聲、不傷人
 	st.body.wounds = {}
-	T.eq(T.intent(st, { action = "place", target = "爆竹 東邊" }, 40), "把爆竹安好了", "爆竹擺在東邊")
 	local cpos = vector.offset(vector.round(st.obj:get_pos()), 1, 0, 0)
-	T.eq(T.intent(st, { action = "start_fire", target = "爆竹" }, 120), "爆竹響了一聲", "點爆竹")
+	T.check(put_ok(put(st, CRACKER, cpos), "爆竹", cpos), "爆竹擺在東邊：" .. tostring(st.wake))
+	T.eq(T.act(st, fuse(st, cpos, LIT), 120), "爆竹響了一聲", "點爆竹")
 	T.eq(core.get_node(cpos).name, "air", "響了就沒了")
 	T.eq(#wounds(st), 0, "爆竹不傷人")
 	T.eq(T.count(st, LIT), 1, "點爆竹也不扣火繩")
@@ -983,7 +1031,7 @@ case("放槍打動物：看得到放槍的人＝知道是誰", function()
 	T.check(island_actors.sees_person(seer, island_actors.pos_of(seer), a, island_actors.pos_of(a),
 		island_actors.sight_cond()), "丙某看得到甲某")
 	-- see_did 只在打動物時叫；一公尺外放槍幾乎必中，這一案不靠運氣
-	local said = T.intent(a, { action = "attack", target = "水牛", with = "火繩槍" }, 90)
+	local said = T.act(a, { action = "attack", target = eye("水牛"), with = mine("火繩槍", "鐵丸") }, 90)
 	T.check(said:find("^用火繩槍放了水牛 1 發，"), "放槍打動物：" .. tostring(said))
 	T.check(txt(seer.memory):find("看到甲某用火繩槍放水牛", 1, true),
 		"看得到的人知道是誰：" .. txt(seer.memory))
@@ -1007,8 +1055,9 @@ case("點爆竹：看得到點的人＝知道是誰", function()
 	T.sleep(1)
 	T.check(island_actors.sees_person(seer, island_actors.pos_of(seer), a, island_actors.pos_of(a),
 		island_actors.sight_cond()), "丙某看得到甲某")
-	T.eq(T.intent(a, { action = "place", target = "爆竹 北邊" }, 40), "把爆竹安好了", "爆竹擺在北邊")
-	T.eq(T.intent(a, { action = "start_fire", target = "爆竹" }, 120), "爆竹響了一聲", "點爆竹")
+	local cpos = north_of(a)
+	T.check(put_ok(put(a, CRACKER, cpos), "爆竹", cpos), "爆竹擺在北邊：" .. tostring(a.wake))
+	T.eq(T.act(a, fuse(a, cpos, LIT), 120), "爆竹響了一聲", "點爆竹")
 	T.check(txt(seer.memory):find("看到甲某點了爆竹", 1, true),
 		"看得到的人知道是誰：" .. txt(seer.memory))
 	T.remove(a)
@@ -1062,7 +1111,7 @@ case("放在容器裡的點著的火繩：淋雨不算淋到", function()
 	T.remove(st)
 end)
 
-case("生火對象寫「火」：走平常的生火；寫「枯枝，用火繩引火」：沒點、火繩不點、也不另生營火", function()
+case("平常的生火不會點到身上的火繩；對象寫字沒有編號（「枯枝，用火繩引火」）：沒生火、火繩不點、也不另生營火", function()
 	local CORD, LIT = "island_items:matchcord", "island_items:matchcord_lit"
 	island_weather.force = { rate = 0, temp = 20, wind = 0 }
 	local g = T.flat(180, 260, 8)
@@ -1071,14 +1120,17 @@ case("生火對象寫「火」：走平常的生火；寫「枯枝，用火繩�
 		{ name = "island_items:branches", count = 2 }, { name = "island_items:deadwood", count = 1 },
 		{ name = CORD, count = 1 } })
 	T.sleep(1)
-	local said = T.intent(st, { action = "start_fire", target = "火" }, 60)
-	T.eq(said, "火生起來了", "對象寫火：" .. tostring(said))
+	local camp = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+	local said = T.act(st, { action = "start_fire", with = T.items(st, "island_items:flint_steel", "island_items:branches"),
+		at = T.at(camp) }, 60)
+	local want = ("火生起來了，在 " .. T.at(camp) .. "，是 "):gsub("%p", "%%%0")
+	T.check(said:find("^" .. want .. "%[%d+%]$"), "平常的生火：" .. tostring(said))
 	T.eq(T.count(st, CORD), 1, "火繩沒被點著")
 	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
 	local fires = #core.find_nodes_in_area(vector.offset(g, -4, -1, -4), vector.offset(g, 4, 2, 4),
 		{ "island_nodes:campfire" })
 	said = T.intent(st, { action = "start_fire", target = "枯枝，用火繩引火" }, 60)
-	T.eq(said, "對象沒寫清楚，沒點", "枯枝用火繩引火：" .. tostring(said))
+	T.eq(said, "對象寫的是「枯枝，用火繩引火」，沒有編號，沒生火", "R2 枯枝用火繩引火：" .. tostring(said))
 	T.eq(T.count(st, CORD), 1, "火繩仍沒點著")
 	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
 	T.eq(#core.find_nodes_in_area(vector.offset(g, -4, -1, -4), vector.offset(g, 4, 2, 4),
@@ -1093,8 +1145,9 @@ case("點火藥包的人自己在範圍內：記得裡不寫被一個陌生人�
 	local g = T.flat(200, 300, 8)
 	clear_animals(g)
 	local st = T.actor(g, { { name = PACK, count = 1 }, { name = LIT, count = 1 } }, { name = "甲某" })
-	T.eq(T.intent(st, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "擺火藥包")
-	T.eq(T.intent(st, { action = "start_fire", target = "火藥包" }, 120), "火藥包炸了", "點火藥包")
+	local ppos = north_of(st)
+	T.check(put_ok(put(st, PACK, ppos), "火藥包", ppos), "擺火藥包：" .. tostring(st.wake))
+	T.eq(T.act(st, fuse(st, ppos, LIT), 120), "火藥包炸了", "點火藥包")
 	T.check(#wounds(st) >= 1, "點的人在範圍內，傷照算")
 	T.check(not txt(st.memory):find("被一個陌生人用火藥炸中", 1, true),
 		"點的人記得裡不寫陌生人：" .. txt(st.memory))
@@ -1111,8 +1164,10 @@ case("人點火藥包，炸到另一個人：被炸的人記得裡有用火藥�
 	local g = T.flat(230, 320, 10)
 	clear_animals(g)
 	local a = T.actor(g, { { name = PACK, count = 1 }, { name = LIT, count = 1 } }, { name = "甲某" })
-	T.eq(T.intent(a, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "擺火藥包")
-	local ppos = vector.offset(vector.round(a.obj:get_pos()), 0, 0, -1)
+	local ppos = north_of(a)
+	T.check(put_ok(put(a, PACK, ppos), "火藥包", ppos), "擺火藥包：" .. tostring(a.wake))
+	-- 乙某等一下就站在火藥包那一格：先記下火藥包的編號，免得那一格查到的是人
+	local light = fuse(a, ppos, LIT)
 	local b = T.actor(ppos, {}, { name = "乙某" })
 	local c = T.actor(vector.offset(ppos, 1, 0, 0), {}, { name = "丙某" })
 	a.known[b.id], b.known[a.id] = b.name, a.name
@@ -1124,7 +1179,7 @@ case("人點火藥包，炸到另一個人：被炸的人記得裡有用火藥�
 	c.body.fatigue = 1
 	island_actors.apply_intent(c, { action = "sleep" })
 	T.eq(c.act.kind, "sleep", "丙某睡著：" .. tostring(c.act.kind) .. "／" .. tostring(c.wake))
-	T.eq(T.intent(a, { action = "start_fire", target = "火藥包" }, 120), "火藥包炸了", "點火藥包")
+	T.eq(T.act(a, light, 120), "火藥包炸了", "點火藥包")
 	T.check(not b.dead, "乙某要留下記得，不能先死：" .. tostring(b.dead))
 	T.check(not c.dead, "丙某要留下記得，不能先死：" .. tostring(c.dead))
 	T.check(txt(b.memory):find("用火藥炸中", 1, true), "被炸的人記得用火藥炸中：" .. txt(b.memory))
