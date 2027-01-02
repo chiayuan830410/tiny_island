@@ -40,7 +40,7 @@ island_farm.CROPS = {
 		wilt_days = 10,       -- 連續缺水幾天枯死【假設】
 		overripe_days = 30,   -- 熟了不收，幾天後倒伏落粒全沒了【假設】
 		harvest_min_per_m2 = 1, -- 割一格幾分鐘＝60 m²/小時（FAO 80–160 人時/公頃）
-		burns_ripe = true,    -- 黃熟的稻稈是乾的，會燒；地瓜、芋頭、花生熟了葉子還是濕軟的，不算【假設】
+		burns_ripe = true,    -- （Ken 2027-01-02 定田裡的作物不燒之後沒有人讀這一欄，SPEC §3.5.4）黃熟的稻稈是乾的，會燒；地瓜、芋頭、花生熟了葉子還是濕軟的，不算【假設】
 		byproduct = { item = "island_items:rice_straw", per_m2 = RICE_STRAW_PER_M2 },
 		stage_zh = { "剛冒出青苗", "抽高了，一片青綠", "結了穗，還是青的", "穗子黃熟、垂了下來" },
 	},
@@ -214,8 +214,6 @@ local function crop_node(name, tex, crop, stage)
 		drop = "",
 		_crop = crop,
 		_stage = stage,
-		-- 枯死的作物、黃熟後整株乾掉的作物（作物表的 burns_ripe）會燒（SPEC §3.5.4）；還青著的不會
-		_fuel = (not crop or (stage == 4 and island_farm.CROPS[crop].burns_ripe)) and "crop" or nil,
 	})
 end
 for crop in pairs(island_farm.CROPS) do

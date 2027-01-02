@@ -8,9 +8,13 @@ local SCORCHED = "island_nodes:scorched"
 local MOAT = 3 -- 場地外圍鋪幾格沙（風大時火焰搆得到隔一格，三格才保險）
 
 -- 測試場地：一塊半徑 r 的平草地，外圍一圈沙——火燒不出去，不會把別的案例的地也燒了。
--- 回傳中心的站立座標（草地上方那一格）
+-- 回傳中心的站立座標（草地上方那一格）。
+-- 草不燒了（Ken 2027-01-02，SPEC §3.5.4），世界裡沒有一片自己燒得開的地；火藥、燒傷、撲滅、屋頂那些案例
+-- 要一片火當引子，場地裡的草地暫時當回燃料（island_fire.test_surface；cleanup 還原）。
+-- 驗「草不燒」的案例開場後叫 real_rules() 關掉
 local function arena(cx, cz, r)
 	local g = T.flat(cx, cz, r)
+	island_fire.test_surface(GRASS, "grass")
 	for dx = -r, r do
 		for dz = -r, r do
 			if math.max(math.abs(dx), math.abs(dz)) > r - MOAT then
@@ -43,9 +47,15 @@ local function dry_weather(wind, from)
 	island_weather.force = { rate = 0, temp = 24, wind = wind or 0, wind_from = from or 270, dry_h = 1000, moist = 0.1 }
 end
 
+-- 這一案照世界真正的規則跑：草地不是燃料
+local function real_rules()
+	island_fire.test_surface(GRASS, nil)
+end
+
 -- 收場：把還在燒的全弄熄、還排著的事清掉，天氣還原
 local function cleanup()
 	island_weather.force = nil
+	real_rules()
 	for _, cell in pairs(island_fire.sim.cells) do
 		island_fire.put_out(cell)
 	end
@@ -68,8 +78,9 @@ local function burnt_out()
 	return island_fire.count() == 0 and not island_fire.sim.heap[1] and #island_fire.sim.waiting == 0
 end
 
-case("營火的火星：生在沙地上不延燒；生在乾草地上會，草燒完變焦地", function()
+case("營火的火星：生在沙地上、生在乾草地上都不延燒（草不燒，Ken 2027-01-02）", function()
 	local g = kept_arena(330, 60, 10)
+	real_rules()
 	dry_weather(3)
 	-- 沙地上：營火四周一圈（含腳下）都是沙
 	local on_sand = vector.offset(g, -4, 0, 0)
@@ -84,31 +95,55 @@ case("營火的火星：生在沙地上不延燒；生在乾草地上會，草�
 	end
 	T.check(burnt_out(), "沙地上的營火：三百輪（兩天）都沒點著什麼")
 	core.remove_node(on_sand)
-	-- 草地上
+	-- 乾透的草地上：一樣三百輪，旁邊的草點不著
 	local on_grass = vector.offset(g, 3, 0, 0)
 	core.set_node(on_grass, { name = "island_nodes:campfire" })
-	local round = 0
-	while not island_fire.sim.heap[1] and round < 300 do
-		round = round + 1
-		island_fire.spark_from(on_grass, round)
+	for round = 1, 300 do
+		T.check(island_fire.spark_from(on_grass, round), "營火會濺火星")
 	end
-	T.check(round < 300, "草地上的營火：火星點著了旁邊的草（第 " .. round .. " 輪）")
-	T.wait(function() return island_fire.count() > 0 end, 20, "草燒起來")
-	T.wait(burnt_out, 120, "燒到沒得燒")
-	local scorched, grass = 0, 0
+	T.check(burnt_out(), "乾草地上的營火：三百輪（兩天）都沒點著旁邊的草")
+	T.pass(30, 30)
+	T.eq(island_fire.count(), 0, "沒有東西在燒")
+	local grass = 0
 	for dx = -6, 6 do
 		for dz = -6, 6 do
-			local n = name_at(vector.offset(g, dx, -1, dz))
-			scorched = scorched + (n == SCORCHED and 1 or 0)
-			grass = grass + (n == GRASS and 1 or 0)
+			grass = grass + (name_at(vector.offset(g, dx, -1, dz)) == GRASS and 1 or 0)
 		end
 	end
-	T.check(scorched > 100, "草地燒成了焦地（" .. scorched .. " 格；還是草的 " .. grass .. " 格）")
+	T.eq(grass, 13 * 13 - 9, "草地一格都沒少（沙地那九格除外）")
 	T.eq(name_at(on_grass), "island_nodes:campfire", "營火自己還在燒")
-	T.eq(name_at(vector.offset(g, 10, -1, 0)), SAND, "外圍的沙沒事")
 	T.eq(#core.find_nodes_in_area(vector.offset(g, -12, 0, -12), vector.offset(g, 12, 3, 12), { FLAME }), 0,
-		"火焰方塊都收掉了")
+		"沒有火焰方塊")
 	core.remove_node(on_grass)
+	cleanup()
+end)
+
+case("自然植被裡只有樹葉會燒：火湊上草、灌叢、竹都點不著；樹葉點得著，燒完沒了，底下的草地沒事", function()
+	local g = kept_arena(330, 120, 8)
+	real_rules()
+	dry_weather(3)
+	local bush, bamboo, leaf = vector.offset(g, -2, 0, 0), vector.offset(g, 2, 0, 0), vector.offset(g, 0, 0, 3)
+	core.set_node(bush, { name = "island_nodes:bush" })
+	core.set_node(bamboo, { name = "island_nodes:bamboo" })
+	core.set_node(leaf, { name = "island_nodes:leaves_camphor" })
+	-- 火直接湊上去（island_fire.ignite：那一格是燃料就燒起來）
+	island_fire.ignite(g)
+	island_fire.ignite(bush)
+	island_fire.ignite(bamboo)
+	island_fire.ignite(leaf)
+	T.wait(function() return name_at(leaf) == FLAME end, 20, "樹葉燒起來")
+	T.eq(island_fire.count(), 1, "在燒的只有樹葉那一格")
+	T.eq(name_at(g), "air", "草地上方沒有火焰")
+	T.eq(name_at(bush), "island_nodes:bush", "灌叢沒點著")
+	T.eq(name_at(bamboo), "island_nodes:bamboo", "竹沒點著")
+	T.wait(burnt_out, 240, "樹葉燒完")
+	T.eq(name_at(leaf), "air", "樹葉燒掉了")
+	T.eq(name_at(bush), "island_nodes:bush", "樹葉燒完，灌叢還在")
+	T.eq(name_at(bamboo), "island_nodes:bamboo", "竹還在")
+	T.eq(#core.find_nodes_in_area(vector.offset(g, -5, -1, -5), vector.offset(g, 5, -1, 5), { SCORCHED }), 0, "沒有焦地")
+	T.eq(name_at(vector.offset(leaf, 0, -1, 0)), GRASS, "樹葉底下的草地沒事")
+	core.remove_node(bush)
+	core.remove_node(bamboo)
 	cleanup()
 end)
 
@@ -165,7 +200,7 @@ case("風向：順風那一邊燒得遠；雨季的青草、剛下過雨的草�
 	cleanup()
 end)
 
-case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的結果——灌叢和竹沒了、樹幹還在、木柱剩殘柴、木箱裡燒不掉的留下", function()
+case("屋頂著火：地上的火（測試場地的引火草）燒上茅草頂和竹牆；土牆不燒；燒完的結果——灌叢、竹、樹幹還在，木柱剩殘柴、木箱裡燒不掉的留下", function()
 	local g = arena(390, 60, 10)
 	-- 場地旁邊沒有人：地上的東西（燒剩的殘柴、貨箱裡掉出來的斧頭）只在區塊啟用時才在（SPEC §3.5.4 已知限制），
 	-- 數之前區塊可能已經閒置、收起來了，數到的是 nil。把這一塊鎖住、跟有人站在旁邊一樣
@@ -198,8 +233,8 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 	T.eq(name_at(roof), "air", "茅草頂燒掉了")
 	T.eq(name_at(bamboo_wall), "air", "竹牆燒掉了")
 	T.eq(name_at(earth_wall), "island_nodes:earth_wall", "土牆還在")
-	T.eq(name_at(bush), "air", "灌叢燒掉了")
-	T.eq(name_at(bamboo), "air", "竹燒掉了")
+	T.eq(name_at(bush), "island_nodes:bush", "灌叢不燒，還在")
+	T.eq(name_at(bamboo), "island_nodes:bamboo", "竹不燒，還在")
 	T.eq(name_at(trunk), "island_nodes:trunk_camphor", "樹幹還在")
 	T.eq(name_at(post), "air", "木柱燒掉了")
 	T.eq(name_at(crate), "air", "木箱燒掉了")
@@ -224,6 +259,8 @@ case("屋頂著火：草火燒上茅草頂和竹牆；土牆不燒；燒完的�
 	end
 	core.remove_node(earth_wall)
 	core.remove_node(trunk)
+	core.remove_node(bush)
+	core.remove_node(bamboo)
 	cleanup()
 	island_core.release_loaded(hold)
 end)
@@ -355,8 +392,9 @@ case("沒有人在旁邊的火照樣燒；重開機接著燒；每一步處理�
 	cleanup()
 end)
 
-case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，火星點不著地上；沒挖就生在乾草地上會延燒（生火不替角色清地）", function()
+case("生火不替角色清地：挖掉四周草皮再生火、沒挖就生在乾草地上，火星都點不著地上（草不燒）", function()
 	local g = kept_arena(290, 60, 10)
+	real_rules()
 	dry_weather(3)
 	local function flint() -- 每個人一份（身上的東西是同一張表，共用會被前一個人用掉）
 		return { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } }
@@ -410,7 +448,7 @@ case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，�
 	T.check(burnt_out(), "四周草皮挖掉的營火：三百輪（兩天）都沒點著旁邊")
 	core.remove_node(S)
 
-	-- 沒挖：同一塊乾草地的另一頭，生火之後地還是草地（世界不替人清地），火星遲早點著旁邊的草
+	-- 沒挖：同一塊乾草地的另一頭，生火之後地還是草地（世界不替人清地），火星一樣點不著旁邊的草
 	local st2 = T.actor(vector.offset(g, 3, 0, 0), flint())
 	T.sleep(1)
 	local camp = vector.offset(g, 4, 0, 0)
@@ -425,13 +463,10 @@ case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，�
 		end
 	end
 	T.eq(grass_left, 9, "生火沒動四周的草地（連火堆底下共九格都還是草）")
-	local round = 0
-	while not island_fire.sim.heap[1] and round < 300 do
-		round = round + 1
-		island_fire.spark_from(camp, round)
+	for round = 1, 300 do
+		T.check(island_fire.spark_from(camp, round), "營火會濺火星")
 	end
-	T.check(round < 300, "沒挖的乾草地：火星點著了旁邊的草（第 " .. round .. " 輪）")
-	T.wait(burnt_out, 120, "燒到沒得燒")
+	T.check(burnt_out(), "沒挖的乾草地：三百輪（兩天）都沒點著旁邊的草")
 	core.remove_node(camp)
 	cleanup()
 end)

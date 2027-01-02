@@ -2357,6 +2357,8 @@ local function fire_world(fuel, opts)
 	w.ground = ground
 	return w, island_fire.Sim.new(w)
 end
+-- 草不燒了（Ken 2027-01-02，SPEC §3.5.4）：世界裡沒有節點是「草」這一種燃料。下面的案例拿燃料表的「草」這一列
+-- 當一片燒得開的假地圖，驗的是延燒的機制（風、坡、上限、等地圖、弄熄），不是「草會燒」
 local function all_grass()
 	return "grass"
 end
@@ -2369,7 +2371,7 @@ local function burn_until(sim, t, per_step)
 	return steps
 end
 
-case("延燒的規則：草枯黃才燒、雨後要等乾、下雨不燒、順風快逆風慢、上坡快下坡慢、速度有上限", function()
+case("延燒的算式（拿燃料表的草那一列算）：枯黃才燒、雨後要等乾、下雨不燒、順風快逆風慢、上坡快下坡慢、速度有上限", function()
 	local G = FM.FUELS.grass
 	T.check(FM.cure_factor(50) < 0.05 and FM.cure_factor(75) > 0.2 and FM.cure_factor(100) > 0.95,
 		"草枯黃五成幾乎不燒、全枯最好燒")
@@ -2416,13 +2418,28 @@ case("延燒的規則：草枯黃才燒、雨後要等乾、下雨不燒、順�
 		end
 	end
 	T.check(n >= 12, "會燒的節點有十幾種（" .. n .. "）")
+	-- 自然植被裡只有樹葉是燃料（Ken 2027-01-02）：草地、灌叢、竹、田裡的作物（黃熟的、枯死的也算）都不是
+	local leaves, wild = 0, 0
+	for name, def in pairs(core.registered_nodes) do
+		local g = def.groups or {}
+		if (g.leaves or 0) > 0 then
+			leaves = leaves + 1
+			T.eq(def._fuel, "leaves", name .. " 是樹葉：會燒")
+		end
+		if (g.bush or 0) > 0 or (g.bamboo or 0) > 0 or (g.crop or 0) > 0 or def._terrain == "grass" or def._terrain == "grass_dark" then
+			wild = wild + 1
+			T.check(not def._fuel and not def._surface_fuel, name .. " 不會燒")
+		end
+		T.check(not def._surface_fuel, name .. "：沒有哪一種地面上長著燃料")
+	end
+	T.check(leaves > 0 and wild >= 5, ("樹葉 %d 種、草地灌叢竹作物 %d 種"):format(leaves, wild))
 	for _, name in ipairs({ "sand", "dirt", "stone", "gravel", "trunk_camphor", "earth_wall", "stone_wall", "stove", "scorched" }) do
 		local def = core.registered_nodes["island_nodes:" .. name]
 		T.check(def and not def._fuel and not def._surface_fuel, name .. " 不會燒")
 	end
 end)
 
-case("火星：沙地上的營火永遠不延燒；乾草地上的會；剛下過雨的草地不會", function()
+case("火星的機制（假地圖）：旁邊沒有燃料永遠不延燒；旁邊是乾燃料會；濕的不會；隔一格搆不到", function()
 	local spark = { p = 0.01 }
 	local function rounds_until_escape(fuel, dry)
 		local _, sim = fire_world(fuel, { wind = 4, dry = dry })
@@ -2563,6 +2580,30 @@ case("reburn：已經在燒的格子改燒竹構件，從這一刻起燒 900 秒
 	T.check(sim.cells[h], "還沒到一半，仍在燒")
 	T.check(sim:douse(0, 1, 0), "提早弄熄")
 	T.check(not sim.cells[h], "弄熄的是這一格")
+end)
+
+case("樹葉照樣延燒：一片乾透的樹葉點著一塊，火往外燒出去；草（世界裡不是燃料）一格都不燒", function()
+	-- 一整層樹葉、久旱（好燒程度 1）、沒有風。樹葉一格引燃旁邊一格的機率只有 0.08：單獨一層（每格只有 8 個鄰居）
+	-- 火接不久，所以點 5×5 一塊（往外約 70 條路），只驗「有往外燒出去」，不驗燒多大
+	local w, sim = fire_world(function() return "leaves" end, { wind = 0, dry = 1 })
+	for x = -2, 2 do
+		for z = -2, 2 do
+			sim:schedule(x, 1, z, 0, 0)
+		end
+	end
+	burn_until(sim, 3600)
+	T.check(w.n_burnt > 25, "樹葉從點著的 25 格往外燒出去了（燒掉 " .. w.n_burnt .. " 格）")
+	-- 世界裡的草地：fuel_at 給不出燃料（節點資料上沒有 _surface_fuel，上面那一案驗過）＝火湊上去也不燒、火焰到那裡過不去
+	local w2, sim2 = fire_world(function(x) return x < 0 and "leaves" or nil end, { wind = 6, from = 270, dry = 1 })
+	for z = -2, 2 do
+		sim2:schedule(-1, 1, z, 0, 0)
+		sim2:schedule(0, 1, z, 0, 0)
+	end
+	burn_until(sim2, 3600)
+	for k in pairs(w2.burnt) do
+		T.check(math.floor(k / 4096 + 0.5) < 0, "不是燃料的那一半（草地）一格都沒燒")
+	end
+	T.check(w2.n_burnt >= 5, "樹葉那一半燒了")
 end)
 
 case("弄熄：被澆熄的格子不再燒；火線全弄熄了就不再延燒", function()

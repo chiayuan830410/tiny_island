@@ -54,7 +54,7 @@ for id, sp in pairs(P.TREES) do
 			use_texture_alpha = sp.leaf_plates and "clip" or nil,
 			paramtype = "light",
 			groups = { snappy = 3, leaves = 1, fruit = fruit and 1 or nil },
-			_fuel = "leaves", -- 延燒的燃料種類（island_fire；樹幹不燒）
+			_fuel = "leaves", -- 延燒的燃料種類（island_fire；樹幹不燒）。自然植被裡只有樹葉寫這一欄：草、灌叢、竹不燒（Ken 2027-01-02，SPEC §3.5.4）
 			_species = id,
 			-- 同一片葉「樹上有果／沒果」的兩個樣子（island_actors 照季節與採摘換，SPEC §3.5.3）
 			_look = { bare = "island_nodes:leaves_" .. id, fruit = "island_nodes:leaves_" .. id .. "_fruit" },
@@ -129,7 +129,6 @@ core.register_node("island_nodes:bamboo", {
 	node_box = BAMBOO_BOX,
 	paramtype = "light",
 	groups = { choppy = 3, bamboo = 1, porous = 1 },
-	_fuel = "bamboo",
 })
 -- 竹梢：同一根稈，多了往四面伸的枝葉（兩片交叉的薄片）；碰撞仍只有稈
 core.register_node("island_nodes:bamboo_top", {
@@ -144,7 +143,6 @@ core.register_node("island_nodes:bamboo_top", {
 	use_texture_alpha = "clip",
 	paramtype = "light",
 	groups = { choppy = 3, bamboo = 1, porous = 1, not_in_creative_inventory = 1 },
-	_fuel = "bamboo",
 })
 -- 一叢竹由下往上第 i 格（共 ht 格）用哪一個方塊
 function island_nodes.bamboo_at(i, ht)
@@ -167,7 +165,6 @@ for id, b in pairs(P.BUSHES) do
 				not_in_creative_inventory = node == b.fruit_node and 1 or nil },
 			_species = id ~= "generic" and id or nil,
 			_look = look,
-			_fuel = "shrub",
 		})
 	end
 end

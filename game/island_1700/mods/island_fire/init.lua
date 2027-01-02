@@ -630,6 +630,14 @@ function island_fire.spark_from(pos, round, t)
 	return true
 end
 
+-- 自動測試用：把某一種地面暫時當成上面長著某一種燃料（fuel＝nil 還原）。Ken 2027-01-02 定草不燒之後，
+-- 世界裡沒有「一片自己燒得開的地」；火藥、燒傷、撲滅、動物躲火那些案例要一片火當引子，就拿草地暫時當回燃料。
+-- 正式環境沒有人叫這個
+function island_fire.test_surface(name, fuel)
+	assert(fuel == nil or FUELS[fuel], "不在燃料表裡：" .. tostring(fuel))
+	surface_of[name] = fuel
+end
+
 -- 自動測試用：false＝營火、灶不自己濺火星（別組的案例在草地上生營火，不該有一搭沒一搭地把測試場地燒掉；
 -- 火的案例自己叫 spark_from）。正式環境一律是 true
 island_fire.sparks = true

@@ -235,8 +235,9 @@ solid("sand", "沙", "sand", { crumbly = 3 }, "sand")
 solid("gravel", "碎石", "gravel", { crumbly = 2 }, "gravel")
 
 -- 會不會燒是節點資料上的屬性（SPEC §3.5.4；燃料表在 island_fire/model.lua 的 FUELS）：
---   _fuel          這一格本身是哪一種燃料（灌叢、竹、樹葉、茅草頂、竹牆…）
---   _surface_fuel  這一格地面上長著哪一種燃料（草）：火燒在它上面那一格
+--   _fuel          這一格本身是哪一種燃料（樹葉、茅草頂、竹牆…）
+--   _surface_fuel  這一格地面上長著哪一種燃料：火燒在它上面那一格。Ken 2027-01-02 定草不燒之後，沒有節點寫這一欄
+--   _burnt         地面上那一層燒完，這一格變成什麼（舊存檔裡還在燒的草燒完時要用）
 --   _burnt         上面的草燒完，這一格變成什麼
 --   _was           焦地原本是哪一種草地（草長回來就變回去）
 -- 沒寫的（沙、土、石、水、樹幹、土牆、石牆…）不會燒，火到這裡就過不去
@@ -247,7 +248,7 @@ core.register_node("island_nodes:grass", {
 	-- _cover_m＝這種地面上長的草有多高（公尺）；比它矮的東西埋在草裡，要走近才看得到（SPEC §4.2 對比與背景）
 	_cover_m = 0.3, -- 【假設：短草，沒有量過】
 	_terrain = "grass",
-	_surface_fuel = "grass", _burnt = "island_nodes:scorched",
+	_burnt = "island_nodes:scorched",
 })
 core.register_node("island_nodes:grass_dark", {
 	description = "深草地",
@@ -255,7 +256,7 @@ core.register_node("island_nodes:grass_dark", {
 	groups = { crumbly = 3 },
 	_cover_m = 0.5, -- 【假設：山坡的草比平地高】
 	_terrain = "grass_dark",
-	_surface_fuel = "grass", _burnt = "island_nodes:scorched_dark",
+	_burnt = "island_nodes:scorched_dark",
 })
 -- 焦地：草被火燒光的地。土還在（一樣能挖、能整成田），草根也還在——草量長回來就變回草地
 for name, was in pairs({ scorched = "island_nodes:grass", scorched_dark = "island_nodes:grass_dark" }) do
