@@ -40,13 +40,19 @@ local function name_at(p)
 	return core.get_node(p).name
 end
 
+-- 場地上沒有人、要等火燒完才回頭讀地上的案例用：把場地鎖在記憶體裡（T.keep 的說明），
+-- 不然等的那一兩分鐘裡場地閒置被卸掉，讀出來是 ignore（草「不是草」、貨箱「不見了」）
+local function kept_arena(cx, cz, r)
+	return T.keep(arena(cx, cz, r))
+end
+
 -- 火燒完（沒有在燒的、也沒有排著要燒的）
 local function burnt_out()
 	return island_fire.count() == 0 and not island_fire.sim.heap[1] and #island_fire.sim.waiting == 0
 end
 
 case("營火的火星：生在沙地上不延燒；生在乾草地上會，草燒完變焦地", function()
-	local g = arena(330, 60, 10)
+	local g = kept_arena(330, 60, 10)
 	dry_weather(3)
 	-- 沙地上：營火四周一圈（含腳下）都是沙
 	local on_sand = vector.offset(g, -4, 0, 0)
@@ -90,7 +96,7 @@ case("營火的火星：生在沙地上不延燒；生在乾草地上會，草�
 end)
 
 case("風向：順風那一邊燒得遠；雨季的青草、剛下過雨的草燒不起來；下雨把火澆熄", function()
-	local g = arena(360, 60, 12)
+	local g = kept_arena(360, 60, 12)
 	dry_weather(4, 270) -- 風從西邊來
 	island_fire.ignite(g)
 	local t0 = island_clock.now()
@@ -111,7 +117,7 @@ case("風向：順風那一邊燒得遠；雨季的青草、剛下過雨的草�
 	cleanup()
 
 	-- 剛下過雨（兩小時前）：點不著
-	g = arena(360, 90, 8)
+	g = kept_arena(360, 90, 8)
 	dry_weather(4, 270)
 	island_weather.force.dry_h = 2
 	-- island_fire.ignite 是把火直接湊上那一格：只要那一格「有多好燒」不是 0 就點得著（SPEC §3.5.4；雨停兩小時的草
@@ -315,7 +321,7 @@ case("沒有人在旁邊的火照樣燒；重開機接著燒；每一步處理�
 end)
 
 case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，火星點不著地上；沒挖就生在乾草地上會延燒（生火不替角色清地）", function()
-	local g = arena(290, 60, 10)
+	local g = kept_arena(290, 60, 10)
 	dry_weather(3)
 	local function flint() -- 每個人一份（身上的東西是同一張表，共用會被前一個人用掉）
 		return { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 } }
@@ -378,7 +384,7 @@ case("擋火的光地：角色自己先挖掉火堆四周的草皮再生火，�
 end)
 
 case("開局的貨箱貼著草火不燒，裡面的東西都在（Ken 2027-01-01：暫時不燒）", function()
-	local g = arena(290, 90, 8)
+	local g = kept_arena(290, 90, 8)
 	dry_weather(3)
 	local crate = vector.offset(g, -2, 0, -2)
 	island_crate.place(crate, { { name = "island_items:axe", count = 1 }, { name = "island_items:branches", count = 5 } })
@@ -394,7 +400,7 @@ case("開局的貨箱貼著草火不燒，裡面的東西都在（Ken 2027-01-01
 end)
 
 case("剛燒起來就澆熄的木箱還是木箱，裡面的東西都在（不會變成開局的貨箱）", function()
-	local g = arena(260, 60, 6)
+	local g = kept_arena(260, 60, 6)
 	dry_weather(0)
 	-- 木箱擺在一塊沙地中間：只燒點著的那一格
 	local chest = vector.offset(g, 0, 0, 0)

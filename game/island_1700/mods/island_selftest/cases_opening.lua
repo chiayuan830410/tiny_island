@@ -5,8 +5,13 @@ local case, T = island_selftest.case, island_selftest.T
 local PREGEN_WAIT = core.settings:get_bool("island_opening_pregen", true) and 1800 or 120
 
 -- 一船的貨箱裡現在有什麼：物品 id → 數量
+local CRATE_FIND_M = 20 -- 貨箱在登陸點四周多遠內找（公尺）
 local function crate_items(ship)
-	local cpos = island_crate.near({ x = ship.x, y = 2, z = ship.z }, 20)
+	local at = { x = ship.x, y = 2, z = ship.z }
+	-- 找之前先把那一帶讀回記憶體：貨箱那一塊不一定是誰腳下的那一塊，人剛放上去、鎖定還沒生效的那一兩秒裡
+	-- 它照樣可能閒置期滿被卸掉，沒載入的地方找方塊會悄悄略過（變成「沙灘上沒有貨箱」）
+	core.load_area(vector.offset(at, -CRATE_FIND_M, -8, -CRATE_FIND_M), vector.offset(at, CRATE_FIND_M, 8, CRATE_FIND_M))
+	local cpos = island_crate.near(at, CRATE_FIND_M)
 	T.check(cpos, ship.zh .. " 的沙灘上有貨箱")
 	local out = {}
 	for _, it in ipairs(island_crate.contents(cpos)) do
@@ -215,6 +220,63 @@ case("上岸：十個人站在沙灘、船貨裝在貨箱裡、知道自己是�
 	island_clock.advance(365 * 86400)
 	T.check(table.concat(island_actors.snapshot(me)["自己"], "｜"):find((age + 1) .. " 歲", 1, true), "過了一年長一歲")
 	island_opening._test_landed = landed
+end)
+
+-- 2027-01-02 完整測試（22 組同時跑、機器很忙）時上一條偶發「另一艘船放不上人」的根因：
+-- 另一艘船的沙灘在要過地形之後、真的放人之前閒置期滿被卸掉，整柱讀出來是 ignore，
+-- 放人的那一步把它當成「這裡沒有地」。這裡把它排成必然（引擎設定不動）：
+-- 在沒有動物會鎖到的遠海上鋪一塊地當沙灘，等它真的被卸掉再放人
+local FAR_BEACH = { x = 2400, z = 0 } -- 離島夠遠的海上（公尺）
+local FAR_BEACH_R = 32               -- 鋪多大（公尺）；比一船人排開的範圍大
+local FAR_BEACH_Y = 1                -- 鋪在海面上一格
+local UNLOAD_WAIT_S = 90             -- 等卸載最多等多久（秒）：期限 29 秒、每 2.95 秒檢查一次
+case("上岸的那塊沙灘讀不到（沒生成過）就照實說讀不到、不放人；生成過但被卸掉了，先讀回來照樣上岸", function()
+	local ship = table.copy(island_opening.SHIPS[4])
+	ship.x, ship.z = FAR_BEACH.x, FAR_BEACH.z
+	local plan = island_opening.validate(island_opening.default_plan(ship.id))
+	local at = { x = ship.x, y = FAR_BEACH_Y, z = ship.z }
+	local function people_here()
+		local n = 0
+		for _, st in pairs(island_actors.all()) do
+			n = n + ((not st.dead and vector.distance(st.last_pos or at, at) < 2 * FAR_BEACH_R) and 1 or 0)
+		end
+		return n
+	end
+	local people0 = people_here()
+
+	-- 沒生成過：整柱是 ignore
+	T.eq(core.get_node(at).name, "ignore", "還沒生成過的海上讀出來是 ignore")
+	local landed, err = island_opening.land(ship, plan, nil)
+	T.check(not landed and tostring(err):find("沙灘讀不到", 1, true), "沒生成過：說的是讀不到（" .. tostring(err) .. "）")
+	T.eq(island_crate.near(at, FAR_BEACH_R), nil, "讀不到的時候沒有放貨箱")
+
+	-- 生成過、只有海：這才是「放不上去」；接著鋪一塊地
+	local minp = { x = ship.x - FAR_BEACH_R, y = -16, z = ship.z - FAR_BEACH_R }
+	local maxp = { x = ship.x + FAR_BEACH_R, y = 60, z = ship.z + FAR_BEACH_R }
+	local sea_err = T.emerge(minp, maxp, function()
+		local _, e = island_opening.land(ship, plan, nil)
+		for x = minp.x, maxp.x do
+			for z = minp.z, maxp.z do
+				core.set_node({ x = x, y = FAR_BEACH_Y, z = z }, { name = "island_nodes:sand" })
+			end
+		end
+		return e
+	end)
+	T.check(tostring(sea_err):find("放不上沙灘", 1, true), "只有海：說的是放不上沙灘（" .. tostring(sea_err) .. "）")
+	T.eq(people_here(), people0, "放不上去的時候一個人都沒放")
+
+	-- 等那塊地真的被卸掉（沒有人、沒有動物鎖著它）
+	T.wait(function() return not core.compare_block_status(at, "loaded") end, UNLOAD_WAIT_S, "那塊沙灘閒置期滿被卸掉")
+	T.eq(core.get_node(at).name, "ignore", "被卸掉之後讀出來是 ignore")
+	landed, err = island_opening.land(ship, plan, nil)
+	T.check(landed, "被卸掉的沙灘先讀回來，照樣上岸：" .. tostring(err))
+	T.eq(#landed, island_opening.PEOPLE, "整船的人都放上去了")
+	T.eq(landed[1].obj:get_pos().y, FAR_BEACH_Y + 1, "站在鋪的那塊地上")
+	T.check(island_crate.near(at, FAR_BEACH_R), "貨箱也放上去了")
+	for _, st in ipairs(landed) do
+		island_actors.despawn(st)
+		island_actors.forget(st.id)
+	end
 end)
 
 case("存檔接續：人的身體、身上的東西、記憶、認識的人原樣放回；做到一半的事不保留", function()

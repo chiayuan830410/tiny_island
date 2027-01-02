@@ -466,6 +466,7 @@ case("射獵物：動物走同一個受傷模型；射死了留下屍體；看�
 	local g, a, b = pair(300, 20, 40, { { name = BOW, count = 1 }, { name = ARROW, count = 15 } })
 	clear_animals(g)
 	local ox = island_animals.spawn_at("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3), 1)
+	T.still(ox) -- 下面的前提是離得近（3 公尺）：等的這一秒裡牠白天會閒晃開好幾公尺
 	T.sleep(1)
 	-- 放三箭（中不中是擲出來的；水牛個頭大、離得近，三箭全落空的機會微乎其微）。三箭射不倒一頭水牛
 	local said = T.intent(a, { action = "attack", target = "水牛", with = "竹弓", times = "3" }, 90)
@@ -480,6 +481,7 @@ case("射獵物：動物走同一個受傷模型；射死了留下屍體；看�
 	island_animals.remove(ox)
 	-- 只差一點就死的水牛：再中一箭就倒，屍體留在原地
 	ox = island_animals.spawn_at("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3), 1)
+	T.still(ox)
 	T.sleep(1)
 	body = island_animals.body_of(ox)
 	body.wounds = { { part = "torso", kind = "blunt", dmg = island_body.capacity(body) - 0.05, dmg0 = 1 } }

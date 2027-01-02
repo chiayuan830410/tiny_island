@@ -227,6 +227,9 @@ function island_actors.effort_of(st)
 end
 
 -- 身體時鐘：世界每過 BODY_TICK_S 模擬秒結算一次
+-- 最近一次結算到哪一刻（模擬秒）。身體的數字只在結算時動，上一拍之後的時間還沒算進去；
+-- 量「這段時間累了多少、燒了多少」要用兩次結算之間的時間，照時鐘量會差到一拍（SPEC §5）
+island_actors.body_settled_at = island_clock.now()
 local acc = 0
 island_clock.on_tick(function(dt)
 	acc = acc + dt
@@ -235,6 +238,7 @@ island_clock.on_tick(function(dt)
 	end
 	local step = acc
 	acc = 0
+	island_actors.body_settled_at = island_clock.now()
 	for id, st in pairs(island_actors.all()) do
 		if st.body and not st.dead and st.obj:get_pos() then
 			local k = st.act.kind

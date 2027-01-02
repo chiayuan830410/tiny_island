@@ -70,6 +70,18 @@ function T.pass_days(n)
 	end
 end
 
+-- 讓一隻動物站著不閒晃／恢復閒晃。養著的牲口白天會自己走動：繫繩、擠奶要花一兩分鐘，牠剛好走開就是
+-- 「走開了，沒碰到牠」（SPEC §4.3 牽；實際一局裡是會發生的事），測別的規則時不讓這件事攪進來。
+-- 三個欄位都要清：只把下次決定撥到很久以後（_timer），擋不住已經決定、正走到一半的那一段（_dir、_bout）——
+-- 放出來的那一步裡就可能已經決定了（初次決定落在 0–360 模擬秒內，測試的倍速下伺服器一步就是幾十模擬秒）。
+-- 放出來之後在讓出控制權之前就叫，中間不要隔一步。只管閒晃：怕人、躲火、被牽著照樣照規則走
+function T.still(le)
+	le._timer, le._bout, le._dir = 1e9, 0, nil
+end
+function T.roam(le)
+	le._timer = 0
+end
+
 -- 換倍速檔（key＝/speed 後面打的字）；不給＝回到測試的預設檔
 function T.speed(key)
 	island_speed.set((key and island_speed.tier(key) or island_selftest.TIER).mult)
@@ -101,14 +113,48 @@ end
 -- 等一塊地生成完、讀進記憶體，在同一步裡叫 fn（要讀地圖就在 fn 裡讀），回傳 fn 的結果。
 -- 不直接用 core.emerge_area：它回報「全部完成」時，先回報的區塊可能已經被卸掉、
 -- 被別的要求搶先生成的區塊可能還是空的（island_core.emerge 開頭的說明，SPEC §7）
+-- fn 是在引擎的回報裡跑的，不在案例的協程裡：fn 裡的檢查失敗先接住，回到案例裡再報
+-- （直接讓它在引擎的回報裡丟出去，整個伺服器會停下來，後面的案例全部沒跑）
 function T.emerge(minp, maxp, fn)
-	local done, res = false, nil
+	local done, ok, res = false, true, nil
 	island_core.emerge(minp, maxp, function()
-		res = fn and fn()
+		if fn then
+			ok, res = pcall(fn)
+		end
 		done = true
 	end)
 	T.wait(function() return done end, 120, "地形生成")
+	if not ok then
+		error(res, 0)
+	end
 	return res
+end
+
+-- 好幾塊地要一起讀（例如一塊地和它轉 90 度的那一塊）：boxes＝{ {minp,maxp}, ... }。
+-- 一塊一塊等到生成完；等後面幾塊的時候，前面的沒有人鎖著、照樣會閒置期滿被卸掉，
+-- 所以最後一塊到手的那一步把前面幾塊同步讀回來（都生成過了，讀得回來），在同一步裡叫 fn
+function T.emerge_all(boxes, fn)
+	for i = 1, #boxes - 1 do
+		T.emerge(boxes[i][1], boxes[i][2])
+	end
+	return T.emerge(boxes[#boxes][1], boxes[#boxes][2], function()
+		for i = 1, #boxes - 1 do
+			core.load_area(boxes[i][1], boxes[i][2])
+		end
+		return fn and fn()
+	end)
+end
+
+-- 把 pos 身邊 3×3×3 個區塊（四周至少 16 公尺）鎖在記憶體裡，到這個案例結束為止——跟有人站在那裡一樣。
+-- 案例要在「沒有角色、沒有動物站著」的地方隔一陣子再讀、再放東西時用：T.flat／T.ground 只保證回來的當下讀得到，
+-- 之後那塊地閒置期滿就被卸掉（要過地形時它已經在記憶體的話，閒置時間不會重新起算，所以可能幾秒後就卸），
+-- 讀出來是 ignore、放方塊放不上、放實體回 nil
+local holds = {}
+function T.keep(pos)
+	local hold = { pos = vector.round(pos) }
+	island_core.keep_loaded(hold, hold.pos)
+	holds[#holds + 1] = hold
+	return pos
 end
 
 -- 載入一塊地（半徑 r，預設 24）並回傳 (x,z) 的地表上方座標
@@ -324,7 +370,17 @@ core.register_globalstep(function()
 		co = coroutine.create(current.fn)
 		lost_before = island_actors.lost
 	end
+	-- 鎖定要等引擎下一輪才生效，生效前每一步都要盯著（island_core.keep_loaded 的說明）
+	for _, hold in ipairs(holds) do
+		island_core.keep_loaded(hold, hold.pos)
+	end
 	local ok, err = coroutine.resume(co, T)
+	if not ok or coroutine.status(co) == "dead" then
+		for _, hold in ipairs(holds) do
+			island_core.release_loaded(hold)
+		end
+		holds = {}
+	end
 	if not ok then
 		results.fail = results.fail + 1
 		results.failed[#results.failed + 1] = current.name
