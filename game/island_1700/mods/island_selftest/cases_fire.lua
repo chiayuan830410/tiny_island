@@ -1325,6 +1325,8 @@ case("燒傷：身體佔著燒著的營火那一格就是人在火裡——躺�
 	T.wait(function() return (st.body.burn or 0) > 0 end, 60, "躺著壓到營火：燒傷")
 	T.eq(st.act.kind, "idle", "痛醒了")
 	T.eq(st.wake, "身體碰到營火，火燒到身上了", "醒來的原因")
+	-- 第一拍的傷還小（每模擬分鐘 2%）：過了「幾處燙傷」那條線，感覺才講得出來
+	T.wait(function() return st.body.burn > island_body.BURN_LEVELS[1][1] end, 60, "燒傷過了講得出來的那條線")
 	local snap = island_actors.snapshot(st)
 	T.check(table.concat(snap["看到"], "｜"):find("火", 1, true), "快照看得到那堆火：" .. table.concat(snap["看到"], "｜"))
 	T.check(table.concat(island_body.feelings(st.body), "｜"):find("燙傷", 1, true) or
@@ -1361,6 +1363,73 @@ case("燒傷：身體佔著燒著的營火那一格就是人在火裡——躺�
 	core.remove_node(head)
 	cleanup()
 	T.remove(other)
+end)
+
+-- 正式局（1 倍速＝引擎 time_speed 72）一小時內 27 人燒死：火到身邊、世界回報之後現實 2 秒內人就死了，
+-- 模型回一次要 3–10 現實秒，回答還沒到人已經死（2027-01-02）。這裡量的就是那段等回答的時間
+local THINK_REAL_S = 10 -- 模型回一次最慢約幾現實秒（那一局量到的上限）
+case("燒傷的節奏：火燒到身邊、等模型回答的那段時間（1 倍速 10 現實秒）人還活著帶著傷，走得開；一直待在火裡的才死", function()
+	local FIRE = "island_nodes:campfire"
+	local CFG = island_body.CFG
+	local g = arena(510, 60, 10)
+	dry_weather(0)
+	T.speed("1")
+	local think_s = THINK_REAL_S * island_clock.scale() -- 等回答的時間換成模擬秒
+	T.eq(think_s, 720, "1 倍速 10 現實秒＝720 模擬秒")
+	local function feels(st)
+		return table.concat(island_body.feelings(st.body), "｜")
+	end
+	-- (a) 那一局的樣子：人在乾草地上歇著，旁邊的草燒起來，火到他腳下
+	local st = T.actor(g, {})
+	island_actors.apply_intent(st, { action = "rest" })
+	island_fire.ignite(vector.offset(g, 1, 0, 0))
+	T.wait(function() return st.dead or (st.wake or ""):find("火燒到", 1, true) end, 60, "火燒到身邊，世界回報")
+	T.check(not st.dead, "回報的那一刻還活著")
+	island_fire.ignite(g)
+	T.pass(think_s)
+	T.check(not st.dead, "等回答的這段時間沒有死（burn=" .. tostring(st.body.burn) .. "）")
+	T.check((st.body.burn or 0) > 0, "身上有燒傷")
+	cleanup()
+	dry_weather(0)
+	T.remove(st)
+	-- (b) 火一直在（身體佔著一格燒著的營火）：兩個人都等滿一次回答；一個走開，一個不走
+	local function into_fire(dx)
+		local at = vector.offset(g, dx, 0, 0)
+		local who = T.actor(vector.offset(at, 3, 0, 0), {})
+		core.set_node(at, { name = FIRE })
+		island_nodes.light_fire(at, 6 * 3600, 1)
+		who.obj:set_pos(vector.offset(at, 0, -0.5, 0))
+		return who, at
+	end
+	local leaver, fire1 = into_fire(-4)
+	local stayer, fire2 = into_fire(4)
+	T.wait(function()
+		return (leaver.wake or ""):find("火燒到身上了", 1, true) and (stayer.wake or ""):find("火燒到身上了", 1, true)
+	end, 60, "兩個人都被火燒到、世界回報")
+	T.pass(think_s)
+	T.check(not leaver.dead and not stayer.dead, "等回答的這段時間兩個人都沒有死")
+	local burn = leaver.body.burn
+	T.check(burn > island_body.BURN_LEVELS[2][1] and burn < CFG.burn_death,
+		"等了一次回答：燒傷明顯、還不到致死（" .. burn .. "）")
+	T.check(feels(leaver):find(island_body.BURN_LEVELS[2][2], 1, true), "身體的感覺講得出傷得不輕：" .. feels(leaver))
+	-- 走開是他自己決定的（世界不替他走）：走得開，離開之後不再燒
+	T.intent(leaver, { action = "walk", target = T.at(vector.offset(fire1, 0, 0, 5)) }, 60)
+	T.check(not leaver.dead, "走開了，活著")
+	T.check(vector.distance(leaver.obj:get_pos(), fire1) > 3, "離開那堆火了")
+	T.pass(30)
+	local after = leaver.body.burn
+	T.pass(60)
+	T.check(not leaver.dead and leaver.body.burn <= after, "離開之後不再多燒")
+	T.check(feels(leaver):find("燒傷", 1, true) and not feels(leaver):find("人在火裡", 1, true), "帶著傷、人不在火裡：" .. feels(leaver))
+	-- 不走的那一個：最後燒死
+	T.wait(function() return stayer.dead end, 120, "一直待在火裡：死")
+	T.check(stayer.body.burn >= CFG.burn_death, "死因是燒傷（burn=" .. tostring(stayer.body.burn) .. "）")
+	T.speed()
+	core.remove_node(fire1)
+	core.remove_node(fire2)
+	cleanup()
+	T.remove(leaver)
+	T.remove(stayer)
 end)
 
 -- 一局 83 次生火 0 次成功：at 都寫成快照「地勢」欄那一格實心的地，回報只有「那一格有草地」，看不出錯在哪
