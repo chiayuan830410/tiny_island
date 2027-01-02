@@ -346,7 +346,7 @@ function island_items.metal_hookup()
 		-- 重打：要補多少鐵看那一件磨掉多少（island_items.reforge_need）
 		add(smith({ id = "reforge", zh = "重打", also = { "修鐵器", "回爐" }, special = "reforge",
 			under = I .. "iron_bar", ingredients = {}, mins = island_items.REFORGE.mins,
-			note = "對象寫「重打 斧頭」。把磨耗了的鐵器（斧頭、鋤頭、刀、鐵鎬、鐵鎚、鐵鉗）補上鐵重打，打完跟新的一樣；"
+			note = "把磨耗了的鐵器（斧頭、鋤頭、刀、鐵鎬、鐵鎚、鐵鉗）補上鐵重打，打完跟新的一樣；要重打的那一件也寫在 with；"
 				.. "要鐵料（用得越舊補越多，快壞的斧頭補 4 小塊）和木炭" }))
 		-- 熔金：《天工開物》〈黃金〉砂金「先淘洗後冶煉而成顆塊」、熔後無折耗；坩堝以陶碗頂替、工時與耗炭【假設】
 		if has("gold_ore") and has("clay_bowl") then
@@ -387,15 +387,15 @@ function island_items.metal_hookup()
 		end
 	end
 	island_items.USE["island_nodes:bloomery"] = ("把礦煉成金屬的爐子。砌好要風乾 %d 天，泥沒乾透就生火，爐壁會裂、爐子就毀了"
-		.. "；生火（start_fire，對象寫「煉爐」）的時候一爐的料要在手上或腳邊的地上，會一次裝進爐裡"
+		.. "；生火（start_fire，target 寫煉爐的編號）的時候一爐的料要在手上或腳邊的地上，會一次裝進爐裡"
 		.. "%s；火生起來以後要拿皮囊風箱對著它鼓風（bellows），只有有人在鼓風的時間才算數"
 		.. "；沒有人鼓風連續超過 %d 分鐘，爐裡的渣就凍住，這一爐廢了；露天遇到雨會被澆熄，也是廢了"
-		.. "；風鼓夠了火會自己落下去，再拿鎚敲開（craft，對象寫「開爐」）；廢了的一爐敲開只有爐渣和沒燒到的料"
+		.. "；風鼓夠了火會自己落下去，再拿鎚敲開（craft，做法「開爐」）；廢了的一爐敲開只有爐渣和沒燒到的料"
 		.. "；一座煉爐燒 %d 爐，爐壁就燒穿了"):format(M.dry_days,
 		#lines > 0 and ("；" .. table.concat(lines, "；")) or "", M.stall_min, M.bloomery_smelts)
 	local fuel = island_items.forge_fuel()
 	island_items.USE["island_nodes:forge"] = "打鐵的爐子"
-		.. (fuel and ("。生火（start_fire，對象寫「鍛爐」）用木炭×" .. fuel[C] .. "，燒 " .. hours(M.forge.burn_h * 60) .. "；露天遇到雨會被澆熄") or "")
+		.. (fuel and ("。生火（start_fire，target 寫鍛爐的編號）用木炭×" .. fuel[C] .. "，燒 " .. hours(M.forge.burn_h * 60) .. "；露天遇到雨會被澆熄") or "")
 		.. "；打鐵要它燒著，身邊還要有石砧，手上要有鎚、夾、皮囊風箱"
 	island_items.USE["island_nodes:stone_anvil"] = "打鐵的時候墊在底下的大石頭"
 	-- 構件的重量＝砌它用掉的材料
