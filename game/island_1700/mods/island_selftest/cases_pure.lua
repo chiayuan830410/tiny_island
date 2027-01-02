@@ -4397,3 +4397,32 @@ case("查通則的一條：名字對上一條就給全文；沒有這個名字�
 		T.check(not report:find(word, 1, true), "不暗示行為")
 	end
 end)
+
+-- 自動測試的寫法本身（SPEC §12 世界規則自動測試）：案例裡放動物一律經 T.animal（放出來當場站住，不看閒晃的運氣）。
+-- 一處一處記得補站住遲早會漏：2027-01-02 people 組的豬、之前牛車、竹籬圈、時鐘、打獵、視覺好幾組都是同一個原因偶發失敗。
+-- 真的要繞過的（要測的就是讀檔放回來）在那一行寫明「不經 T.animal：」和理由
+case("自動測試的案例放動物都經 T.animal：直接呼叫 spawn_at／restore／add_entity 放動物的，要在那一行寫明理由", function()
+	local MP = core.get_modpath("island_selftest")
+	-- 拆開寫：這一行自己也在掃的範圍裡
+	local direct = { "island_animals" .. ".spawn_at(", "island_animals" .. ".restore(" }
+	local scanned, bad = 0, {}
+	for _, group in ipairs(dofile(MP .. "/groups.lua")) do
+		local f = "cases_" .. group .. ".lua"
+		local fh = assert(io.open(MP .. "/" .. f, "r"))
+		local n = 0
+		for line in fh:lines() do
+			n = n + 1
+			local hit = line:find("add_entity%(.-\"island_animals" .. ":") ~= nil
+			for _, d in ipairs(direct) do
+				hit = hit or line:find(d, 1, true) ~= nil
+			end
+			if hit and not line:find("不經 T.animal：", 1, true) then
+				bad[#bad + 1] = f .. ":" .. n
+			end
+		end
+		fh:close()
+		scanned = scanned + 1
+	end
+	T.check(scanned >= 20, "掃過每一組的案例檔（" .. scanned .. " 個）")
+	T.check(#bad == 0, "直接放動物、沒寫理由：" .. table.concat(bad, "、"))
+end)

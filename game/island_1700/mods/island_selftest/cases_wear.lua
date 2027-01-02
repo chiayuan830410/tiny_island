@@ -242,7 +242,7 @@ case("打獵磨兵器：每揮中一下磨一次；舊的那把碎了接著用�
 	local st = T.actor(p, { { name = sword, count = 1 }, { name = sword, count = 1, used = W[sword].life - 2 } })
 	T.sleep(1)
 	local def = island_animals.SPECIES.buffalo
-	local cow = island_animals.spawn_at("buffalo", vector.offset(p, 2, 0.5, 0), 1)
+	local cow = T.animal("buffalo", vector.offset(p, 2, 0.5, 0))
 	T.check(cow, "水牛放得上去")
 	-- 幾下倒、幾下死由受傷模型算（打中哪裡是固定種子的亂數），從回報裡讀。
 	-- 「打到倒下」打到牠倒了就停：倒了可能還沒死（SPEC §4.3 攻擊：「牠倒在地上不動了」），要不要再打是他的事，

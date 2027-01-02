@@ -258,7 +258,7 @@ case("看過的動物走出視線後還記得在哪；竹竿能當柴生火", fu
 	local g = T.flat(140, -550)
 	clear_animals(g)
 	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 } })
-	local pig = island_animals.spawn_at("pig", vector.offset(g, 5, 0.5, 0), 1)
+	local pig = T.animal("pig", vector.offset(g, 5, 0.5, 0))
 	T.sleep(1)
 	local snap = island_actors.snapshot(st)
 	T.check(txt(snap["看到"]):find("豬", 1, true), "看得到豬：" .. txt(snap["看到"]))
@@ -787,7 +787,7 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	local mate = T.actor(at(-8, 0, -2), {}, { name = "丁某" })
 	local stranger = T.actor(at(-8, 0, 6), {})
 	st.known[mate.id] = "丁某"
-	local pig = island_animals.spawn_at("pig", at(8, 0.5, -6), 1)
+	local pig = T.animal("pig", at(8, 0.5, -6))
 	T.sleep(1)
 
 	-- 下 walk 之後只看世界安排他往哪裡走（不等走完）：目的地在那樣東西旁邊、或比出發時近得多；
@@ -859,5 +859,41 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	every_line("遠處", function() return st.far_at end, "走遠了：")
 	island_weather.force = nil
 	T.remove(stranger)
+	T.remove(st)
+end)
+
+-- 上一案曾經偶發「場景裡的東西看得到（豬）」失敗（2027-01-02，限 0.2 顆 CPU 跑 5 次 1 次）：豬是直接放出來的，
+-- 放出來之後案例只等一秒真實時間，測試的倍速下就是 360 模擬秒以上，機器一忙一步還更長，豬的前一兩次閒晃決定
+-- （第一次擲在放出來後 0–360 模擬秒，之後每隔 360–1008）都落在裡面，往北走開二十公尺、走出平台掉到坡下，人就看不到了。
+-- 這裡把「那一步裡已經往北走了兩段」排成必然：直接放出來的就看不到了；經 T.animal 放的，之後過多久都站在原地
+local WANDER_TWO_LATEST_S = 360 + 1008 -- island_animals 的 WANDER_EVERY_S：放出來後第一次、第二次閒晃決定最晚在這時候（模擬秒）
+case("測試的前提：直接放出來的豬在那一步裡自己往北走兩段、走出平台就看不到；經 T.animal 放的過多久都站在原地、看得到", function()
+	core.set_timeofday(0.5)
+	T.fine_weather()
+	local g = T.flat(-200, 230, 16)
+	clear_animals(g)
+	local st = T.actor(g, {}, { name = "丙某" })
+	local at = vector.offset(g, 8, 0.5, -6) -- 跟上一案同一個地方；北邊十公尺就是平台邊，外面的地低三公尺
+	local function sees_pig()
+		return txt(island_actors.snapshot(st)["看到"]):find("豬", 1, true) ~= nil
+	end
+	-- 舊的做法：直接放出來。牠在那一步裡決定了往北走、接連兩段（一段最長 14 模擬秒）
+	local old = island_animals.spawn_at("pig", at, 1) -- 不經 T.animal：要重現的就是直接放出來的樣子
+	old._timer, old._dir, old._bout = 1e9, { x = 0, y = 0, z = -1 }, 28
+	T.sleep(1)
+	local op = old.object:get_pos()
+	T.check(op and op.z < g.z - 16, "直接放出來：走出了平台北邊（現在 " .. (op and core.pos_to_string(vector.round(vector.subtract(op, g))) or "不見了") .. "）")
+	T.check(not sees_pig(), "直接放出來：走出平台之後快照裡就沒有豬了")
+	island_animals.remove(old)
+	-- 新的做法：經 T.animal。等的比兩次閒晃決定最晚的時候還久，牠一步都沒自己走
+	local pig = T.animal("pig", at)
+	local p0 = pig.object:get_pos()
+	T.pass(WANDER_TWO_LATEST_S + 600)
+	local p1 = pig.object:get_pos()
+	T.check(p1 and math.sqrt((p1.x - p0.x) ^ 2 + (p1.z - p0.z) ^ 2) < 0.5,
+		"經 T.animal 放的：站在原地（" .. (p1 and core.pos_to_string(vector.round(vector.subtract(p1, g))) or "不見了") .. "）")
+	T.check(sees_pig(), "經 T.animal 放的：快照裡看得到豬")
+	island_animals.remove(pig)
+	island_weather.force = nil
 	T.remove(st)
 end)

@@ -169,12 +169,10 @@ case("動物：大的遠遠認得出是哪一種，草裡的小動物只知道�
 	clear_animals(g)
 	local st = T.actor(vector.offset(g, -20, 0, 0), {})
 	-- 兩隻都放在離人 30、40 公尺的地方（不在人鎖住的那一圈裡）；那一塊不在記憶體的話放不上去
-	local buffalo = island_animals.spawn_at("buffalo", T.keep(vector.offset(g, 20, 0.5, 0)), 1)
-	local lizard = island_animals.spawn_at("lizard", T.keep(vector.offset(g, -20, 0.5, 30)), 1)
+	-- 量的是這兩個距離：等的這一秒真實時間就是好幾分鐘模擬時間，T.animal 放出來就站住，不會自己閒晃開好幾公尺
+	local buffalo = T.animal("buffalo", T.keep(vector.offset(g, 20, 0.5, 0)))
+	local lizard = T.animal("lizard", T.keep(vector.offset(g, -20, 0.5, 30)))
 	T.check(buffalo and lizard, "水牛和蜥蜴放得上去")
-	-- 量的是這兩個距離：等的這一秒真實時間就是好幾分鐘模擬時間，白天牠們會閒晃開好幾公尺
-	T.still(buffalo)
-	T.still(lizard)
 	T.sleep(1)
 	local s = seen(st)
 	T.check(s:find("水牛", 1, true), "四十公尺外的水牛認得出來：" .. s)

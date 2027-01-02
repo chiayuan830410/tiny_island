@@ -218,7 +218,7 @@ case("人與動物：火燒到身邊會燙傷、手上的事停下來、快照�
 	local st = T.actor(vector.offset(g, -3, 0, 0), {})
 	core.set_timeofday(0.5) -- 豬白天才動
 	local fire_at = vector.offset(g, -1, 0, 0)
-	local pig = island_animals.spawn_at("pig", vector.offset(g, 2, 0.5, 2), 1)
+	local pig = T.animal("pig", vector.offset(g, 2, 0.5, 2))
 	local pig_d0 = vector.distance(pig.object:get_pos(), fire_at)
 	island_actors.apply_intent(st, { action = "rest" })
 	island_fire.ignite(fire_at)
