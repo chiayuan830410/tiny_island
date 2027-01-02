@@ -249,6 +249,21 @@ case("工具磨損表：每一列都是真的物品、單位和數字齊全；�
 		"鐵頭看得出用了多少")
 end)
 
+case("柄差一點點用滿就算斷：鐵頭的用量可能停在一支柄整數倍底下一點點，不超過 handle_break_slack", function()
+	-- wear 組「柄斷了剩下鐵頭」曾偶發得到 29999.999986473：砍樹照每一小步的模擬秒磨，
+	-- 最後一步剛好落在柄的容差裡，柄斷了、鐵頭的 used 卻還差 1.35e-5 分鐘才到兩支柄
+	local axe = "island_items:axe"
+	local L = island_items.WEAR[axe].handle.life
+	local eps = island_items.HANDLE_BREAK_EPS
+	local used, part, left = island_items.wear_step(axe, 2 * L - 10, 10 - 0.9 * eps * L)
+	T.eq(part, "handle", "差不到容差：柄斷了")
+	T.check(left[1].used < 2 * L, "鐵頭的用量在整數倍底下（" .. left[1].used .. "）")
+	T.check(left[1].used >= 2 * L - island_items.handle_break_slack(axe), "差不超過 handle_break_slack（" .. left[1].used .. "）")
+	-- 差得比容差多：柄還沒斷
+	used, part = island_items.wear_step(axe, 2 * L - 10, 10 - 1.1 * eps * L)
+	T.eq(part, nil, "差超過容差：柄還在")
+end)
+
 case("工具壞了留下什麼：柄先斷剩下鐵頭和斷柄；鐵頭用到底剩廢鐵；石器剩木柄；火石剩火鐮；沒有東西留下的照實", function()
 	local W = island_items.WEAR
 	local axe, hoe = "island_items:axe", "island_items:hoe"
