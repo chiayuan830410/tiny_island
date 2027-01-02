@@ -149,6 +149,17 @@ island_items.FURNISHING_RECIPES = {
 	{ id = "oil_lamp", zh = "油燈", also = { "石燈", "燈" }, product = "island_nodes:oil_lamp", count = 1,
 		ingredients = { ["island_items:stone"] = 2, ["island_items:fiber"] = 1 }, mins = 120,
 		salvage = {} },
+	-- 火藥包、火藥桶、爆竹（SPEC §3.5.1「火藥與鳥槍」；D68）：成品是構件，配方要趕在算拆除得回之前進表。
+	-- 整個拿得起來，不拆；salvage 空的跟火把同一條。份數【遊戲簡化】，不寫怎麼裝、怎麼封
+	{ id = "powder_pack", zh = "裝火藥包", also = { "火藥包" }, product = "island_nodes:powder_pack", count = 1,
+		ingredients = { ["island_items:gunpowder"] = 2, ["island_items:bamboo_tube_empty"] = 1, ["island_items:matchcord"] = 1 },
+		mins = 10, salvage = {} },
+	{ id = "powder_barrel", zh = "裝火藥桶", also = { "火藥桶" }, product = "island_nodes:powder_barrel", count = 1,
+		ingredients = { ["island_items:gunpowder"] = 4, ["island_items:clay_jar"] = 1, ["island_items:matchcord"] = 1 },
+		mins = 10, salvage = {} },
+	{ id = "firecracker", zh = "做爆竹", also = { "爆竹", "煙火" }, product = "island_nodes:firecracker", count = 1,
+		ingredients = { ["island_items:gunpowder"] = 1, ["island_items:bamboo_tube_empty"] = 1, ["island_items:matchcord"] = 1 },
+		mins = 10, salvage = {} },
 	-- 花生炒過、在臼裡搗爛、加熱擠出油【假設：簡化成一步；現實是炒、搗、蒸、榨四道】
 	{ id = "peanut_oil", zh = "花生油", also = { "榨油", "燈油", "榨花生油" }, product = "island_items:peanut_oil", count = 1,
 		ingredients = { ["island_items:peanut"] = 1 }, tool_group = "mortar", mins = 120,

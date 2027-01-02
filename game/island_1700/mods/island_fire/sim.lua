@@ -173,6 +173,30 @@ local function grid_remove(self, h, cell)
 	end
 end
 
+-- 已經在燒的格子改燒另一種燃料。掉在地上的爆竹擺回正在燒的站立格時用：
+-- 從這一刻起照新燃料燒完；舊的 OUT 對不上新的 cell.out，變成空操作。
+-- 延燒、再延燒跟這一格剛被點著同一套，不然竹構件會沿用草剩下的秒數
+function S:reburn(cell, f, was)
+	local F = FUELS[f]
+	if not F then
+		return
+	end
+	local t = self.now_hint or cell.t0
+	cell.f = f
+	cell.was = was
+	cell.p2 = 0
+	cell.t0 = t
+	cell.n = 0
+	cell.out = t + F.burn_s
+	self:push({ t = cell.out, k = OUT, x = cell.x, y = cell.y, z = cell.z })
+	if F.burn_s > CFG.respark_s then
+		self:push({ t = t + CFG.respark_s, k = RESPARK, x = cell.x, y = cell.y, z = cell.z })
+	end
+	if not self:first_spread(cell) then
+		self:wait({ t = t, k = SPREAD, x = cell.x, y = cell.y, z = cell.z, first = true })
+	end
+end
+
 -- 讀檔時把一格放回登記表（不再引燃旁邊：那在它著火的當下已經算過）
 function S:restore(cell)
 	local h = hash(cell.x, cell.y, cell.z)
@@ -223,6 +247,14 @@ local function handle(self, e)
 		grid_add(self, h, cell)
 		self.stats.ignited = self.stats.ignited + 1
 		w.on_ignite(cell)
+		-- 火藥包、火藥桶點著就炸完：不留在登記表、不引燃旁邊（SPEC §3.5.1：這一炸不生火）
+		if cell.spent then
+			if self.cells[h] == cell then
+				self.cells[h] = nil
+				grid_remove(self, h, cell)
+			end
+			return true
+		end
 		if F.burn_s > CFG.respark_s then
 			self:push({ t = e.t + CFG.respark_s, k = RESPARK, x = e.x, y = e.y, z = e.z })
 		end

@@ -164,4 +164,7 @@ island_items.ICON_PENDING = {
 	["island_nodes:tile_roof"] = true, -- 瓦頂（構件，沒有縮圖）
 	["island_nodes:torch"] = true, -- 火把（構件，沒有縮圖）
 	["island_nodes:wooden_chest"] = true, -- 木箱（構件，沒有縮圖）
+	["island_nodes:powder_pack"] = true, -- 火藥包（構件，沒有縮圖）
+	["island_nodes:powder_barrel"] = true, -- 火藥桶（構件，沒有縮圖）
+	["island_nodes:firecracker"] = true, -- 爆竹（構件，沒有縮圖）
 }

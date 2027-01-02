@@ -1466,6 +1466,152 @@ local function light_lamp(st, q, lamp_t, at)
 	end }
 end
 
+-- 火繩、火藥包、火藥桶、爆竹（SPEC §3.5.1「火藥與鳥槍」）。target 寫的那一樣是不是這幾種，
+-- 照 island_items.POWDER_FIRE 的物品、方塊 id 查（D70：對象是編號，是什麼由編號查得到），不看叫法。
+-- 火繩的物品 id 讀 POWDER_FIRE，不在這裡另寫一份名字
+local MATCHCORD, MATCHCORD_LIT = island_items.POWDER_FIRE[1].items[1], island_items.POWDER_FIRE[1].items[2]
+local CORD_ITEM, POWDER_ROW = {}, {}
+for _, row in ipairs(island_items.POWDER_FIRE) do
+	for _, id in ipairs(row.items or {}) do
+		CORD_ITEM[id] = true
+	end
+	if row.node then
+		POWDER_ROW[row.node] = row
+	end
+end
+local function is_cord(thing)
+	return CORD_ITEM[item_of(thing) or ""] == true
+end
+
+-- 點引信花的時間跟身邊有火時引火同一條：讀取火表，不另抄一份
+local function fuse_mins()
+	for _, ig in ipairs(island_items.IGNITERS) do
+		if ig.near_fire then
+			return ig.mins
+		end
+	end
+end
+
+-- 點身上的火繩：target＝身上那一行火繩；with＝取火的東西（跟點火把同一套取火表）
+local function light_cord(st, q, cord_t)
+	if not q:on_me(cord_t) then
+		return q:fail()
+	end
+	if item_of(cord_t) == MATCHCORD_LIT then
+		st.wake = "火繩已經點著了"
+		st.act = { kind = "idle" }
+		return
+	end
+	local got = with_roles(q, { KINDLE_ROLES[1], KINDLE_ROLES[2], KINDLE_ROLES[3] })
+	if not got then
+		return q:fail()
+	end
+	local ig = kindle_plan(q, got)
+	if not ig then
+		return q:fail()
+	end
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = ig.mins * 60, hand = ig.item,
+		done = function(st2)
+			local cord = Rf.entry(st2, cord_t)
+			if not cord then
+				st2.wake = "身上沒有火繩了"
+				return
+			end
+			local lit, why = island_actors.kindle(st2, got)
+			if not lit then
+				st2.wake = "火繩沒點著：" .. why
+				return
+			end
+			swap_entry(st2, cord, MATCHCORD_LIT)
+			st2.wake = "把火繩點著了"
+		end }
+end
+
+-- 點擺著的火藥包、火藥桶、爆竹：target＝擺著的那一個；with＝身上點著的火繩那一行。
+-- 火繩沒點著＝照實講，什麼也不做
+local function light_fuse(st, q, at, node)
+	local row = POWDER_ROW[node]
+	local got = with_roles(q, { { id = "cord", zh = "火繩", is = is_cord } })
+	if not got then
+		return q:fail()
+	end
+	if not q:on_me(got.cord) then
+		return q:fail()
+	end
+	if item_of(got.cord) ~= MATCHCORD_LIT then
+		st.wake = "火繩沒點著"
+		st.act = { kind = "idle" }
+		return
+	end
+	local blast_zh = row.zh
+	st.act = { kind = "busy", effort = island_actors.EFFORT.start_fire, left = fuse_mins() * 60, done = function(st2)
+		if core.get_node(at).name ~= node then
+			st2.wake = blast_zh .. "不在那裡了"
+			return
+		end
+		-- 點著的火繩不扣。這一版 start_fire 做完＝引信燒完，沒有另外的倒數
+		if not Rf.entry(st2, got.cord) then
+			st2.wake = "火繩沒點著"
+			return
+		end
+		local def = core.registered_nodes[node]
+		core.remove_node(at)
+		if def._bang then
+			island_actors.see_lit(st2, blast_zh)
+			island_actors.hear_bang(at, island_items.RANGED["island_items:matchlock"].hear_m, "一聲爆竹響", st2)
+			if st2.act.kind ~= "down" and not st2.dead then
+				st2.wake = "爆竹響了一聲"
+			end
+			return
+		end
+		island_actors.detonate(st2, at, def._blast_j)
+		if st2.act.kind ~= "down" and not st2.dead then
+			st2.wake = blast_zh .. "炸了"
+		end
+	end }
+end
+
+-- 點著的那一件換回沒點著的（淋雨；不是角色選的東西，照種類換）：還是那一件，磨損與編號跟著走
+local function douse_one(st)
+	local got = island_actors.take_units(st, MATCHCORD_LIT, 1)
+	if got then
+		island_actors.add_to_held(st, MATCHCORD, 1, got[1].used, got[1].hw, got[1].no)
+	end
+	return got ~= nil
+end
+
+-- 點著的火繩淋到雨、頭上沒有遮蔽就滅，跟火把一樣（SPEC §3.5.1）。這一期不計它自己燒完
+function island_actors.douse_held_matchcord(st, pos)
+	if not island_weather or not island_nodes.LAMP then
+		return
+	end
+	if island_weather.rain_rate() < island_nodes.LAMP.douse_mm_h or island_weather.sheltered(pos) then
+		return
+	end
+	while island_actors.holds(st, MATCHCORD_LIT) and douse_one(st) do
+	end
+end
+
+-- 掉在地上、人死了掉在地上的點著的火繩：淋雨沒遮蔽就滅。放在容器裡的不是地上的東西，不算淋到
+function island_actors.douse_dropped_matchcord()
+	if not island_weather or not island_nodes.LAMP then
+		return
+	end
+	if island_weather.rain_rate() < island_nodes.LAMP.douse_mm_h then
+		return
+	end
+	for _, ent in pairs(core.luaentities) do
+		if ent.name == "__builtin:item" and ent.itemstring and ent.itemstring ~= "" then
+			local name, count, used, hw = island_items.parse_stack(ent.itemstring)
+			local pos = name == MATCHCORD_LIT and ent.object:get_pos()
+			if pos and not island_weather.sheltered(pos) then
+				ent.object:remove()
+				island_items.drop(pos, MATCHCORD, count or 1, used, hw)
+			end
+		end
+	end
+end
+
 -- 一格地擺不擺得下東西、撐不撐得住（放置、就地砌、生營火共用；SPEC §4.5）。part＝要擺的是哪一種方塊（可省）。
 -- 不行＝false（q.err 是回報句：那一格有什麼、上面不夠高、沒有支撐）
 local cell_ok -- 定義在下面「建造」一節
@@ -1481,6 +1627,10 @@ island_actors.ACT.start_fire = function(st, intent)
 	end
 	local at, hearth
 	if site then
+		-- 身上那一行火繩：點的是它（SPEC §3.5.1「火藥與鳥槍」）
+		if CORD_ITEM[item_of(site) or ""] then
+			return light_cord(st, q, site)
+		end
 		local p, name, def = node_of(site)
 		if not p then
 			return q:wrong(site) -- 拿在身上的火把、不是一格東西的
@@ -1488,7 +1638,9 @@ island_actors.ACT.start_fire = function(st, intent)
 		if not q:reach(site) then
 			return q:fail()
 		end
-		if core.get_item_group(name, "lamp") > 0 then
+		if POWDER_ROW[name] then
+			return light_fuse(st, q, p, name)
+		elseif core.get_item_group(name, "lamp") > 0 then
 			return q:fact(site, "已經點著了")
 		elseif core.get_item_group(name, "fire") > 0 then
 			return q:fact(site, "已經燒著火了")
@@ -2247,8 +2399,24 @@ island_actors.ACT.place = function(st, intent)
 		end
 		if take_n(st2, Rf.entry(st2, t), 1) then
 			core.set_node(at, { name = node_name })
-			st2.wake = "把" .. zh .. "安好了" .. Rf.say.now_at(at, Rf.built_no(at))
-			island_actors.log_event(st2, "放了" .. zh)
+			-- 擺下去的當下周圍已有火焰：火藥包、火藥桶立刻炸（SPEC §3.5.1）
+			local placed = core.registered_nodes[node_name]
+			local blasted = false
+			if placed and placed._blast_j and island_fire and island_fire.maybe_blast_placed then
+				blasted = island_fire.maybe_blast_placed(at)
+			end
+			if blasted then
+				-- 回報只講發生的事：東西已經炸了，不能再說安好了。倒下或死了時，這一炸留下的句子不要蓋掉
+				if not st2.dead and st2.act.kind ~= "down" then
+					if not (st2.wake or ""):find("炸", 1, true) then
+						st2.wake = zh .. "炸了"
+					end
+				end
+				island_actors.log_event(st2, zh .. "炸了")
+			else
+				st2.wake = "把" .. zh .. "安好了" .. Rf.say.now_at(at, Rf.built_no(at))
+				island_actors.log_event(st2, "放了" .. zh)
+			end
 		else
 			st2.wake = Rf.say.gone(t, q:undone_zh())
 		end

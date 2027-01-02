@@ -241,6 +241,8 @@ core.register_globalstep(function()
 	for _, st in pairs(actors) do
 		island_actors.body(st)
 	end
+	-- 掉在地上的點著的火繩不是角色，淋雨要另外看；放在容器裡的不是地上的東西（SPEC §3.5.1）
+	island_actors.douse_dropped_matchcord()
 end)
 
 function island_actors.get(id)
@@ -665,6 +667,8 @@ function island_actors.step(st, dt, real_dt, first)
 	end
 	st.last_pos = pos -- 實體萬一被引擎收走，從這裡接回來（island_actors.body）
 	st.last_yaw = obj:get_yaw()
+	-- 點著的火繩淋雨就滅（跟火把同一條遮蔽；SPEC §3.5.1）。閒著也要看，不然雨下了火繩還點著
+	island_actors.douse_held_matchcord(st, pos)
 
 	-- 人在水裡（SPEC §4.1）：泡到哪、踩不踩得到底、憋氣與溺水
 	local function is_liquid(dy)

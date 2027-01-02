@@ -692,3 +692,450 @@ case("鏢槍：with 寫鏢槍＝站在原地擲出去，擲一支少一支；擲
 	T.remove(a)
 	T.remove(b)
 end)
+
+-- ------------------------------------------------------------------
+-- 火藥與鳥槍（SPEC §3.5.1「火藥與鳥槍」；D66、D67、D68）
+-- ------------------------------------------------------------------
+case("放槍：with 寫火繩槍＝站在原地放、不追；缺火藥、火繩沒點著都不放；射中是刺傷；彈丸不掉在地上；淋雨不能放", function()
+	local GUN, POWDER, SHOT, CORD, LIT = "island_items:matchlock", "island_items:gunpowder",
+		"island_items:shot_iron", "island_items:matchcord", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	-- 一公尺外放槍幾乎必中，這一案不靠運氣。乙某穿鐵甲鐵盔，打中也不先死，記得才核對得了
+	local I = "island_items:"
+	local g, a, b = pair(230, 200, 1, { { name = GUN, count = 1 } },
+		{ { name = I .. "iron_helmet", count = 1 }, { name = I .. "iron_armor", count = 1 } })
+	T.eq(T.intent(b, { action = "put_on", target = "鐵盔" }, 300), "戴上了鐵盔", "乙某戴上鐵盔")
+	T.eq(T.intent(b, { action = "put_on", target = "鐵甲" }, 300), "穿上了鐵甲", "乙某穿上鐵甲")
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "身上沒有彈丸，沒放", "有槍沒彈丸")
+	a.held[#a.held + 1] = { name = SHOT, count = 3 }
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "身上沒有火藥，沒放", "沒有火藥")
+	a.held[#a.held + 1] = { name = POWDER, count = 3 }
+	a.held[#a.held + 1] = { name = CORD, count = 1 }
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "火繩沒點著，沒放", "火繩沒點著")
+	a.held[#a.held] = { name = LIT, count = 1 }
+	-- 淋雨、火繩還點著：attack 裝填要 20 秒，會跟熄滅那一步搶，所以直接叫放槍用的同一條檢查
+	island_weather.force = { rate = 5, temp = 20, wind = 0 }
+	T.eq(T.count(a, LIT), 1, "淋雨當下火繩還點著")
+	T.eq(island_actors.gun_lack(a, island_items.RANGED[GUN], island_actors.pos_of(a), true),
+		"淋著雨，火繩點不著，沒放", "火繩還點著時淋雨不能放")
+	T.eq(T.count(a, POWDER), 3, "淋雨沒扣火藥")
+	T.eq(T.count(a, SHOT), 3, "淋雨沒扣彈丸")
+	-- 淋雨：先讓手上的火繩照平常的順序滅掉，再放；不跟熄滅那一步搶
+	T.wait(function()
+		return T.count(a, LIT) == 0 and T.count(a, CORD) == 1
+	end, 10, "淋雨後手上的火繩滅了")
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 30), "火繩沒點著，沒放", "淋雨後火繩已滅，不能放")
+	T.eq(T.count(a, POWDER), 3, "淋雨沒扣火藥")
+	T.eq(T.count(a, SHOT), 3, "淋雨沒扣彈丸")
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	a.held[#a.held] = { name = LIT, count = 1 }
+	local p0 = island_actors.pos_of(a)
+	local said = T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 90)
+	T.check(said:find("^用火繩槍放了乙某 1 發，打中"), "放槍的人的回報要打中：" .. tostring(said))
+	T.check(not said:find("放中", 1, true), "不寫放中：" .. tostring(said))
+	T.check(vector.distance(p0, island_actors.pos_of(a)) < 0.5, "站在原地放，沒有追上去")
+	T.eq(T.count(a, POWDER), 2, "用掉一份火藥")
+	T.eq(T.count(a, SHOT), 2, "用掉一顆彈丸")
+	T.eq(T.count(a, LIT), 1, "點著的火繩還在")
+	T.eq(on_ground(g, SHOT), 0, "彈丸不掉在地上")
+	T.check(#wounds(b) >= 1 and wounds(b)[1].kind == "stab", "打中是刺傷")
+	-- 記得裡要有被誰用火繩槍打中；沒寫這一條這一案就失敗，不因為人死了就跳過
+	T.check(not b.dead, "這一槍要留下記得，人不能先死：" .. tostring(b.dead))
+	T.check(txt(b.memory):find("被甲某用火繩槍打中", 1, true), "被打的人知道是誰、用什麼：" .. txt(b.memory))
+	T.eq(island_actors.entry_by_name(a, GUN).used, 1, "槍用了一次")
+	island_weather.force = nil
+	T.remove(a)
+	T.remove(b)
+end)
+
+case("兩把槍都在身上：with 寫鳥槍＝火繩槍", function()
+	local GUN, QUARTZ, POWDER, SHOT, LIT, QZ = "island_items:matchlock", "island_items:quartz_musket",
+		"island_items:gunpowder", "island_items:shot_iron", "island_items:matchcord_lit", "island_items:quartz"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g, a, b = pair(250, 200, 1, {
+		{ name = GUN, count = 1 }, { name = QUARTZ, count = 1 }, { name = POWDER, count = 2 },
+		{ name = SHOT, count = 2 }, { name = LIT, count = 1 }, { name = QZ, count = 1 },
+	})
+	local said = T.intent(a, { action = "attack", target = "乙某", with = "鳥槍" }, 90)
+	T.check(said:find("^用火繩槍放了乙某 1 發，打中"), "鳥槍認成火繩槍：" .. tostring(said))
+	T.eq(island_actors.entry_by_name(a, GUN).used, 1, "用的是火繩槍")
+	T.check(not island_actors.entry_by_name(a, QUARTZ).used, "石英鳥槍沒動")
+	T.remove(a)
+	T.remove(b)
+	island_weather.force = nil
+end)
+
+case("石英鳥槍：乾天要石英才放得出去；一公尺外打中是刺傷", function()
+	local QUARTZ, POWDER, SHOT, QZ = "island_items:quartz_musket", "island_items:gunpowder",
+		"island_items:shot_iron", "island_items:quartz"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g, a, b = pair(270, 200, 1, { { name = QUARTZ, count = 1 }, { name = POWDER, count = 2 },
+		{ name = SHOT, count = 2 } })
+	T.eq(T.intent(a, { action = "attack", target = "乙某", with = "石英鳥槍" }, 30), "身上沒有石英，沒放", "沒有石英")
+	a.held[#a.held + 1] = { name = QZ, count = 1 }
+	local said = T.intent(a, { action = "attack", target = "乙某", with = "石英鳥槍" }, 90)
+	T.check(said:find("^用石英鳥槍放了乙某 1 發，打中"), "石英鳥槍的回報：" .. tostring(said))
+	T.check(#wounds(b) >= 1 and wounds(b)[1].kind == "stab", "打中是刺傷")
+	T.eq(T.count(a, QZ), 1, "石英不扣")
+	T.remove(a)
+	T.remove(b)
+	island_weather.force = nil
+end)
+
+case("點火繩：身邊有火＝把火繩點著；對象寫火繩槍不會去點火繩", function()
+	local CORD, LIT, GUN = "island_items:matchcord", "island_items:matchcord_lit", "island_items:matchlock"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(160, 220, 8)
+	clear_animals(g)
+	local st = T.actor(g, { { name = CORD, count = 1 }, { name = GUN, count = 1 } })
+	core.set_node(vector.offset(g, 1, 0, 0), { name = "island_nodes:campfire" })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "start_fire", target = "火繩" }, 120), "把火繩點著了", "點火繩")
+	T.eq(T.count(st, LIT), 1, "火繩點著了")
+	T.eq(T.count(st, CORD), 0, "沒點著的火繩換成點著的")
+	-- 火繩槍不是點火繩的對象
+	st.held = { { name = CORD, count = 1 }, { name = GUN, count = 1 } }
+	local said = T.intent(st, { action = "start_fire", target = "火繩槍" }, 40)
+	T.check(said ~= "把火繩點著了", "寫火繩槍不會點火繩：" .. tostring(said))
+	T.eq(T.count(st, CORD), 1, "火繩還是沒點著的")
+	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
+	core.remove_node(vector.offset(g, 1, 0, 0))
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("淋雨：拿在手上、掉在地上的點著的火繩都會滅", function()
+	local CORD, LIT = "island_items:matchcord", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(180, 220, 8)
+	clear_animals(g)
+	local st = T.actor(g, { { name = LIT, count = 1 } })
+	island_weather.force = { rate = 5, temp = 20, wind = 0 }
+	T.wait(function()
+		return T.count(st, LIT) == 0 and T.count(st, CORD) == 1
+	end, 10, "手上的點著的火繩淋雨滅了")
+	island_items.drop(vector.offset(g, 1, 0.5, 0), LIT, 1)
+	T.wait(function()
+		return on_ground(g, LIT) == 0 and on_ground(g, CORD) >= 1
+	end, 10, "掉在地上的點著的火繩淋雨滅了")
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("槍響：看得到放槍的人＝知道是誰；看不到的人在聽得到的距離內只聽到方向", function()
+	local GUN, POWDER, SHOT, LIT = "island_items:matchlock", "island_items:gunpowder",
+		"island_items:shot_iron", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	core.set_timeofday(0.5)
+	local g = T.flat(200, 240, 50)
+	clear_animals(g)
+	local a = T.actor(g, { { name = GUN, count = 1 }, { name = POWDER, count = 2 },
+		{ name = SHOT, count = 2 }, { name = LIT, count = 1 } }, { name = "甲某" })
+	local b = T.actor(vector.offset(g, 1, 0, 0), {}, { name = "乙某" })
+	local seer = T.actor(vector.offset(g, 0, 0, 6), {}, { name = "丙某" })
+	-- 隔牆：聽得到、看不到
+	local wall_z = 20
+	for dx = -2, 2 do
+		core.set_node(vector.offset(g, dx, 0, wall_z), { name = "island_nodes:plank_wall" })
+		core.set_node(vector.offset(g, dx, 1, wall_z), { name = "island_nodes:plank_wall" })
+	end
+	local hearer = T.actor(vector.offset(g, 0, 0, 40), {}, { name = "丁某" })
+	a.known[b.id], b.known[a.id] = b.name, a.name
+	seer.known[a.id], seer.known[b.id] = a.name, b.name
+	hearer.known[a.id] = a.name
+	T.sleep(1)
+	T.check(island_actors.sees_person(seer, island_actors.pos_of(seer), a, island_actors.pos_of(a),
+		island_actors.sight_cond()), "丙某看得到甲某")
+	T.check(not island_actors.sees_person(hearer, island_actors.pos_of(hearer), a, island_actors.pos_of(a),
+		island_actors.sight_cond()), "丁某隔牆看不到甲某")
+	local said = T.intent(a, { action = "attack", target = "乙某", with = "火繩槍" }, 90)
+	T.check(said:find("^用火繩槍放了乙某 1 發，打中"), "放槍：" .. tostring(said))
+	T.check(txt(seer.memory):find("看到甲某用火繩槍放乙某", 1, true),
+		"看得到的人知道是誰：" .. txt(seer.memory))
+	T.check(hearer.heard and txt(hearer.heard):find("一聲槍響", 1, true), "看不到的人聽到槍響：" .. txt(hearer.heard))
+	T.check(not txt(hearer.memory):find("甲某", 1, true), "聽的人不知道是誰：" .. txt(hearer.memory))
+	T.check(vector.distance(island_actors.pos_of(hearer), island_actors.pos_of(a)) < 200, "聽的人在 200 m 內")
+	T.remove(a)
+	T.remove(b)
+	T.remove(seer)
+	T.remove(hearer)
+	island_weather.force = nil
+end)
+
+case("火藥桶：點引信炸了是鈍傷；穿著的護甲照常擋", function()
+	local BARREL, LIT = "island_nodes:powder_barrel", "island_items:matchcord_lit"
+	local I = "island_items:"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(180, 240, 8)
+	clear_animals(g)
+	-- 五處都穿上，炸到哪裡都不靠運氣
+	local st = T.actor(g, { { name = BARREL, count = 1 }, { name = LIT, count = 1 },
+		{ name = I .. "iron_helmet", count = 1 }, { name = I .. "iron_armor", count = 1 },
+		{ name = I .. "leather_bracers", count = 1 }, { name = I .. "leather_trousers", count = 1 },
+		{ name = I .. "leather_boots", count = 1 } })
+	T.eq(T.intent(st, { action = "put_on", target = "鐵盔" }, 300), "戴上了鐵盔", "戴上鐵盔")
+	T.eq(T.intent(st, { action = "put_on", target = "鐵甲" }, 300), "穿上了鐵甲", "穿上鐵甲")
+	T.eq(T.intent(st, { action = "put_on", target = "護臂" }, 300), "戴上了護臂", "戴上護臂")
+	T.eq(T.intent(st, { action = "put_on", target = "皮褲" }, 300), "穿上了皮褲", "穿上皮褲")
+	T.eq(T.intent(st, { action = "put_on", target = "皮靴" }, 300), "穿上了皮靴", "穿上皮靴")
+	T.eq(T.intent(st, { action = "place", target = "火藥桶 北邊" }, 40), "把火藥桶安好了", "火藥桶擺在北邊")
+	local ppos = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+	T.eq(T.intent(st, { action = "start_fire", target = "火藥桶" }, 120), "火藥桶炸了", "點火藥桶")
+	T.eq(core.get_node(ppos).name, "air", "炸了就沒了")
+	T.check(#wounds(st) >= 1 and wounds(st)[1].kind == "blunt", "炸到是鈍傷")
+	local worn = 0
+	for _, it in ipairs(st.held) do
+		if island_items.WEARABLE[it.name] and (it.used or 0) > 0 then
+			worn = worn + 1
+		end
+	end
+	T.check(worn >= 1, "護住的那一件磨損了")
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("火藥包炸到動物：走同一個受傷模型", function()
+	local PACK, LIT = "island_nodes:powder_pack", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(200, 260, 8)
+	clear_animals(g)
+	local st = T.actor(g, { { name = PACK, count = 1 }, { name = LIT, count = 1 } })
+	T.eq(T.intent(st, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "擺火藥包")
+	local ppos = vector.offset(vector.round(st.obj:get_pos()), 0, 0, -1)
+	-- 先點引信：水牛早放的話，三百模擬秒會走出七格；炸的規則不改
+	island_actors.apply_intent(st, { action = "start_fire", target = "火藥包" })
+	T.check(st.act.kind ~= "idle", "開始點火藥包：" .. tostring(st.wake))
+	-- 引信一開始就放：三百模擬秒裡水牛會走開。凍住不讓牠走，炸的規則不改
+	local ox = T.animal("buffalo", vector.offset(ppos, 0, 0.5, 0))
+	T.check(ox, "水牛放得上去")
+	T.wait(function()
+		local p = ox.object and ox.object:get_pos()
+		local me = island_actors.pos_of(st)
+		return p and me and math.floor(p.y + 0.51) == math.floor(me.y + 0.51)
+	end, 5, "水牛站穩")
+	local hold = ox.object:get_pos()
+	local me = island_actors.pos_of(st)
+	T.eq(math.floor(hold.y + 0.51), math.floor(me.y + 0.51),
+		("人和動物腳下同一層（人 y=%s 動物 y=%s）"):format(tostring(me.y), tostring(hold.y)))
+	T.wait(function()
+		-- 每一步再按一次：遊蕩計時到了仍不讓牠走出七格
+		if ox.object and ox.object:get_pos() then
+			ox._dir, ox._bout, ox._timer = nil, 0, 1e9
+			ox.object:set_pos(hold)
+		end
+		T.body(st, "點火藥包做到一半")
+		return st.dead or st.act.kind == "idle"
+	end, 120, "點火藥包做完")
+	T.eq(st.wake, "火藥包炸了", "點火藥包")
+	local body = ox.object and island_animals.body_of(ox)
+	T.check(body and body.wounds and #body.wounds >= 1, "旁邊的動物炸到了")
+	T.eq(body.wounds[1].kind, "blunt", "動物也是鈍傷")
+	island_animals.remove(ox)
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("火藥包、爆竹：先擺在地上，再用點著的火繩點；火繩沒點著什麼也不做；爆竹不傷人；火藥包炸到是鈍傷", function()
+	local PACK, CRACKER = "island_nodes:powder_pack", "island_nodes:firecracker"
+	local LIT, CORD = "island_items:matchcord_lit", "island_items:matchcord"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(160, 200, 8)
+	clear_animals(g)
+	local st = T.actor(g, { { name = PACK, count = 1 }, { name = CRACKER, count = 1 }, { name = CORD, count = 1 } })
+	T.sleep(1)
+	T.eq(T.intent(st, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "火藥包擺在北邊")
+	local me = vector.round(st.obj:get_pos())
+	local ppos = vector.offset(me, 0, 0, -1)
+	T.eq(core.get_node(ppos).name, PACK, "那一格是火藥包")
+	T.eq(T.intent(st, { action = "start_fire", target = "火藥包" }, 20), "火繩沒點著", "火繩沒點著")
+	T.eq(core.get_node(ppos).name, PACK, "沒點著：火藥包還在")
+	st.held = { { name = LIT, count = 1 }, { name = CRACKER, count = 1 } }
+	T.eq(T.intent(st, { action = "start_fire", target = "火藥包" }, 120), "火藥包炸了", "點著的火繩點火藥包")
+	T.eq(core.get_node(ppos).name, "air", "炸了就沒了")
+	T.eq(T.count(st, LIT), 1, "點著的火繩不扣")
+	T.check(#wounds(st) >= 1 and wounds(st)[1].kind == "blunt", "點的人在旁邊，炸到是鈍傷")
+	-- 爆竹：同一條路，響一聲、不傷人
+	st.body.wounds = {}
+	T.eq(T.intent(st, { action = "place", target = "爆竹 東邊" }, 40), "把爆竹安好了", "爆竹擺在東邊")
+	local cpos = vector.offset(vector.round(st.obj:get_pos()), 1, 0, 0)
+	T.eq(T.intent(st, { action = "start_fire", target = "爆竹" }, 120), "爆竹響了一聲", "點爆竹")
+	T.eq(core.get_node(cpos).name, "air", "響了就沒了")
+	T.eq(#wounds(st), 0, "爆竹不傷人")
+	T.eq(T.count(st, LIT), 1, "點爆竹也不扣火繩")
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("放槍打動物：看得到放槍的人＝知道是誰", function()
+	local GUN, POWDER, SHOT, LIT = "island_items:matchlock", "island_items:gunpowder",
+		"island_items:shot_iron", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	core.set_timeofday(0.5)
+	local g = T.flat(230, 280, 12)
+	clear_animals(g)
+	local a = T.actor(g, { { name = GUN, count = 1 }, { name = POWDER, count = 2 },
+		{ name = SHOT, count = 2 }, { name = LIT, count = 1 } }, { name = "甲某" })
+	local ox = T.animal("buffalo", vector.offset(g, 1, 0.5, 0))
+	T.check(ox, "水牛放得上去")
+	local seer = T.actor(vector.offset(g, 0, 0, 6), {}, { name = "丙某" })
+	seer.known[a.id] = a.name
+	T.sleep(1)
+	T.check(island_actors.sees_person(seer, island_actors.pos_of(seer), a, island_actors.pos_of(a),
+		island_actors.sight_cond()), "丙某看得到甲某")
+	-- see_did 只在打動物時叫；一公尺外放槍幾乎必中，這一案不靠運氣
+	local said = T.intent(a, { action = "attack", target = "水牛", with = "火繩槍" }, 90)
+	T.check(said:find("^用火繩槍放了水牛 1 發，"), "放槍打動物：" .. tostring(said))
+	T.check(txt(seer.memory):find("看到甲某用火繩槍放水牛", 1, true),
+		"看得到的人知道是誰：" .. txt(seer.memory))
+	if ox.object:get_pos() then
+		island_animals.remove(ox)
+	end
+	T.remove(a)
+	T.remove(seer)
+	island_weather.force = nil
+end)
+
+case("點爆竹：看得到點的人＝知道是誰", function()
+	local CRACKER, LIT = "island_nodes:firecracker", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	core.set_timeofday(0.5)
+	local g = T.flat(250, 280, 12)
+	clear_animals(g)
+	local a = T.actor(g, { { name = CRACKER, count = 1 }, { name = LIT, count = 1 } }, { name = "甲某" })
+	local seer = T.actor(vector.offset(g, 0, 0, 6), {}, { name = "丙某" })
+	seer.known[a.id] = a.name
+	T.sleep(1)
+	T.check(island_actors.sees_person(seer, island_actors.pos_of(seer), a, island_actors.pos_of(a),
+		island_actors.sight_cond()), "丙某看得到甲某")
+	T.eq(T.intent(a, { action = "place", target = "爆竹 北邊" }, 40), "把爆竹安好了", "爆竹擺在北邊")
+	T.eq(T.intent(a, { action = "start_fire", target = "爆竹" }, 120), "爆竹響了一聲", "點爆竹")
+	T.check(txt(seer.memory):find("看到甲某點了爆竹", 1, true),
+		"看得到的人知道是誰：" .. txt(seer.memory))
+	T.remove(a)
+	T.remove(seer)
+	island_weather.force = nil
+end)
+
+case("人死了掉在地上的點著的火繩：淋雨沒遮蔽就滅", function()
+	local CORD, LIT = "island_items:matchcord", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(180, 280, 8)
+	clear_animals(g)
+	-- 地上的東西要有人在附近才在；旁邊站一個人，死的是另一個
+	local watcher = T.actor(vector.offset(g, 3, 0, 0), {})
+	local st = T.actor(g, { { name = LIT, count = 1 } })
+	T.sleep(1)
+	island_actors.die(st, "測試")
+	T.wait(function()
+		return on_ground(g, LIT) >= 1
+	end, 10, "人死了，點著的火繩掉在地上")
+	island_weather.force = { rate = 5, temp = 20, wind = 0 }
+	T.wait(function()
+		return on_ground(g, LIT) == 0 and on_ground(g, CORD) >= 1
+	end, 10, "死了掉在地上的點著的火繩淋雨滅了")
+	island_weather.force = nil
+	T.remove(watcher)
+end)
+
+case("放在容器裡的點著的火繩：淋雨不算淋到", function()
+	local CORD, LIT = "island_items:matchcord", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(200, 300, 8)
+	clear_animals(g)
+	local st = T.actor(vector.offset(g, 3, 0, 0), {})
+	local crate = vector.offset(g, 0, 0, 0)
+	-- 這一案只核對容器裡的東西不算地上的掉落物，不點火
+	island_crate.place(crate, { { name = LIT, count = 1 } })
+	T.eq(island_crate.count(crate, LIT), 1, "點著的火繩在貨箱裡")
+	-- 地上另丟一條：雨真的有下、地上的會滅，貨箱裡的才算對得上
+	island_items.drop(vector.offset(g, 1, 0.5, 0), LIT, 1)
+	T.sleep(1)
+	T.eq(on_ground(g, LIT), 1, "地上另有一條點著的火繩")
+	island_weather.force = { rate = 5, temp = 20, wind = 0 }
+	T.wait(function()
+		return on_ground(g, LIT) == 0 and on_ground(g, CORD) >= 1
+	end, 10, "地上的點著的火繩淋雨滅了")
+	T.eq(island_crate.count(crate, LIT), 1, "貨箱裡的點著的火繩還在")
+	T.eq(island_crate.count(crate, CORD), 0, "貨箱裡沒有被換成沒點著的火繩")
+	core.remove_node(crate)
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("生火對象寫「火」：走平常的生火；寫「枯枝，用火繩引火」：沒點、火繩不點、也不另生營火", function()
+	local CORD, LIT = "island_items:matchcord", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(180, 260, 8)
+	clear_animals(g)
+	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 },
+		{ name = "island_items:branches", count = 2 }, { name = "island_items:deadwood", count = 1 },
+		{ name = CORD, count = 1 } })
+	T.sleep(1)
+	local said = T.intent(st, { action = "start_fire", target = "火" }, 60)
+	T.eq(said, "火生起來了", "對象寫火：" .. tostring(said))
+	T.eq(T.count(st, CORD), 1, "火繩沒被點著")
+	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
+	local fires = #core.find_nodes_in_area(vector.offset(g, -4, -1, -4), vector.offset(g, 4, 2, 4),
+		{ "island_nodes:campfire" })
+	said = T.intent(st, { action = "start_fire", target = "枯枝，用火繩引火" }, 60)
+	T.eq(said, "對象沒寫清楚，沒點", "枯枝用火繩引火：" .. tostring(said))
+	T.eq(T.count(st, CORD), 1, "火繩仍沒點著")
+	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
+	T.eq(#core.find_nodes_in_area(vector.offset(g, -4, -1, -4), vector.offset(g, 4, 2, 4),
+		{ "island_nodes:campfire" }), fires, "沒有另生一堆營火")
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("點火藥包的人自己在範圍內：記得裡不寫被一個陌生人用火藥炸中", function()
+	local PACK, LIT = "island_nodes:powder_pack", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	local g = T.flat(200, 300, 8)
+	clear_animals(g)
+	local st = T.actor(g, { { name = PACK, count = 1 }, { name = LIT, count = 1 } }, { name = "甲某" })
+	T.eq(T.intent(st, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "擺火藥包")
+	T.eq(T.intent(st, { action = "start_fire", target = "火藥包" }, 120), "火藥包炸了", "點火藥包")
+	T.check(#wounds(st) >= 1, "點的人在範圍內，傷照算")
+	T.check(not txt(st.memory):find("被一個陌生人用火藥炸中", 1, true),
+		"點的人記得裡不寫陌生人：" .. txt(st.memory))
+	T.check(not txt(st.memory):find("用火藥炸中", 1, true),
+		"點的人記得裡不寫自己炸中自己：" .. txt(st.memory))
+	island_weather.force = nil
+	T.remove(st)
+end)
+
+case("人點火藥包，炸到另一個人：被炸的人記得裡有用火藥炸中", function()
+	local PACK, LIT = "island_nodes:powder_pack", "island_items:matchcord_lit"
+	island_weather.force = { rate = 0, temp = 20, wind = 0 }
+	core.set_timeofday(0.5)
+	local g = T.flat(230, 320, 10)
+	clear_animals(g)
+	local a = T.actor(g, { { name = PACK, count = 1 }, { name = LIT, count = 1 } }, { name = "甲某" })
+	T.eq(T.intent(a, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "擺火藥包")
+	local ppos = vector.offset(vector.round(a.obj:get_pos()), 0, 0, -1)
+	local b = T.actor(ppos, {}, { name = "乙某" })
+	local c = T.actor(vector.offset(ppos, 1, 0, 0), {}, { name = "丙某" })
+	a.known[b.id], b.known[a.id] = b.name, a.name
+	a.known[c.id], c.known[a.id] = c.name, a.name
+	T.sleep(1)
+	-- 炸的當下乙某要正在做事，不能已經閒著：歇一會夠長，點引信那五分鐘打斷得了
+	island_actors.apply_intent(b, { action = "rest" })
+	T.eq(b.act.kind, "busy", "乙某正在歇：" .. tostring(b.act.kind))
+	c.body.fatigue = 1
+	island_actors.apply_intent(c, { action = "sleep" })
+	T.eq(c.act.kind, "sleep", "丙某睡著：" .. tostring(c.act.kind) .. "／" .. tostring(c.wake))
+	T.eq(T.intent(a, { action = "start_fire", target = "火藥包" }, 120), "火藥包炸了", "點火藥包")
+	T.check(not b.dead, "乙某要留下記得，不能先死：" .. tostring(b.dead))
+	T.check(not c.dead, "丙某要留下記得，不能先死：" .. tostring(c.dead))
+	T.check(txt(b.memory):find("用火藥炸中", 1, true), "被炸的人記得用火藥炸中：" .. txt(b.memory))
+	T.check((b.wake or ""):find("^被") and (b.wake or ""):find("炸中", 1, true),
+		"醒著的人剛剛：" .. tostring(b.wake))
+	T.eq(b.act.kind, "idle", "乙某手上的事被打斷：" .. tostring(b.act.kind))
+	local part = island_body.PART_ZH[wounds(c)[1] and wounds(c)[1].part]
+	T.eq(c.wake, "睡到一半被打醒了，" .. tostring(part) .. "很痛", "睡著的人被打醒：" .. tostring(c.wake))
+	T.check(c.act.kind ~= "sleep", "丙某醒了：" .. tostring(c.act.kind))
+	island_weather.force = nil
+	T.remove(a)
+	T.remove(b)
+	T.remove(c)
+end)

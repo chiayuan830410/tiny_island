@@ -1,6 +1,6 @@
--- 弓箭、劍、護甲（SPEC §3.5.1「射的東西」「護甲」、§4.1 受傷與失血、§4.3 攻擊）。
+-- 弓箭、劍、護甲、火藥與鳥槍（SPEC §3.5.1「射的東西」「護甲」「火藥與鳥槍」、§4.1 受傷與失血、§4.3 攻擊）。
 -- 這個檔只有物品、資料表、配方和算數，不碰世界（純計算測試也載得進來）。
--- 打與受傷沿用既有的那一套：劍進 STRIKE 表（strike.lua）、箭射中走 island_body.hit、
+-- 打與受傷沿用既有的那一套：劍進 STRIKE 表（strike.lua）、箭與彈丸射中走 island_body.hit、
 -- 護甲是 island_body.hit 的一個輸入（哪個部位、哪一類的傷減幾成）。規則在 island_actors/fight.lua。
 -- 每個數字的出處與哪些是【假設】：SPEC §3.5.1 與附錄 D「弓箭、劍、護甲」。
 
@@ -49,7 +49,53 @@ island_items.RANGED = {
 	[P .. "javelin"] = { thrown = true, verb = "擲", unit = "支", hold_zh = "沒擲",
 		energy_j = 70, pierce = 1.0, spread_rad = 0.03, range_m = 50, draw_s = 4,
 		break_hit = 0.1, break_miss = 0.05, miss_past_m = 3 },
+	-- 火繩槍、石英鳥槍（D66、D67）：同一張表另外兩列。數字全部來自 SPEC §3.5.1「火藥與鳥槍」數字表。
+	-- gun＝走火藥那一套（火藥、彈丸、點火、淋雨、槍響）；彈丸不折、不掉在地上。
+	-- ignite＝點火靠什麼：matchcord＝身上點著的火繩；quartz＝身上的石英（石英不扣）。
+	-- 乾天石英點不著的機會 0、淋雨沒遮蔽 0.5【假設】；火繩槍淋雨沒遮蔽不能放（不擲骰）
+	[P .. "matchlock"] = { ammo = "shot", verb = "放", unit = "發", hold_zh = "沒放", two_hands = true,
+		gun = true, ignite = "matchcord", ammo_lack = "彈丸",
+		energy_j = 130, pierce = 2.0, spread_rad = 0.03, range_m = 60, draw_s = 20,
+		break_hit = 0, break_miss = 0, miss_past_m = 0, hear_m = 200 },
+	[P .. "quartz_musket"] = { ammo = "shot", verb = "放", unit = "發", hold_zh = "沒放", two_hands = true,
+		gun = true, ignite = "quartz", ammo_lack = "彈丸",
+		energy_j = 130, pierce = 2.0, spread_rad = 0.03, range_m = 60, draw_s = 20,
+		break_hit = 0, break_miss = 0, miss_past_m = 0, hear_m = 200,
+		dry_misfire = 0, rain_misfire = 0.5 },
 }
+
+-- 槍的點火與淋雨（SPEC §3.5.1「火藥與鳥槍」）。純計算：淋雨沒遮蔽由呼叫端算好再傳進來。
+-- 回傳：nil＝這一種天氣不能放（火繩槍淋雨）；數字＝點不著的機會（0＝不擲失敗）
+function island_items.gun_misfire_p(ranged, raining_unsheltered)
+	if not ranged or not ranged.gun then
+		return 0
+	end
+	if ranged.ignite == "matchcord" then
+		-- Lua 的 and／or 傳不出 nil：淋雨不能放必須用 if，不然會變成 0（當成可以放）
+		if raining_unsheltered then
+			return nil
+		end
+		return 0
+	end
+	if raining_unsheltered then
+		return ranged.rain_misfire or 0
+	end
+	return ranged.dry_misfire or 0
+end
+
+-- 火藥包、火藥桶炸到的格子：擺著的那一格，加上六個面鄰格（SPEC【假設】；這一版沒有現成的鄰格函式）
+function island_items.blast_cells(at)
+	local out = { vector.new(at) }
+	for _, d in ipairs({ { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 } }) do
+		out[#out + 1] = vector.offset(at, d[1], d[2], d[3])
+	end
+	return out
+end
+
+-- 這一炸打中時的屬性：只給力道，不另乘穿得深，沒有刃也沒有尖 → 鈍傷（SPEC【假設】）
+function island_items.blast_props(energy_j)
+	return { energy_j = energy_j }
+end
 -- 目標有多大：當成一個圓，半徑＝size_k × 體重（公斤）的立方根（公尺）
 -- 【假設：60 公斤的人軀幹約半徑 0.25 公尺；動物照同一條式子縮放】
 island_items.SHOT = { size_k = 0.064 }
@@ -86,6 +132,16 @@ function island_items.ranged_line(name)
 			.. "%s出去的有的折了，沒折的落在對方那邊的地上，撿得回來")
 			:format(r.verb, r.unit, r.unit, r.verb, r.verb, r.unit, r.unit, r.verb, r.range_m, r.verb,
 				r.verb, r.unit, r.draw_s, r.verb, r.verb)
+	end
+	-- 槍：講火藥、彈丸，不講箭。動作的字是「放」，打中／沒打中寫「打」（SPEC §3.5.1「火藥與鳥槍」）
+	if r.gun then
+		local ignite = r.ignite == "matchcord" and "身上要有點著的火繩" or "身上要有石英"
+		local rain = r.ignite == "matchcord" and "淋著雨、頭上沒有遮蔽不能放"
+			or "淋著雨、頭上沒有遮蔽時有時點不著"
+		return ("拿來%s（attack，with 寫它和彈丸兩個編號；身上要有火藥，%s）：站在原地一%s一%s放，不追上去；要看得到對方；"
+			.. "離得越遠、對方個頭越小越不容易打中，超過約 %d 公尺不放；裝填到放約 %d 秒；"
+			.. "打中的是刺傷；彈丸不掉在地上、撿不回來；%s")
+			:format(r.verb, ignite, r.unit, r.unit, r.range_m, r.draw_s, rain)
 	end
 	return ("拿來%s（attack，with 寫它和箭兩個編號）：站在原地一%s一%s放，不追上去；要看得到對方；"
 		.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不放；搭一%s、拉開到放出去約 %d 秒；"
@@ -135,6 +191,91 @@ add("javelin_head", "鐵鏢頭", "knife_blade", 60, nil, 0.1, "鐵打的鏢頭�
 island_items.STRIKE[P .. "javelin"] = { len = 1.6, point = true, sharp = 0.85 }
 island_items.STRIKE[P .. "javelin_head"] = { len = 0.08, point = true, sharp = 0.85 }
 island_items.FLAMMABLE[P .. "javelin"] = true
+
+-- ------------------------------------------------------------------
+-- 火藥與鳥槍（SPEC §3.5.1「火藥與鳥槍」；D66、D67、D68）
+-- 份數是遊戲裡的一份，不是史料配比。攜帶重量照 SPEC 同一節的【假設】加總。
+-- ------------------------------------------------------------------
+-- 硝石一份跟硫磺、木炭同一份「一斤」；火藥一份＝三樣加總；火繩＝苧麻線＋硝石
+local NITER_KG, POWDER_KG = 0.6, 1.8
+local CORD_KG = 0.0375 + NITER_KG -- 苧麻線一團＋硝石一份
+local SHOT_KG = 0.02
+add("niter", "硝石", "salt", 60, nil, NITER_KG, "硝土熬出來的；配火藥、做火繩要用")
+add("gunpowder", "火藥", "charcoal", 60, nil, POWDER_KG, "硝石、硫磺、木炭配成的；放槍、裝火藥包、做爆竹要用")
+add("matchcord", "火繩", "rope", 20, nil, CORD_KG, "苧麻線泡過硝石的；點著了才能放火繩槍、點火藥包和爆竹（start_fire，對象寫「火繩」）")
+add("matchcord_lit", "火繩（點著）", "rope", 20, nil, CORD_KG, "點著的火繩；放火繩槍、點引信要用它；淋到雨、頭上沒有遮蔽就滅")
+add("shot_stone", "石丸", "stone", 60, { shot = 1 }, SHOT_KG, "石頭打的彈丸；裝在槍上放（attack，with 寫槍）")
+add("shot_iron", "鐵丸", "scrap_iron", 60, { shot = 1 }, SHOT_KG, "鐵打的彈丸；裝在槍上放（attack，with 寫槍）")
+-- 槍的攜帶重量用數字表 3 kg；§4.6.1 那一列的 1.5 kg 是打器物的含鐵量，跟劍同一欄
+add("matchlock", "火繩槍", "bamboo_pole", 1, nil, 3,
+	"鐵打的槍管、木頭槍托；要火藥、彈丸、點著的火繩才放得出去（attack，with 寫它）")
+add("quartz_musket", "石英鳥槍", "bamboo_pole", 1, nil, 3,
+	"鐵打的槍管、木頭槍托，火鐮做進槍裡；要火藥、彈丸、石英才放得出去（attack，with 寫它；石英不扣）")
+-- 彈丸利度跟鐵鏃一樣 0.85（SPEC 數字表）；長度【假設：一顆小圓粒】
+island_items.STRIKE[P .. "shot_stone"] = { len = 0.02, point = true, sharp = 0.85 }
+island_items.STRIKE[P .. "shot_iron"] = { len = 0.02, point = true, sharp = 0.85 }
+-- 槍拿在手上揮是一根長鐵管（鈍的）；with 寫槍＝放，不是拿槍打
+island_items.STRIKE[P .. "matchlock"] = { len = 1.2 }
+island_items.STRIKE[P .. "quartz_musket"] = { len = 1.2 }
+island_items.SOFT[P .. "niter"] = true
+island_items.SOFT[P .. "gunpowder"] = true
+island_items.SOFT[P .. "matchcord"] = true
+island_items.SOFT[P .. "matchcord_lit"] = true
+island_items.FLAMMABLE[P .. "gunpowder"] = true
+island_items.FLAMMABLE[P .. "matchcord"] = true
+island_items.FLAMMABLE[P .. "matchcord_lit"] = true
+island_items.FLAMMABLE[P .. "matchlock"] = true
+island_items.FLAMMABLE[P .. "quartz_musket"] = true
+-- 用壞：放 500 發（SPEC §4.6）；點不著、淋雨沒放不算
+island_items.WEAR[P .. "matchlock"] = { per = "use", life = 500, broken = "火繩槍的槍管裂了，不能用了" }
+island_items.WEAR[P .. "quartz_musket"] = { per = "use", life = 500, broken = "石英鳥槍的槍管裂了，不能用了" }
+-- 擺得上地的成品：重量＝用掉的材料加總（SPEC【假設】）
+local PACK, BARREL, CRACKER = "island_nodes:powder_pack", "island_nodes:powder_barrel", "island_nodes:firecracker"
+island_items.KG[PACK] = POWDER_KG * 2 + 0.9 + CORD_KG -- 火藥×2＋空竹筒＋火繩
+island_items.KG[BARREL] = POWDER_KG * 4 + 4.2 + CORD_KG -- 火藥×4＋陶罐＋火繩
+island_items.KG[CRACKER] = POWDER_KG + 0.9 + CORD_KG -- 火藥×1＋空竹筒＋火繩
+island_items.USE[PACK] = "可以擺在地上。擺好之後用點著的火繩點引信，引信燒完會炸，同一格與旁邊一格裡的人、動物會受傷。"
+	.. "火碰到擺著的或掉在地上的也會炸，範圍和力道一樣。"
+	.. "裝在開局貨箱、木箱、竹籃、布袋、竹架、木櫃、牛車裡的，那些東西燒掉時會掉在地上，再照地上的規則。整包拿得起來。"
+island_items.USE[BARREL] = "可以擺在地上。擺好之後用點著的火繩點引信，引信燒完會炸，同一格與旁邊一格裡的人、動物會受傷。"
+	.. "火碰到擺著的或掉在地上的也會炸，範圍和力道一樣，力道比火藥包大。"
+	.. "裝在開局貨箱、木箱、竹籃、布袋、竹架、木櫃、牛車裡的，那些東西燒掉時會掉在地上，再照地上的規則。整桶拿得起來。"
+island_items.USE[CRACKER] = "可以擺在地上。擺好之後用點著的火繩點引信，立刻響一聲，不傷人。"
+	.. "火碰到擺著的，照竹搭的東西燒，一格燒十五分鐘。還沒燒到一半就弄熄，爆竹還在，不響。燒完才響，不傷人。"
+	.. "掉在地上的，火碰到時若腳下那一格是空的或正在燒，會擺回那一格再燒；那一格有別的東西，就留在地上，這一次不燒、也不響。"
+island_items.FLAMMABLE[PACK] = true
+island_items.FLAMMABLE[BARREL] = true
+island_items.FLAMMABLE[CRACKER] = true
+
+-- 生火對象認這張表，不拿「火繩」兩個字去套「火繩槍」（SPEC §3.5.1 點火繩）。
+-- 順序固定：對象寫了好幾樣時照這個順序看，不靠 pairs
+island_items.POWDER_FIRE = {
+	{ kind = "cord", names = { "火繩", "火繩（點著）" },
+		items = { "island_items:matchcord", "island_items:matchcord_lit" } },
+	{ kind = "blast", names = { "火藥包" }, node = PACK, zh = "火藥包" },
+	{ kind = "blast", names = { "火藥桶" }, node = BARREL, zh = "火藥桶" },
+	{ kind = "bang", names = { "爆竹", "煙火" }, node = CRACKER, zh = "爆竹" },
+}
+island_items.POWDER_FIRE_IDS = {
+	["island_items:matchcord"] = true,
+	["island_items:matchcord_lit"] = true,
+	[PACK] = true,
+	[BARREL] = true,
+	[CRACKER] = true,
+}
+-- 火碰到會立刻炸的（一份火藥、火繩、槍只是燒掉）
+island_items.POWDER_BLAST_IDS = { [PACK] = true, [BARREL] = true }
+island_items.POWDER_BANG_IDS = { [CRACKER] = true }
+
+function island_items.powder_fire_plain()
+	local out = {}
+	for _, row in ipairs(island_items.POWDER_FIRE) do
+		for _, n in ipairs(row.names) do
+			out[#out + 1] = n
+		end
+	end
+	return out
+end
 
 -- ------------------------------------------------------------------
 -- 劍（Ken：「只做石頭、木頭、鐵、銅的劍」「劍最利，砍人最強」）。石劍在 init.lua／strike.lua
@@ -342,6 +483,18 @@ local RECIPES = {
 	{ id = "javelin", zh = "鏢槍", also = { "鏢", "標槍" }, product = P .. "javelin", count = 1,
 		ingredients = { [P .. "bamboo_pole"] = 1, [P .. "javelin_head"] = 1, [P .. "thread"] = 1 },
 		tool_group = "carve", mins = 60 },
+	-- 火藥與鳥槍（SPEC §3.5.1 配方表）。份數【遊戲簡化】；工時【假設】。不寫淋洗、配比、造粒
+	{ id = "niter", zh = "熬硝", also = { "硝石" }, product = P .. "niter", count = 1,
+		ingredients = { [P .. "niter_earth"] = 4 },
+		tool_group = "on_fire", near_node = "group:fire", near_zh = "附近要有燒著的火", mins = 60 },
+	{ id = "gunpowder", zh = "配火藥", also = { "火藥" }, product = P .. "gunpowder", count = 1,
+		ingredients = { [P .. "niter"] = 1, [P .. "sulfur"] = 1, [P .. "charcoal"] = 1 },
+		tool_group = "mortar", mins = 20 },
+	{ id = "matchcord", zh = "做火繩", also = { "火繩" }, product = P .. "matchcord", count = 1,
+		ingredients = { [P .. "thread"] = 1, [P .. "niter"] = 1 }, mins = 20 },
+	{ id = "shot_stone", zh = "打石丸", also = { "石丸" }, product = P .. "shot_stone", count = 5,
+		ingredients = { [P .. "stone"] = 1 }, tool_group = "hammer", mins = 10 },
+	-- 火藥包、火藥桶、爆竹是構件：配方在 furnishing.lua，要趕在算拆除得回之前進表
 }
 for _, r in ipairs(RECIPES) do
 	r.known = true
@@ -366,6 +519,13 @@ for _, w in ipairs({
 		extra = { [P .. "leather_thong"] = 4 } },
 	-- 銅劍：清單上的做法是鑄（坩堝、石範）；鑄造還沒做，先用鍛爐打【假設】
 	{ id = "copper_sword", zh = "銅劍", kg = 1.0, charcoal_kg = 10, mins = 360, handle = 1, metal = "copper" },
+	-- 槍和鐵丸（SPEC §4.6.1）：kg 是含鐵量，跟劍同一欄；槍托用原木×1，不是木柄。
+	-- 石英鳥槍多耗一支現成的火鐮，火鐮算做進槍裡。耗炭：17 斤→10、9 斤→5（一斤 0.6 kg，跟劍同一套）
+	{ id = "matchlock", zh = "火繩槍", also = { "鳥槍" }, kg = 1.5, charcoal_kg = 10, mins = 480,
+		extra = { [P .. "log"] = 1 } },
+	{ id = "quartz_musket", zh = "石英鳥槍", kg = 1.5, charcoal_kg = 10, mins = 480,
+		extra = { [P .. "log"] = 1, [P .. "fire_steel"] = 1 } },
+	{ id = "shot_iron", zh = "鐵丸", also = { "彈丸" }, kg = 0.1, count = 5, charcoal_kg = 5, mins = 60 },
 }) do
 	island_items.METAL_WARES[#island_items.METAL_WARES + 1] = w
 end

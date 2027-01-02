@@ -18,7 +18,7 @@ core.register_node(NODE, {
 	description = "貨箱",
 	tiles = { "island_crate.png" },
 	groups = { crate = 1 }, -- 沒有任何可挖的群組：徒手、工具都挖不掉
-	-- 不寫 _fuel：開局的貨箱暫時不燒（Ken 2027-01-01，SPEC §3.5.4 燃料表）。要開的話寫回 _fuel = "crate"
+	_fuel = "plank", -- 跟木箱同一套燃料數字會燒（SPEC §3.5.4）
 	diggable = false,
 	on_blast = function() end,
 })
