@@ -186,4 +186,4 @@ U["island_nodes:kiln"] = ("黏土和石塊就地砌成的窯，有頂，裡面�
 	.. "生火（start_fire，target 寫窯的編號）燒一輪要%s×%d（放在腳邊的地上也算），%s；窯裡的火雨澆不熄；"
 	.. "火熄了窯還在，可以再燒；東西從窯裡拿（pick_up）"):format(num(S.kiln.cap_kg), zh(S.kiln.fuel.item), S.kiln.fuel.n, burn_line(S.kiln))
 U["island_nodes:brick_wall"] = "磚用泥漿就地砌成的牆；身邊哪一面有牆，那一面的風就吹不到；不怕雨"
-U["island_nodes:tile_roof"] = "可以搭在高處當屋頂（place，at 寫搭在哪一格）；那一格的旁邊要先有柱子或牆撐著；頭上有它就淋不到雨"
+U["island_nodes:tile_roof"] = "可以搭在高處當屋頂" .. island_items.place_at("搭") .. "；那一格的旁邊要先有柱子或牆撐著；頭上有它就淋不到雨"
