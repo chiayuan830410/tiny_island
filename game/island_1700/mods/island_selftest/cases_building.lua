@@ -658,6 +658,7 @@ local WHOLE = {
 	["island_nodes:torch_lit"] = true, ["island_nodes:oil_lamp_lit"] = true,
 	["island_nodes:powder_pack"] = true, ["island_nodes:powder_barrel"] = true,
 	["island_nodes:firecracker"] = true,
+	[island_crate.NODE] = true, -- 開局的貨箱：跟木箱一樣整個拿起來，不拆
 }
 
 case("拆除得回：每一種構件拆下來得回的是材料、有損耗；數量照規格的表", function()
