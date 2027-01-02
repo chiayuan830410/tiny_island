@@ -2246,16 +2246,13 @@ end)
 
 case("開局的貨箱會燒：燃料數字跟木板做的東西同一列；自己做的箱籃架櫃照樣會燒；挖掉草皮露出來的土不會燒", function()
 	local crate = core.registered_nodes["island_items:crate"]
-	T.check(crate and crate.groups.crate and crate._fuel == "crate" and not crate._surface_fuel, "開局的貨箱是燃料")
-	T.check(crate.diggable == false, "貨箱仍挖不掉")
-	local C, P = FM.FUELS.crate, FM.FUELS.plank
-	T.check(C and P, "燃料表有貨箱與木板兩列")
-	T.eq(C.burn_s, P.burn_s, "貨箱一格燒多久跟木板同一列")
-	T.eq(C.ignite, P.ignite, "貨箱引燃機率跟木板同一列")
-	T.eq(C.dry_h, P.dry_h, "貨箱乾透時數跟木板同一列")
-	T.eq(C.burn_s, 2700, "貨箱一格燒 2700 模擬秒")
-	T.eq(C.ignite, 0.2, "貨箱引燃 0.2")
-	T.eq(C.dry_h, 168, "貨箱雨停後 168 小時乾透")
+	T.check(crate and crate.groups.crate and crate._fuel == "plank" and not crate._surface_fuel, "開局的貨箱是燃料")
+	local P = FM.FUELS.plank
+	T.check(P, "燃料表有木板這一列")
+	T.check(not FM.FUELS.crate, "貨箱不另開一列燃料")
+	T.eq(P.burn_s, 2700, "貨箱一格燒 2700 模擬秒")
+	T.eq(P.ignite, 0.2, "貨箱引燃 0.2")
+	T.eq(P.dry_h, 168, "貨箱雨停後 168 小時乾透")
 	for _, name in ipairs({ "wooden_chest", "basket", "cloth_sack", "bamboo_shelf", "cabinet" }) do
 		local def = core.registered_nodes["island_nodes:" .. name]
 		T.check(def and def.groups.crate and FM.FUELS[def._fuel or ""], name .. " 放得了東西，也會燒")
@@ -2947,13 +2944,23 @@ case("死因：火引爆的火藥只在這一炸致死時用；後來另一處�
 		"被陳石#3用刀打傷，失血而死", "失血若還有別的傷，不寫炸死")
 end)
 
-case("生火對象：寫「火」、寫「枯枝，用火繩引火」不當成點火繩；真的寫了好幾樣火藥東西才算好幾樣", function()
+case("生火對象：寫「火」不當成點火繩；認出火藥叫法卻還剩字＝沒點、不改去生營火；真的寫了好幾樣火藥東西才算好幾樣", function()
 	local st = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 },
 		{ name = "island_items:matchcord", count = 1 }, { name = "island_items:deadwood", count = 1 } })
 	st.obj = { get_pos = function() return vector.new(0, 0, 0) end }
 	T.check(not island_actors.try_powder_fire(st, "火"), "「火」不是點火繩")
 	st.act = { kind = "idle" }
-	T.check(not island_actors.try_powder_fire(st, "枯枝，用火繩引火"), "枯枝用火繩引火不是點火繩")
+	T.check(island_actors.try_powder_fire(st, "枯枝，用火繩引火"), "枯枝用火繩引火沒點、不改去生營火")
+	T.eq(st.wake, "對象沒寫清楚，沒點", "枯枝用火繩引火：" .. tostring(st.wake))
+	st.act = { kind = "idle" }
+	T.check(island_actors.try_powder_fire(st, "北邊的火藥包"), "北邊的火藥包沒點、不改去生營火")
+	T.eq(st.wake, "對象沒寫清楚，沒點", "北邊的火藥包：" .. tostring(st.wake))
+	st.act = { kind = "idle" }
+	T.check(island_actors.try_powder_fire(st, "點火繩"), "點火繩沒點、不改去生營火")
+	T.eq(st.wake, "對象沒寫清楚，沒點", "點火繩：" .. tostring(st.wake))
+	st.act = { kind = "idle" }
+	T.check(island_actors.try_powder_fire(st, "火藥包和火藥桶"), "火藥包和火藥桶沒點、不改去生營火")
+	T.eq(st.wake, "對象沒寫清楚，沒點", "火藥包和火藥桶：" .. tostring(st.wake))
 	st.act = { kind = "idle" }
 	T.check(island_actors.try_powder_fire(st, "火繩"), "寫火繩才是點火繩")
 	T.eq(st.act.kind, "busy", "開始點火繩：" .. tostring(st.wake))

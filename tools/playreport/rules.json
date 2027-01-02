@@ -265,7 +265,7 @@
     { "pattern": "^被火引爆的火藥炸中", "category": "interrupted" },
     { "pattern": "^聽到一聲(槍響|爆竹響)$", "category": "interrupted" },
     { "pattern": "^看到.+點了(爆竹|煙火)$", "category": "interrupted" },
-    { "pattern": "^看到.+用火繩槍放.+$", "category": "interrupted" },
+    { "pattern": "^看到.+用(火繩槍|石英鳥槍)放.+$", "category": "interrupted" },
     { "pattern": "^醒過來了，人倒在地上$", "category": "interrupted" },
     { "pattern": "^頭暈，心跳得很快$", "category": "interrupted" },
     { "pattern": "^看到.+(打|射|擲).+$", "category": "interrupted" },

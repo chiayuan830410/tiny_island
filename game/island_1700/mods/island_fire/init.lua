@@ -296,30 +296,77 @@ local function retry_pending_crackers()
 	end
 end
 
--- 爆竹從高處掉進已經在燒的火焰 1 m 內：點著那一刻它還在半空、超過 1 m，on_ignite 看不到。
--- 還在掉就先記下，落地再擺，不擺進半空（SPEC §3.5.1）
--- 這裡還看不到底下的 local sim（宣告在後面），所以走 island_fire.sim
-local function catch_near_crackers()
+-- 掉在地上的火藥包、火藥桶、爆竹：只在這些東西還在的時候看它們，不掃每一格火焰、也不掃地圖。
+-- 火已經在燒、東西後來才進到 1 m 內：火藥包／火藥桶炸；爆竹仍等落地（SPEC §3.5.1）
+local dropped_powder = {}
+
+local function powder_drop_name(obj)
+	local le = obj.get_luaentity and obj:get_luaentity()
+	if not (le and le.name == "__builtin:item" and le.itemstring) then
+		return nil
+	end
+	return ItemStack(le.itemstring):get_name()
+end
+
+local function note_dropped_powder(obj)
 	local bag = rawget(_G, "island_items")
-	local burning = island_fire.sim
-	if not bag or not bag.POWDER_BANG_IDS or not burning or burning.count == 0 then
+	local name = obj and powder_drop_name(obj)
+	if bag and name and ((bag.POWDER_BLAST_IDS and bag.POWDER_BLAST_IDS[name])
+		or (bag.POWDER_BANG_IDS and bag.POWDER_BANG_IDS[name])) then
+		dropped_powder[obj] = true
+	end
+end
+
+-- 這裡還看不到底下的 local sim（宣告在後面），所以走 island_fire.near
+local function catch_dropped_powder()
+	if next(dropped_powder) == nil then
 		return
 	end
-	for _, cell in pairs(burning.cells) do
-		for _, obj in ipairs(core.get_objects_inside_radius(cell, ITEM_BURN_M)) do
-			local le = obj:get_luaentity()
-			local ipos = obj:get_pos()
-			local name = le and le.name == "__builtin:item" and ItemStack(le.itemstring):get_name()
-			if name and ipos and bag.POWDER_BANG_IDS[name] and not pending_crackers[obj] then
-				if item_falling(obj) then
-					pending_crackers[obj] = name
+	local bag = rawget(_G, "island_items")
+	if not bag then
+		return
+	end
+	for obj in pairs(dropped_powder) do
+		local ipos = obj.get_pos and obj:get_pos()
+		local name = ipos and powder_drop_name(obj)
+		if not ipos or not name then
+			dropped_powder[obj] = nil
+		elseif (bag.POWDER_BLAST_IDS and bag.POWDER_BLAST_IDS[name])
+			or (bag.POWDER_BANG_IDS and bag.POWDER_BANG_IDS[name]) then
+			-- 距離仍是掉落物那條 1 m，不改成擺著的 26 格
+			if island_fire.near(ipos, ITEM_BURN_M)[1] then
+				if bag.POWDER_BANG_IDS and bag.POWDER_BANG_IDS[name] then
+					if item_falling(obj) then
+						pending_crackers[obj] = name
+					elseif not pending_crackers[obj] then
+						touch_dropped(obj, name, ipos)
+						dropped_powder[obj] = nil
+					end
 				else
 					touch_dropped(obj, name, ipos)
+					dropped_powder[obj] = nil
 				end
 			end
+		else
+			dropped_powder[obj] = nil
 		end
 	end
 end
+
+-- 掉落物一出現就登記：之後每步只看這張表，費用跟著地上的火藥件數走
+core.register_on_mods_loaded(function()
+	local ent = core.registered_entities["__builtin:item"]
+	if not ent then
+		return -- 純計算測試沒有引擎內建的掉落物實體
+	end
+	local old = ent.on_activate
+	ent.on_activate = function(self, staticdata, dtime_s)
+		if old then
+			old(self, staticdata, dtime_s)
+		end
+		note_dropped_powder(self.object)
+	end
+end)
 
 function world.on_ignite(cell)
 	local node = core.get_node(cell)
@@ -595,7 +642,7 @@ local t_rain, t_retry, t_save, spark_round = 0, 0, 0, nil
 local t_wait, stuck_t = 0, nil -- 等地圖等了多久、卡在哪個時刻
 local was_burning = false
 core.register_globalstep(function(dtime)
-	catch_near_crackers()
+	catch_dropped_powder()
 	retry_pending_crackers()
 	local now = island_clock.now()
 	if sim.heap[1] and sim.heap[1].t <= math.min(now, sim.wait_t or now) then

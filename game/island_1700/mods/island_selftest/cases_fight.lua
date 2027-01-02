@@ -989,7 +989,7 @@ case("放在容器裡的點著的火繩：淋雨不算淋到", function()
 	T.remove(st)
 end)
 
-case("生火對象寫「火」、寫「枯枝，用火繩引火」：走平常的生火，不當成點火繩", function()
+case("生火對象寫「火」：走平常的生火；寫「枯枝，用火繩引火」：沒點、火繩不點、也不另生營火", function()
 	local CORD, LIT = "island_items:matchcord", "island_items:matchcord_lit"
 	island_weather.force = { rate = 0, temp = 20, wind = 0 }
 	local g = T.flat(180, 260, 8)
@@ -1002,10 +1002,14 @@ case("生火對象寫「火」、寫「枯枝，用火繩引火」：走平常�
 	T.eq(said, "火生起來了", "對象寫火：" .. tostring(said))
 	T.eq(T.count(st, CORD), 1, "火繩沒被點著")
 	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
+	local fires = #core.find_nodes_in_area(vector.offset(g, -4, -1, -4), vector.offset(g, 4, 2, 4),
+		{ "island_nodes:campfire" })
 	said = T.intent(st, { action = "start_fire", target = "枯枝，用火繩引火" }, 60)
-	T.check(said ~= "把火繩點著了" and said ~= "對象寫了好幾樣，沒點",
-		"枯枝用火繩引火不當成點火繩：" .. tostring(said))
+	T.eq(said, "對象沒寫清楚，沒點", "枯枝用火繩引火：" .. tostring(said))
 	T.eq(T.count(st, CORD), 1, "火繩仍沒點著")
+	T.eq(T.count(st, LIT), 0, "沒有點著的火繩")
+	T.eq(#core.find_nodes_in_area(vector.offset(g, -4, -1, -4), vector.offset(g, 4, 2, 4),
+		{ "island_nodes:campfire" }), fires, "沒有另生一堆營火")
 	island_weather.force = nil
 	T.remove(st)
 end)
@@ -1037,12 +1041,28 @@ case("人點火藥包，炸到另一個人：被炸的人記得裡有用火藥�
 	T.eq(T.intent(a, { action = "place", target = "火藥包 北邊" }, 40), "把火藥包安好了", "擺火藥包")
 	local ppos = vector.offset(vector.round(a.obj:get_pos()), 0, 0, -1)
 	local b = T.actor(ppos, {}, { name = "乙某" })
+	local c = T.actor(vector.offset(ppos, 1, 0, 0), {}, { name = "丙某" })
 	a.known[b.id], b.known[a.id] = b.name, a.name
+	a.known[c.id], c.known[a.id] = c.name, a.name
 	T.sleep(1)
+	-- 炸的當下乙某要正在做事，不能已經閒著：歇一會夠長，點引信那五分鐘打斷得了
+	island_actors.apply_intent(b, { action = "rest" })
+	T.eq(b.act.kind, "busy", "乙某正在歇：" .. tostring(b.act.kind))
+	c.body.fatigue = 1
+	island_actors.apply_intent(c, { action = "sleep" })
+	T.eq(c.act.kind, "sleep", "丙某睡著：" .. tostring(c.act.kind) .. "／" .. tostring(c.wake))
 	T.eq(T.intent(a, { action = "start_fire", target = "火藥包" }, 120), "火藥包炸了", "點火藥包")
 	T.check(not b.dead, "乙某要留下記得，不能先死：" .. tostring(b.dead))
+	T.check(not c.dead, "丙某要留下記得，不能先死：" .. tostring(c.dead))
 	T.check(txt(b.memory):find("用火藥炸中", 1, true), "被炸的人記得用火藥炸中：" .. txt(b.memory))
+	T.check((b.wake or ""):find("^被") and (b.wake or ""):find("炸中", 1, true),
+		"醒著的人剛剛：" .. tostring(b.wake))
+	T.eq(b.act.kind, "idle", "乙某手上的事被打斷：" .. tostring(b.act.kind))
+	local part = island_body.PART_ZH[wounds(c)[1] and wounds(c)[1].part]
+	T.eq(c.wake, "睡到一半被打醒了，" .. tostring(part) .. "很痛", "睡著的人被打醒：" .. tostring(c.wake))
+	T.check(c.act.kind ~= "sleep", "丙某醒了：" .. tostring(c.act.kind))
 	island_weather.force = nil
 	T.remove(a)
 	T.remove(b)
+	T.remove(c)
 end)

@@ -37,9 +37,7 @@ M.FUELS = {
 		built = true },
 	post = { zh = "木柱", k_wind = 0.005, ros0 = 0.002, burn_s = 2700, ignite = 0.2, dry_h = 168, built = true,
 		drop = { "island_items:charred_wood", 1 } },
-	-- 開局的貨箱：數字跟木板做的東西同一列（SPEC §3.5.4）
-	crate = { zh = "貨箱", k_wind = 0.005, ros0 = 0.002, burn_s = 2700, ignite = 0.2, dry_h = 168, built = true },
-	-- 2027-01-01 整合時補：同一天新增的構件與家具照材質歸類。木板做的比照貨箱（本來就是木箱）、
+	-- 2027-01-01 整合時補：同一天新增的構件與家具照材質歸類。開局的貨箱也用這一列（SPEC §3.5.4）
 	-- 草蓆和布比照茅草頂【假設：都沒有各自的數字】
 	plank = { zh = "木板做的東西", k_wind = 0.005, ros0 = 0.002, burn_s = 2700, ignite = 0.2, dry_h = 168, built = true },
 	woven = { zh = "草蓆和布", k_wind = 0.02, ros0 = 0.02, burn_s = 300, ignite = 1.0, dry_h = 24, built = true },

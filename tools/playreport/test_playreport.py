@@ -204,6 +204,8 @@ class Rules(unittest.TestCase):
             '乙某離得太遠，放不到了，停手了': ('other_fail', []),
             '看到甲某用火繩槍放乙某': ('interrupted', []),
             '看到甲某用火繩槍放水牛': ('interrupted', []),
+            '看到甲某用石英鳥槍放乙某': ('interrupted', []),
+            '看到甲某用石英鳥槍放水牛': ('interrupted', []),
             '被甲某用火藥炸中腿': ('interrupted', []),
             '被看不到的人炸中腿': ('interrupted', []),
             '身上沒有彈丸了，停手了': ('other_fail', []),

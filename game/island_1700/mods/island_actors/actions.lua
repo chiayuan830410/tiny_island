@@ -1397,6 +1397,7 @@ local function fuse_mins()
 end
 
 -- 對象寫了 POWDER_FIRE 裡的哪幾列。寫了好幾樣＝回傳 nil, true（不隨便挑）
+-- 認出叫法之後還剩字＝回傳 nil, false, true：沒點，也不改去生營火
 -- 只認對象寫出那一樣的叫法：FIT_PART 會把「火」認成「火繩」裡的一段字，不能用
 local function powder_named(target)
 	target = target or ""
@@ -1418,7 +1419,7 @@ local function powder_named(target)
 	if #hits == 0 then
 		return nil
 	end
-	-- 叫法夾在另一句不相干的話裡（「枯枝，用火繩引火」）＝走平常的生火，不當成點火繩
+	-- 叫法夾在另一句話裡（「枯枝，用火繩引火」「北邊的火藥包」）＝對象沒寫清楚，不能當成沒寫火藥
 	local rest = target
 	table.sort(hits, function(a, b)
 		return #a.name > #b.name
@@ -1428,7 +1429,7 @@ local function powder_named(target)
 	end
 	rest = rest:gsub("[%s，,、。．；;：:]", "")
 	if rest ~= "" then
-		return nil
+		return nil, false, true
 	end
 	if #hits > 1 then
 		return nil, true
@@ -1437,7 +1438,12 @@ local function powder_named(target)
 end
 
 function island_actors.try_powder_fire(st, target)
-	local row, many = powder_named(target)
+	local row, many, unclear = powder_named(target)
+	if unclear then
+		st.wake = "對象沒寫清楚，沒點"
+		st.act = { kind = "idle" }
+		return true
+	end
 	if many then
 		st.wake = "對象寫了好幾樣，沒點"
 		st.act = { kind = "idle" }
