@@ -43,24 +43,38 @@ case("負重：拿得動多少拿多少、指名與數量、多的落在腳邊�
 	local snap = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(snap:find("米（一斤裝）×1800", 1, true), "看得到一堆米和數量：" .. snap)
 
-	T.eq(T.intent(st, { action = "pick_up", target = "斧頭 1" }), "撿起了地上的東西", "指名拿一把斧頭")
+	-- 對象寫「看到」欄那一堆的編號，幾個寫在 count（SPEC §4.3 拿取/放下）
+	local axe, rice, log = { "斧頭", col = "看到" }, { "米（一斤裝）", col = "看到" }, { "原木", col = "看到" }
+	local wake = T.act(st, { action = "pick_up", target = axe })
+	T.check(wake:find("斧頭有 4 個，沒寫幾個，沒拿$"), "沒寫幾個不拿：" .. wake)
+	T.eq(T.count(st, "island_items:axe"), 0, "沒寫幾個：一把都沒拿")
+	T.eq(T.act(st, { action = "pick_up", target = axe, count = "1" }), "撿起了地上的東西", "指名拿一把斧頭")
 	T.eq(T.count(st, "island_items:axe"), 1, "只拿一把")
 	T.eq(ground_items(p, 6)["island_items:axe"], 3, "地上還有三把")
 	T.eq(T.count(st, "island_items:rice"), 0, "沒指名的米沒被順手拿走")
 
-	T.eq(T.intent(st, { action = "pick_up", target = "米 10" }), "撿起了地上的東西", "拿十斤米")
+	T.eq(T.act(st, { action = "pick_up", target = rice, count = "10" }), "撿起了地上的東西", "拿十斤米")
 	T.eq(T.count(st, "island_items:rice"), 10, "十斤")
 	-- 現在身上 1.5＋6＝7.5 公斤；再拿米：拿得動 (29−7.5)/0.6＝35 斤
-	T.eq(T.intent(st, { action = "pick_up", target = "米" }), "拿了拿得動的份量，其餘的還在地上", "拿到拿不動為止")
+	T.eq(T.act(st, { action = "pick_up", target = rice, count = "全部" }), "拿了拿得動的份量，其餘的還在地上", "拿到拿不動為止")
 	T.eq(T.count(st, "island_items:rice"), 45, "共 45 斤")
 	T.eq(ground_items(p, 6)["island_items:rice"], 1755, "地上的米一斤都沒憑空消失")
 	T.check(island_actors.carried_kg(st) <= 29, "沒有超過體重的一半")
 	T.check(table.concat(island_actors.snapshot(st)["身體"], "｜"):find("身上背的東西很重", 1, true), "身體覺得重")
-	T.eq(T.intent(st, { action = "pick_up", target = "原木" }), "身上的東西已經重得拿不動了", "原木二十公斤，拿不動")
+	T.eq(T.act(st, { action = "pick_up", target = log, count = "1" }), "身上的東西已經重得拿不動了", "原木二十公斤，拿不動")
 
-	T.eq(T.intent(st, { action = "put_down", target = "米 40" }), "放下了米（一斤裝）", "放下四十斤")
+	-- 放下：對象寫「身上」欄那一行的編號；沒寫、寫得不對＝什麼都沒放下
+	local mine = { "米（一斤裝）", col = "身上" }
+	wake = T.act(st, { action = "put_down", target = mine })
+	T.check(wake:find("米（一斤裝）有 45 個，沒寫幾個，沒放下$"), "沒寫幾個不放：" .. wake)
+	T.eq(T.intent(st, { action = "put_down", count = "40" }), "沒寫要放下哪一樣，沒放下", "沒寫對象")
+	T.eq(T.intent(st, { action = "put_down", target = "米", count = "40" }), "對象寫的是「米」，沒有編號，沒放下", "寫名字不認")
+	wake = T.act(st, { action = "put_down", target = log, count = "1" })
+	T.check(wake:find("，不在身上，沒放下$"), "地上的東西放不下：" .. wake)
+	T.eq(T.count(st, "island_items:rice"), 45, "寫得不對：米都還在身上")
+	T.eq(T.act(st, { action = "put_down", target = mine, count = "40" }), "放下了米（一斤裝）", "放下四十斤")
 	T.eq(T.count(st, "island_items:rice"), 5, "身上剩五斤")
-	T.eq(T.intent(st, { action = "pick_up", target = "原木" }), "拿了拿得動的份量，其餘的還在地上", "現在拿得動一根原木")
+	T.eq(T.act(st, { action = "pick_up", target = log, count = "全部" }), "拿了拿得動的份量，其餘的還在地上", "現在拿得動一根原木")
 	T.eq(T.count(st, "island_items:log"), 1, "只拿得動一根")
 	T.eq(ground_items(p, 6)["island_items:log"], 2, "另外兩根還在地上")
 
