@@ -258,8 +258,8 @@ function island_actors.forget(id)
 end
 
 local function say_bubble(st, text)
-	-- 頭上氣泡＝nametag 第二行（簡版；之後換獨立文字實體）
-	st.obj:set_properties({ nametag = island_actors.label(st) .. "\n「" .. text .. "」" })
+	-- 頭上氣泡＝nametag 名字下面那幾行（簡版；之後換獨立文字實體）。話先折行（tags.lua）
+	st.obj:set_properties({ nametag = island_actors.bubble_text(st, text) })
 	core.after(math.max(2, #text * 0.15), function()
 		if st.obj and st.obj:get_pos() then
 			st.obj:set_properties({ nametag = island_actors.label(st) })
@@ -1014,6 +1014,7 @@ end)
 island_actors.ACT = {}
 dofile(core.get_modpath("island_actors") .. "/refs.lua") -- 編號（SPEC §4.2、§4.3；D70）：快照與每個動作都用，要最先載入
 dofile(core.get_modpath("island_actors") .. "/names.lua")
+dofile(core.get_modpath("island_actors") .. "/tags.lua")
 dofile(core.get_modpath("island_actors") .. "/lineage.lua")
 dofile(core.get_modpath("island_actors") .. "/family.lua")
 dofile(core.get_modpath("island_actors") .. "/remains.lua")

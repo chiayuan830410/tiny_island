@@ -49,8 +49,32 @@ local function intent_text(li, gloss)
 	return out
 end
 
--- 右鍵點角色 → 狀態面板（名字、身體、身上、在想什麼、記憶、行動紀錄）
-function island_observer_show(player, st)
+local L = dofile(core.get_modpath("island_observer") .. "/layout.lua") -- 版面數字與檢查（單位都寫在那裡）
+-- 狀態頁的版面（單位：formspec 座標的格，跟 layout.lua 同一套）
+local INSPECT = {
+	W = 14,        -- 頁面寬
+	MARGIN = 0.4,  -- 邊緣留白
+	SLOTS = 6,     -- 身上的東西一排幾格
+	SLOT_W = 2.2,  -- 一格的寬（含右邊的空隙）
+	ICON = 1,      -- 圖示的邊長
+	TEXT_H = 9.6,  -- 下面那一大段字的高度（放不下會自己出捲軸）
+	BTN_W = 3.2,   -- 下方按鈕的寬
+}
+
+-- 一段字：先照寬度折好，再放進「有範圍的 label」（label[x,y;w,h;字]，formspec 第 9 版起）。
+-- 沒有範圍的 label 字多長畫多長、不折不裁，長的那一行會畫過欄界蓋到隔壁；
+-- 有範圍的由引擎裁在範圍裡，就算玩家那邊的字比這裡估的寬也不會疊到別人。回傳用掉的高度（格）
+local function text_block(fs, x, y, w, text)
+	local lines = island_text.wrap(text, w / L.EM)
+	local h = #lines * L.LINE_H
+	fs[#fs + 1] = ("label[%g,%g;%g,%g;%s]"):format(x, y, w, h, core.formspec_escape(table.concat(lines, "\n")))
+	return h
+end
+
+-- 一個人的狀態頁（名字、身體、身上、在想什麼、記憶、行動紀錄）。
+-- 對著他按右鍵、全島面板上按「詳細」開的都是這一份（island_observer_show）
+local FORM_INSPECT = "island_observer:inspect"
+local function inspect_formspec(st)
 	local function join(list, sep)
 		return (list and #list > 0) and table.concat(list, sep or "、") or "（無）"
 	end
@@ -102,25 +126,35 @@ function island_observer_show(player, st)
 		out[#out + 1] = "　- " .. lg[i]
 	end
 	local text = table.concat(out, "\n")
-	-- 身上的東西：一格一格帶圖示（觀察者看得到數量；角色自己看不到數字）
-	local slots = ""
-	for i, it in ipairs(st.held or {}) do
-		local x = 0.4 + ((i - 1) % 6) * 2.25
-		local y = 1.2 + math.floor((i - 1) / 6) * 1.6
-		slots = slots
-			.. ("item_image[%g,%g;1,1;%s]"):format(x, y, it.name)
-			.. ("label[%g,%g;%s]"):format(x, y + 1.25,
-				core.formspec_escape(island_items.label(it.name, it.used, it.hw)
-					.. ((it.count or 1) > 1 and (" ×" .. it.count) or "")))
+	-- 身上的東西：一格一格帶圖示（觀察者看得到數量；角色自己看不到數字）。
+	-- 名字放在圖示下面、照格子的寬度折行（「斧頭（柄很舊了 7/10） ×2」一行放不下，會蓋到右邊那一格）
+	local fs = {}
+	local y = INSPECT.MARGIN
+	y = y + text_block(fs, INSPECT.MARGIN, y, INSPECT.W - 2 * INSPECT.MARGIN, "【" .. st.name .. "】身上的東西：") + L.PAD
+	local held_n = #(st.held or {})
+	for first = 1, held_n, INSPECT.SLOTS do
+		local tallest = 0
+		for i = first, math.min(first + INSPECT.SLOTS - 1, held_n) do
+			local it = st.held[i]
+			local x = INSPECT.MARGIN + (i - first) * INSPECT.SLOT_W
+			fs[#fs + 1] = ("item_image[%g,%g;%g,%g;%s]"):format(x, y, INSPECT.ICON, INSPECT.ICON, it.name)
+			tallest = math.max(tallest, text_block(fs, x, y + INSPECT.ICON + L.PAD, INSPECT.SLOT_W - L.COL_GAP,
+				island_items.label(it.name, it.used, it.hw) .. ((it.count or 1) > 1 and (" ×" .. it.count) or "")))
+		end
+		y = y + INSPECT.ICON + L.PAD + tallest + L.ROW_GAP
 	end
-	local rows = math.max(1, math.ceil(#(st.held or {}) / 6))
-	local grid_h = 1.0 + rows * 1.5
-	core.show_formspec(player:get_player_name(), "island_observer:inspect",
-		"formspec_version[4]size[14," .. (11.2 + grid_h) .. "]"
-		.. "label[0.4,0.6;" .. core.formspec_escape("【" .. st.name .. "】身上的東西：") .. "]"
-		.. slots
-		.. "textarea[0.4," .. (0.8 + grid_h) .. ";13.2,9.6;;;" .. core.formspec_escape(text) .. "]"
-		.. "button_exit[5.5," .. (10.6 + grid_h) .. ";3,0.6;close;關閉]")
+	fs[#fs + 1] = ("textarea[%g,%g;%g,%g;;;%s]"):format(INSPECT.MARGIN, y, INSPECT.W - 2 * INSPECT.MARGIN, INSPECT.TEXT_H,
+		core.formspec_escape(text))
+	y = y + INSPECT.TEXT_H + L.ROW_GAP
+	local bx = (INSPECT.W - 2 * INSPECT.BTN_W - L.ROW_GAP) / 2
+	fs[#fs + 1] = ("button[%g,%g;%g,%g;back;回全島狀態]"):format(bx, y, INSPECT.BTN_W, L.BTN_H)
+	fs[#fs + 1] = ("button_exit[%g,%g;%g,%g;close;關閉]"):format(bx + INSPECT.BTN_W + L.ROW_GAP, y, INSPECT.BTN_W, L.BTN_H)
+	-- 第 9 版：有範圍的 label（text_block）
+	return "formspec_version[9]size[" .. INSPECT.W .. "," .. (y + L.BTN_H + INSPECT.MARGIN) .. "]" .. table.concat(fs)
+end
+
+function island_observer_show(player, st)
+	core.show_formspec(player:get_player_name(), FORM_INSPECT, inspect_formspec(st))
 end
 
 -- 檔位表在 island_speed.TIERS（island_core/clock.lua）；這裡只把它列給人看、照打的字去找
@@ -223,13 +257,15 @@ core.register_chatcommand("goto", {
 })
 
 -- ------------------------------------------------------------------
--- 全島面板（按背包鍵）與畫面右上角的常駐摘要（SPEC §10）。
+-- 全島面板（按背包鍵）與畫面右下角的常駐摘要（SPEC §10）。
 -- 只給觀察者看；這裡的任何東西都不會回到角色的感知快照。
 -- ------------------------------------------------------------------
 local REFRESH_SEC = 2      -- 面板與摘要多久更新一次（真實秒）
-local COL_W = 6.4          -- 面板上每艘船一欄的寬度
-local ROW_H = 1.3          -- 每個人一列的高度（名字一行、身體狀況一行）
-local HUD_MARGIN_PX = 48   -- 右上角摘要離螢幕右緣多遠（像素；太貼邊中文字會被切掉）
+local HUD_MARGIN_PX = 48   -- 常駐摘要離螢幕右緣多遠（像素；太貼邊中文字會被切掉）
+local HUD_BOTTOM_PX = 16   -- 常駐摘要離螢幕下緣多遠（像素）
+local SCROLL_FACTOR = 0.1  -- 捲軸每走一步，面板捲幾格（引擎的預設值，寫明是為了算得出捲到哪）
+local FORM_OVERVIEW = "island_observer:overview" -- 從狀態頁按「回全島狀態」開的那一份（背包畫面伺服器開不了）
+local SCROLLBAR = "ov_scroll"
 
 -- 把活人依船分組；沒有船的（測試、切片放的）歸在最後一組
 local function groups()
@@ -324,54 +360,78 @@ local function feel_line(st)
 	return table.concat(feel, "、")
 end
 
-local function overview_formspec()
+-- 一組（一艘船）排成一欄，左上角在 (x, y)；回傳這一欄的高度（格）
+local function column(fs, g, x, y)
+	local y0 = y
+	local wet, asleep = 0, 0
+	for _, st in ipairs(g.alive) do
+		wet = wet + (st.in_water and 1 or 0)
+		asleep = asleep + (st.act.kind == "sleep" and 1 or 0)
+	end
+	-- 欄頭：底色先畫，字的高度算出來才知道底色要多高，所以先佔一格、回頭補
+	local box_i = #fs + 1
+	fs[box_i] = ""
+	local hh = text_block(fs, x + L.PAD, y + L.PAD, L.TEXT_W,
+		("%s　活 %d　死 %d\n睡著 %d、泡在水裡 %d"):format(g.zh, #g.alive, #g.dead, asleep, wet))
+	fs[box_i] = ("box[%g,%g;%g,%g;#00000066]"):format(x, y, L.COL_W - L.COL_GAP, hh + 2 * L.PAD)
+	y = y + hh + 2 * L.PAD + L.ROW_GAP
+	local name_w = L.TEXT_W - L.BTN_GAP - L.DETAIL_W
+	for _, st in ipairs(g.alive) do
+		fs[#fs + 1] = ("button[%g,%g;%g,%g;goto_%d;%s]"):format(x + L.PAD, y, name_w, L.BTN_H, st.id,
+			core.formspec_escape(island_actors.label(st)))
+		fs[#fs + 1] = ("button[%g,%g;%g,%g;detail_%d;詳細]"):format(x + L.PAD + name_w + L.BTN_GAP, y,
+			L.DETAIL_W, L.BTN_H, st.id)
+		y = y + L.BTN_H + L.PAD
+		-- 性別年紀、在做什麼一行；身體狀況接在下面，照欄寬折成幾行
+		local age = st.sex and island_actors.age_text(st)
+		local who = (st.sex and (st.sex .. (age and ("　" .. age) or "") .. "｜") or "") .. (ACT_ZH[st.act.kind] or "？")
+		local feel = feel_line(st)
+		y = y + text_block(fs, x + L.PAD, y, L.TEXT_W, who .. (feel ~= "" and ("\n" .. feel) or "")) + L.ROW_GAP
+	end
+	-- 死者只列名字和死因：全島面板不知道遺體在哪裡，開不出遺體那一頁，所以沒有「詳細」
+	for _, d in ipairs(g.dead) do
+		y = y + text_block(fs, x + L.PAD, y, L.TEXT_W,
+			("✝ %s #%d　第 %d 天　%s"):format(d.name, d.id, d.day, d.cause)) + L.ROW_GAP
+	end
+	return y - y0
+end
+
+-- scroll_pos＝捲軸現在的位置（玩家捲到哪；面板每隔幾秒整份重送，不帶著就每次跳回最上面）
+local function overview_formspec(scroll_pos)
 	local gs = groups()
-	local most = 1
-	for _, g in ipairs(gs) do
-		most = math.max(most, #g.alive + math.ceil(#g.dead / 2))
-	end
-	local esc = core.formspec_escape
-	local animals = animal_lines()
-	local top = 2.3
-	local h = top + 0.8 + most * ROW_H + 0.5 + #animals * 0.45 + 0.6
-	local w = math.max(#gs, 2) * COL_W + 0.6
-	local fs = { "formspec_version[4]size[" .. w .. "," .. h .. "]",
-		"label[0.4,0.5;" .. esc("【全島狀態】" .. clock_line()) .. "]",
-		"label[0.4,1.0;" .. esc(weather_line()) .. "]",
-		"label[0.4,1.5;" .. esc(brain_line()) .. "]",
-		"label[" .. (w - 6.2) .. ",0.5;" .. esc("點名字飛到他旁邊｜右鍵點人看細節") .. "]" }
-	for ci, g in ipairs(gs) do
-		local x = 0.4 + (ci - 1) * COL_W
-		local wet, asleep = 0, 0
-		for _, st in ipairs(g.alive) do
-			wet = wet + (st.in_water and 1 or 0)
-			asleep = asleep + (st.act.kind == "sleep" and 1 or 0)
-		end
-		fs[#fs + 1] = "box[" .. x .. "," .. (top - 0.3) .. ";" .. (COL_W - 0.2) .. ",0.75;#00000066]"
-		fs[#fs + 1] = "label[" .. (x + 0.15) .. "," .. (top + 0.08) .. ";" .. esc(
-			("%s　活 %d　死 %d｜睡著 %d、泡在水裡 %d"):format(g.zh, #g.alive, #g.dead, asleep, wet)) .. "]"
-		local y = top + 0.7
-		for _, st in ipairs(g.alive) do
-			fs[#fs + 1] = ("button[%g,%g;2.3,0.5;goto_%d;%s]"):format(x, y, st.id, esc(island_actors.label(st)))
-			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 2.45, y + 0.12, esc(
-				(st.sex and (st.sex .. island_actors.age_text(st):gsub(" ", "") .. " ") or "")
-				.. (ACT_ZH[st.act.kind] or "？")))
-			-- 身體狀況另起一行、從欄的最左邊開始：接在名字右邊會壓到隔壁那一欄
-			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.78, esc(feel_line(st)))
-			y = y + ROW_H
-		end
-		for _, d in ipairs(g.dead) do
-			fs[#fs + 1] = ("label[%g,%g;%s]"):format(x + 0.1, y + 0.1, esc(
-				("✝ %s #%d　第 %d 天　%s"):format(d.name, d.id, d.day, d.cause)))
-			y = y + ROW_H / 2
+	local w = L.FORM_W - 2 * L.MARGIN
+	-- 上面固定不捲的幾行
+	local head, top = {}, L.MARGIN
+	for _, line in ipairs({ "【全島狀態】" .. clock_line(), weather_line(), brain_line(),
+		"點名字飛到他旁邊｜點「詳細」看他的狀態頁（跟對著他按右鍵同一頁）" }) do
+		if line ~= "" then
+			top = top + text_block(head, L.MARGIN, top, w, line)
 		end
 	end
-	local y = top + 0.8 + most * ROW_H + 0.3
-	fs[#fs + 1] = "label[0.4," .. y .. ";" .. esc("【動物】") .. "]"
-	for i, t in ipairs(animals) do
-		fs[#fs + 1] = "label[1.8," .. (y + (i - 1) * 0.45) .. ";" .. esc(t) .. "]"
+	top = top + L.ROW_GAP
+	-- 下面會捲的：一排四欄，多的組別排到下一排；最後是動物
+	local body, y = {}, 0
+	for first = 1, #gs, L.COLS do
+		local tallest = 0
+		for ci = first, math.min(first + L.COLS - 1, #gs) do
+			tallest = math.max(tallest, column(body, gs[ci], (ci - first) * L.COL_W, y))
+		end
+		y = y + tallest + L.ROW_GAP
 	end
-	return table.concat(fs)
+	-- 動物接成一段、照面板的寬度折行（二十幾種一種一行的話，光動物就要捲兩頁）
+	y = y + text_block(body, 0, y, L.CONTENT_W, "【動物】" .. table.concat(animal_lines(), "｜"))
+	local view_h = math.min(y + L.ROW_GAP, L.FORM_H_MAX - top - L.MARGIN)
+	return table.concat({
+		-- 第 9 版：有範圍的 label；捲動區照內容自動算捲軸範圍（第 8 版）
+		"formspec_version[9]size[" .. L.FORM_W .. "," .. (top + view_h + L.MARGIN) .. "]",
+		table.concat(head),
+		("scroll_container[%g,%g;%g,%g;%s;vertical;%g;%g]"):format(L.MARGIN, top, L.CONTENT_W, view_h, SCROLLBAR,
+			SCROLL_FACTOR, L.ROW_GAP),
+		table.concat(body),
+		"scroll_container_end[]",
+		("scrollbar[%g,%g;%g,%g;vertical;%s;%d]"):format(L.MARGIN + L.CONTENT_W, top, L.SCROLLBAR_W, view_h, SCROLLBAR,
+			scroll_pos or 0),
+	})
 end
 
 local function hud_text()
@@ -390,17 +450,22 @@ local function hud_text()
 		.. "\n（按背包鍵看全島狀態）"
 end
 
-island_observer = { overview_formspec = overview_formspec, hud_text = hud_text, intent_text = intent_text }
-
-local huds = {} -- 玩家名 → hud id
+local huds = {}   -- 玩家名 → hud id
+local scroll = {} -- 玩家名 → 全島面板捲到哪（捲軸的值）
+local sent        -- 上次送出的面板內容；沒變就不重送（重送會打斷正在拖的捲軸）
+local viewing = {} -- 玩家名 → true：他開著「回全島狀態」那一份，要跟著更新
 core.register_on_joinplayer(function(player)
+	sent = nil -- 新進來的人還沒拿過面板：下一輪一定送
+	-- 放右下角：聊天字幕在左上角、一行可以長到橫過整個畫面，摘要放右上角會被長句蓋過去；
+	-- 引擎不讓伺服器限制聊天列的寬度，也不能替 HUD 的字加底色，只能讓開（右下角沒有別的東西）
 	huds[player:get_player_name()] = player:hud_add({
-		type = "text", position = { x = 1, y = 0 }, alignment = { x = -1, y = 1 },
-		offset = { x = -HUD_MARGIN_PX, y = 12 }, number = 0xFFFFFF, text = "", style = 0,
+		type = "text", position = { x = 1, y = 1 }, alignment = { x = -1, y = -1 },
+		offset = { x = -HUD_MARGIN_PX, y = -HUD_BOTTOM_PX }, number = 0xFFFFFF, text = "", style = 0,
 	})
 end)
 core.register_on_leaveplayer(function(player)
-	huds[player:get_player_name()] = nil
+	local name = player:get_player_name()
+	huds[name], scroll[name], viewing[name] = nil, nil, nil
 end)
 
 local refresh_t = REFRESH_SEC
@@ -413,29 +478,65 @@ core.register_globalstep(function(dtime)
 	if not next(huds) then
 		return
 	end
-	local fs, text = overview_formspec(), hud_text()
+	local text, now = hud_text(), overview_formspec()
+	local changed = now ~= sent
+	sent = now
 	for name, id in pairs(huds) do
 		local player = core.get_player_by_name(name)
 		if player then
 			player:hud_change(id, "text", text)
-			player:set_inventory_formspec(fs)
+			if changed then
+				local fs = overview_formspec(scroll[name])
+				player:set_inventory_formspec(fs)
+				if viewing[name] then
+					core.show_formspec(name, FORM_OVERVIEW, fs)
+				end
+			end
 		end
 	end
 end)
 
--- 背包畫面（formname 是空字串）上點了人名：飛過去
-core.register_on_player_receive_fields(function(player, formname, fields)
-	if formname ~= "" then
+-- 全島面板（背包畫面的 formname 是空字串；從狀態頁回來的是 FORM_OVERVIEW）和狀態頁上按了什麼
+local function on_fields(player, formname, fields)
+	local name = player:get_player_name()
+	if formname == FORM_INSPECT then
+		if fields.back then
+			viewing[name] = true
+			core.show_formspec(name, FORM_OVERVIEW, overview_formspec(scroll[name]))
+			return true
+		end
 		return
 	end
+	if formname ~= "" and formname ~= FORM_OVERVIEW then
+		return
+	end
+	if fields.quit then
+		viewing[name] = nil
+	end
+	if fields[SCROLLBAR] then
+		local ev = core.explode_scrollbar_event(fields[SCROLLBAR])
+		if ev.type == "CHG" then
+			scroll[name] = ev.value
+		end
+	end
 	for key in pairs(fields) do
-		local id = tonumber(key:match("^goto_(%d+)$"))
-		local st = id and island_actors.all()[id]
+		local what, id = key:match("^(%a+)_(%d+)$")
+		local st = id and island_actors.all()[tonumber(id)]
 		local p = st and not st.dead and st.obj:get_pos()
-		if p then
+		if p and what == "goto" then
+			-- 點名字：飛過去
 			player:set_pos({ x = p.x + 2, y = p.y + 1, z = p.z + 2 })
-			core.close_formspec(player:get_player_name(), "")
+			viewing[name] = nil
+			core.close_formspec(name, formname)
+			return true
+		elseif p and what == "detail" then
+			viewing[name] = nil
+			island_observer_show(player, st)
 			return true
 		end
 	end
-end)
+end
+core.register_on_player_receive_fields(on_fields)
+
+island_observer = { overview_formspec = overview_formspec, hud_text = hud_text, intent_text = intent_text,
+	inspect_formspec = inspect_formspec, on_fields = on_fields, layout = L }
