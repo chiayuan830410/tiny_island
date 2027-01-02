@@ -56,6 +56,34 @@ local function animal_no(st, le)
 	error(st.name .. "的快照裡沒有那一隻動物", 2)
 end
 
+-- 那一個人在這個人的快照裡的編號（測試角色沒自報過名字，快照上不一定印得出叫法，用角色本身對）
+local function person_no(st, other)
+	island_actors.snapshot(st)
+	for no, t in pairs(st.refs_seen or {}) do
+		if t.kind == "person" and Rf.person(t) == other then
+			return Rf.tag(no)
+		end
+	end
+	error(st.name .. "的快照裡沒有" .. other.name, 2)
+end
+
+-- 那一格的屍體在這個人的快照裡的編號（同一種的屍體可能不只一具，用位置對）
+local function carcass_at(st, pos)
+	island_actors.snapshot(st)
+	local p = vector.round(pos)
+	for no, t in pairs(st.refs_seen or {}) do
+		if t.kind == "carcass" and t.pos and vector.equals(vector.round(t.pos), p) then
+			return Rf.tag(no)
+		end
+	end
+	error(("%s的快照裡沒有 %s 那一具屍體"):format(st.name, Rf.xyz(p)), 2)
+end
+
+-- 走到編號或座標那裡並等走到（D70：世界不替他走過去，案例自己先走）
+local function walk(st, target)
+	return T.intent(st, { action = "walk", target = target }, 120)
+end
+
 -- 身上、田裡都沒動的樣子：幾樣東西各幾個
 local function counts(st, names)
 	local out = {}
@@ -455,8 +483,7 @@ end)
 
 case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做石斧、割茅草蓋茅草頂、種芋頭", function()
 	-- 海邊那一帶：立一棵椰子樹（是哪一種樹看方塊，不看長在哪裡）。
-	-- 平台要比採集看得到的範圍（20 公尺）大：這一帶天然就長椰子樹，平台外那幾棵還在視線裡的話，
-	-- 摘完自己種的這棵、再說摘椰子，會走去摘天然的那一棵
+	-- 平台要比看得到的範圍（20 公尺）大：這一帶天然就長椰子樹，快照「看到」欄只留案例自己種的這幾樣
 	local g = T.flat(440, -60, 22)
 	T.set_day(1)
 	-- 看多遠照引擎的時刻算：傍晚、夜裡看不到九公尺外的月桃（構件工時調長後曾經因為做到傍晚失敗一次）
@@ -475,24 +502,40 @@ case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做�
 	T.check(seen:find("一叢月桃", 1, true), "看到欄寫出月桃：" .. seen)
 	T.check(table.concat(snap["通則"] or {}, "｜"):find("椰子樹", 1, true), "看到椰子樹就附上椰子樹那一條通則")
 
-	T.eq(T.intent(st, { action = "gather", target = "椰子" }, 90), "摘了椰子 4 個", "摘椰子")
+	-- 採集（D70）：target 寫那棵樹、那一叢、「地勢」欄那塊地的編號，with 寫採哪一種的做法編號；
+	-- 要伸手搆得到，世界不替他走過去、不替他挑一棵
+	local palm, FRUIT = T.cell(st, base), T.method("gather:fruit")
+	local stood = st.obj:get_pos()
+	T.eq(T.act(st, { action = "gather", with = FRUIT }, 30), "沒寫要採哪一樣，沒採", "採集沒寫對象")
+	T.eq(T.intent(st, { action = "gather", target = "椰子", with = FRUIT }, 30), "對象寫的是「椰子」，沒有編號，沒採", "採集寫名字")
+	local w = T.act(st, { action = "gather", target = palm, with = FRUIT }, 30)
+	T.check(w:find(palm .. " 椰子樹在", 1, true) == 1 and w:find("，伸手搆不到，沒採$"), "樹在幾步外：照實講它在哪：" .. w)
+	T.check(vector.distance(st.obj:get_pos(), stood) < 1, "不替他走到樹下")
+	T.eq(T.count(st, "island_items:coconut"), 0, "沒摘到椰子")
+	w = T.act(st, { action = "gather", target = palm, with = T.method("twine_fiber") }, 30)
+	T.check(w:find("不是採集的做法，沒採$"), "with 寫的不是採集的做法：" .. w)
+
+	walk(st, palm)
+	T.eq(T.act(st, { action = "gather", target = palm, with = FRUIT }, 90), "摘了椰子 4 個", "走到樹下摘椰子")
 	T.eq(T.count(st, "island_items:coconut"), 4, "椰子在身上")
-	local again = T.intent(st, { action = "gather", target = "椰子" }, 90)
-	T.check(again:find("^椰子樹") and again:find("，上面現在沒有採得到的東西$"),
-		"剛摘過的樹不會馬上再有，回報承認樹就在那裡：" .. again)
+	local again = T.act(st, { action = "gather", target = palm, with = FRUIT }, 90)
+	T.eq(again, palm .. " 椰子樹上現在沒有採得到的果子，沒採", "剛摘過的樹不會馬上再有，回報承認樹就在那裡")
 	st.body.water_deficit = 1.0
 	T.act(st, { action = "eat", target = T.item(st, "island_items:coconut") }, 30)
 	T.check(st.body.water_deficit < 1.0, "吃椰子也解一點渴")
 
-	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "採月桃得到纖維")
+	local bush_no = T.cell(st, bush)
+	walk(st, bush_no)
+	T.check(T.act(st, { action = "gather", target = bush_no, with = T.method("gather:bush") }, 90):find("纖維 3", 1, true), "採月桃得到纖維")
 	T.eq(T.craft(st, "twine_fiber"), "做好了：搓繩", "三束纖維搓一捆繩子")
 	T.eq(T.count(st, "island_items:rope"), 1, "繩子在身上")
 
-	T.eq(T.intent(st, { action = "gather", target = "石塊" }, 90), "撿了石塊 2 塊", "到碎石地撿石塊")
+	-- 碎石地：走到那一格上，target 寫「地勢」欄那塊地的編號
+	walk(st, T.at(vector.offset(g, 0, 0, 6)))
+	T.eq(T.act(st, { action = "gather", target = { "碎石", col = "地勢" }, with = T.method("gather:stone") }, 90),
+		"撿了石塊 2 塊", "到碎石地撿石塊")
 	T.eq(T.craft(st, "knap", { timeout = 150 }), "做好了：打石", "兩塊石頭敲出尖石")
 	T.eq(T.count(st, "island_items:sharp_stone"), 1, "尖石在身上")
-
-	T.eq(T.intent(st, { action = "gather", target = "沒這種東西" }, 30), "這附近沒有採得到的沒這種東西", "採不到的回報")
 	T.remove(st)
 
 	-- 茅草與茅草頂：草地上割、蓋在柱子旁
@@ -502,7 +545,7 @@ case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做�
 		{ name = "island_items:taro", count = 2 }, { name = "island_items:hoe", count = 1 },
 	})
 	T.sleep(1)
-	local said = T.intent(st2, { action = "gather", target = "茅草" }, 90)
+	local said = T.act(st2, { action = "gather", target = { "草地", col = "地勢" }, with = T.method("gather:thatch") }, 90)
 	T.check(said and said:find("割了茅草", 1, true), "割茅草：" .. tostring(said))
 	T.check(T.count(st2, "island_items:thatch") >= 1, "茅草在身上")
 	if T.count(st2, "island_items:thatch") < 4 then
@@ -525,7 +568,7 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local g = T.flat(440, -60, 14)
 	T.set_day(1)
-	-- 椰子樹在遠一點、欖仁樹（登島的四月不結果）在近一點：指名砍椰子樹要去砍椰子樹，不是最近那棵
+	-- 椰子樹在遠一點、欖仁樹（登島的四月不結果）在近一點：寫椰子樹的編號砍的是椰子樹，不是最近那棵
 	island_nodes.place_tree(vector.offset(g, 7, 0, -8), "coconut", 4)
 	island_nodes.place_tree(vector.offset(g, 0, 0, 3), "terminalia", 4)
 	local bush = vector.offset(g, -6, 1, 7)
@@ -535,12 +578,6 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 		{ name = "island_items:cloth", count = 1 }, { name = "island_items:flint_steel", count = 1 },
 	})
 	T.sleep(1)
-	local function says(intent, head, tail, what)
-		local w = T.intent(st, intent, 60)
-		core.log("action", "[selftest] 　" .. intent.action .. "「" .. intent.target .. "」→ " .. tostring(w))
-		T.check(w and w:sub(1, #head) == head and (tail == "" or w:sub(-#tail) == tail), what .. "：" .. tostring(w))
-		return w
-	end
 	-- 寫編號的動作：回報開頭是那樣東西的編號和叫法（「[502] 月桃在…」），結尾講它不是哪一類、沒做成
 	local function wrong(intent, no, zh, tail, what)
 		local w = T.act(st, intent, 60)
@@ -557,37 +594,52 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.eq(T.intent(st, { action = "harvest", target = "黃藤" }, 30), "對象寫的是「黃藤」，沒有編號，沒收", "寫名字：沒有編號")
 	-- 裝水：拿不是容器的東西裝（當時的實局是拿鐵鍋裝、回「沒有空水囊」；鐵鍋後來成了裝水的容器，這裡改拿布）
 	wrong({ action = "fill_waterskin", target = cloth, with = bush_no }, cloth, "布", "，可是它不是裝水的容器，沒裝", "拿布裝水")
-	-- 拿取：長著的灌叢不是擺著的東西；真的沒有的照舊講沒看到
-	says({ action = "pick_up", target = "月桃" }, "月桃在", "，可是它不是擺在地上或貨箱裡的東西，沒拿到", "撿月桃")
-	T.eq(T.intent(st, { action = "pick_up", target = "斧頭" }, 30), "這附近沒看到斧頭", "不在場：照原本的回報")
+	-- 拿取：長著的灌叢不是擺著的東西；寫名字的照實講沒有編號
+	wrong({ action = "pick_up", target = bush_no }, bush_no, "月桃", "，可是它不是擺在地上、容器裡的東西或搭起來的構件，沒拿", "撿月桃")
+	T.eq(T.intent(st, { action = "pick_up", target = "斧頭" }, 30), "對象寫的是「斧頭」，沒有編號，沒拿", "拿取寫名字")
 	-- 吃：身上的米不是能直接吃的；樹上結的椰子講它結在哪
 	T.eq(T.act(st, { action = "eat", target = rice }, 30), rice .. " 米（一斤裝）在身上，可是它不是能直接吃的東西，沒吃", "吃生米")
 	local palm = T.no(st, "椰子樹")
 	local ate = T.act(st, { action = "eat", target = palm }, 30)
 	T.check(ate:sub(1, #palm) == palm and ate:find("，可是它不是能直接吃的東西，沒吃$"), "吃還在樹上的椰子：" .. ate)
 	-- 採集：不結果的季節、剛摘過，都承認樹在那裡；不是草木的東西照實講
-	says({ action = "gather", target = "欖仁樹" }, "欖仁樹在", "，上面現在沒有採得到的東西", "四月的欖仁樹")
-	T.eq(T.intent(st, { action = "gather", target = "鐵鍋" }, 30), "鐵鍋在身上，可是它不是" .. island_actors.ACTS_ON.gather.on .. "，沒有東西可採", "採身上的鍋")
-	T.eq(T.intent(st, { action = "gather", target = "沒這種東西" }, 30), "這附近沒有採得到的沒這種東西", "不在場：照原本的回報")
-	-- 砍樹：指名月桃不拿最近的樹來砍；寫樹名砍的是那一種
-	says({ action = "chop_tree", target = "月桃" }, "月桃在", "，可是它不是樹或竹子，沒砍", "砍月桃")
+	local FRUIT = T.method("gather:fruit")
+	local terminalia = T.cell(st, vector.offset(g, 0, 1, 3))
+	walk(st, terminalia)
+	T.eq(T.act(st, { action = "gather", target = terminalia, with = FRUIT }, 60),
+		terminalia .. " 欖仁樹上現在沒有採得到的果子，沒採", "四月的欖仁樹")
+	walk(st, T.at(g))
+	wrong({ action = "gather", target = pot, with = FRUIT }, pot, "鐵鍋",
+		"，可是它不是" .. Rf.ACTIONS.gather.kind_zh .. "，沒採", "採身上的鍋")
+	T.eq(T.intent(st, { action = "gather", target = "沒這種東西", with = FRUIT }, 30), "對象寫的是「沒這種東西」，沒有編號，沒採", "採集寫名字")
+	-- 砍樹：寫月桃的編號不拿最近的樹來砍；寫椰子樹的編號，砍的是那一棵，不是最近的欖仁樹
+	wrong({ action = "chop_tree", target = bush_no }, bush_no, "月桃", "，可是它不是樹或竹子，沒砍", "砍月桃")
 	island_actors.add_raw(st, "island_items:axe", 1)
-	island_actors.apply_intent(st, { action = "chop_tree", target = "椰子樹" })
-	local chop = st.queue
-	T.check(st.act.kind == "walk" and chop and chop.kind == "chop", "寫樹名：走去砍樹")
-	local _, chosen = island_items.tree_species(chop.base)
+	local axe = T.item(st, "island_items:axe")
+	local stood = st.obj:get_pos()
+	local w = T.act(st, { action = "chop_tree", target = palm, with = axe }, 30)
+	T.check(w:find(palm .. " 椰子樹在", 1, true) == 1 and w:find("，伸手搆不到，沒砍$"), "椰子樹在幾步外：照實講它在哪：" .. w)
+	T.check(vector.distance(st.obj:get_pos(), stood) < 1, "不替他走去砍樹")
+	walk(st, palm)
+	island_actors.snapshot(st)
+	island_actors.apply_intent(st, { action = "chop_tree", target = palm, with = axe })
+	T.eq(st.act.kind, "chop", "走到了就砍：" .. tostring(st.wake))
+	local _, chosen = island_items.tree_species(st.act.base)
 	T.eq(chosen, "coconut", "砍的是椰子樹，不是最近的欖仁樹")
 	st.act, st.queue = { kind = "idle" }, nil
 	island_actors.take_from_held(st, "island_items:axe", 1)
+	walk(st, T.at(g))
 	-- 攻擊、放構件、放下、播種
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "打月桃")
-	-- 旁邊剛好有動物也一樣：指名月桃不拿最近的動物來打（整合時偶發：附近有野生的椰子蟹就追過去了）
+	wrong({ action = "attack", target = bush_no }, bush_no, "月桃", "，可是它不是打得到的人或動物，沒動手", "打月桃")
+	-- 旁邊剛好有動物也一樣：寫月桃的編號不拿最近的動物來打（整合時偶發：附近有野生的椰子蟹就追過去了）
 	local crab = T.animal("crab", vector.offset(st.obj:get_pos(), 3, 0.5, 0))
-	says({ action = "attack", target = "月桃" }, "月桃在", "，可是它不是打得到的人或動物，沒動手", "旁邊有動物時打月桃")
+	wrong({ action = "attack", target = bush_no }, bush_no, "月桃", "，可是它不是打得到的人或動物，沒動手", "旁邊有動物時打月桃")
+	T.eq(st.act.kind, "idle", "沒有追過去打椰子蟹")
 	island_animals.remove(crab)
 	T.eq(T.act(st, { action = "place", target = cloth, at = T.at(vector.offset(feet(st), 0, 0, -1)) }, 30),
 		cloth .. " 布在身上，可是它不是能搭起來的構件或土堆，沒擺", "拿布當構件擺")
-	says({ action = "put_down", target = "月桃" }, "月桃在", "，可是它不是身上帶著的東西，沒放下", "放下月桃")
+	-- 放下：月桃長在地上，不在身上
+	wrong({ action = "put_down", target = bush_no, count = "1" }, bush_no, "月桃", "，不在身上，沒放下", "放下月桃")
 	bush_no = T.cell(st, bush)
 	wrong({ action = "sow", target = bush_no }, bush_no, "月桃", "，可是它不是能種進田裡的種子，沒種", "種月桃")
 	-- 生火：拿地上的枝柴當柴（with 寫它的編號），柴不在身上——講它在哪、沒生火
@@ -607,10 +659,19 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 	T.eq(T.act(st, { action = "cook_rice", target = T.node(st, "group:fire"), with = T.item(st, "island_items:iron_pot") .. " " .. yam }, 30),
 		"with 寫的 " .. yam .. " 地瓜（一斤裝）不是這個動作用得上的東西，沒煮", "拿地瓜煮飯")
 	T.eq(T.count(st, "island_items:sweet_potato"), 1, "地瓜沒動")
-	-- 給：判斷是同一份，直接看回報怎麼寫
-	T.eq(island_actors.report(st, "give", "月桃", "身上沒有那樣東西"):match("，可是它不是身上帶著的東西，東西沒給出去$"),
-		"，可是它不是身上帶著的東西，東西沒給出去", "給月桃")
-	T.eq(island_actors.report(st, "give", "布", "身上沒有那樣東西"), "身上沒有那樣東西", "指名的東西不在場：照原本的回報")
+	-- 給：target 寫月桃＝它不在身上；寫名字＝沒有編號；對方在幾步外＝照實講他在哪、不走過去。東西都沒給出去
+	local other = T.actor(vector.offset(g, 0, 0, -8), {})
+	T.sleep(1)
+	local who = person_no(st, other)
+	local given = T.act(st, { action = "give", target = bush_no, to = who, count = "1" }, 30)
+	T.check(given:find(bush_no .. " 月桃在", 1, true) == 1 and given:find("，不在身上，東西沒給出去$"), "給月桃：" .. given)
+	T.eq(T.intent(st, { action = "give", target = "布", to = who, count = "1" }, 30), "對象寫的是「布」，沒有編號，東西沒給出去", "給：寫名字")
+	local pot_now = T.item(st, "island_items:iron_pot")
+	given = T.act(st, { action = "give", target = pot_now, to = who, count = "1" }, 30)
+	T.check(given:find(who, 1, true) == 1 and given:find("，伸手搆不到，東西沒給出去$"), "對方在幾步外：" .. given)
+	T.eq(T.count(st, "island_items:iron_pot"), 1, "鍋還在身上")
+	T.eq(T.count(other, "island_items:iron_pot"), 0, "對方沒拿到")
+	T.remove(other)
 	T.remove(st)
 end)
 
@@ -699,7 +760,12 @@ case("對象欄寫了在場但不是這一類的東西、寫了名字、或沒�
 		{ action = "cook_rice", target = fire_no, with = pot .. " " .. bush_no })
 	-- 種子種到不是空田的地方（熟了的稻子那一行）
 	refused("sow", "to 田裡的稻子", ripe_no .. " 田裡的稻子在", NOT .. "整好的空田，沒種", { action = "sow", target = seed, to = ripe_no })
-	refused("pick_up", "月桃", "月桃在", NOT .. "擺在地上或貨箱裡的東西，沒拿到")
+	refused("pick_up", "月桃", BUSH, NOT .. "擺在地上、容器裡的東西或搭起來的構件，沒拿", { action = "pick_up", target = bush_no, count = "1" })
+	refused("chop_tree", "月桃", BUSH, NOT .. "樹或竹子，沒砍", { action = "chop_tree", target = bush_no, with = T.item(st, "island_items:axe") })
+	refused("attack", "月桃", BUSH, NOT .. "打得到的人或動物，沒動手", { action = "attack", target = bush_no })
+	refused("butcher", "月桃", BUSH, NOT .. "動物的屍體，沒動手", { action = "butcher", target = bush_no })
+	refused("put_down", "月桃", BUSH, "，不在身上，沒放下", { action = "put_down", target = bush_no, count = "1" })
+	refused("give", "月桃", BUSH, "，不在身上，東西沒給出去", { action = "give", target = bush_no, to = bush_no, count = "1" })
 	-- ④ 寫的是名字（R2）：沒有編號，世界不認名字
 	local NO_REF = "對象寫的是「早餐」，沒有編號，"
 	refused("eat", "早餐", NO_REF .. "沒吃", "")
@@ -709,9 +775,14 @@ case("對象欄寫了在場但不是這一類的東西、寫了名字、或沒�
 	refused("fill_waterskin", "早餐", NO_REF .. "沒裝", "", { action = "fill_waterskin", target = "早餐", with = tube })
 	refused("cook_rice", "早餐", NO_REF .. "沒煮", "", { action = "cook_rice", target = "早餐", with = pot .. " " .. rice })
 	refused("harvest", "早餐", NO_REF .. "沒收", "")
-	refused("chop_tree", "早餐", "附近沒看到那樣東西", "")
-	refused("attack", "早餐", "認不出要打的是誰、是什麼，沒動手", "")
-	refused("pick_up", "早餐", "這附近沒看到早餐", "")
+	local axe = T.item(st, "island_items:axe")
+	refused("chop_tree", "早餐", NO_REF .. "沒砍", "", { action = "chop_tree", target = "早餐", with = axe })
+	refused("attack", "早餐", NO_REF .. "沒動手", "")
+	refused("pick_up", "早餐", NO_REF .. "沒拿", "", { action = "pick_up", target = "早餐", count = "1" })
+	refused("put_down", "早餐", NO_REF .. "沒放下", "", { action = "put_down", target = "早餐", count = "1" })
+	refused("give", "早餐", NO_REF .. "東西沒給出去", "", { action = "give", target = "早餐", to = bush_no, count = "1" })
+	refused("gather", "早餐", NO_REF .. "沒採", "", { action = "gather", target = "早餐", with = T.method("gather:fruit") })
+	refused("butcher", "早餐", NO_REF .. "沒動手", "")
 	-- ① 沒寫（R1）：身上有熟飯、有種子、身邊有熟了的稻子，世界都不替他挑一樣
 	refused("eat", "", "沒寫要吃哪一樣，沒吃", "", { action = "eat", target = "" })
 	refused("sow", "", "沒寫要種哪一樣，沒種", "", { action = "sow", to = ripe_no })
@@ -720,6 +791,14 @@ case("對象欄寫了在場但不是這一類的東西、寫了名字、或沒�
 	refused("fill_waterskin", "", "沒寫要裝哪一個容器，沒裝", "", { action = "fill_waterskin" })
 	refused("cook_rice", "", "沒寫要在哪一堆火上煮，沒煮", "", { action = "cook_rice", with = pot .. " " .. rice })
 	refused("start_fire", "", "沒寫火生在哪裡，沒生火", "", { action = "start_fire", with = flint .. " " .. twigs })
+	-- 身邊有樹、有螃蟹、身上有斧頭：沒寫對象，世界不替他挑一棵、一隻、一樣
+	refused("chop_tree", "", "沒寫要砍哪一棵，沒砍", "", { action = "chop_tree", with = axe })
+	refused("attack", "", "沒寫要打誰、打什麼，沒動手", "", { action = "attack" })
+	refused("pick_up", "", "沒寫要拿哪一樣，沒拿", "", { action = "pick_up" })
+	refused("put_down", "", "沒寫要放下哪一樣，沒放下", "", { action = "put_down" })
+	refused("give", "", "沒寫要給哪一樣；沒寫要給誰，東西沒給出去", "", { action = "give" })
+	refused("gather", "", "沒寫要採哪一樣，沒採", "", { action = "gather", with = T.method("gather:fruit") })
+	refused("butcher", "", "沒寫要解體哪一具，沒動手", "", { action = "butcher" })
 	T.check(#bad == 0, table.concat(bad, "｜"))
 	st.crate = nil
 	T.remove(st)
@@ -759,13 +838,20 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 		return { action = "start_fire", with = table.concat(with, " "), at = T.at(spot(st)) }
 	end
 	T.eq(T.act(st, fire_intent()), "with 沒寫取火的東西，沒生火", "空手生不了火")
-	T.eq(T.intent(st, { action = "chop_tree" }), "手上沒有斧頭，砍不了樹", "空手砍不了樹")
+	-- 走到第一棵樹下（世界不替他走過去）
+	local t1_no, DEAD = T.cell(st, t1), T.method("gather:deadwood")
+	walk(st, t1_no)
+	T.eq(T.act(st, { action = "chop_tree", target = t1_no }), "with 沒寫斧頭，沒砍", "空手砍不了樹")
 
 	-- 1 撿枯枝：不必有工具；同一棵樹撿過就沒有了
-	T.eq(T.intent(st, { action = "gather", target = "枯枝" }, 90), "在樹下撿了枯枝 4 把", "樹下撿枯枝")
+	T.eq(T.act(st, { action = "gather", target = t1_no, with = DEAD }, 90), "在樹下撿了枯枝 4 把", "樹下撿枯枝")
 	T.eq(T.count(st, DW), 4, "枯枝在身上")
+	T.eq(T.act(st, { action = "gather", target = t1_no, with = DEAD }, 90), t1_no .. " 樟樹上現在沒有採得到的枯枝，沒採", "同一棵樹撿過就沒有了")
 	-- 2、3 撿石塊、敲出尖石
-	T.eq(T.intent(st, { action = "gather", target = "石塊" }, 90), "撿了石塊 2 塊", "撿石塊")
+	walk(st, T.at(vector.offset(g, 0, 0, 6)))
+	T.eq(T.act(st, { action = "gather", target = { "碎石", col = "地勢" }, with = T.method("gather:stone") }, 90), "撿了石塊 2 塊", "撿石塊")
+	-- 站在碎石上（比四周高一格）身邊沒有生火的空地：走回平台中間
+	walk(st, T.at(g))
 	T.eq(T.craft(st, "knap", { timeout = 150 }), "做好了：打石", "敲出尖石")
 	-- 4 用尖石削木柄：枯枝×2；尖石削要花刀的 WORK_X 倍
 	local x = island_items.work_x("island_items:sharp_stone")
@@ -785,9 +871,15 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 
 	-- 沒有柴、沒有火絨：with 少了哪一類就照實講哪一類
 	T.eq(T.act(st, fire_intent(DRILL)), "with 沒寫柴，沒生火", "沒有柴")
-	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "採月桃")
-	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "另一叢月桃")
-	T.eq(T.intent(st, { action = "gather", target = "枯枝" }, 90), "在樹下撿了枯枝 4 把", "到另一棵樹下再撿")
+	local BUSH_WAY = T.method("gather:bush")
+	for i, what in ipairs({ "採月桃", "另一叢月桃" }) do
+		local no = T.cell(st, bushes[i])
+		walk(st, no)
+		T.check(T.act(st, { action = "gather", target = no, with = BUSH_WAY }, 90):find("纖維 3", 1, true), what)
+	end
+	local t2_no = T.cell(st, t2)
+	walk(st, t2_no)
+	T.eq(T.act(st, { action = "gather", target = t2_no, with = DEAD }, 90), "在樹下撿了枯枝 4 把", "到另一棵樹下再撿")
 	-- 火鑽要火絨：with 沒寫火絨，世界不替他從身上拿纖維（回報列出身上的火絨）
 	T.eq(T.act(st, fire_intent(DRILL, DW)), "with 沒寫火絨；身上的火絨有 " .. T.item(st, "island_items:fiber") .. " 纖維（一束），沒生火", "沒寫火絨")
 	T.eq(T.count(st, "island_items:fiber"), 6, "纖維沒動")
@@ -847,8 +939,9 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 	T.eq(T.craft(st, "stone_axe"), "做好了：石斧", "木柄、尖石、繩子綁成石斧")
 	-- 11 砍樹：石斧砍得倒，時間是鐵斧的 WORK_X 倍
 	local ax = island_items.work_x("island_items:stone_axe")
-	island_actors.apply_intent(st, { action = "chop_tree", target = ("樹#%d,%d"):format(t1.x, t1.z) })
-	T.wait(function() return st.act.kind == "chop" or st.act.kind == "idle" end, 30, "走到樹旁")
+	walk(st, t1_no)
+	island_actors.snapshot(st)
+	island_actors.apply_intent(st, { action = "chop_tree", target = t1_no, with = T.item(st, "island_items:stone_axe") })
 	T.eq(st.act.kind, "chop", "開始砍：" .. tostring(st.wake))
 	T.check(math.abs(st.act.total - 3 * 864 * ax) < 1, "石斧砍三格高的樹＝鐵斧的 " .. ax .. " 倍時間（" .. st.act.total .. " 秒）")
 	T.wait(function() return st.act.kind == "idle" end, 400, "砍樹")
@@ -913,19 +1006,31 @@ case("解體：要利器（尖石、刀都行）、一輪一輪做、兩個人�
 	T.sleep(1)
 	T.check(seen(a):find("一具山豬的屍體（東，幾步外），還新鮮", 1, true), "快照看得到是什麼動物、新不新鮮：" .. seen(a))
 	T.check(table.concat(island_actors.snapshot(a)["通則"] or {}, "｜"):find("動物的屍體：", 1, true), "附上屍體那一條通則")
-	T.eq(T.intent(a, { action = "butcher", target = "山豬" }, 30), "手上沒有割得開皮肉的利器，山豬的屍體解不開", "徒手解不開山豬")
-	T.eq(T.intent(a, { action = "butcher", target = "梅花鹿" }, 30), "附近沒看到梅花鹿的屍體", "指名的那一種沒有")
+	-- 沒寫（R1）、寫名字（R2）、山豬沒寫利器（R9）、鋤頭不是利器、屍體在幾步外（R5）：都沒動手、沒有進度
+	local boar = carcass_at(a, c.pos)
+	T.eq(T.act(a, { action = "butcher" }, 30), "沒寫要解體哪一具，沒動手", "解體沒寫對象")
+	T.eq(T.intent(a, { action = "butcher", target = "山豬" }, 30), "對象寫的是「山豬」，沒有編號，沒動手", "解體寫名字")
+	T.eq(T.act(a, { action = "butcher", target = boar }, 30), "with 沒寫利器，沒動手", "徒手解不開山豬")
 	a.held = { { name = "island_items:hoe", count = 1 } }
-	T.eq(T.intent(a, { action = "butcher" }, 30), "手上沒有割得開皮肉的利器，山豬的屍體解不開", "鋤頭不是利器")
+	local hoe = T.item(a, "island_items:hoe")
+	T.eq(T.act(a, { action = "butcher", target = boar, with = hoe }, 30),
+		"with 寫的 " .. hoe .. " 鋤頭不是這個動作用得上的東西，沒動手", "鋤頭不是利器")
+	a.held = { { name = "island_items:sharp_stone", count = 1 } }
+	local stone = T.item(a, "island_items:sharp_stone")
+	local stood = a.obj:get_pos()
+	local w = T.act(a, { action = "butcher", target = boar, with = stone }, 30)
+	T.check(w:find(boar .. " 山豬的屍體在", 1, true) == 1 and w:find("，伸手搆不到，沒動手$"), "屍體在幾步外：" .. w)
+	T.check(vector.distance(a.obj:get_pos(), stood) < 1, "不替他走到屍體旁邊")
 	T.eq(island_carcass.read(c.pos).done_min, 0, "沒做成就沒有進度")
 
-	-- 尖石：做一輪
-	a.held = { { name = "island_items:sharp_stone", count = 1 } }
-	island_actors.apply_intent(a, { action = "butcher", target = "山豬的屍體" })
-	T.wait(function() return a.act.kind == "work" end, 30, "走到屍體旁邊動手")
+	-- 尖石：走到屍體旁邊，做一輪
+	walk(a, boar)
+	island_actors.snapshot(a)
+	island_actors.apply_intent(a, { action = "butcher", target = boar, with = stone })
+	T.wait(function() return a.act.kind == "work" end, 30, "在屍體旁邊動手")
 	T.eq(a.act.zh, "在解體山豬的屍體", "別人看到的是在解體")
 	T.wait(function() return a.act.kind == "idle" end, 120, "做完一輪")
-	local w = a.wake
+	w = a.wake
 	T.check(w:find("^解體了一陣山豬的屍體，得到中張獸皮×1、生豬肉×%d+；還沒解體完$"), "一輪的回報：" .. tostring(w))
 	local rec = island_carcass.read(c.pos)
 	T.eq(rec.done_min, cfg.round_min, "一輪的工記在屍體上")
@@ -939,7 +1044,7 @@ case("解體：要利器（尖石、刀都行）、一輪一輪做、兩個人�
 	-- 另一個人拿刀接著做：工加在一起，做滿就解完
 	local b = T.actor(vector.offset(g, 2, 0, -2), { { name = "island_items:knife", count = 1 } }, { name = "乙某" })
 	T.sleep(1)
-	w = T.intent(b, { action = "butcher" }, 120)
+	w = T.act(b, { action = "butcher", target = carcass_at(b, c.pos), with = T.item(b, "island_items:knife") }, 120)
 	T.check(w:find("^把山豬的屍體解體完了，得到生豬肉×%d+、獸骨×8、筋×2、脂肪×%d+$"), "解完的回報（骨、筋、脂肪整具解完才到手）：" .. tostring(w))
 	rec = island_carcass.read(c.pos)
 	T.eq(rec.done_min, island_carcass.total_min(rec), "兩個人的工加起來剛好是全部")
@@ -956,13 +1061,15 @@ case("解體：要利器（尖石、刀都行）、一輪一輪做、兩個人�
 	T.eq(total, meat, "肉一共 " .. meat .. " 塊，跟原本打倒就掉的一樣")
 	T.eq(T.count(a, HIDE) + T.count(b, HIDE), 1, "獸皮一頭一張")
 	T.check(island_items.wear_frac("island_items:knife", b.held[1].used) > 0, "刀照工時磨損")
-	T.eq(T.intent(b, { action = "butcher" }, 30), "山豬的屍體上的肉和皮都已經取完了", "取完了再解")
+	T.eq(T.act(b, { action = "butcher", target = carcass_at(b, c.pos), with = T.item(b, "island_items:knife") }, 30),
+		"山豬的屍體上的肉和皮都已經取完了", "取完了再解")
 	T.check(seen(b):find("皮已經剝掉，肉已經割光", 1, true), "解完的樣子：" .. seen(b))
 	-- 對象在場、但不是屍體
 	local crab = T.animal("crab", vector.offset(g, 0, 0.5, 5))
 	T.sleep(1)
-	w = T.intent(b, { action = "butcher", target = "椰子蟹" }, 30)
-	T.check(w:find("^椰子蟹在") and w:find("，可是牠不是動物的屍體，沒動手$"), "活的動物不能解體：" .. tostring(w))
+	local crab_no = animal_no(b, crab)
+	w = T.act(b, { action = "butcher", target = crab_no, with = T.item(b, "island_items:knife") }, 30)
+	T.check(w:find(crab_no .. " 椰子蟹在", 1, true) == 1 and w:find("，可是牠不是動物的屍體，沒動手$"), "活的動物不能解體：" .. tostring(w))
 	island_animals.remove(crab)
 	T.check(island_guide.lookup("解體"):find("butcher", 1, true), "通則查得到解體")
 	T.check(island_guide.lookup("中張獸皮"), "通則有獸皮")
@@ -975,17 +1082,27 @@ case("小動物與扛屍體：雞整隻扛得走、算負重、放得下、徒�
 	local g = T.flat(-220, -160, 14)
 	clear_wild(g)
 	local hen, hen_kg, hen_item, hen_meat = dead_animal(g, "chicken", 3, 0, "老死")
-	dead_animal(g, "deer", -4, 0)
+	local deer = dead_animal(g, "deer", -4, 0)
 	local st = T.actor(g, {}, { name = "甲某" })
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "pick_up", target = "梅花鹿的屍體" }, 30), "梅花鹿的屍體太重，扛不動", "一頭鹿超過負重")
-	T.eq(T.intent(st, { action = "pick_up", target = "雞的屍體" }, 60), "把雞的屍體扛起來了", "雞整隻扛得走")
+	-- 屍體在幾步外（R5）：照實講它在哪，不替他走過去
+	local deer_no, hen_no = carcass_at(st, deer.pos), carcass_at(st, hen.pos)
+	local stood = st.obj:get_pos()
+	local w = T.act(st, { action = "pick_up", target = deer_no }, 30)
+	T.check(w:find(deer_no .. " 梅花鹿的屍體在", 1, true) == 1 and w:find("，伸手搆不到，沒拿$"), "鹿的屍體在幾步外：" .. w)
+	T.check(vector.distance(st.obj:get_pos(), stood) < 1, "不替他走到屍體旁邊")
+	T.eq(T.intent(st, { action = "pick_up", target = "雞的屍體" }, 30), "對象寫的是「雞的屍體」，沒有編號，沒拿", "拿取寫名字")
+	walk(st, deer_no)
+	T.eq(T.act(st, { action = "pick_up", target = deer_no }, 30), "梅花鹿的屍體太重，扛不動", "一頭鹿超過負重")
+	walk(st, hen_no)
+	T.eq(T.act(st, { action = "pick_up", target = hen_no }, 60), "把 " .. hen_no .. " 雞的屍體扛起來了", "雞整隻扛得走")
 	T.check(st.carcass and st.carcass.sp == "chicken", "扛在身上")
 	T.eq(island_carcass.read(hen.pos), nil, "原地那一具不在了")
 	T.check(math.abs(island_actors.carried_kg(st) - hen_kg) < 1e-6, "重量算在身上（" .. hen_kg .. " 公斤）")
 	local held = table.concat(island_actors.snapshot(st)["身上"], "｜")
 	T.check(held:find("扛著雞的屍體（還新鮮）", 1, true), "身上欄看得到：" .. held)
-	T.eq(T.intent(st, { action = "pick_up", target = "梅花鹿的屍體" }, 30), "身上已經扛著雞的屍體，沒辦法再扛一具", "一次一具")
+	walk(st, deer_no)
+	T.eq(T.act(st, { action = "pick_up", target = deer_no }, 30), "身上已經扛著雞的屍體，沒辦法再扛一具", "一次一具")
 
 	-- 存檔接續：扛著的那一具跟著人
 	local saved = core.deserialize(core.serialize(island_actors.record(st)))
@@ -998,14 +1115,15 @@ case("小動物與扛屍體：雞整隻扛得走、算負重、放得下、徒�
 	-- 走開再放下：屍體在新的地方
 	back.obj:set_pos(vector.offset(g, 0, 0, 6))
 	T.sleep(1)
-	T.eq(T.intent(back, { action = "put_down", target = "屍體" }, 30), "把雞的屍體放下了", "放下")
+	T.eq(T.act(back, { action = "put_down", target = { "雞的屍體", col = "身上" } }, 30), "把雞的屍體放下了", "放下")
 	T.eq(back.carcass, nil, "身上沒有了")
 	local put = island_carcass.near(vector.offset(g, 0, 0, 6), 2)[1]
 	T.check(put and put.rec.sp == "chicken" and put.rec.t == hen.rec.t, "同一具放在腳邊，什麼時候死的照舊")
 	T.eq(island_actors.carried_kg(back), 0, "身上輕了")
 
 	-- 徒手解得開，沒有皮
-	local w = T.intent(back, { action = "butcher", target = "雞" }, 120)
+	-- 3 公斤以下的小動物：with 不寫＝徒手
+	w = T.act(back, { action = "butcher", target = carcass_at(back, put.pos) }, 120)
 	T.eq(w, "把雞的屍體解體完了，得到生雞肉×" .. hen_meat .. "、羽毛×1", "徒手解雞")
 	T.eq(T.count(back, hen_item), hen_meat, "雞肉到手")
 	for _, h in ipairs(island_items.HIDES) do
@@ -1013,7 +1131,8 @@ case("小動物與扛屍體：雞整隻扛得走、算負重、放得下、徒�
 	end
 
 	-- 解過的還是扛得走，輕了；扛著屍體的人死了：屍體落在原地
-	T.eq(T.intent(back, { action = "pick_up", target = "雞" }, 60), "把雞的屍體扛起來了", "只寫動物的名字也認")
+	local bones = carcass_at(back, put.pos)
+	T.eq(T.act(back, { action = "pick_up", target = bones }, 60), "把 " .. bones .. " 雞的屍體扛起來了", "解過的還扛得走")
 	T.check(island_actors.carcass_kg(back) < hen_kg, "割走的肉不算在屍體的重量裡")
 	back.obj:set_pos(vector.offset(g, 6, 0, -6))
 	T.sleep(1)
@@ -1042,7 +1161,9 @@ case("屍體會腐敗：過一天發臭（割下來的是發臭的肉，吃了�
 	island_clock.advance(86400)
 	T.check(seen(st):find("一具山羌的屍體（東，幾步外），已經發臭", 1, true), "過一天：" .. seen(st))
 	local spoiled = island_items.SPOILED[item]
-	local w = T.intent(st, { action = "butcher", target = "山羌的屍體" }, 120)
+	local c1_no = carcass_at(st, c1.pos)
+	walk(st, c1_no)
+	local w = T.act(st, { action = "butcher", target = c1_no, with = T.item(st, "island_items:knife") }, 120)
 	T.check(w:find("^把山羌的屍體解體完了，得到小張獸皮×1、發臭的生山羌肉×%d+、獸骨×8、筋×2、脂肪×%d+"), "發臭的屍體割下來的是發臭的肉：" .. tostring(w))
 	T.check(T.count(st, spoiled) > 0 and T.count(st, item) == 0, "到手的是發臭的那一樣")
 	-- 吃腐肉：生病是擲骰的（SPEC §4.1：染上→潛伏期→發病），發臭的肉吃一塊染上的機會比新鮮的生肉高得多（§3.5.1）
@@ -1072,14 +1193,17 @@ case("屍體會腐敗：過一天發臭（割下來的是發臭的肉，吃了�
 	-- 過三天：腐爛，解不了
 	island_clock.advance(2 * 86400)
 	T.check(seen(st):find("已經腐爛", 1, true), "過三天：" .. seen(st))
-	T.eq(T.intent(st, { action = "butcher" }, 30), "山羌的屍體已經腐爛，割不出能用的肉和皮", "腐爛的解不了")
+	-- 腐爛、只剩骨骸照實講，搆不搆得到都一樣（那一具在幾步外，世界不替他走過去）
+	T.eq(T.act(st, { action = "butcher", target = carcass_at(st, c2.pos), with = T.item(st, "island_items:knife") }, 30),
+		"山羌的屍體已經腐爛，割不出能用的肉和皮", "腐爛的解不了")
 	T.eq(island_carcass.read(c2.pos).meat_left, c2.rec.meat_total, "沒取到東西")
 	T.wait(function() return core.get_node(c2.pos).name:find("carcass_muntjac_decay", 1, true) end, 50, "畫面上的樣子換成腐爛")
 
 	-- 過四十幾天：只剩骨骸
 	island_clock.advance(40 * 86400)
 	T.check(seen(st):find("一具山羌的骨骸（", 1, true), "過四十幾天：" .. seen(st))
-	T.eq(T.intent(st, { action = "butcher" }, 30), "山羌的骨骸上沒有肉和皮可取", "骨骸")
+	T.eq(T.act(st, { action = "butcher", target = carcass_at(st, c2.pos), with = T.item(st, "island_items:knife") }, 30),
+		"山羌的骨骸上沒有肉和皮可取", "骨骸")
 	T.wait(function() return core.get_node(c2.pos).name:find("carcass_muntjac_bones", 1, true) end, 50, "畫面上的樣子換成白骨")
 	T.remove(st)
 end)
@@ -1267,13 +1391,18 @@ case("石灰：沙灘撿貝殼、珊瑚石；跟柴堆起來點著就自己燒�
 	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 6 },
 		{ name = "island_items:rammer", count = 1 } }, { weight = 120 })
 	T.sleep(1)
-	T.eq(T.intent(st, { action = "gather", target = "貝殼" }, 90), "在沙灘上撿了貝殼 6 斤", "沙灘上撿貝殼")
-	T.eq(T.intent(st, { action = "gather", target = "蚵殼" }, 90), "在沙灘上撿了貝殼 6 斤", "叫蚵殼也認")
-	T.eq(T.intent(st, { action = "gather", target = "珊瑚石" }, 90), "在沙灘上撿了珊瑚石 2 塊", "沙灘上撿珊瑚石")
-	T.eq(T.intent(st, { action = "gather", target = "珊瑚石" }, 90), "在沙灘上撿了珊瑚石 2 塊", "再撿兩塊")
+	-- 走到挨著海的那一排沙上（浪打得到的才撿得到），target 寫「地勢」欄腳下那塊沙地的編號
+	walk(st, T.at(vector.offset(g, 5, 0, 0)))
+	local SAND = { "沙", col = "地勢" }
+	local SHELL_WAY, CORAL_WAY = T.method("gather:shell"), T.method("gather:coral_stone")
+	T.eq(T.act(st, { action = "gather", target = SAND, with = SHELL_WAY }, 90), "在沙灘上撿了貝殼 6 斤", "沙灘上撿貝殼")
+	T.eq(T.intent(st, { action = "gather", target = "蚵殼", with = SHELL_WAY }, 30), "對象寫的是「蚵殼」，沒有編號，沒採", "寫名字不認")
+	T.eq(T.act(st, { action = "gather", target = SAND, with = SHELL_WAY }, 90), "在沙灘上撿了貝殼 6 斤", "再撿一次貝殼")
+	T.eq(T.act(st, { action = "gather", target = SAND, with = CORAL_WAY }, 90), "在沙灘上撿了珊瑚石 2 塊", "沙灘上撿珊瑚石")
+	T.eq(T.act(st, { action = "gather", target = SAND, with = CORAL_WAY }, 90), "在沙灘上撿了珊瑚石 2 塊", "再撿兩塊")
 	T.eq(T.count(st, SHELL), 12, "十二斤貝殼")
 	-- 回到草地上（沙灘離海太近，草地才好堆）
-	T.intent(st, { action = "move", target = "西邊幾步" }, 30)
+	walk(st, T.at(vector.offset(g, -2, 0, 0)))
 	local base = vector.round(st.obj:get_pos())
 	local north, south = vector.offset(base, 0, 0, -1), vector.offset(base, 0, 0, 1)
 	local function heap(id, at)
@@ -1311,7 +1440,10 @@ case("石灰：沙灘撿貝殼、珊瑚石；跟柴堆起來點著就自己燒�
 	T.eq(on_ground(south, LIME, 1.5), 0, "沒有石灰")
 	island_weather.force = { rate = 0, temp = 25, wind = 2 }
 	-- 三合土牆：三擔土拌十斤石灰夯起來
-	T.intent(st, { action = "pick_up", target = "石灰" }, 30)
+	for _, d in ipairs(T.drops(st, LIME)) do
+		local got = T.act(st, { action = "pick_up", target = Rf.tag(d.no), count = "全部" }, 30)
+		T.check(got:find("^撿起了 %[%d+%] 石灰"), "撿石灰：" .. got)
+	end
 	T.eq(T.count(st, LIME), 7, "撿起七斤石灰")
 	-- 土堆在幾步外的地上（R5）：材料搆不到，沒做；不替他走過去、不替他搬
 	local pile = vector.offset(vector.round(st.obj:get_pos()), 0, 0, 6)
@@ -1573,19 +1705,20 @@ case("放著等的加工：嚼米釀酒放四天才成、沒成就收只拿回�
 	T.check(snap:find("釀著酒的竹筒", 1, true) and snap:find("還在發", 1, true), "快照看得到、還在發：" .. snap)
 	-- 第二堆：還沒發好就收
 	w = T.craft(st, "chew_wine", { at = south, timeout = 180 })
-	w = T.intent(st, { action = "pick_up", target = "釀著酒的竹筒" }, 60)
+	w = T.act(st, { action = "pick_up", target = T.cell(st, south) }, 60)
 	T.check(w:find("竹筒×2", 1, true) and w:find("收不回來", 1, true), "沒成就收：竹筒拿回來、米沒了：" .. w)
 	T.eq(T.count(st, "island_items:bamboo_tube_wine"), 0, "沒有酒")
 	T.eq(T.count(st, "island_items:rice"), 0, "米沒了")
-	-- 南北兩堆一樣近，剛才收掉的不一定是哪一堆：留下來的那一堆才是要等的
+	-- 收的是寫了編號的南邊那一堆，北邊那一堆留著等
 	local left = core.find_nodes_in_area(vector.offset(p, -3, -1, -3), vector.offset(p, 3, 1, 3), { "island_nodes:wine_tubes" })
 	T.eq(#left, 1, "收掉一堆、還留著一堆")
+	T.check(vector.equals(left[1], north), "留著的是北邊那一堆")
 	at = left[1]
 	island_clock.advance(3 * DAY)
 	T.eq(island_nodes.ripen(at), "island_nodes:wine_tubes", "三天：還沒成")
 	island_clock.advance(1.1 * DAY)
 	T.eq(island_nodes.ripen(at), "island_nodes:wine_tubes_done", "四天：成了")
-	w = T.intent(st, { action = "pick_up", target = "釀著酒的竹筒" }, 60)
+	w = T.act(st, { action = "pick_up", target = T.cell(st, at) }, 60)
 	T.check(w:find("把發好的酒收了起來", 1, true), "收酒的回報：" .. w)
 	T.eq(T.count(st, "island_items:bamboo_tube_wine"), 2, "兩筒酒")
 	T.eq(T.act(st, { action = "eat", target = T.item(st, "island_items:bamboo_tube_wine") }), "喝了一筒酒，又酸又甜，帶著酒氣", "喝酒")
@@ -1605,7 +1738,7 @@ case("放著等的加工：嚼米釀酒放四天才成、沒成就收只拿回�
 		T.check(days < 60, "六十天內總有三個晴天")
 	end
 	T.check(days >= 4, "至少要過完三個整天（實際 " .. days .. " 天）")
-	w = T.intent(st, { action = "pick_up", target = "曬架" }, 60)
+	w = T.act(st, { action = "pick_up", target = T.cell(st, rack) }, 60)
 	T.check(w:find("豬肉脯", 1, true), "收肉脯：" .. w)
 	T.eq(T.count(st, "island_items:pork_jerky"), 6, "六塊肉脯")
 	T.eq(T.count(st, "island_items:bamboo_pole"), 3, "竹竿拿回來")
