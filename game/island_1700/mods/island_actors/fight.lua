@@ -57,7 +57,7 @@ function island_actors.killed_cause(st, how)
 			end
 		elseif w.by_name then
 			people = people + 1
-			local key = w.by_name .. "#" .. w.by .. (w.with and ("用" .. w.with) or "徒手")
+			local key = island_body.wound_source(w)
 			if not seen[key] then
 				seen[key] = true
 				parts[#parts + 1] = key

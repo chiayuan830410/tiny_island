@@ -2883,6 +2883,22 @@ case("動物抓咬（SPEC §3.6、§4.1）：一下留一個會流血的割傷�
 	T.eq(island_actors.killed_cause({ body = c }, "傷重"), "被黑熊咬死", "傷重的死因")
 end)
 
+case("觀察者的傷勢行：動物抓咬的傷只寫是哪種動物（沒有角色編號、不寫徒手）；被人打的照舊寫誰#編號用什麼", function()
+	local props = { dmg = island_body.cut_dmg_for_blood(0.3), edge = true }
+	local b = island_body.new(58, 28)
+	island_body.hit(b, props, 0.5, 0.9, 0.9, { name = "黑熊" })
+	local ok, lines = pcall(island_body.injury_lines, b)
+	T.check(ok, "動物抓咬的傷，傷勢行組得出來：" .. tostring(lines))
+	T.check(lines[1]:find("←黑熊$"), "來源是那隻動物的叫法：" .. lines[1])
+	T.check(not lines[1]:find("#", 1, true) and not lines[1]:find("徒手", 1, true), "不帶編號、不寫徒手：" .. lines[1])
+	local c = island_body.new(58, 28)
+	island_body.hit(c, props, 0.5, 0.9, 0.9, { id = 3, name = "陳石", with = "刀" })
+	island_body.hit(c, nil, 0.5, 0.9, 0.9, { id = 4, name = "林水" })
+	lines = island_body.injury_lines(c)
+	T.check(lines[1]:find("←陳石#3用刀$"), "被人用東西打：" .. lines[1])
+	T.check(lines[2]:find("←林水#4徒手$"), "被人徒手打：" .. lines[2])
+end)
+
 case("貨架上的新牲口（SPEC §8.2）：黃牛、馬、狗、貓買得到，有價錢與重量", function()
 	local by = {}
 	for _, g in ipairs(island_opening.GOODS) do
