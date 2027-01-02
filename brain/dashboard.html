@@ -76,6 +76,12 @@ function meter(el, frac) {
   el.style.width = Math.min(100, frac * 100) + '%';
   el.className = frac >= 1 ? 'stop' : frac >= 0.8 ? 'warn' : '';
 }
+// 動作寫的是編號；gloss 是世界送來的編號對照（只進紀錄），有就補上名字，舊紀錄沒有就照原樣
+function intentText(c) {
+  const g = c.gloss || {}, f = k => g[k] || c[k];
+  return c.action + (f('target') ? ' → ' + f('target') : '') + (f('to') ? '｜對 ' + f('to') : '')
+    + (f('with') ? '｜用 ' + f('with') : '') + (c.at ? '｜在 ' + c.at : '') + (c.count ? '｜數量 ' + c.count : '');
+}
 function table(el, head, rows, empty) {
   el.innerHTML = '<tr>' + head.map(h => `<th class="${h[1] || ''}">${h[0]}</th>`).join('') + '</tr>' +
     (rows.length ? rows.join('') : `<tr><td colspan="${head.length}" style="color:var(--mute)">${empty}</td></tr>`);
@@ -103,7 +109,7 @@ async function refresh() {
   table($('ships'), [['船'], ['次數', 'num'], ['等值', 'num']], group(s.by_ship), '今天還沒有呼叫');
   table($('models'), [['模型'], ['次數', 'num'], ['等值', 'num']], group(s.by_model), '今天還沒有呼叫');
   table($('recent'), [['時間'], ['誰'], ['船'], ['想做什麼'], ['為什麼'], ['秒', 'num']],
-    s.recent.map(c => `<tr><td>${hhmm(c.t)}</td><td>${esc(c.name)}</td><td>${esc(c.ship || '')}</td><td>${c.kind === 'prepare' ? '出發前決定' : esc(c.action) + (c.target ? ' → ' + esc(c.target) : '')}</td><td>${esc(c.reason || '')}</td><td class="num">${(c.dur_ms / 1000).toFixed(1)}</td></tr>`),
+    s.recent.map(c => `<tr><td>${hhmm(c.t)}</td><td>${esc(c.name)}</td><td>${esc(c.ship || '')}</td><td>${c.kind === 'prepare' ? '出發前決定' : esc(intentText(c))}</td><td>${esc(c.reason || '')}</td><td class="num">${(c.dur_ms / 1000).toFixed(1)}</td></tr>`),
     '今天還沒有呼叫');
   table($('errors'), [['時間'], ['誰'], ['種類'], ['訊息']],
     s.errors.map(e => `<tr><td>${hhmm(e.t)}</td><td>${esc(e.name)}</td><td>${esc(e.kind)}</td><td>${esc(e.message)}</td></tr>`),
