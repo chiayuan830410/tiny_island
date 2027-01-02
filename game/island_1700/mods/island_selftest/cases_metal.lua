@@ -58,6 +58,11 @@ local function open_furnace(st, at, timeout)
 	return T.craft(st, "open_furnace", { extra = T.cell(st, at), timeout = timeout })
 end
 
+-- 鼓風：target＝那座煉爐的編號，with＝身上那一個風箱
+local function bellows_intent(st, at)
+	return { action = "bellows", target = T.cell(st, at), with = T.item(st, I .. "bellows") }
+end
+
 -- 「剛剛」是不是「做好了：X，立在 at，是 [n]」
 local function built(wake, zh, at)
 	return tostring(wake):find("做好了：" .. zh .. "，立在 " .. T.at(at) .. "，是 [", 1, true) == 1
@@ -125,14 +130,21 @@ end)
 
 case("生火寫煉爐、鍛爐的編號：沒寫落點、寫名字、搆不到、沒寫取火的東西、寫了用不上的、料不夠，各照實講，什麼都沒動、人也沒走過去", function()
 	local FS, C = I .. "flint_steel", I .. "charcoal"
-	local st, base = stand({ { name = FS, count = 1 } })
+	local st, base = stand({ { name = FS, count = 1 }, { name = I .. "bellows", count = 1 } })
 	local was = st.obj:get_pos() -- 動作前站的地方：核對世界沒有替他走
-	T.eq(T.intent(st, { action = "bellows" }, 20), "手上沒有風箱", "沒有風箱")
 	-- 爐在六公尺外：寫了編號也搆不到，世界不替他走過去（R5）
 	local far_b, far_f = vector.offset(base, 6, 0, 0), vector.offset(base, 0, 0, 6)
 	core.set_node(far_b, { name = BLOOMERY })
 	age(far_b, M.dry_days)
 	core.set_node(far_f, { name = FORGE })
+	-- 鼓風：沒寫哪一座爐（R1）、寫名字（R2）、沒寫風箱（R9）、爐太遠（R5）都不鼓，不替他找爐、不走過去
+	T.eq(T.intent(st, { action = "bellows", with = T.item(st, I .. "bellows") }, 20), "沒寫要鼓哪一座爐，沒鼓風", "鼓風沒寫哪一座爐（R1）")
+	T.eq(T.intent(st, { action = "bellows", target = "煉爐", with = T.item(st, I .. "bellows") }, 20),
+		"對象寫的是「煉爐」，沒有編號，沒鼓風", "鼓風寫名字不算（R2）")
+	local blow = T.act(st, { action = "bellows", target = T.cell(st, far_b) }, 20)
+	T.check(blow:find("^with 沒寫風箱；身上的風箱有 ") and blow:find("沒鼓風$"), "鼓風沒寫用哪一個風箱：不替他挑（R9）：" .. blow)
+	blow = T.act(st, bellows_intent(st, far_b), 20)
+	T.check(blow:find("伸手搆不到，沒鼓風$") and not moved(st, was), "鼓風的爐太遠（R5）：" .. blow)
 	T.eq(T.act(st, { action = "start_fire", with = T.item(st, FS) }, 20), "沒寫火生在哪裡，沒生火", "沒寫生在哪裡（R1）")
 	T.eq(T.intent(st, { action = "start_fire", target = "煉爐", with = T.item(st, FS) }, 20),
 		"對象寫的是「煉爐」，沒有編號，沒生火", "寫名字不算（R2）")
@@ -156,20 +168,35 @@ case("生火寫煉爐、鍛爐的編號：沒寫落點、寫名字、搆不到�
 	st.held = {}
 	T.eq(T.act(st, { action = "start_fire", target = T.cell(st, north) }, 20), "with 沒寫取火的東西，沒生火", "身上也沒有取火的東西")
 	if ready() then
+		local charge_n = island_items.smelt("iron").charge
+		local ore
+		for name in pairs(charge_n) do
+			ore = name ~= C and name or ore
+		end
 		st.held = { { name = FS, count = 1 }, { name = C, count = 1 } }
-		T.eq(light_bloomery(st, north, 20), "材料不夠，缺木炭", "一爐的料不夠就點不了")
-		T.eq(light_forge(st, east, 20), "材料不夠，缺木炭", "鍛爐的炭不夠也點不了")
+		-- with 沒寫礦：不知道這一爐煉什麼（R9）
+		local wake = light_bloomery(st, north, 20)
+		T.check(wake:find("^with 沒寫要煉的礦") and wake:find("沒生火$"), "沒寫礦（R9）：" .. wake)
+		-- 礦夠、木炭只有一個：寫了也不夠一爐
+		st.held = { { name = FS, count = 1 }, { name = ore, count = charge_n[ore] }, { name = C, count = 1 } }
+		local coal = T.item(st, C) .. " " .. island_items.label(C)
+		T.eq(light_bloomery(st, north, 20), ("%s只有 1 個，要 %d 個，沒生火"):format(coal, charge_n[C]), "一爐的料不夠就點不了")
+		T.eq(light_forge(st, east, 20), ("%s只有 1 個，要 %d 個，沒生火"):format(coal, island_items.forge_fuel()[C]),
+			"鍛爐的炭不夠也點不了")
 		-- with 寫的料不在身上了（R7）：另一個人身上的木炭
 		local other = T.actor(vector.offset(base, -1, 0, 0), { { name = C, count = 3 } })
 		local theirs = T.item(other, C)
 		island_actors.snapshot(st)
-		local wake = T.act(st, { action = "start_fire", target = T.cell(st, north), with = T.item(st, FS) .. " " .. theirs }, 20)
+		wake = T.act(st, { action = "start_fire", target = T.cell(st, north), with = T.item(st, FS) .. " " .. theirs }, 20)
 		T.check(wake:find("沒生火$"), "別人身上的炭不能拿來裝爐：" .. wake)
 		T.remove(other)
 		T.eq(T.count(st, C), 1, "炭沒動")
 	end
 	T.eq(core.get_node(north).name, BLOOMERY, "煉爐沒點著")
 	T.eq(core.get_node(east).name, FORGE, "鍛爐沒點著")
+	-- 沒燒著的煉爐鼓不了風
+	st.held = { { name = I .. "bellows", count = 1 } }
+	T.eq(T.bare(T.act(st, bellows_intent(st, north), 20)), "煉爐沒有燒著，沒鼓風", "沒燒著的爐不鼓風")
 	T.check(not moved(st, was), "人沒動")
 	T.remove(st)
 end)
@@ -216,11 +243,10 @@ case("煉一爐鐵：裝爐點火（礦和木炭寫在 with）、鼓風七個多
 			none = T.act(st, { action = "craft", target = T.method("open_furnace"), with = T.cell(st, at) }, 20)
 			T.check(none:find("^with 沒寫") and none:find("什麼也沒做$"), "開爐沒寫用哪一把鎚：不替他挑（R9）：" .. none)
 		end
-		T.eq(open_furnace(st, at, 20), "煉爐還燒著，開不得", "燒著的時候開不得")
 		T.check(seen(st):find("燒著，沒有人在鼓風", 1, true), "快照看得到沒有人在鼓風：" .. seen(st))
 		-- 鼓到燒完（身體的警報會打斷：打斷了就接著鼓，間隔遠小於停風容忍）
 		for _ = 1, 40 do
-			local wake = T.intent(st, { action = "bellows" }, 900)
+			local wake = T.act(st, bellows_intent(st, at), 900)
 			if wake == "爐裡的炭燒完了，火落下去了" or core.get_node(at).name ~= LIT then
 				break
 			end
@@ -243,6 +269,59 @@ case("煉一爐鐵：裝爐點火（礦和木炭寫在 with）、鼓風七個多
 	end
 end)
 
+case("開爐：with 寫火熄了的那一座煉爐和鎚，敲開的粗鐵拿在手上、鎚照工時磨損；爐子還在、算用過一爐；沒寫鎚、爐太遠都不開", function()
+	if not ready() then
+		return
+	end
+	local iron = island_items.smelt("iron")
+	local held = charge()
+	held[#held + 1] = { name = I .. "stone_hammer", count = 1 }
+	local st, base = stand(held)
+	local was = st.obj:get_pos()
+	local at = bloomery_at(base, M.dry_days)
+	T.eq(light_bloomery(st, at), "料裝進煉爐，火生起來了", "裝爐點火")
+	-- 這一條只看開爐：風當作已經鼓滿（鼓風本身在上面「煉一爐鐵」、下面「停風」兩條），爐子照規則自己落火
+	local meta = core.get_meta(at)
+	meta:set_float("blown_s", (iron.preheat_min + iron.blow_min) * 60)
+	meta:set_float("last_blow", island_clock.now())
+	T.check(seen(st):find("火熄了，還沒敲開", 1, true), "風鼓夠了火落下去：" .. seen(st))
+	T.eq(core.get_node(at).name, COLD, "煉爐熄了")
+	-- 沒寫鎚（R9）：不替他從身上挑
+	local none = T.act(st, { action = "craft", target = T.method("open_furnace"), with = T.cell(st, at) }, 20)
+	T.check(none:find("^with 沒寫") and none:find("什麼也沒做$"), "沒寫鎚（R9）：" .. none)
+	-- 站到六公尺外：寫了爐的編號也搆不到，不替他走過去（R5）
+	local away = vector.offset(was, 6, 0, 0)
+	st.obj:set_pos(away)
+	none = open_furnace(st, at, 20)
+	T.check(none:find("伸手搆不到，什麼也沒做$") and not moved(st, away), "爐太遠（R5）：" .. none)
+	T.eq(core.get_node(at).name, COLD, "爐還沒敲開")
+	st.obj:set_pos(was)
+	local wake = open_furnace(st, at, 100)
+	local n = T.count(st, I .. "iron_bloom")
+	T.check(n > 0 and wake == "敲開煉爐，得到粗鐵×" .. n, "開爐得粗鐵、拿在手上：" .. wake)
+	T.check(n >= iron.yield_kg[1] / 0.5 and n <= iron.yield_kg[2] / 0.5, "產量在 2.5–5 公斤之間：" .. n .. " 塊")
+	local hammer = island_actors.entry_by_name(st, I .. "stone_hammer")
+	T.check(hammer and (hammer.used or 0) > 0, "鎚照工時磨損")
+	T.eq(core.get_node(at).name, BLOOMERY, "爐子還在")
+	T.eq(core.get_meta(at):get_int("uses"), 1, "算用過一爐")
+	T.remove(st)
+end)
+
+case("開爐：煉爐還燒著就開不得，照實講是哪一座爐", function()
+	if not ready() then
+		return
+	end
+	local held = charge()
+	held[#held + 1] = { name = I .. "stone_hammer", count = 1 }
+	local st, base = stand(held)
+	local at = bloomery_at(base, M.dry_days)
+	T.eq(light_bloomery(st, at), "料裝進煉爐，火生起來了", "裝爐點火")
+	T.eq(T.bare(open_furnace(st, at, 20)), "煉爐還燒著，開不得，什麼也沒做", "燒著的時候開不得")
+	T.eq(core.get_node(at).name, LIT, "爐還燒著")
+	T.eq(T.count(st, I .. "iron_bloom"), 0, "沒有敲出東西")
+	T.remove(st)
+end)
+
 case("停風：沒有人鼓風連續超過十五分鐘，這一爐廢了；開爐只有爐渣和沒燒到的料", function()
 	if not ready() then
 		return
@@ -258,7 +337,7 @@ case("停風：沒有人鼓風連續超過十五分鐘，這一爐廢了；開�
 	island_clock.advance((M.stall_min - 3) * 60)
 	T.check(seen(st):find("燒著，沒有人在鼓風", 1, true), "停十二分鐘還燒著：" .. seen(st))
 	-- 鼓一陣之後停超過十五分鐘
-	island_actors.apply_intent(st, { action = "bellows" })
+	T.start(st, bellows_intent(st, at))
 	T.wait(function()
 		return core.get_meta(at):get_float("blown_s") >= 30 * 60
 	end, 200, "鼓了半小時")
@@ -267,7 +346,7 @@ case("停風：沒有人鼓風連續超過十五分鐘，這一爐廢了；開�
 	T.check(seen(st):find("火熄了，還沒敲開", 1, true), "停十六分鐘，火熄了：" .. seen(st))
 	T.eq(core.get_node(at).name, COLD, "煉爐熄了")
 	T.eq(core.get_meta(at):get_int("dead"), 1, "這一爐廢了")
-	T.eq(T.intent(st, { action = "bellows" }, 20), "煉爐的火已經熄了", "熄了再鼓也沒有用")
+	T.eq(T.bare(T.act(st, bellows_intent(st, at), 20)), "煉爐的火已經熄了，沒鼓風", "熄了再鼓也沒有用")
 	local wake = open_furnace(st, at, 100)
 	T.check(wake:find("^敲開煉爐，裡面沒有結成塊，只有爐渣×1；沒燒到的"), "開爐只有渣：" .. wake)
 	T.eq(T.count(st, I .. "iron_bloom"), 0, "沒有粗鐵")
@@ -357,12 +436,13 @@ case("打鐵：with 要寫燒著的鍛爐、石砧、鎚、夾、風箱和料，
 	T.remove(st)
 end)
 
-case("重打：with 寫要重打的那一件、鐵料、木炭、工具和場所；磨耗了的斧頭重打完用掉多少歸零；沒有用舊的鐵器照實講", function()
+case("重打：with 寫要重打的那一件、鐵料、木炭、工具和場所；磨耗了的斧頭重打完用掉多少歸零、不再有自己的號；寫了兩件用舊的、沒有用舊的鐵器都照實講", function()
 	if not ready() then
 		return
 	end
 	local life = island_items.WEAR[I .. "axe"].life
-	local st, base = stand({ { name = I .. "axe", count = 1, used = life * 0.5 }, { name = I .. "iron_bar", count = 5 },
+	local st, base = stand({ { name = I .. "axe", count = 1, used = life * 0.5 },
+		{ name = I .. "knife", count = 1, used = island_items.WEAR[I .. "knife"].life * 0.5 }, { name = I .. "iron_bar", count = 5 },
 		{ name = I .. "charcoal", count = island_items.metal_n_of(I .. "charcoal", island_items.REFORGE.charcoal_kg) }, { name = I .. "stone_hammer", count = 1 }, { name = I .. "tongs", count = 1 },
 		{ name = I .. "bellows", count = 1 } })
 	core.set_node(vector.offset(base, 1, 0, 0), { name = FORGE_LIT })
@@ -372,10 +452,22 @@ case("重打：with 寫要重打的那一件、鐵料、木炭、工具和場所
 	local none = T.act(st, { action = "craft", target = T.method("reforge"),
 		with = tags(st, { I .. "axe", I .. "iron_bar", I .. "charcoal", I .. "stone_hammer", I .. "tongs", I .. "bellows" }) }, 20)
 	T.check(none:find("^with 沒寫") and none:find("什麼也沒做$"), "沒寫鍛爐和石砧：不替他找（R9）：" .. none)
+	-- with 寫了兩件用舊的鐵器：一次打一件，世界不替他挑磨得最厲害的那一件
+	local axe_no, knife_no = T.item(st, I .. "axe"), T.item(st, I .. "knife")
+	local two = T.craft(st, "reforge", { extra = tags(st, { I .. "axe", I .. "knife", I .. "iron_bar", I .. "charcoal" }), timeout = 20 })
+	T.check(two:find("^with 寫了 2 件用舊的鐵器（") and two:find(axe_no, 1, true) and two:find(knife_no, 1, true)
+		and two:find("重打一次打一件，什麼也沒做$"), "寫了兩件用舊的：照實講、不做：" .. two)
+	T.eq(T.count(st, I .. "iron_bar"), 5, "鐵料沒動")
+	T.eq(island_actors.entry_by_name(st, I .. "axe").used, life * 0.5, "斧頭沒打")
 	T.eq(T.craft(st, "reforge", { extra = tags(st, mats), timeout = 100 }), "把斧頭重打好了", "重打斧頭")
-	T.eq(island_actors.entry_by_name(st, I .. "axe").used, nil, "用掉多少歸零")
+	local axe = island_actors.entry_by_name(st, I .. "axe")
+	T.eq(axe.used, nil, "用掉多少歸零")
+	T.eq(axe.no, nil, "跟新的一樣：不再有自己的號")
+	T.check(T.item(st, I .. "axe") ~= axe_no, "快照上那把斧頭不再是原來那個號")
 	T.eq(T.count(st, I .. "iron_bar"), 3, "用掉一半的斧頭補 2 小塊")
 	T.eq(T.count(st, I .. "charcoal"), 0, "用掉木炭")
-	T.eq(T.craft(st, "reforge", { extra = T.item(st, I .. "axe"), timeout = 20 }), "身上沒有用舊了的斧頭", "沒用舊的不用重打")
+	T.eq(island_actors.entry_by_name(st, I .. "knife").used, island_items.WEAR[I .. "knife"].life * 0.5, "刀沒動")
+	T.eq(T.craft(st, "reforge", { extra = T.item(st, I .. "axe"), timeout = 20 }),
+		"沒寫要重打哪一件（with 裡沒有用舊了的鐵器），什麼也沒做", "沒用舊的不用重打")
 	T.remove(st)
 end)
