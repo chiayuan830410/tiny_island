@@ -24,8 +24,9 @@ local function seen(st)
 	return table.concat(island_actors.snapshot(st)["看到"] or {}, "｜")
 end
 
--- 整平一塊地、放一個角色，回傳角色和他站的那一格
+-- 整平一塊地、放一個角色，回傳角色和他站的那一格（晴天：露天的煉爐、鍛爐下雨會熄，SPEC §3.3）
 local function stand(held)
+	T.fine_weather()
 	local g = T.flat(-100, -320, 8)
 	local st = T.actor(g, held, { weight = 120 })
 	T.sleep(1)

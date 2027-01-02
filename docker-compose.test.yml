@@ -1,4 +1,6 @@
 # 自動測試用（tools/selftest.sh）：獨立的世界資料夾、不開連接埠、不接大腦。
+# compose project 由 selftest.sh 用 -p 給（tit-<資料夾名>，前綴在 tools/names.env），
+# 不跟正式伺服器（主資料夾的 project tiny_island）同名。
 services:
   luanti-test:
     image: ghcr.io/luanti-org/luanti:5.18.1

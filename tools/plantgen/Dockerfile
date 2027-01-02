@@ -6,3 +6,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends luajit fonts-wq
 	&& rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir pillow==10.4.0
 WORKDIR /work
 ENTRYPOINT ["python", "/work/tools/plantgen/plantgen.py"]
+# 放最後：前面的層照舊吃 cache。重 build 後舊的 image 變成 dangling，make prune-images 靠這個 label 找到它
+LABEL tiny-island=1

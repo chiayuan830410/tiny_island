@@ -121,6 +121,7 @@
 | D63 | **每個動作的勞動強度寫在動作的資料上**（§4.1 勞動強度、§4.3 動作表「強度」欄、附錄「勞動強度」）：身體燒多少熱量、累多少、活動產熱、多要多少水，只看此刻的勞動強度——睡覺／坐著歇／站著／輕活／中等／重活六級，代謝倍數照 FAO/WHO/UNU 的 PAR；歇著、張望、說話、等大腦回覆不算勞動；疲勞＝睡眠壓力＋勞動累出來的，坐著歇消得掉後者、消不掉前者 | 【建議】2027-01-01（條文裡原本沒有正式編號、表裡也沒有這一列，編號重編時補上；待 Ken 過目） |
 | D64 | **通則怎麼送給角色（Ken 2027-01-01 裁示）**：通則從 119 條長到 330 條（約 5.4 萬字，物品 245 條佔七成），整份每一輪都放在提示詞裡太貴。改成三處（附錄 G「角色怎麼看到」）：①**固定的**（系統提示詞，每一輪一字不變、吃得到快取）：物品以外各類（地方與東西、動物、作物、樹木與野生植物、人）的全文＋全部物品的名字；②**跟著情況變的**（快照的「通則」欄，§4.2）：身上的、眼前看得到的物品的整條，加上用它們當材料做得出來的成品的整條（只往外一層）；③**其餘的角色自己查**：`consult` 動作查任何一條的全文（§4.3），世界不主動給他沒問的條目；查一個沒有的名字、對到好幾條的名字，照實回報，不替他挑。提示詞與回報只講條目在哪裡看得到，不講該不該查（第一原則）。每一份快照最多附幾條、附過的隔幾份才再附、查過的留幾條，數字集中在 `island_guide.CFG` | 【決定】2027-01-01（Ken）；上限與間隔的數字【假設】 |
 | D65 | **弓箭、劍、護甲**（§3.5.1「射的東西」「護甲」、§4.3 攻擊）：照 Minecraft 清單定案版 H02–H06、H10、G04 木劍、I01–I04（Ken 2027-01-01 二次裁示：藤甲藤盔拿掉、穿著護甲旁人看得出來、弩、鏢槍、木盾、鎖子甲、銅甲、皮靴、護臂都做）。**全部接在既有的打與受傷模型上，不另做一套**：劍是 `STRIKE` 表的幾列（鐵劍最利、銅劍次之、石劍第三、木劍是鈍的）；`attack` 的 `with` 寫弓＝站在原地放箭（不追），射中的箭走同一個 `island_body.hit`，力道由「射的東西」那張表給；護甲是 `island_body.hit` 的一個輸入（哪個部位、哪一類的傷減幾成），帶在身上就算穿著、重量照算。射的東西是一張資料表（一種一列：竹弓、弩、鏢槍）。**這一版不做火藥與火繩槍**（Ken 2027-01-01 裁示：實作兩次被模型的安全機制擋下，不再試；這一版的遠距武器只有弓、弩、鏢槍）；射的東西那張表留得下位置（以後加一列、換一類彈藥就接得上，§16），到時彈丸照清單是鐵丸或石丸、不做鉛。受傷模型多一個部位「腳」。**Ken 三次裁示（2027-01-01）：模型沒說的事，世界不替它做**——加「穿上 `put_on`、脫下 `take_off`」兩個動作（舉盾、收盾也是這兩個）；「穿著」是身上每一件衣物／護甲自己的狀態，帶在身上但沒穿的護甲不擋、衣服不保暖（布衣一起改）；好幾件護同一處照實際穿著的層數算（§3.5.1「穿戴」） | 【決定】2027-01-01（Ken 定清單；數字多為【假設】，見 §3.5.1） |
+| D69 | **開關服務與清理一律走 `make`**（§13「開關服務與清理」）：根目錄 Makefile 包開關伺服器與大腦、跑測試、報告與清理；`up`／`down`／`test` 順帶跑的自動清理只收本專案測試留下、對應 worktree 已不在、沒有容器在用的網路與停了的容器，逐個刪、不用 docker 的 prune 類指令；會丟資料或影響別的專案的（刪 worktree、image、build cache、封存 calls.jsonl、刪世界、舊網路、刪伺服器容器）是人工目標、要 `YES=1`。測試的 compose project 改成 `tit-<資料夾名>`，跟正式伺服器 `tiny_island` 分開；同一個資料夾同時只准跑一份 selftest | 【決定】2027-01-02 Ken：「把啟動服務以及 docker 寫進 makefile，把開啟和關閉的清理都要寫好」「盤點有沒有其他類似資源會累積的問題，一併寫進 makefile」；細節照最合理的讀法實作，待 Ken 過目 |
 
 ---
 
@@ -2204,7 +2205,7 @@ env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
 | 封存 | 自製 Rust 引擎（水文/生態/身體/假人）與 Three.js 觀戰頁 | git tag `archive-rust-engine`；身體公式、提示詞、意圖 schema、史料資料沿用到 mod |
 
 - 檔名與資料夾一律英文；可調數字集中、附單位；KISS/DRY/YAGNI/SOLID；分支→PR→合併照全域守則。
-- **世界規則自動測試**：`tools/selftest.sh` 在獨立容器（`docker-compose.test.yml`，獨立世界資料夾、不開連接埠、不接大腦）跑 `island_selftest` mod——每條規則一個案例，用罐頭意圖驅動角色，**全程不呼叫模型、零 token**。改了規則就要有對應案例；要開真的局（會燒 token）之前，這套要先全綠。案例失敗時日誌留下完整的呼叫堆疊（從案例一路叫到出錯那一行）。等角色把事做完的時候，如果他的身體不在而且放不回去，案例當場失敗並講明是「身體不在」，不會被當成事情做完了。
+- **世界規則自動測試**：`tools/selftest.sh` 在獨立容器（`docker-compose.test.yml`，獨立世界資料夾、不開連接埠、不接大腦）跑 `island_selftest` mod——每條規則一個案例，用罐頭意圖驅動角色，**全程不呼叫模型、零 token**。改了規則就要有對應案例；要開真的局（會燒 token）之前，這套要先全綠。案例失敗時日誌留下完整的呼叫堆疊（從案例一路叫到出錯那一行）。等角色把事做完的時候，如果他的身體不在而且放不回去，案例當場失敗並講明是「身體不在」，不會被當成事情做完了。**每個案例的條件由案例自己定，不看前一個案例留下什麼、不看機器忙不忙**：開始時天色撥到早上、天氣回到照常（上一個案例固定的天氣不帶過來）；案例裡引擎的天色只在有人撥的時候變（案例自己撥，或世界的程式撥，例如開局上岸），不照真實時間往前走——天色決定看得多遠、認不認得出人、動物醒不醒著，機器忙的時候鋪平台、等角色站穩就能花掉一分多鐘，照真實時間走的話檢查時已經天黑（2027-01-01 people、vision、fight 三組一起因此失敗）。要固定晴天用共用的 `T.fine_weather()`。
 - **礦點的貼圖與礦點俯視圖**：`tools/oregen.sh`（容器裡跑，用植物貼圖那個映像檔）。七種礦點方塊、噴氣孔、白氣的 16×16 貼圖疊在現成的石、碎石、土的貼圖上，照 `tools/oregen/textures.json` 的參數畫；`--sheet <路徑>` 畫貼圖總覽，`--map <路徑>` 畫礦點俯視圖（位置與數量讀遊戲自己的 `island_mapgen/ore_sites.lua`，不另外抄）。
 - **植物的貼圖與樹種總覽圖**：`tools/plantgen.sh`（容器裡跑，Python＋Pillow；不動主機）。樹、竹梢、月桃、黃藤、芋頭、花生的 16×16 貼圖照 `tools/plantgen/textures.json` 的顏色與花紋參數畫出來，寫進 `island_nodes/textures`；亂數種子固定，同一份參數每次產生的圖一樣。`--sheet <路徑>` 另外畫一張給人看的總覽圖：每種樹的樹形（讀遊戲自己的 `island_nodes/plants.lua`，不另外抄一份）＋樹幹、樹葉貼圖放大。
 - **動物模型產生器**：`tools/animal_models.sh [總覽圖.png]`（容器裡跑）。讀 `tools/animal_models/shapes.py` 的部件資料，寫出 `island_animals` 的 `models/*.glb`（glTF，帶骨頭與動畫）、`textures/*.png` 與 `model_sizes.lua`（每個模型的實際大小與動法，遊戲的點選框、身高、動畫播多快讀這份）；給了路徑就另外畫一張每個模型側面＋斜角的總覽圖。產生的檔案要跟資料一起提交。
@@ -2222,6 +2223,33 @@ env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN \
 每階段結束停下，等 Ken 說可以才繼續。
 
 **測試與合併（D48）**：開發中各個工作分支不各自跑引擎測試（`tools/selftest.sh`）——案例照樣要寫（改了規則就要有案例、修 bug 先有重現的案例），只跑不啟動引擎的檢查（`tools/puretest.sh`，動到大腦服務再加 `tools/braintest.sh`）；一批工作全部做完後**統一跑一次完整測試**，結果交給主代理；**測試全過才合併**；**一批一個 PR**。
+
+**開關服務與清理（D69）**：開關伺服器與大腦、跑測試、清理，人和代理一律走根目錄的 `make` 目標（`make` 不加參數列出全部），不臨場拼指令——步驟固定不燒 token，收尾也不會漏。名字、前綴、路徑集中在 `tools/names.env`（Makefile、`tools/lifecycle.sh`、`tools/selftest.sh` 共用一份）；實際做法在 `tools/lifecycle.sh`。
+
+| 目標 | 做什麼 | 注意 |
+|------|--------|------|
+| `up` | `tidy` 後 `docker compose up -d` | 只能在主資料夾；worktree 裡執行直接報錯（正式伺服器只有一個） |
+| `down` | `docker compose stop` 後 `tidy` | 用 stop 不用 down：`tools/playreport.sh` 讀 `docker logs`，容器刪了 log 就沒了 |
+| `server-reset` | 【人工】先把 `docker logs` 存到 `runs/<時間>-luanti.log`，再 `docker compose down` | 世界資料夾不動；存 log 失敗就不 down |
+| `brain-up`／`brain-down` | `brain/run.sh`／`brain/run.sh stop` | |
+| `status` | 唯讀：本專案的容器與網路、大腦 port 有沒有人聽、worktree 清單、會長大的東西多大 | |
+| `logs`／`brain-logs` | 最後 `N` 行（預設 200），`FOLLOW=1` 持續看 | |
+| `test-pure`／`test-brain`／`test`／`test-all` | `tools/puretest.sh`／`tools/braintest.sh`／`tools/selftest.sh`（`G=組 F=過濾`）／三種都跑 | `test` 開頭先 `tidy` |
+| `guide` | `tools/selftest.sh --guide` | 會改 `GUIDE.md` |
+| `report` | `tools/playreport.sh`（`OUT=` 另存、`ARGS=` 其他參數） | |
+| `tidy` | 見下面的自動清理 | `DRY=1` 只列不刪 |
+| `prune-worktrees` | 【人工】沒有 lock、工作區乾淨、分支已併入 `origin/main` 的 worktree：`git worktree remove`（不加 `--force`）＋`git branch -d` | 代理正在用的 worktree 是 locked，不會列進去 |
+| `prune-images` | 【人工】帶本專案 label（`tiny-island=1`）的 dangling image；`FULL=1` 連 `tiny-island-*` 有 tag 的 | `docker rmi` 不加 `-f` |
+| `prune-cache` | 【人工】`docker builder prune` | build cache 全機共用，別的專案下次 build 也會變慢 |
+| `archive-calls` | 【人工】大腦停著時把 `brain/calls.jsonl` 搬到 `runs/calls-<時間>.jsonl.gz`，原地留空檔 | 封存前的局要出報告：解開後用 `--calls` 指定 |
+| `rm-world W=名字` | 【人工】刪 `server/data/<W>` | 伺服器要停著；`W` 不能是 `.env` 現用的世界，而且要是有 `world.mt` 的世界資料夾 |
+| `clean-legacy-networks` | 【人工，一次性】舊測試留下、0 個容器的網路：`base_default`、`basewt_default`、`oldcode_default`（代理在 scratchpad 的 repo 複本跑測試留下的）與所有 `agent-*`／`tit-*` 的 | |
+
+- **【人工】的目標**不會被任何其他目標順帶觸發；沒加 `YES=1` 只印出會做什麼。
+- **自動清理 `tidy` 只收確定沒人在用的**：compose project 是本專案測試的（`tit-<資料夾>`，或舊版 selftest 留下的 `agent-<17 位 hex>`）、而且對應的 worktree 資料夾已經不在（或就是執行 `tidy` 的這個資料夾）——這樣的 project 上已經停了（Exited／Created）的容器、上面 0 個容器的網路，逐個 `docker rm`／`docker network rm`；再 `git worktree prune`（只收資料夾已刪掉的 worktree 紀錄）。正在跑的容器、別的 worktree 還在的、正式伺服器的 `tiny_island-luanti-1` 與 `tiny_island_default`、別的專案的東西一律不碰；**不用 docker 的 prune 類指令**（會掃到別的專案）。
+- **測試跟正式伺服器分開 compose project**：正式伺服器在主資料夾執行，project 是 `tiny_island`；`tools/selftest.sh` 用 `-p tit-<資料夾名>`。同名時在主資料夾對其中一邊 `down --remove-orphans` 會連另一邊一起收掉。測試容器照舊 `network_mode: none`（不建網路；worktree 一多 Docker 的位址池會被用光）、`--rm`。
+- **同一個資料夾同時只能跑一份 `tools/selftest.sh`**（`server/testdata/.lock`，記著 pid；結束或中斷時拿掉，上一份被強制砍掉留下的鎖看 pid 不在就接手）：後開的那份開頭會把前一份正在用的世界刪掉。第二份直接結束、回傳 2。每次開頭清掉上次的世界、日誌與引擎的 `server/testdata/.minetest/debug.txt`。
+- **會長大、只能人工處理的**：`brain/calls.jsonl`（只增不減，`playreport` 要讀；`archive-calls`）、`server/data/<世界>`（每開一局一個；`rm-world`）、`tiny-island-*` 的 image 與 build cache（`prune-images`、`prune-cache`）、`runs/`（報告與封存，自己刪）。**自己有上限、不用管的**：正式伺服器的 `server/data/.minetest/debug.txt`（引擎開機時超過 50 MB 就換成 `debug.txt.1`、只留一份舊的，`debug_log_size_max` 預設 50，出處：引擎 5.18.1 映像檔的 `builtin/settingtypes.txt`）；容器的 `docker logs`（這台機器的 Docker 設成 json-file、每檔 20 MB、留 5 檔）；`brain/server.log`（每次 `brain-up` 覆寫）；worktree 的 `server/testdata`（下次跑測試開頭清，worktree 刪掉就跟著沒了）。
 
 1. **討論與 spec**（本文件）——不寫程式。
 2. ~~沒有 AI 的島（自製 Rust 引擎＋2D 觀戰畫面＋假人，已完成）~~：成果、校準報告與當時的假人腳手架封存於 git tag `archive-rust-engine`，現行世界裡沒有假人。
