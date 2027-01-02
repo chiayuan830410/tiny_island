@@ -2697,6 +2697,15 @@ local function is_pick(t)
 	return in_group(item_of(t), "pick")
 end
 
+-- at 寫的那一格是空的（人站的那一層）＝指的是它正下方那一格地：人自己那一行的座標是腳下那一格空氣，
+-- 地面在它下面一格；兩種寫法講的是同一塊地（挖、整地、開井、開炭坑共用）
+local function ground_of(at)
+	if core.get_node(at).name == "air" then
+		return vector.offset(at, 0, -1, 0)
+	end
+	return at
+end
+
 island_actors.ACT.dig = function(st, intent)
 	local q = Rf.query(st, intent, "dig")
 	local got = with_roles(q, { { id = "pick", zh = "鎬", is = is_pick, optional = true } })
@@ -2726,7 +2735,7 @@ island_actors.ACT.dig = function(st, intent)
 	if t then
 		local p, name = node_of(t)
 		if not p then
-			return q:wrong(t, "礦點、挖到一半的井或炭坑")
+			return q:wrong(t, "礦點、挖到一半的井或悶著炭的炭坑")
 		end
 		if not q:reach(t) then
 			return q:fail()
@@ -2735,15 +2744,18 @@ island_actors.ACT.dig = function(st, intent)
 			return dig_well(st, q, p, t)
 		elseif name == island_items.CHARCOAL.pit_lit then
 			return open_pit(st, q, p, t)
+		elseif name == island_items.CHARCOAL.pit then
+			return q:fact(t, "是空的，裡面沒有炭")
 		elseif island_actors.minable_at(p) then
 			return peer.mine_cell(st, p, pick)
 		end
-		return q:wrong(t, "礦點、挖到一半的井或炭坑")
+		return q:wrong(t, "礦點、挖到一半的井或悶著炭的炭坑")
 	end
 	local at = q:at()
 	if not at or not q:reach_at(at) then
 		return q:fail()
 	end
+	at = ground_of(at)
 	-- 那一格是礦或石頭地：照它自己的挖法（要不要鎬、挖多久、得到什麼；mine.lua）
 	if island_actors.minable_at(at) then
 		return peer.mine_cell(st, at, pick)
@@ -2916,14 +2928,6 @@ local function cells_around(center, r, test, max)
 	return list
 end
 
--- at 寫的那一格是空的（人站的那一層）＝指的是它正下方那一格地：人自己那一行的座標是腳下那一格空氣，
--- 地面在它下面一格；兩種寫法講的是同一塊地（挖、整地、開井、開炭坑共用）
-local function ground_of(at)
-	if core.get_node(at).name == "air" then
-		return vector.offset(at, 0, -1, 0)
-	end
-	return at
-end
 
 -- 整地（SPEC §4.3 耕作）：at＝從哪一格整起（要伸手搆得到），由近到遠整鋤頭搆得到的那一塊；
 -- with＝鋤頭那一行；不寫＝空手（他寫的，不是世界挑的——身上有鋤頭也不替他用；回報照實講是空手）
