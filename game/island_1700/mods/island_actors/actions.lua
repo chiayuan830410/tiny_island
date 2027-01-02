@@ -693,6 +693,18 @@ local function node_of(thing)
 	local name = core.get_node(p).name
 	return p, name, core.registered_nodes[name]
 end
+-- 對象該是燒著的火、卻不是：那一格沒了＝R4；快照上燒著的灶、窯、爐現在熄了＝照實講它熄了
+-- （一堆火自己熄了在 island_refs 解編號時就講了）；本來就不是火＝R6
+local function not_burning(q, fire, at, kind_zh)
+	if fire.kind == "fire" and not at then
+		q.err = Rf.say.gone(fire, q:undone_zh())
+		return q:fail()
+	elseif fire.fire and at and core.get_item_group(core.get_node(at).name, "fire") == 0 then
+		q.err = Rf.say.fire_out(fire, q:undone_zh())
+		return q:fail()
+	end
+	return q:wrong(fire, kind_zh)
+end
 -- 方塊符不符合 spec（"group:fire" 或方塊名；配方的場所欄就是這樣寫的）
 local function node_is(name, spec)
 	local g = spec:match("^group:(.+)$")
@@ -1703,11 +1715,7 @@ island_actors.ACT.add_fuel = function(st, intent)
 	local at, name, def = node_of(fire)
 	-- 自己帶柴、點了就燒一整輪的火（窯、堆燒的柴堆：方塊上沒寫一根柴燒多久）添不了柴
 	if not at or core.get_item_group(name, "fire") == 0 or not def._burn_s then
-		if fire.kind == "fire" and not at then
-			q.err = Rf.say.gone(fire, q:undone_zh())
-			return q:fail()
-		end
-		return q:wrong(fire, fire.kind == "fire" and "添得了柴的火" or nil)
+		return not_burning(q, fire, at, fire.kind == "fire" and "添得了柴的火" or nil)
 	end
 	if not q:reach(fire) or not q:on_me(got.fuel) then
 		return q:fail()
@@ -1765,11 +1773,7 @@ island_actors.ACT.cook_rice = function(st, intent)
 	end
 	local at, name = node_of(fire)
 	if not at or core.get_item_group(name, "fire") == 0 then
-		if fire.kind == "fire" and not at then
-			q.err = Rf.say.gone(fire, q:undone_zh())
-			return q:fail()
-		end
-		return q:wrong(fire)
+		return not_burning(q, fire, at)
 	end
 	if not q:on_me(got.pot) or not q:on_me(got.rice) or not q:reach(fire) then
 		return q:fail()

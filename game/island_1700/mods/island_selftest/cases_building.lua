@@ -1053,6 +1053,8 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	-- 下雨澆熄：照堆著還沒燒的柴留下。添過 6 根完好的柴（生火、枝柴×3、竹竿、原木各算一根），還剩 2.5 根沒燒：
 	-- 25 截＋每根本來會剩的 6 截＝31 截 → 湊滿 11 截還回完好的一根：兩根、剩 9 截殘柴
 	set_left(at, 2.5)
+	-- 火還燒著的時候照的那一份輸入：柴、火各是哪個號（下面火熄了之後不再照新的，寫的是這一份的號）
+	local br_no = T.item(st, BR)
 	local fire_no = T.cell(st, at)
 	island_weather.force = { rate = 10, temp = 26, wind = 3 }
 	T.wait(function() return core.get_node(at).name ~= FIRE end, 15, "露天的火被雨澆熄")
@@ -1063,8 +1065,13 @@ case("添柴（add_fuel）：寫哪一堆火、哪一樣柴；延長、不耗火
 	T.check(stubs >= 8 and stubs <= 9, "剩八、九截殘柴（等雨的那幾秒也在燒）：" .. stubs)
 	clear_ground()
 	-- 火熄了：添柴照實講、不替他生火；生火要取火的東西
-	local out = T.intent(st, { action = "add_fuel", target = fire_no, with = T.item(st, BR) }, 20)
-	T.check(out:find("沒添柴$") or out:find("柴沒添進去$"), "火熄了還寫它的舊編號：添柴不替他生火：" .. out)
+	local out = T.intent(st, { action = "add_fuel", target = fire_no, with = br_no }, 20)
+	T.eq(out, fire_no .. " 火已經熄了，沒添柴", "火熄了還寫它的舊編號：照實講它熄了，添柴不替他生火")
+	-- 每個動作同一句：煮飯的對象、加工的 with 寫了那堆熄了的火也一樣（不講成「不是燒著的火」「用不上的東西」）
+	out = T.intent(st, { action = "cook_rice", target = fire_no, with = br_no }, 20)
+	T.check(out:find("^" .. fire_no:gsub("%p", "%%%0") .. " 火已經熄了，"), "煮飯寫熄了的火：" .. out)
+	out = T.intent(st, { action = "craft", target = T.method("iron_pot_boil_1"), with = fire_no .. " " .. br_no }, 20)
+	T.check(out:find("^" .. fire_no:gsub("%p", "%%%0") .. " 火已經熄了，"), "加工的 with 寫熄了的火：" .. out)
 	T.eq(T.count(st, BR), 2, "柴沒用掉")
 	T.eq(#fires_near(), 0, "沒有火")
 	T.eq(T.act(st, { action = "start_fire", with = T.item(st, BR), at = T.at(vector.offset(base, 0, 0, 1)) }, 40), "with 沒寫取火的東西，沒生火", "火熄了、沒火石＝沒東西可點")

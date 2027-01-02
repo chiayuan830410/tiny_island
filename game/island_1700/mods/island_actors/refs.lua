@@ -426,6 +426,16 @@ function R.add(reg, thing)
 	-- 同一個號在這一份快照裡出現不只一行（「看到」欄的貨箱和「方位」欄的「我們的貨箱」）：
 	-- 後登記的那一筆算數，先前那幾行記在 thing.lines（{ {col=, line=}, … }；測試用名字查號時每一行都找得到）
 	local old = reg[thing.no]
+	-- 同一格既是搭起來的構件、又是火（燒著的灶、窯、爐：構件那一行和火那一行同一個號）：
+	-- 不管哪一行後登記，算數的都是構件那一筆（回報叫它「煉爐」不叫「火」、拆得了），記上 fire＝它現在燒著
+	if old and old ~= thing and old.kind == "part" and thing.kind == "fire" then
+		old.fire = true
+		old.lines = old.lines or {}
+		old.lines[#old.lines + 1] = { col = thing.col, line = thing.line }
+		return old
+	elseif old and old ~= thing and old.kind == "fire" and thing.kind == "part" then
+		thing.fire = true
+	end
 	thing.lines = old and old ~= thing and old.lines or thing.lines or {}
 	if old and old ~= thing then
 		thing.lines[#thing.lines + 1] = { col = old.col, line = old.line }
