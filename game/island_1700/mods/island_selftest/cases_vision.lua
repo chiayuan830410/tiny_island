@@ -21,7 +21,7 @@ end
 -- 正午、晴天、沒有月相的問題
 local function noon()
 	core.set_timeofday(0.5)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 end
 -- 兩個互相認識的人，在一塊大平地上隔 gap 公尺（東西向）
 local function pair(cx, cz, gap)

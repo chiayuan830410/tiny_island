@@ -149,6 +149,7 @@ case("通則：每條配方的工時、材料跟配方表一致（不四捨五�
 end)
 
 case("通則：跟程式的規則對得上（淡水、鍋、肉、雞、石鎬、交配季、沒有的動作）", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local e = by_key()
 	-- 溪水、井水：喝、裝的講法是同一套，列的容器一樣（以前井只寫水囊）
 	local list = island_items.water_container_names("、")

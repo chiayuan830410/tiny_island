@@ -164,7 +164,7 @@ case("舂米與煮飯：五斤稻穀舂成四斤米；一斤米煮三餐；吃�
 	T.eq(T.count(st, "island_items:paddy"), 0, "稻穀用完")
 
 	-- 案例進行中模擬時間照走，哪一天下雨會跟著執行快慢變；這裡要的是火，固定成晴天
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	core.set_node(vector.offset(p, 1, 0, 1), { name = "island_nodes:campfire" })
 	T.eq(T.intent(st, { action = "cook_rice" }), "飯煮好了，鍋裡的水煮乾了", "煮飯")
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
@@ -184,7 +184,7 @@ end)
 local FIRE_FORGET_M = island_actors.FIRE_SIGHT.forget_m
 case("煮飯、烤東西：看得到火在幾步外，會先走到火邊；記得的火先走過去看；看不到也不記得才說沒有", function()
 	local p = T.flat(260, 170)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天
+	T.fine_weather() -- 要的是火：固定成晴天
 	local fire = vector.offset(p, 6, 0, 0)
 	core.set_node(fire, { name = "island_nodes:campfire" })
 	local st = T.actor(p, {
@@ -295,8 +295,7 @@ case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做�
 	-- 摘完自己種的這棵、再說摘椰子，會走去摘天然的那一棵
 	local g = T.flat(440, -60, 22)
 	T.set_day(1)
-	-- 看多遠照引擎的時刻算：傍晚、夜裡看不到九公尺外的月桃。不固定在正午的話，
-	-- 這個案例過不過就看前面的案例跑了多久（構件工時調長後曾經這樣失敗一次）
+	-- 看多遠照引擎的時刻算：傍晚、夜裡看不到九公尺外的月桃（構件工時調長後曾經因為做到傍晚失敗一次）
 	core.set_timeofday(0.5)
 	local base = vector.offset(g, 5, 1, 2)
 	island_nodes.place_tree(vector.offset(base, 0, -1, 0), "coconut", 4)
@@ -358,6 +357,7 @@ case("採集與新做法：摘椰子、採月桃搓繩、撿石塊打尖石做�
 end)
 
 case("對象在場、但不是這個動作作用的東西：回報承認它在、講它在哪、講它不是這一類；不在場照原本的回報", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local g = T.flat(440, -60, 14)
 	T.set_day(1)
 	-- 椰子樹在遠一點、欖仁樹（登島的四月不結果）在近一點：指名砍椰子樹要去砍椰子樹，不是最近那棵
@@ -435,6 +435,7 @@ case("對象在場、但不是這個動作作用的東西：回報承認它在�
 end)
 
 case("對象欄寫了在場但不是這一類、或認不出的東西：照實回報、什麼都不做，不拿身上別的東西頂替；沒寫才照預設", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	-- 2027-01-01 決定：吃、生火、播種…比照砍樹和攻擊。原本認不出對象就當成沒指名：
 	-- 身上有熟飯時「吃 月桃」吃掉熟飯、有枝柴時「用月桃生火」燒掉枝柴、有種子時「種月桃」照種
 	local g = T.flat(440, -60, 14)
@@ -543,12 +544,9 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 	end
 	core.set_node(vector.offset(g, 0, 0, 6), { name = "island_nodes:gravel" })
 	island_weather.force = { rate = 0, temp = 25, wind = 2, dry_days = 5 } -- 連著幾天沒下雨
-	-- 這條鏈做下來是大半天的工，做著做著天就黑了；看多遠照引擎的時刻算，天黑了幾公尺外的月桃、樹就看不到。
-	-- 這裡量的是工序，不是天色：每一段要靠眼睛找東西之前，把時刻撥回正午
-	local function noon()
-		core.set_timeofday(0.5)
-	end
-	noon()
+	-- 這條鏈做下來是大半天的工；看多遠照引擎的時刻算，天黑了幾公尺外的月桃、樹就看不到。
+	-- 這裡量的是工序，不是天色：整個案例固定在正午
+	core.set_timeofday(0.5)
 
 	local st = T.actor(g, {})
 	T.sleep(1)
@@ -578,11 +576,9 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 
 	-- 沒有火絨、沒有柴：各自照實講
 	T.eq(T.intent(st, { action = "start_fire" }), "手邊沒有火絨（" .. island_items.tinder_names() .. "），生不了火", "沒有火絨")
-	noon()
 	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "採月桃")
 	T.check(T.intent(st, { action = "gather", target = "月桃" }, 90):find("纖維 3", 1, true), "另一叢月桃")
 	T.eq(T.intent(st, { action = "start_fire" }), "手邊沒有柴（" .. island_items.fuel_names("、", "或") .. "）", "沒有柴")
-	noon()
 	T.eq(T.intent(st, { action = "gather", target = "枯枝" }, 90), "在樹下撿了枯枝 4 把", "到另一棵樹下再撿")
 
 	-- 淋著雨：鑽不出火，火鑽照耗一次，柴和火絨還在
@@ -637,7 +633,6 @@ case("空手起步：什麼都沒有的人撿枯枝、打石、削木柄、削�
 	T.eq(T.intent(st, { action = "craft", target = "石斧" }, 120), "做好了：石斧", "木柄、尖石、繩子綁成石斧")
 	-- 11 砍樹：石斧砍得倒，時間是鐵斧的 WORK_X 倍
 	local ax = island_items.work_x("island_items:stone_axe")
-	noon()
 	island_actors.apply_intent(st, { action = "chop_tree", target = ("樹#%d,%d"):format(t1.x, t1.z) })
 	T.wait(function() return st.act.kind == "chop" or st.act.kind == "idle" end, 30, "走到樹旁")
 	T.eq(st.act.kind, "chop", "開始砍：" .. tostring(st.wake))
@@ -877,7 +872,7 @@ end)
 
 case("皮骨角（SPEC §3.5.3）：獸皮刮成生皮、鞣成皮革要在火邊；皮革縫成水囊就是裝水的容器；骨頭磨針、錐、魚鉤；鹿角在鍋裡煎成膠", function()
 	local p = T.flat(262, 150)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	-- 解體表的每一種動物都是真的物種
 	for sp in pairs(island_items.ANIMAL_PARTS) do
 		T.check(island_animals.SPECIES[sp], "解體表的動物是物種表裡的：" .. sp)
@@ -1244,7 +1239,7 @@ case("食物加工：舂麥、烙麵餅、熬糖要鍋和木臼兩樣、蒸糕�
 		{ name = "island_items:bamboo_tube_goat_milk", count = 1 },
 	}, { weight = 120 }) -- 十根蔗、兩顆瓜、鍋和木臼加起來三十幾公斤：60 公斤的人背不動，做出來的東西會落在腳邊
 	T.sleep(1)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	core.set_node(vector.offset(p, 1, 0, 1), { name = "island_nodes:campfire" })
 	T.eq(T.intent(st, { action = "craft", target = "切西瓜" }), "沒有趁手的工具，做不了", "沒有刀切不了")
 	T.eq(T.intent(st, { action = "craft", target = "舂麥" }), "沒有趁手的工具，做不了", "沒有臼舂不了")
