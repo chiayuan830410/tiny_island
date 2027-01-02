@@ -55,8 +55,87 @@ local function settle(holder)
 	end
 end
 
--- 每一步都叫（角色與動物的 on_step）：跨了區塊就換一圈鎖，還沒生效就盯著
-function island_core.keep_loaded(holder, pos)
+-- ------------------------------------------------------------------
+-- 有實體站在還沒啟用的區塊上時，不讓引擎卸載任何區塊（SPEC §7「世界怎麼擋」第 3 點）
+-- ------------------------------------------------------------------
+-- 上面 settle 擋不到的那一種：引擎一步裡的順序是「整理 active 名單、刪實體 → 跑 Lua → 卸載閒置期滿的區塊」
+-- （Luanti 5.18.1 server.cpp AsyncRunStep、serverenvironment.cpp step）。腳下的區塊在這一步的最後被卸掉、
+-- 下一步一開頭剛好輪到整理，實體就在 Lua 有機會把區塊讀回來之前被刪了。一步拖得越長（機器忙）越容易連著發生。
+-- Lua 沒辦法讓引擎「當場啟用」一個區塊，也沒辦法把閒置時間歸零；管得到的只有「多久算閒置」這個設定
+-- （引擎每次要卸載之前都重讀）。所以每一步的最後看一次：有實體站在還沒啟用的區塊上，就把它調到等於不卸載；
+-- 下一輪整理把那個區塊排進 active（鎖著、又還在記憶體，一定排得進去），之後沒有人暴露了才調回來。
+local UNLOAD_KEY = "server_unload_unused_data_timeout" -- 引擎設定：區塊閒置幾秒就卸載
+local UNLOAD_NEVER_S = 1e9                             -- 暴露期間用的秒數（等於不卸載）
+-- 設定檔裡寫的（沒寫＝nil；get 沒寫也會回引擎的預設值，所以先用 has 分清楚）
+local unload_conf = core.settings:has(UNLOAD_KEY) and core.settings:get(UNLOAD_KEY) or nil
+local unload_s = tonumber(core.settings:get(UNLOAD_KEY)) or 29 -- 平常的秒數（引擎預設 29）
+local unload_boot_s = unload_s -- 開機時的秒數（自動測試改過之後改回這個）
+local unload_held = false -- 現在是不是調成不卸載
+local HELD_WARN_S = 60    -- 連續不卸載這麼久就記一筆警告（真實秒）；正常一次不到 2 秒
+local held_since          -- 從什麼時候開始連續不卸載（真實秒；沒有＝nil）
+local watched = {}        -- holder → true：鎖著區塊、身上帶著實體（holder.fl_obj）的每一個
+
+local function set_unload(held)
+	if held ~= unload_held then
+		unload_held = held
+		core.settings:set(UNLOAD_KEY, tostring(held and UNLOAD_NEVER_S or unload_s))
+	end
+end
+
+-- 只給自動測試用：把「平常閒置幾秒就卸載」改掉（不給＝改回開機時的設定），用來把「剛好閒置期滿」排成必然
+function island_core.idle_unload_s(s)
+	unload_s = s or unload_boot_s
+	if not unload_held then
+		core.settings:set(UNLOAD_KEY, tostring(unload_s))
+	end
+end
+
+-- 每一步最後（所有 mod 的 globalstep 都跑完、人和動物都走完之後）看一次每個實體現在站的區塊。
+-- 用實體現在的位置、不用 keep_loaded 上次拿到的：這一步裡牠可能已經走出鎖住的那一圈
+-- （keep_loaded 在一步的開頭叫；逃跑的鹿、被牛車帶著的牛一步可以走好幾個區塊）
+local function guard_unload()
+	local exposed
+	for holder in pairs(watched) do
+		local pos = holder.fl_obj:get_pos()
+		if not pos then
+			watched[holder] = nil -- 實體沒了（死了、被拿掉）：不用再看
+		elseif not core.compare_block_status(pos, "active") then
+			exposed = pos
+			-- 牠走到鎖住的那一圈外面了：現在就換一圈鎖，下一輪整理才排得進 active
+			island_core.keep_loaded(holder, pos)
+			core.load_area(pos) -- 已經不在記憶體（被搬到沒載入的地方）就讀回來；在的話這一行不做事
+		end
+	end
+	set_unload(exposed ~= nil)
+	-- 一直有實體暴露＝那一塊一直排不進 active（鎖不住、讀不回來）：記憶體只進不出，一定要讓人知道
+	local now = core.get_us_time() / 1e6
+	held_since = exposed and (held_since or now) or nil
+	if held_since and now - held_since >= HELD_WARN_S then
+		core.log("warning", ("[island_core] 已經連續 %d 秒沒讓引擎卸載區塊：一直有實體站在還沒啟用的區塊上（例如 %s）")
+			:format(HELD_WARN_S, core.pos_to_string(exposed, 0)))
+		held_since = now
+	end
+end
+-- 排在所有 mod 載入之後才登記，才會是每一步最後一個跑的 globalstep
+core.register_on_mods_loaded(function()
+	core.register_globalstep(guard_unload)
+end)
+-- 引擎正常關機時會把改過的設定寫回設定檔：調過的值不能留到下一次開機，設定檔原本怎樣就還原成怎樣
+core.register_on_shutdown(function()
+	if unload_conf then
+		core.settings:set(UNLOAD_KEY, unload_conf)
+	else
+		core.settings:remove(UNLOAD_KEY)
+	end
+end)
+
+-- 每一步都叫（角色與動物的每一步）：跨了區塊就換一圈鎖，還沒生效就盯著。
+-- obj＝站在這裡的實體（有的話）：給了就列入「每一步最後看牠站的區塊啟用了沒」（上面 guard_unload）
+function island_core.keep_loaded(holder, pos, obj)
+	if obj then
+		holder.fl_obj = obj
+		watched[holder] = true
+	end
 	local blk = block_of(pos)
 	if holder.fl_block and vector.equals(blk, holder.fl_block) then
 		if holder.fl_settling then
@@ -100,6 +179,8 @@ function island_core.release_loaded(holder)
 	holder.fl_set = {}
 	holder.fl_block = nil
 	holder.fl_settling = nil
+	holder.fl_obj = nil
+	watched[holder] = nil
 end
 
 -- ------------------------------------------------------------------

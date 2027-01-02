@@ -49,7 +49,9 @@ function M.load(mods_dir, mods, extra)
 		settings = {
 			get = function() return nil end,
 			get_bool = function(_, _, default) return default end,
+			has = function() return false end, -- 設定檔裡什麼都沒寫
 			set = function() end,
+			remove = function() end,
 		},
 		registered_nodes = {}, registered_items = {}, registered_entities = {}, registered_craftitems = {},
 		luaentities = {}, CONTENT_AIR = 126,

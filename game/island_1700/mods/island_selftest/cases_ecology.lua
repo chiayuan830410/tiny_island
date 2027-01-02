@@ -935,8 +935,8 @@ case("餵牲口：草料表每一列都對得上物種的食性；沒草的時�
 	T.check(drop >= least - 0.005 and drop <= STARVE_DAYS / buffalo.starve_days + 1e-6,
 		("沒得吃的牛照餓死的速度瘦下去（%.3f → %.3f，%d 天餓死）"):format(before, cow._cond, buffalo.starve_days))
 	island_grass.barren = false
-	cow.object:remove()
-	hen.object:remove()
+	island_animals.remove(cow)
+	island_animals.remove(hen)
 end)
 
 case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快照看得到；放開拿回繩子；野的牽不了", function()
@@ -989,7 +989,7 @@ case("牽與拴：要繩子；牽著的跟著人走；拴著的走不遠、快�
 	island_animals.die(goat, island_animals.SPECIES.goat, "測試")
 	T.sleep(1)
 	T.eq(ground_count(gp, 3, "island_items:rope"), 1, "繩子掉在原地")
-	deer.object:remove()
+	island_animals.remove(deer)
 	core.remove_node(vector.offset(sp, 1, 0, 0))
 	T.remove(st)
 end)
@@ -1028,10 +1028,146 @@ case("擠奶：生過小的母牛才有奶；要空竹筒；一天兩公升、�
 	local hp = hen.object:get_pos()
 	T.pass_days(120)
 	T.eq(ground_count(hp, 50, "island_items:egg"), 0, "抱窩的一百二十天一顆蛋都沒下")
-	cow.object:remove()
-	hen.object:remove()
+	island_animals.remove(cow)
+	island_animals.remove(hen)
 	if calf.object:get_pos() then
-		calf.object:remove()
+		island_animals.remove(calf)
 	end
 	T.remove(st)
+end)
+
+-- ------------------------------------------------------------------
+-- 引擎收走實體的空窗（SPEC §7「世界怎麼擋」第 3 點）。
+-- 平常要兩件事剛好碰在一起才會發生：腳下的區塊剛好閒置期滿、卸載之後的下一步剛好輪到引擎整理。
+-- 這裡把兩件都排成必然：
+-- 1. 閒置 GAP_IDLE_S 秒就卸載（island_core.idle_unload_s）：還沒啟用的區塊撐不過引擎第二次檢查；
+-- 2. 每一步都拖過 GAP_STEP_S 秒：引擎的整理（每 2 秒）與卸載檢查（每 2.95 秒）每一步都輪到。
+-- ------------------------------------------------------------------
+local ENGINE_UNLOAD_S = 2.95 -- 引擎多久檢查一次卸載，每次把每個區塊的閒置時間加這麼多（Luanti 5.18.1 server.cpp）
+-- 比 ENGINE_UNLOAD_S 大一點：啟用中的區塊每一步歸零，加一次不會超過，不會被卸（設成 0 的話連啟用中的都卸，
+-- 那就不是這個世界會遇到的事了）；沒啟用的加到第二次就超過
+local GAP_IDLE_S = 3
+local GAP_STEP_S = 3.2 -- 把一步拖到多長（真實秒）；要比引擎兩個間隔都長
+local step_dtime = 0   -- 伺服器現在這一步的長度（這個 globalstep 排在跑案例的那一個前面）
+core.register_globalstep(function(dtime)
+	step_dtime = dtime
+end)
+
+-- 佔住伺服器這一步；回來時已經是下一步，而且引擎看到的那一步拖了 GAP_STEP_S 秒
+local function hold_step()
+	local t0 = core.get_us_time()
+	while core.get_us_time() - t0 < GAP_STEP_S * 1e6 do
+	end
+	coroutine.yield()
+	T.check(step_dtime >= ENGINE_UNLOAD_S, "前提：這一步拖過了引擎的兩個間隔（" .. step_dtime .. " 秒）")
+end
+
+-- 先把 dest 那一塊弄成「在記憶體、沒啟用、引擎下一次檢查就會卸掉」，再跑 expose()——把一隻動物弄到那一塊上
+-- （回傳牠站的位置）。回來的時候，引擎已經在那一步的最後檢查過卸載、又在下一步的開頭整理過一輪。
+-- minp、maxp＝要保持讀得到的整塊地（走過去的路也在裡面）
+local function through_the_gap(minp, maxp, dest, expose)
+	local function in_memory_idle()
+		return core.compare_block_status(dest, "loaded") and not core.compare_block_status(dest, "active")
+	end
+	hold_step()
+	island_core.idle_unload_s(GAP_IDLE_S)
+	core.load_area(minp, maxp)
+	hold_step() -- 剛剛那一步的最後引擎檢查了一次：這一步才讀進來的閒置 2.95 秒（留著）；早就在的超過了（卸掉）
+	if not in_memory_idle() then
+		core.load_area(minp, maxp)
+		hold_step()
+	end
+	T.check(in_memory_idle(), "前提：目的地在記憶體、沒啟用，已經閒置過一次檢查")
+	core.load_area(minp, maxp) -- 路上其餘被卸掉的區塊讀回來（目的地已經在記憶體，不會因此重新起算）
+	local pos = expose()
+	T.check(not core.compare_block_status(pos, "active"), "前提：牠腳下的區塊還沒啟用")
+	hold_step()
+	island_core.idle_unload_s()
+end
+
+-- 外海半空搭一條東西向的走道：那裡沒有別的動物、角色鎖著區塊，啟用不啟用只看案例自己。
+-- 整條在同一層區塊裡（y 240–255）；西端、東端各在一個區塊的中間，相隔三個區塊。
+-- 回傳 整塊地的兩個角, 西端, 東端（站立座標）
+local GAP_WALK_HALF = 24 -- 走道中點到兩端各多遠（公尺）
+local function gap_walkway()
+	local mid = { x = 800, y = 248, z = 808 }
+	local minp, maxp = vector.offset(mid, -GAP_WALK_HALF - 4, -4, -4), vector.offset(mid, GAP_WALK_HALF + 4, 6, 4)
+	T.emerge(minp, maxp, function()
+		for x = mid.x - GAP_WALK_HALF - 2, mid.x + GAP_WALK_HALF + 2 do
+			for z = mid.z - 2, mid.z + 2 do
+				core.set_node({ x = x, y = mid.y - 1, z = z }, { name = "island_nodes:dirt" })
+			end
+		end
+	end)
+	return minp, maxp, vector.offset(mid, -GAP_WALK_HALF, 0, 0), vector.offset(mid, GAP_WALK_HALF, 0, 0)
+end
+
+case("引擎收不走剛放下的動物：腳下的區塊閒置期滿、下一步就輪到引擎整理也一樣", function()
+	local minp, maxp, _, east = gap_walkway()
+	local lost0 = island_animals.lost
+	-- 放在沒有人鎖著的地方
+	local newcomer
+	through_the_gap(minp, maxp, east, function()
+		newcomer = island_animals.spawn_at("deer", east, 1) -- 不經 T.animal：要測的就是遊戲自己放動物的那條路
+		T.check(newcomer, "放下一頭鹿")
+		T.still(newcomer)
+		return east
+	end)
+	T.check(newcomer.object:get_pos(), "剛放下的鹿沒有被引擎收走")
+	T.check(core.compare_block_status(east, "active"), "牠腳下的區塊在那一輪整理排進啟用中了")
+	T.eq(island_animals.lost, lost0, "整段沒有任何動物的實體不見過")
+	island_animals.remove(newcomer)
+end)
+
+case("引擎收不走一步走出鎖住那一圈的動物：走到的區塊閒置期滿、下一步就輪到引擎整理也一樣", function()
+	local minp, maxp, west, east = gap_walkway()
+	local lost0 = island_animals.lost
+	-- 先在西端站穩（鎖住的那一圈啟用了；東端在三個區塊外，沒有人鎖），再用逃跑的速度一步走到東端
+	local walker = T.animal("deer", west)
+	T.wait(function()
+		return core.compare_block_status(west, "active") and not core.compare_block_status(east, "active")
+	end, 30, "西端啟用了、東端沒有人鎖著")
+	local def = island_animals.SPECIES.deer
+	local from, to
+	through_the_gap(minp, maxp, east, function()
+		from = walker.object:get_pos()
+		T.check(island_animals.move(walker, def, from, { x = 1, y = 0, z = 0 }, def.flee_speed,
+			(2 * GAP_WALK_HALF - 4) / def.flee_speed), "鹿往東走")
+		to = walker.object:get_pos()
+		return to
+	end)
+	T.check(to.x - from.x > 40, ("一步走了 %.1f 公尺，跨過三個區塊"):format(to.x - from.x))
+	T.check(walker.object:get_pos(), "一步走出鎖住那一圈的鹿沒有被引擎收走")
+	T.check(core.compare_block_status(to, "active"), "牠走到的區塊在那一輪整理排進啟用中了")
+	T.eq(island_animals.lost, lost0, "整段沒有任何動物的實體不見過")
+	island_animals.remove(walker)
+end)
+
+case("保險：動物的實體不見了就照紀錄放回來，剛放下、還沒清點過的也一樣", function()
+	local g = T.keep(T.flat(-300, 200, 8))
+	local le = T.animal("deer", g, { cond = 0.7, sex = "m" })
+	local id, lost0 = le._id, island_animals.lost
+	-- 放回去的那一隻不是 T.animal 放的、不會站住，等看到牠時可能已經閒晃走開了：放在哪裡看放回去的那一刻
+	local restore, put_at = island_animals.restore, nil
+	island_animals.restore = function(rec)
+		if rec.id == id then
+			put_at = rec.pos
+		end
+		return restore(rec)
+	end
+	-- 不經 island_animals.remove（那會從名冊除名）：對清點來說，這就是實體無故不見了
+	le.object:remove()
+	local ok, back = pcall(T.wait, function()
+		local now = island_animals.tracked()[id]
+		return now and now ~= le and now.object:get_pos() and now
+	end, 30, "放回來")
+	island_animals.restore = restore
+	if not ok then
+		error(back, 0)
+	end
+	T.eq(island_animals.lost, lost0 + 1, "算進放回的次數")
+	T.eq(back._sex, "m", "性別照舊")
+	T.check(math.abs(back._cond - 0.7) < 0.01, "身體狀況照舊（" .. back._cond .. "）")
+	T.check(vector.distance(put_at, g) < 1, "放回原地（" .. core.pos_to_string(put_at) .. "）")
+	island_animals.remove(back)
 end)
