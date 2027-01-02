@@ -19,9 +19,11 @@ local function clear_animals(g)
 	end
 end
 
--- 兩個互相認識的人，隔 gap 公尺站在一塊大平地上（正午、附近沒有野生動物）
+-- 兩個互相認識的人，隔 gap 公尺站在一塊大平地上（正午、晴天、附近沒有野生動物：
+-- 指名打人要認得出對方，認不認得出跟著光線、雨變）
 local function pair(cx, cz, gap, a_held, b_held)
 	core.set_timeofday(0.5)
+	T.fine_weather()
 	local g = T.flat(cx, cz, 30)
 	clear_animals(g)
 	local a = T.actor(vector.offset(g, -gap / 2, 0, 0), a_held or {}, { name = "甲某" })

@@ -284,7 +284,7 @@ end)
 
 case("看到：成堆的大東西遠遠看得到，零散的要走近；腳下是什麼地看得出來", function()
 	local g = T.flat(300, 240, 24)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	T.set_day(1)
 	island_clock.advance(6 * 3600) -- 正午：視野是白天的距離
 	local st = T.actor(g, {})
@@ -823,7 +823,7 @@ end)
 case("鐵鍋：溪邊裝水→端著走動灑光→再裝→火邊燒開→喝開水不帶病原→倒進水囊、竹筒還是開水；鍋裡不夠、沒有空容器、沒火、鍋裡有水煮飯都照實講", function()
 	local g = T.flat(-250, 170, 14)
 	T.set_day(1)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天
+	T.fine_weather() -- 要的是火：固定成晴天
 	local spring = vector.offset(g, 6, 0, 0) -- 站在這裡搆得到東邊兩步的流水
 	for dz = -1, 1 do
 		core.set_node(vector.offset(spring, 2, -1, dz), { name = "island_nodes:water_source" })
@@ -1020,7 +1020,7 @@ local function pot_water(n, boiled)
 	return ("island_items:iron_pot_%s_%d"):format(boiled and "boiled" or "water", n)
 end
 local function sunny()
-	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 要的是火：固定成晴天
+	T.fine_weather() -- 要的是火：固定成晴天
 end
 
 case("端水：溪邊裝鍋→自己走到十公尺外的火邊→水還在→燒開；端著走得慢，回報和身體欄照實講", function()

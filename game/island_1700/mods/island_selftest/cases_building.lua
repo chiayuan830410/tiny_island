@@ -677,6 +677,7 @@ case("井：一輪一輪往下挖，別人接著挖算同一口；挖到深度�
 end)
 
 case("柴會燒掉：一根燒到熄剩一截殘柴；殘柴只燒十分之一久、燒完什麼都不剩；沒燒完就熄的照剩下的算", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	local F = island_nodes.FIRE
 	local FIRE, BR, STUB = "island_nodes:campfire", F.whole_item, F.stub_item
 	local g = T.flat(-100, -400, 8)

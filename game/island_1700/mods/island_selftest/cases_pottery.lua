@@ -16,7 +16,7 @@ local function node_near(pos, name)
 	return core.find_node_near(pos, 4, { name }, true)
 end
 local function sunny()
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 end
 
 case("黏土地：地圖上溪岸有、挖起來是黏土；沙地挖起來是沙；地勢欄講得出黏土地", function()
