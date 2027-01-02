@@ -173,7 +173,7 @@ for _, w in ipairs(island_items.WARES) do
 	U[w.fired] = (U[w.fired] and (U[w.fired] .. "；") or "")
 		.. ("%s坯晾乾以後，在柴堆或窯裡燒成的"):format(w.zh)
 		.. (U[w.fired] and "" or "；目前沒有派得上用場的地方")
-	U[w.raw] = ("黏土捏成的%s，還是濕的；放下（put_down）就是擺在地上晾，擺滿 %d 天乾透，拿起來再放下要從頭算；"
+	U[w.raw] = ("黏土捏成的%s，還是濕的；放下（put_down，at 寫擺在哪一格）就是擺在地上晾，擺滿 %d 天乾透，拿起來再放下要從頭算；"
 		.. "也可以放進沒生火的窯裡晾（put_down，to 寫窯的編號）；沒乾透就放進火裡燒會炸裂；頭上沒有遮蔽的話淋到雨會化回黏土")
 		:format(w.zh, island_items.DRY_DAYS)
 	U[w.dry] = ("晾乾了的%s坯，還沒燒，一樣怕雨；放進堆好的柴堆或還沒生火的窯裡（put_down，to 寫柴堆或窯的編號），生火（start_fire，target 寫那個柴堆或窯的編號）燒過就是%s")

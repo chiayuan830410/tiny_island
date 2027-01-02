@@ -9,10 +9,9 @@ local MINE = {
 	look_max = 6,  -- 每一種只查最近的幾格有沒有被擋住（省計算）
 }
 
-local by_key, by_node, entries = {}, {}, {}
+local by_key, by_node = {}, {}
 for _, m in ipairs(island_nodes.MINABLE) do
 	by_key[m.key], by_node[m.node] = m, m
-	entries[#entries + 1] = { key = m.key, names = m.names }
 end
 
 -- 那一格挖得到東西嗎（回傳它的 _mine）
@@ -71,12 +70,6 @@ local function sites_near(pos, r)
 		end
 	end
 	return out
-end
-
--- 石頭地：只算上面是空的那一格（埋在土底下的不算）
-local function rock_near(pos, r)
-	local minp, maxp = box(pos, r)
-	return nearest_in(pos, core.find_nodes_in_area_under_air(minp, maxp, { island_nodes.ROCK.node }), r)
 end
 
 -- 快照用：r 公尺內看得到的礦點與噴氣孔，每一種講最近的一處（照礦表的順序，噴氣孔最後）。

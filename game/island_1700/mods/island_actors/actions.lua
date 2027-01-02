@@ -1328,6 +1328,10 @@ end
 -- 回傳取火表的那一筆；不成＝nil（q.err 是回報句：R5／R7／R9）
 local function kindle_plan(q, got)
 	local ign = got.igniter
+	if not ign then
+		-- 窯、爐、炭坑自己分 with 的角色，沒寫取火的東西會走到這裡：跟一般生火同一句（R9），不從身上拿
+		return q:lacks(KINDLE_ROLES[1].zh, KINDLE_ROLES[1].is)
+	end
 	if is_flame(ign) then
 		if not q:reach(ign) then
 			return nil

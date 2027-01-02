@@ -335,7 +335,7 @@ case("煉爐（D70）：生火、鼓風、開爐都是寫了編號的那一座�
 	T.check(st.wake:find("伸手搆不到，沒生火$"), "生火 R5：遠的那一座不走過去：" .. st.wake)
 	_, near_t = no_at(near_at)
 	island_firing.start_fire(st, near_t, things(mine_of(ore, C)))
-	T.check(st.wake:find("煉爐點不著：", 1, true), "沒寫取火的東西：不從身上拿火石：" .. st.wake)
+	T.check(st.wake:find("^with 沒寫取火的東西；身上的取火的東西有 %[%d+%] "), "沒寫取火的東西：不從身上拿火石：" .. st.wake)
 	T.eq(T.count(st, ore), sm.charge[ore], "料都還在")
 	T.eq(core.get_node(near_at).name, "island_nodes:bloomery", "近的那一座沒點")
 	T.eq(core.get_node(far_at).name, "island_nodes:bloomery", "遠的那一座沒點")
