@@ -2898,6 +2898,27 @@ local function sim_min(m)
 	return m * 60
 end
 
+-- 一個動作分好幾步用同一件工具（整地一格一格、捕魚一網一網）：沒用過的工具用了第一步就成了「用過的那一件」，
+-- 再拿快照那一行（沒用過的那一疊）去找就找不到了。所以第一步用那一行找，之後認動作上記的那一筆（還在身上才算）
+local function tool_now(st, a, thing)
+	if a.tool_e == nil then
+		return Rf.entry(st, thing)
+	end
+	for _, it in ipairs(st.held) do
+		if it == a.tool_e then
+			return it
+		end
+	end
+	return nil
+end
+-- 磨損一步並記下用的是哪一筆（從一疊裡分出來用的那一件是 wear_tool 新加在身上最後的那一筆）。回傳 true＝用壞了
+local function tool_wear(st, a, entry, minutes)
+	local stack = (entry.count or 1) > 1
+	local broke = island_actors.wear_tool(st, entry, minutes)
+	a.tool_e = stack and st.held[#st.held] or entry
+	return broke
+end
+
 local REACH_TILL = 3  -- 站著不動，鋤頭構得到的半徑（格）
 local REACH_FIELD = 5 -- 撒種、收割時顧得到的半徑（格）
 local HARVEST_MAX = 60 -- 一口氣最多收幾格，之後停下來重新想
@@ -2956,8 +2977,8 @@ island_actors.ACT.till = function(st, intent)
 			if island_farm.till(p) then
 				a.n = a.n + 1
 				-- 鋤頭用壞了（或不在手上了）就停在這裡，整好的留著
-				local entry = hoe and Rf.entry(st2, hoe)
-				if hoe and (not entry or island_actors.wear_tool(st2, entry, cell_min)) then
+				local entry = hoe and tool_now(st2, a, hoe)
+				if hoe and (not entry or tool_wear(st2, a, entry, cell_min)) then
 					a.stopped, a.i = true, #a.todo
 				end
 			end
@@ -3182,7 +3203,7 @@ island_actors.ACT.fish = function(st, intent)
 				return
 			end
 			-- 網、尖竹竿每出手一次磨損一次的工時；用壞了（或不在手上了）這一輪就到這裡
-			local entry = gear and Rf.entry(st2, gear)
+			local entry = gear and tool_now(st2, a, gear)
 			if gear and not entry then
 				a.i = #a.todo
 				return
@@ -3194,7 +3215,7 @@ island_actors.ACT.fish = function(st, intent)
 				island_actors.add_to_held(st2, "island_items:fish_raw", n)
 				a.got = a.got + n
 			end
-			if island_actors.wear_tool(st2, entry, FISH_CAST_MIN) then
+			if entry and tool_wear(st2, a, entry, FISH_CAST_MIN) then
 				a.i = #a.todo
 			end
 		end,
