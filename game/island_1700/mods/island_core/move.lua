@@ -50,6 +50,13 @@ local function blocker_kind(def)
 	return "steep"
 end
 
+-- 撐不撐得住身體（SPEC §5「移動的做法」）：實心、而且不是樹葉。
+-- 樹葉照樣擋路（body_free 看的是實心），可是踩不上去、也接不住落下來的身體——
+-- 當成站得住的面，腳比樹下的地面高一格的人（貨箱頂、坡的上側）會從樹冠的角一層一層踩上樹頂，下不來
+local function holds(def)
+	return def.walkable and not (def.groups and (def.groups.leaves or 0) > 0)
+end
+
 -- 腳在 fy、身高 height 的身體，在 (x,z) 這一柱有沒有被實心的東西佔住。
 -- 回傳 true＝空的；false, 擋住的節點定義；nil＝沒載入
 local function body_free(x, z, fy, height)
@@ -100,7 +107,7 @@ function island_move.stand(x, z, fy, opts)
 			if not d then
 				return nil, "unloaded"
 			end
-			if d.walkable then
+			if holds(d) then
 				foot, ground = top_of(d, y), d
 				bottom = foot
 				break
@@ -127,14 +134,14 @@ function island_move.stand(x, z, fy, opts)
 		end
 		return foot, ground, surf and math.max(0, surf + 0.5 - foot) or 0, floating
 	end
-	-- 身位被佔住：找一個跨得上去、上面容得下身體的頂面
+	-- 身位被佔住：找一個跨得上去、撐得住、上面容得下身體的頂面
 	local kind = blocker_kind(blocker)
 	for y = math.floor(fy + 0.51), math.floor(fy + opts.climb + 0.5) do
 		local d = def_at(x, y, z)
 		if not d then
 			return nil, "unloaded"
 		end
-		if d.walkable then
+		if holds(d) then
 			local top = top_of(d, y)
 			if top - fy > opts.climb + 0.01 then
 				break

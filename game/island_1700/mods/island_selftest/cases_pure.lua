@@ -2070,6 +2070,50 @@ case("移動：走多久看每一柱的地表、水深與坡度；沒給速度�
 	end)
 end)
 
+-- 實局（2027-01-02，四艘船都有）：站在貨箱頂上的人走向幾步外的欖仁樹，腳比地面高一格，最低那層樹葉的頂面
+-- 剛好在跨得上去的 2.3 m 內，一層一層踩上樹冠頂；站在上面撿枯枝＝「在下面，太低了，搆不到」。坡的上側走向樹也一樣
+case("移動：樹葉撐不住人——跨得上去的高度內有樹葉也不踩上去（被東西擋住），從上面落下來穿過樹葉落到地面，樹冠底下照樣走得過", function()
+	local BODY = island_actors.BODY
+	-- 小世界：x ≤ 0 的地面高一格（頂面 y 11.5；貨箱頂、坡的上側），x ≥ 1 的地面頂面 y 10.5；
+	-- 四格高的欖仁樹種在 (3, 3)（樹形拿 mapgen 用的同一份）：樹葉三層在 y 13、15、16，最低那層是 5×5、四個角上面沒有別的葉
+	local cells = {}
+	for _, c in ipairs(island_nodes.tree_cells("terminalia", 4)) do
+		cells[(3 + c[1]) .. "," .. (10 + c[2]) .. "," .. (3 + c[3])] = c[4]
+	end
+	local function name_at(p)
+		if p.y <= (p.x <= 0 and 11 or 10) then
+			return "island_nodes:grass"
+		end
+		return cells[p.x .. "," .. p.y .. "," .. p.z] or "air"
+	end
+	local real_get, had_air = core.get_node, core.registered_nodes["air"]
+	core.registered_nodes["air"] = had_air or { walkable = false }
+	core.get_node = function(p)
+		return { name = name_at(p) }
+	end
+	local ok, err = pcall(function()
+		T.eq(core.registered_nodes[name_at({ x = 1, y = 13, z = 1 })].groups.leaves, 1, "前提：(1, 13, 1) 是樹冠最低那層的角")
+		-- 高一格的地方斜著走向樹：樹冠的角擋在身前，頂面只高 2 m、上面是空的，也不踩上去
+		local y, why = island_move.stand(1, 1, 11.5, BODY)
+		T.check(y == nil and why == "obstacle", "樹葉不是踩得上去的頂面：" .. tostring(y) .. " " .. tostring(why))
+		local np, _, status = island_move.advance({ x = 0, y = 11.5, z = 0 }, 2, 2, 1e9, BODY)
+		T.eq(status, "obstacle", "被樹葉擋住，停在前面")
+		near(np.y, 11.5, 1e-6, "人還在原來的高度，沒有上樹")
+		-- 低的那一側：樹葉在頭上，從樹冠底下走到樹幹旁
+		np, _, status = island_move.advance({ x = 8, y = 10.5, z = 3 }, 4, 3, 1e9, BODY)
+		T.eq(status, "arrived", "樹冠底下走得過")
+		near(np.y, 10.5, 1e-6, "腳踩在地面上")
+		-- 從上面落下來（已經在樹冠上的人、腳下的東西沒了）：穿過樹葉落到地面
+		near(island_move.stand(4, 3, 16.5, BODY), 10.5, 1e-6, "樹冠頂上的人落到地面")
+		near(island_move.stand(1, 1, 13.5, BODY), 10.5, 1e-6, "最低那層樹葉上的人落到地面")
+	end)
+	core.get_node = real_get
+	core.registered_nodes["air"] = had_air
+	if not ok then
+		error(err, 0)
+	end
+end)
+
 -- SPEC §3.5.3「空手起步的鏈」、§3.5.1「取火」：不靠船貨也走得通，資料上逐項核對
 case("空手起步：採集得到的東西出發，照配方表做得出石斧和火鑽；取火表、柴表、石器的倍數齊全", function()
 	-- 徒手採得到的：枯枝、石塊、纖維、藤條、茅草（gather.lua 的來源；都不需要工具）
