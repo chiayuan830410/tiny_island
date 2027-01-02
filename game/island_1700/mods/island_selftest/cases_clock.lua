@@ -366,7 +366,7 @@ case("時鐘：動物的速度與計時是模擬秒，換檔位走的距離一�
 		local want = island_animals.SPECIES.deer.wander * 10
 		T.check(math.abs(moved - want) < 1.5, ("%s 倍：鹿走了 %.1f 公尺（應為 %.1f）"):format(key, moved, want))
 		T.check(math.abs(le.object:get_pos().y - (g.y - 0.5)) < 0.05, "腳踩在地上")
-		le.object:remove()
+		island_animals.remove(le)
 	end
 end)
 
