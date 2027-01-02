@@ -1490,23 +1490,55 @@ local PEER_OLD = island_actors.PEER_NUMBERED ~= true
 local peer = {}
 function peer.firing_start_fire(st, site_thing, got)
 	if PEER_OLD then
-		return island_firing.start_fire(st, site_thing.zh)
+		-- 舊的認的是對象欄裡「窯」「柴堆」這些字（firing.lua 的 split_site）：交那一種場所的叫法
+		local _, _, def = node_of(site_thing)
+		local site = def and island_items.SITES[def._site]
+		return island_firing.start_fire(st, site and site.zh or site_thing.zh)
 	end
 	return island_firing.start_fire(st, site_thing, got)
 end
 function peer.light_furnace(st, site_thing, got)
 	if PEER_OLD then
-		return island_actors.light_furnace(st, site_thing.zh)
+		-- 舊的認的是對象欄裡「煉爐」「鍛爐」和哪一種冶煉的叫法（smelt.lua 的 light_furnace、pick_smelt）：
+		-- 爐是哪一種照方塊資料；煉哪一種照 with 寫的料對得上哪一種冶煉的料表最多樣
+		local _, _, def = node_of(site_thing)
+		local text = def and def._furnace == "forge" and "鍛爐" or "煉爐"
+		local best, most = nil, 0
+		for _, sm in ipairs(island_items.SMELTS) do
+			local n = 0
+			for _, t in ipairs(got.load or {}) do
+				n = n + (sm.charge and sm.charge[item_of(t)] and 1 or 0)
+			end
+			if n > most then
+				best, most = sm, n
+			end
+		end
+		return island_actors.light_furnace(st, text .. (best and (" " .. best.names[1]) or ""))
 	end
 	return island_actors.light_furnace(st, site_thing, got)
 end
 function peer.craft_special(st, recipe, got)
 	if PEER_OLD then
+		-- 舊的從對象欄的字認要重打哪一件（smelt.lua 的 reforge）：交 with 寫的那幾樣物品的叫法
 		local names = {}
-		for i, t in ipairs(got) do
-			names[i] = t.zh
+		for _, t in ipairs(got.load or {}) do
+			names[#names + 1] = island_actors.item_zh(item_of(t))
 		end
-		return island_actors.CRAFT_SPECIAL[recipe.special](st, recipe, table.concat(names, " "))
+		local ok = island_actors.CRAFT_SPECIAL[recipe.special](st, recipe, table.concat(names, " "))
+		-- 舊的重打把「用掉多少」歸零，卻留著那一件用過才有的號（entry.no）：跟新的一樣的東西不該有號，
+		-- 不然下一份快照印的那一行認不回這一件（Rf.entry）。做完那一刻替它補上
+		local done = st.act and st.act.done
+		if done then
+			st.act.done = function(st2, ...)
+				done(st2, ...)
+				for _, it in ipairs(st2.held) do
+					if it.no and island_items.fresh(it.used, it.hw) then
+						it.no = nil
+					end
+				end
+			end
+		end
+		return ok
 	end
 	return island_actors.CRAFT_SPECIAL[recipe.special](st, recipe, got)
 end
@@ -1515,6 +1547,23 @@ function peer.mine_cell(st, pos, tool_entry)
 		return island_actors.mine_cell(st, island_actors.minable_at(pos), pos)
 	end
 	return island_actors.mine_cell(st, pos, tool_entry)
+end
+
+-- 窯、爐、開爐、重打這些「料由那邊的規則算」的動作：with 裡取火、工具、場所以外的每一樣物品
+-- （身上的一行、地上的一堆）都收進 got.load，原樣交給那邊
+local LOAD_ROLE = { id = "load", zh = "料", many = true, optional = true, is = function(t) return item_of(t) ~= nil end }
+-- 那幾樣料在不在手邊：身上的要在身上（R7），地上的要伸手搆得到（R5）
+local function load_at_hand(q, load)
+	for _, t in ipairs(load or {}) do
+		if t.kind == "drop" then
+			if not q:reach(t) then
+				return false
+			end
+		elseif not q:on_me(t) then
+			return false
+		end
+	end
+	return true
 end
 
 -- 點火把、油燈（SPEC §3.5.1 照明）：target 寫那一樣的編號；with 寫取火的東西，燈裡沒有油的再加一份燈油
@@ -1600,9 +1649,10 @@ island_actors.ACT.start_fire = function(st, intent)
 		elseif core.get_item_group(name, "fire") > 0 then
 			return q:fact(site, "已經燒著火了")
 		elseif core.get_item_group(name, "kiln_hearth") > 0 or def._furnace then
-			-- 窯、堆好的柴堆：火生在那裡，燒的是它自己的柴（firing.lua）；煉爐、鍛爐：爐裡生火（smelt.lua）
-			local got = with_roles(q, KINDLE_ROLES)
-			if not got or not kindle_plan(q, got) then
+			-- 窯、堆好的柴堆：火生在那裡，燒的是它自己的柴（firing.lua）；煉爐、鍛爐：爐裡生火（smelt.lua）。
+			-- with 除了取火的東西，還寫這一輪要的柴、礦、木炭（got.load；要哪些、夠不夠由那邊的規則算，SPEC §4.6.1）
+			local got = with_roles(q, { KINDLE_ROLES[1], KINDLE_ROLES[2], KINDLE_ROLES[3], LOAD_ROLE })
+			if not got or not kindle_plan(q, got) or not load_at_hand(q, got.load) then
 				return q:fail()
 			end
 			local lit = def._furnace and peer.light_furnace or peer.firing_start_fire
@@ -2201,6 +2251,9 @@ local function rows_take(st, rows, n)
 	end
 end
 
+-- 配方表沒寫場所、可是要對著一座爐做的做法（special 欄）：with 要寫哪一種爐（方塊資料的 _furnace）
+local SPECIAL_SITE = { open_furnace = { zh = "煉爐", furnace = "bloomery" } }
+
 island_actors.ACT.craft = function(st, intent)
 	local q = Rf.query(st, intent, "craft")
 	local m = q:method()
@@ -2210,14 +2263,6 @@ island_actors.ACT.craft = function(st, intent)
 	local recipe = m.recipe
 	if not recipe then
 		return q:plain(("做#%d %s不是加工的做法"):format(m.no, m.zh))
-	end
-	-- 結果不是「材料換成固定的成品」的做法（開爐、重打）：各有自己的規則（smelt.lua）
-	if recipe.special then
-		local list = q:with_all()
-		if not list then
-			return q:fail()
-		end
-		return peer.craft_special(st, recipe, list)
 	end
 	local C = island_items.CHARCOAL
 	local ground_ok = recipe.in_place or recipe.pit or recipe.ground
@@ -2248,6 +2293,37 @@ island_actors.ACT.craft = function(st, intent)
 			local n = item_of(t)
 			return n ~= nil and n ~= recipe.keep_wear and (n == tl.item or (tl.group ~= nil and in_group(n, tl.group)))
 		end }
+	end
+	-- 結果不是「材料換成固定的成品」的做法（開爐、重打）：各有自己的規則（smelt.lua）。
+	-- 這裡只管場所寫了沒、搆不搆得到，工具寫了沒、在不在身上；其餘寫的物品（got.load）原樣交過去
+	if recipe.special then
+		local site = SPECIAL_SITE[recipe.special]
+		if site then
+			places[#places + 1] = "site"
+			roles[#roles + 1] = { id = "site", zh = site.zh, is = function(t)
+				local _, _, def = node_of(t)
+				return def ~= nil and def._furnace == site.furnace
+			end }
+		end
+		roles[#roles + 1] = LOAD_ROLE
+		local got = with_roles(q, roles)
+		if not got then
+			return q:fail()
+		end
+		for _, id in ipairs(places) do
+			if not q:reach(got[id]) then
+				return q:fail()
+			end
+		end
+		for _, id in ipairs(tool_ids) do
+			if not q:on_me(got[id]) then
+				return q:fail()
+			end
+		end
+		if not load_at_hand(q, got.load) then
+			return q:fail()
+		end
+		return peer.craft_special(st, recipe, got)
 	end
 	for iname in pairs(recipe.ingredients) do
 		mats[#mats + 1] = iname
