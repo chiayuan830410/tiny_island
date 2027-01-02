@@ -161,7 +161,10 @@ case("就在旁邊的人（3 m 內）：走向他＝照實講就在旁邊、不�
 	T.eq(T.intent(a, { action = "walk", target = who }, 30), who .. " 乙某就在旁邊", "就在旁邊：不用走")
 	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "沒有動")
 	local rice = { "米（一斤裝）", col = "身上" }
-	T.eq(T.act(a, { action = "give", target = rice, to = "乙某", count = "1" }, 30), "把米（一斤裝） 1 個給了乙某", "就在旁邊直接給")
+	-- 成功的回報帶編號（東西、對象各是他寫的那一行的號）：號會變，去掉再比
+	local gave = T.act(a, { action = "give", target = rice, to = "乙某", count = "1" }, 30)
+	T.check(gave:find("^把 %[%d+%] 米（一斤裝） 1 個給了 %[%d+%] 乙某$"), "回報帶編號：" .. gave)
+	T.eq(T.bare(gave), "把 米（一斤裝） 1 個給了 乙某", "就在旁邊直接給")
 	T.check(vector.distance(a.obj:get_pos(), p0) < 0.3, "給的時候也沒有走")
 	-- 不在旁邊（幾步外）：給不成，回報他在哪；世界不替他走過去
 	b.obj:set_pos(vector.offset(b.obj:get_pos(), 3, 0, 0))
@@ -194,7 +197,7 @@ case("給東西：對方要伸手搆得到，幾十步外＝回報他在哪；�
 	-- 走到身邊再給
 	T.go(a, "乙某", "看到", 120)
 	wake = T.act(a, { action = "give", target = skin, to = "乙某", count = "2" }, 60)
-	T.eq(wake, "把水囊（滿） 2 個給了乙某", "給出去了")
+	T.eq(T.bare(wake), "把 水囊（滿） 2 個給了 乙某", "給出去了：" .. wake)
 	T.eq(T.count(a, FULL), 1, "甲剩一個")
 	T.eq(T.count(b, FULL), 2, "乙有兩個")
 	T.check(txt(b.memory):find("甲某給了我水囊（滿） 2 個", 1, true), "乙記得：" .. txt(b.memory))
@@ -211,8 +214,9 @@ case("給東西：對方要伸手搆得到，幾十步外＝回報他在哪；�
 	-- 沒寫要給哪一樣（R1）、沒寫要給誰（R8）
 	refused({ action = "give", to = "乙某", count = "1" }, "^沒寫要給哪一樣，東西沒給出去$", "沒寫東西")
 	refused({ action = "give", target = skin, count = "1" }, "^沒寫要給誰，東西沒給出去$", "沒寫給誰")
+	refused({ action = "give", count = "1" }, "^沒寫要給哪一樣；沒寫要給誰，東西沒給出去$", "兩樣都沒寫：兩件都講")
 	-- 寫名字（R2）、這一次輸入裡沒有的號（R3）
-	refused({ raw = true, action = "give", target = "水囊", to = "乙某", count = "1" }, "^對象寫的是「水囊」，沒有編號，東西沒給出去$", "寫名字")
+	refused({ raw = true, action = "give", target = "水囊", to = T.no(a, "乙某", "看到"), count = "1" }, "^對象寫的是「水囊」，沒有編號，東西沒給出去$", "寫名字")
 	refused({ action = "give", target = skin, to = "[99999999]", count = "1" }, "^這一次的輸入裡沒有 %[99999999%]，東西沒給出去$", "沒有的號")
 	-- 不在身上的東西（R7）、對象不是人（R6）、給自己
 	core.add_item(vector.offset(a.obj:get_pos(), 0, 0.5, 1.5), "island_items:rice 2")
@@ -310,7 +314,8 @@ case("觀察只停一下；從貨箱拿東西：寫「貨箱裡」那一行的�
 	T.sleep(1)
 	-- 寫對了
 	wake = T.act(st, { action = "pick_up", target = skin, count = "1" }, 60)
-	T.eq(wake, "從貨箱拿了水囊（滿） 1 個", "回報寫明拿了幾個")
+	T.check(wake:find("^從貨箱拿了 %[%d+%] 水囊（滿） 1 個$"), "回報帶編號：" .. wake)
+	T.eq(T.bare(wake), "從貨箱拿了 水囊（滿） 1 個", "回報寫明拿了幾個")
 	T.eq(T.count(st, FULL), 1, "只拿一個")
 	wake = T.act(st, { action = "pick_up", target = skin, count = "2" }, 60)
 	T.eq(T.count(st, FULL), 3, "寫了兩個就拿兩個：" .. tostring(wake))
@@ -358,9 +363,14 @@ case("看過的動物走出視線後還記得在哪；竹竿能當柴生火", fu
 	snap = island_actors.snapshot(st)
 	T.check(not txt(snap["方位"]):find("最後看到豬", 1, true), "過了一天不再講")
 
-	T.eq(T.intent(st, { action = "start_fire" }, 60), "手邊沒有柴（枝柴、枯枝、竹竿、斷掉的木柄或木炭）", "沒柴生不了火")
+	-- 生火（D70）：取火的東西、柴寫 with，落點寫 at（腳邊東一格）
+	local camp = vector.offset(g, 1, 0, 0)
+	local flint = T.item(st, "island_items:flint_steel")
+	T.eq(T.act(st, { action = "start_fire", with = flint, at = T.at(camp) }, 60), "with 沒寫柴，沒生火", "沒柴生不了火")
+	T.eq(core.get_node(camp).name, "air", "沒柴：沒有火")
 	st.held[#st.held + 1] = { name = "island_items:bamboo_pole", count = 2 }
-	T.eq(T.intent(st, { action = "start_fire" }, 60), "火生起來了", "竹竿當柴")
+	T.check(T.act(st, { action = "start_fire", with = T.items(st, "island_items:flint_steel", "island_items:bamboo_pole"),
+		at = T.at(camp) }, 60):find("^火生起來了"), "竹竿當柴：" .. tostring(st.wake))
 	T.eq(T.count(st, "island_items:bamboo_pole"), 1, "燒掉一根竹竿")
 	T.remove(st)
 end)
