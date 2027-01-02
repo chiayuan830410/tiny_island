@@ -249,6 +249,21 @@ case("工具磨損表：每一列都是真的物品、單位和數字齊全；�
 		"鐵頭看得出用了多少")
 end)
 
+case("柄差一點點用滿就算斷：鐵頭的用量可能停在一支柄整數倍底下一點點，不超過 handle_break_slack", function()
+	-- wear 組「柄斷了剩下鐵頭」曾偶發得到 29999.999986473：砍樹照每一小步的模擬秒磨，
+	-- 最後一步剛好落在柄的容差裡，柄斷了、鐵頭的 used 卻還差 1.35e-5 分鐘才到兩支柄
+	local axe = "island_items:axe"
+	local L = island_items.WEAR[axe].handle.life
+	local eps = island_items.HANDLE_BREAK_EPS
+	local used, part, left = island_items.wear_step(axe, 2 * L - 10, 10 - 0.9 * eps * L)
+	T.eq(part, "handle", "差不到容差：柄斷了")
+	T.check(left[1].used < 2 * L, "鐵頭的用量在整數倍底下（" .. left[1].used .. "）")
+	T.check(left[1].used >= 2 * L - island_items.handle_break_slack(axe), "差不超過 handle_break_slack（" .. left[1].used .. "）")
+	-- 差得比容差多：柄還沒斷
+	used, part = island_items.wear_step(axe, 2 * L - 10, 10 - 1.1 * eps * L)
+	T.eq(part, nil, "差超過容差：柄還在")
+end)
+
 case("工具壞了留下什麼：柄先斷剩下鐵頭和斷柄；鐵頭用到底剩廢鐵；石器剩木柄；火石剩火鐮；沒有東西留下的照實", function()
 	local W = island_items.WEAR
 	local axe, hoe = "island_items:axe", "island_items:hoe"
@@ -2883,6 +2898,22 @@ case("動物抓咬（SPEC §3.6、§4.1）：一下留一個會流血的割傷�
 	T.eq(island_actors.killed_cause({ body = c }, "傷重"), "被黑熊咬死", "傷重的死因")
 end)
 
+case("觀察者的傷勢行：動物抓咬的傷只寫是哪種動物（沒有角色編號、不寫徒手）；被人打的照舊寫誰#編號用什麼", function()
+	local props = { dmg = island_body.cut_dmg_for_blood(0.3), edge = true }
+	local b = island_body.new(58, 28)
+	island_body.hit(b, props, 0.5, 0.9, 0.9, { name = "黑熊" })
+	local ok, lines = pcall(island_body.injury_lines, b)
+	T.check(ok, "動物抓咬的傷，傷勢行組得出來：" .. tostring(lines))
+	T.check(lines[1]:find("←黑熊$"), "來源是那隻動物的叫法：" .. lines[1])
+	T.check(not lines[1]:find("#", 1, true) and not lines[1]:find("徒手", 1, true), "不帶編號、不寫徒手：" .. lines[1])
+	local c = island_body.new(58, 28)
+	island_body.hit(c, props, 0.5, 0.9, 0.9, { id = 3, name = "陳石", with = "刀" })
+	island_body.hit(c, nil, 0.5, 0.9, 0.9, { id = 4, name = "林水" })
+	lines = island_body.injury_lines(c)
+	T.check(lines[1]:find("←陳石#3用刀$"), "被人用東西打：" .. lines[1])
+	T.check(lines[2]:find("←林水#4徒手$"), "被人徒手打：" .. lines[2])
+end)
+
 case("貨架上的新牲口（SPEC §8.2）：黃牛、馬、狗、貓買得到，有價錢與重量", function()
 	local by = {}
 	for _, g in ipairs(island_opening.GOODS) do
@@ -4396,4 +4427,33 @@ case("查通則的一條：名字對上一條就給全文；沒有這個名字�
 	for _, word in ipairs({ "應該", "最好", "建議", "可以試" }) do
 		T.check(not report:find(word, 1, true), "不暗示行為")
 	end
+end)
+
+-- 自動測試的寫法本身（SPEC §12 世界規則自動測試）：案例裡放動物一律經 T.animal（放出來當場站住，不看閒晃的運氣）。
+-- 一處一處記得補站住遲早會漏：2027-01-02 people 組的豬、之前牛車、竹籬圈、時鐘、打獵、視覺好幾組都是同一個原因偶發失敗。
+-- 真的要繞過的（要測的就是讀檔放回來）在那一行寫明「不經 T.animal：」和理由
+case("自動測試的案例放動物都經 T.animal：直接呼叫 spawn_at／restore／add_entity 放動物的，要在那一行寫明理由", function()
+	local MP = core.get_modpath("island_selftest")
+	-- 拆開寫：這一行自己也在掃的範圍裡
+	local direct = { "island_animals" .. ".spawn_at(", "island_animals" .. ".restore(" }
+	local scanned, bad = 0, {}
+	for _, group in ipairs(dofile(MP .. "/groups.lua")) do
+		local f = "cases_" .. group .. ".lua"
+		local fh = assert(io.open(MP .. "/" .. f, "r"))
+		local n = 0
+		for line in fh:lines() do
+			n = n + 1
+			local hit = line:find("add_entity%(.-\"island_animals" .. ":") ~= nil
+			for _, d in ipairs(direct) do
+				hit = hit or line:find(d, 1, true) ~= nil
+			end
+			if hit and not line:find("不經 T.animal：", 1, true) then
+				bad[#bad + 1] = f .. ":" .. n
+			end
+		end
+		fh:close()
+		scanned = scanned + 1
+	end
+	T.check(scanned >= 20, "掃過每一組的案例檔（" .. scanned .. " 個）")
+	T.check(#bad == 0, "直接放動物、沒寫理由：" .. table.concat(bad, "、"))
 end)

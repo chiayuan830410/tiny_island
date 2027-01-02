@@ -107,6 +107,18 @@ island_items.WEAR_GRADES = {
 	{ from = 0, zh = "還新" },
 }
 
+-- 柄「到 1 就斷」的浮點容差（單位：成，0～1 的比例）。hw 是一步一步加（每步 cost ÷ 柄的 life）累加出來的，
+-- 每加一次最多捨入 2^-53（約 1.1e-16）；一支柄 250～500 小時、世界一小步約 1 模擬秒（island_clock.QUANTUM_S），
+-- 用完一支柄約 1e6～2e6 步，累積的捨入 ≤ 約 2e-10，放 1e-9 蓋得住。沒有容差的話 0.7＋0.2＋0.1 這種剛好用滿的柄會差一點點斷不了
+island_items.HANDLE_BREAK_EPS = 1e-9
+
+-- 柄斷那一刻，鐵頭的 used 最多比「一支柄 life 的整數倍」少多少（單位＝per）。
+-- 因為柄差 HANDLE_BREAK_EPS 以內就算斷，鐵頭的 used 可能停在整數倍底下一點點（例如 29999.99998 分鐘）；
+-- 再加上 hw 自己累加的捨入（上面估過，小於一份 EPS），合起來不到兩份 EPS × 柄的 life
+function island_items.handle_break_slack(name)
+	return 2 * island_items.HANDLE_BREAK_EPS * island_items.WEAR[name].handle.life
+end
+
 -- 柄現在用掉幾成：有記就照記的；舊存檔沒記＝照前一版的算法從鐵頭的用量推
 function island_items.handle_wear(name, used, hw)
 	local h = island_items.WEAR[name] and island_items.WEAR[name].handle
@@ -201,7 +213,7 @@ function island_items.wear_step(name, used, cost, hw)
 		end
 		return after, "whole", left, hw_after
 	end
-	if h and hw_after >= 1 - 1e-9 then
+	if h and hw_after >= 1 - island_items.HANDLE_BREAK_EPS then
 		local left = { { name = h.head, count = 1, used = after } }
 		for _, l in ipairs(h.left) do
 			left[#left + 1] = { name = l[1], count = l[2] }

@@ -242,7 +242,7 @@ case("打獵磨兵器：每揮中一下磨一次；舊的那把碎了接著用�
 	local st = T.actor(p, { { name = sword, count = 1 }, { name = sword, count = 1, used = W[sword].life - 2 } })
 	T.sleep(1)
 	local def = island_animals.SPECIES.buffalo
-	local cow = island_animals.spawn_at("buffalo", vector.offset(p, 2, 0.5, 0), 1)
+	local cow = T.animal("buffalo", vector.offset(p, 2, 0.5, 0))
 	T.check(cow, "水牛放得上去")
 	-- 幾下倒、幾下死由受傷模型算（打中哪裡是固定種子的亂數），從回報裡讀。
 	-- 「打到倒下」打到牠倒了就停：倒了可能還沒死（SPEC §4.3 攻擊：「牠倒在地上不動了」），要不要再打是他的事，
@@ -342,8 +342,10 @@ case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨�
 	local p = T.flat(260, 120)
 	local axe, head = "island_items:axe", "island_items:axe_head"
 	local H = W[axe].handle.life
-	-- 這把斧頭的鐵頭已經用了一支柄又多，現在這支柄只剩 10 分鐘
-	local used0 = 2 * H - 10
+	-- 這把斧頭的鐵頭已經用了兩支柄又多，現在這支柄只剩 10 分鐘。
+	-- 不用「一支柄又多」（斷在 2 支柄＝鐵頭五成）：那正好在十分制 4、5 的分界上，
+	-- 柄斷時鐵頭可能差 handle_break_slack 以內沒到整數倍，後面的「5/10」就看最後一步落在哪
+	local used0 = 3 * H - 10
 	local st = T.actor(p, { { name = axe, count = 1, used = used0 }, { name = "island_items:knife", count = 1 } })
 	T.sleep(1)
 	T.check(held_txt(st):find("斧頭（柄快壞了 9/10）", 1, true), "看得出是柄快壞了：" .. held_txt(st))
@@ -355,7 +357,8 @@ case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨�
 	T.eq(T.count(st, head), 1, "剩下鐵頭")
 	T.eq(T.count(st, island_items.BROKEN_HANDLE), 1, "剩下斷柄")
 	local hu = useds(st, head)[1]
-	T.check(hu >= 2 * H and hu < 2 * H + 20, "鐵頭記著用掉多少（" .. hu .. "）")
+	-- 下限：柄差一點點用滿就算斷（island_items.HANDLE_BREAK_EPS），鐵頭可能停在整數倍底下一點點
+	T.check(hu >= 3 * H - island_items.handle_break_slack(axe) and hu < 3 * H + 20, "鐵頭記著用掉多少（" .. hu .. "）")
 	T.check(held_txt(st):find("斧頭的鐵頭（沒有柄）（", 1, true), "鐵頭看得出新舊：" .. held_txt(st))
 	T.eq(T.intent(st, { action = "chop_tree", target = ref }), "手上沒有斧頭，砍不了樹", "光有鐵頭砍不了樹")
 	T.eq(core.get_node(base).name, "island_nodes:trunk_camphor", "樹還站著")
@@ -373,7 +376,7 @@ case("柄斷了剩下鐵頭：砍到一半柄斷、樹沒倒；鐵頭帶著磨�
 		kr = kr or (r.keep_wear == head and r)
 	end
 	near(useds(st, "island_items:knife")[1], kr.mins, 1e-6, "刀磨了換柄的工時")
-	T.check(held_txt(st):find("斧頭（用舊了 5/10）", 1, true), "新柄：講的是鐵頭的新舊：" .. held_txt(st))
+	T.check(held_txt(st):find("斧頭（很舊了 7/10）", 1, true), "新柄：講的是鐵頭的新舊：" .. held_txt(st))
 	-- 換好了接著砍
 	T.eq(T.intent(st, { action = "chop_tree", target = ref }, 60), "樹倒了，東西散落在地上", "換了柄砍得動")
 

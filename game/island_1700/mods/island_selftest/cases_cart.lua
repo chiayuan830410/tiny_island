@@ -25,10 +25,9 @@ local function on_ground(pos, itemname, r)
 	return n
 end
 
--- 放一頭長成的水牛（k 偶數＝公的）；測試裡不讓牠自己閒晃。放出來就站住，不隔一步（T.still 的說明）
+-- 放一頭長成的水牛（k 偶數＝公的）；測試裡不讓牠自己閒晃（T.animal 放出來就站住）
 local function buffalo(pos, k)
-	local le = island_animals.spawn_at("buffalo", vector.offset(pos, 0, 0.5, 0), k or 2)
-	T.still(le)
+	local le = T.animal("buffalo", vector.offset(pos, 0, 0.5, 0), { k = k or 2 })
 	coroutine.yield()
 	return le
 end
@@ -290,7 +289,7 @@ case("牛車重開機：車停在原地、車上的東西還在；套著哪一�
 	island_animals.remove(ox)
 	island_actors.despawn(st)
 	st = island_actors.restore(st_rec)
-	ox = island_animals.restore(ox_rec)
+	ox = island_animals.restore(ox_rec) -- 不經 T.animal：要測的就是讀檔放回來
 	T.still(ox) -- 讀回來的是新的一隻，閒晃的時間重新擲過
 	T.wait(function() return island_actors.body(st) end, 20, "人放回來了")
 	T.check(island_cart.is_cart(cart_at), "車停在原地")

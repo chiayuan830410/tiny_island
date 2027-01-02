@@ -95,8 +95,10 @@ local DEER_BOUT_S = 4   -- 叫鹿朝東走多久（模擬秒，五公尺多）�
 -- 鹿放在圈裡中心偏西一格，叫牠朝東走一段，回傳牠最東到過哪（離圈中心的 x 差，公尺）。
 -- prep(鹿)：放出來之後、讓出控制權之前對牠做的事（放出來到叫牠走之間隔一個伺服器步）
 local function deer_east(c, prep)
-	local deer = island_animals.spawn_at("deer", vector.offset(c, -1, 0.5, 0), 1)
-	prep(deer)
+	local deer = T.animal("deer", vector.offset(c, -1, 0.5, 0))
+	if prep then
+		prep(deer)
+	end
 	coroutine.yield()
 	deer._dir, deer._bout, deer._timer = { x = 1, y = 0, z = 0 }, DEER_BOUT_S, 1e9
 	local far_x = -math.huge
@@ -146,8 +148,7 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 	-- 圍一圈（5×5 的框），豬放在裡面：過一陣子還在圈裡；鹿跨得過的高度比籬笆高
 	local c = fence_ring(g2)
 	core.set_timeofday(0.5) -- 豬和鹿白天才動
-	local pig = island_animals.spawn_at("pig", vector.offset(c, 0, 0.5, 0), 1)
-	T.still(pig) -- 從圈中央出發、只走下面叫牠走的那幾段（T.still 的說明）
+	local pig = T.animal("pig", vector.offset(c, 0, 0.5, 0)) -- 從圈中央出發、只走下面叫牠走的那幾段
 	coroutine.yield()
 	-- 叫牠朝四個方向各硬闖一段（一段 20 模擬秒，夠牠走到籬笆邊好幾次）
 	for _, dir in ipairs({ { x = 1, y = 0, z = 0 }, { x = 0, y = 0, z = 1 }, { x = -1, y = 0, z = 0 }, { x = 0, y = 0, z = -1 } }) do
@@ -160,7 +161,7 @@ case("牆擋風、頂擋雨；竹籬擋得住豬、擋不住人", function()
 	T.check(island_animals.climb_of("pig") < 1.5, "豬跨不過一格半")
 	-- 鹿放在同一個圈裡，朝東走：跳得出去
 	T.check(island_animals.climb_of("deer") > 1.5, "鹿跨得過的高度比籬笆高")
-	local far_x = deer_east(c, T.still)
+	local far_x = deer_east(c)
 	T.check(far_x > FENCE_OUT_M, "鹿跳過了籬笆（最遠到 x 差 " .. far_x .. "）")
 	island_animals.remove(pig) -- 收場用 remove：die 會在平台上留下屍體
 end)
@@ -168,7 +169,8 @@ end)
 -- 上一案的鹿曾經偶發「最遠到 x 差 -8.6」：放出來到叫牠朝東走之間隔了一個伺服器步，測試的倍速下那一步就是
 -- 三十幾模擬秒，牠的第一次閒晃決定（放出來時擲在 0–360 模擬秒內）剛好落在裡面就朝別處走掉了，
 -- 之後那 4 模擬秒走不回籬笆邊。這裡把「那一步裡已經決定朝西走一段」排成必然：
--- 舊的做法（不先站住）跳不出圈；放出來當場 T.still 就跟牠自己沒決定過一樣
+-- 舊的做法（不先站住）跳不出圈；放出來當場 T.still 就跟牠自己沒決定過一樣。
+-- （deer_east 現在經 T.animal 放、本來就會站住；這裡的「朝西走」是放出來之後才硬排上去的，重現的是沒站住時那一步裡的決定）
 case("測試的前提：鹿放出來那一步裡自己朝西走開了，之後才叫牠朝東走就跳不出圈；放出來當場站住就跳得出去", function()
 	local c = fence_ring(T.flat(-150, -320, 10))
 	core.set_timeofday(0.5)
@@ -393,8 +395,12 @@ case("竹門：關著擋風擋路、開著走得過；門口有人關不上；�
 		end
 	end
 	core.set_node(vector.offset(pen, 0, 0, -1), { name = DOOR })
-	local pig = island_animals.spawn_at("pig", vector.offset(pen, 0, 0.5, 0), 1)
-	T.sleep(20)
+	-- 叫牠朝門硬闖一段（20 模擬秒，夠牠撞到門好幾次）：等牠自己閒晃的話，走不走、往哪走看運氣，
+	-- 沒走到門邊也算「還關著」
+	local pig = T.animal("pig", vector.offset(pen, 0, 0.5, 0))
+	coroutine.yield()
+	pig._dir, pig._bout = { x = 0, y = 0, z = -1 }, 20
+	T.wait(function() return pig._bout <= 0 end, 30, "豬朝門走完一段")
 	local pp = pig.object:get_pos()
 	T.check(pp and math.abs(pp.x - pen.x) < 0.8 and math.abs(pp.z - pen.z) < 0.8,
 		"豬還關在門裡（" .. (pp and core.pos_to_string(vector.round(pp)) or "不見了") .. "）")

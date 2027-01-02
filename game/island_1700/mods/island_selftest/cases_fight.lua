@@ -82,7 +82,7 @@ end)
 
 case("打：對象沒寫就不動手；動物的統稱只會落到動物身上；認不出、不在場、陌生人各有各的回報", function()
 	local g, a, b = pair(230, -200, 4)
-	local hen = island_animals.spawn_at("chicken", vector.offset(g, 0, 0.5, 8), 1)
+	local hen = T.animal("chicken", vector.offset(g, 0, 0.5, 8))
 	T.check(hen, "雞放得上去")
 	T.sleep(1)
 	T.eq(T.intent(a, { action = "attack", target = "" }, 30), "沒寫要打誰、打什麼，沒動手", "沒寫對象")
@@ -273,7 +273,7 @@ case("傷跟著存檔走：人讀檔回來傷還在；受傷的動物的紀錄�
 	T.check(txt(island_body.feelings(back.body)):find("手臂", 1, true), "感覺還在：" .. txt(island_body.feelings(back.body)))
 	T.check(#island_body.injury_lines(back.body) >= 2, "觀察者看得到傷勢")
 	-- 動物
-	local goat = island_animals.spawn_at("goat", vector.offset(g, 0, 0.5, 6), 1)
+	local goat = T.animal("goat", vector.offset(g, 0, 0.5, 6))
 	T.check(goat, "山羊放得上去")
 	local dead = island_animals.hurt(goat.object, island_items.strike_props(KNIFE), 0.3, 0.9, 0, { id = a.id, name = a.name, with = "刀" })
 	T.check(not dead, "一刀沒當場死")
@@ -284,6 +284,29 @@ case("傷跟著存檔走：人讀檔回來傷還在；受傷的動物的紀錄�
 	T.check(txt(island_actors.snapshot(a)["看到"]):find("一具山羊的屍體", 1, true), "留下了屍體：" .. txt(island_actors.snapshot(a)["看到"]))
 	T.remove(a)
 	T.remove(back)
+end)
+
+case("被動物抓咬傷的人：觀察者看他的傷勢（/who、檢視面板）不出錯，傷口的來源是那隻動物的叫法、不帶角色編號", function()
+	core.set_timeofday(0.5)
+	local g = T.flat(300, -60, 30)
+	clear_animals(g)
+	local bear = T.animal("bear", vector.offset(g, 2, 0.5, 0))
+	T.check(bear, "黑熊放得上去")
+	-- 下面直接叫牠抓一下：不因為人突然出現在 5 m 內自己撲上來（那樣抓幾下看運氣）
+	bear._calm_until = math.huge
+	local st = T.actor(g, {}, { name = "丙某" })
+	local def = island_animals.SPECIES.bear
+	island_animals.strike_person(bear, def, st, true)
+	T.eq(#wounds(st), 1, "抓咬留下一個傷口")
+	local lines = island_body.injury_lines(st.body)
+	T.check(lines[1]:find("←" .. def.zh .. "$"), "來源是那隻動物的叫法：" .. lines[1])
+	T.check(not lines[1]:find("#", 1, true), "不帶角色編號：" .. lines[1])
+	local ok, _, who = pcall(core.registered_chatcommands.who.func, "x", "")
+	T.check(ok and who:find("丙某", 1, true), "/who 列得出他：" .. tostring(_) .. tostring(who))
+	local shown, err = pcall(island_observer_show, { get_player_name = function() return "不在線上的人" end }, st)
+	T.check(shown, "檢視面板組得出來：" .. tostring(err))
+	T.remove(st)
+	island_animals.remove(bear)
 end)
 
 case("打幾下由他決定：沒寫＝一下就停、回報打中哪裡與對方看起來怎樣；寫幾下打幾下；看不出幾下不動手；打獵同一套", function()
@@ -342,7 +365,7 @@ case("打幾下由他決定：沒寫＝一下就停、回報打中哪裡與對�
 	T.check(#b.memory > before or txt(b.memory):find("被甲某徒手打中", 1, true), "這一下還是記住了")
 	b.act = { kind = "idle" }
 	-- 打獵同一套：一下就停，雞還活著
-	local hen = island_animals.spawn_at("buffalo", vector.offset(g, 0, 0.5, 6), 1)
+	local hen = T.animal("buffalo", vector.offset(g, 0, 0.5, 6))
 	T.sleep(1)
 	said = T.intent(a, { action = "attack", target = "水牛" }, 90)
 	T.check(said:find("^徒手打了水牛 1 下，打中.+，牠還站著$"), "打獵一下就停：" .. tostring(said))
@@ -467,8 +490,8 @@ end)
 case("射獵物：動物走同一個受傷模型；射死了留下屍體；看不到的人不放箭", function()
 	local g, a, b = pair(300, 20, 40, { { name = BOW, count = 1 }, { name = ARROW, count = 15 } })
 	clear_animals(g)
-	local ox = island_animals.spawn_at("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3), 1)
-	T.still(ox) -- 下面的前提是離得近（3 公尺）：等的這一秒裡牠白天會閒晃開好幾公尺
+	-- 下面的前提是離得近（3 公尺）：T.animal 放出來就站住，等的這一秒裡不會自己閒晃開好幾公尺
+	local ox = T.animal("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3))
 	T.sleep(1)
 	-- 放三箭（中不中是擲出來的；水牛個頭大、離得近，三箭全落空的機會微乎其微）。三箭射不倒一頭水牛
 	local said = T.intent(a, { action = "attack", target = "水牛", with = "竹弓", times = "3" }, 90)
@@ -482,8 +505,7 @@ case("射獵物：動物走同一個受傷模型；射死了留下屍體；看�
 	end
 	island_animals.remove(ox)
 	-- 只差一點就死的水牛：再中一箭就倒，屍體留在原地
-	ox = island_animals.spawn_at("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3), 1)
-	T.still(ox)
+	ox = T.animal("buffalo", vector.offset(island_actors.pos_of(a), 0, 0.5, 3))
 	T.sleep(1)
 	body = island_animals.body_of(ox)
 	body.wounds = { { part = "torso", kind = "blunt", dmg = island_body.capacity(body) - 0.05, dmg0 = 1 } }
