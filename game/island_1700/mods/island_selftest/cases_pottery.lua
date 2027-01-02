@@ -333,7 +333,7 @@ case("窯：就地砌在寫的那一格；窯太遠、沒寫取火的東西、�
 	wake, row = take(st, kiln, GLASS, 2)
 	T.eq(wake, "從窯裡拿了 " .. row .. " 玻璃（一塊） 2 個", "涼了拿玻璃")
 	-- 拆窯：target 寫窯的編號；得回石塊；裡面剩的東西落在原地
-	T.eq(T.bare(T.act(st, { action = "pick_up", target = T.cell(st, kiln) }, 40)), "把窯拆了下來，得回石塊×8；黏土收不回來", "拆窯")
+	T.eq(T.bare(T.act(st, { action = "pick_up", target = T.cell(st, kiln) }, 40)), "把 窯拆了下來，得回石塊×8；黏土收不回來", "拆窯")
 	T.eq(core.get_node(kiln).name, "air", "窯沒了")
 	T.eq(island_firing.count(kiln, POT), 0, "登記也清掉了")
 	island_weather.force = nil
@@ -424,7 +424,7 @@ case("磚牆、瓦頂：磚瓦的坯照樣晾、照樣燒；磚牆就地砌在�
 	local wake = T.craft(st, "brick_wall", { at = wall, timeout = 120 })
 	T.check(built(wake, "磚牆", wall) and core.get_node(wall).name == "island_nodes:brick_wall", "砌磚牆：" .. wake)
 	T.check( not core.registered_nodes["island_nodes:brick_wall"]._rain_days, "磚牆立著、不是會被雨沖壞的那一類")
-	T.eq(T.bare(T.act(st, { action = "pick_up", target = T.cell(st, wall) }, 40)), "把磚牆拆了下來，得回磚×8；土堆收不回來", "拆磚牆")
+	T.eq(T.bare(T.act(st, { action = "pick_up", target = T.cell(st, wall) }, 40)), "把 磚牆拆了下來，得回磚×8；土堆收不回來", "拆磚牆")
 	st.held = { { name = "island_items:roof_tile", count = 8 }, { name = "island_items:bamboo_pole", count = 2 } }
 	T.eq(T.craft(st, "tile_roof", { timeout = 120 }), "做好了：瓦頂", "做瓦頂")
 	T.eq(T.count(st, "island_nodes:tile_roof"), 1, "瓦頂在手上，等著搭上去")

@@ -2951,10 +2951,14 @@ function island_actors.run_demo(origin)
 		return function()
 			local intent = { action = action }
 			for k, f in pairs(fields or {}) do
-				intent[k] = type(f) == "function" and f() or f
-				if not intent[k] then
+				local v = f
+				if type(f) == "function" then
+					v = f() -- 不能寫成 and/or：查不到（nil）時會把函式本身塞進欄位
+				end
+				if not v then
 					return nil
 				end
+				intent[k] = v
 			end
 			return intent
 		end
@@ -2966,7 +2970,6 @@ function island_actors.run_demo(origin)
 		act("walk", { target = water }),
 		act("drink", { target = water }),
 		act("fill_waterskin", { target = function() return mine("island_items:waterskin_empty") end, with = water }),
-		act("fill_waterskin", { target = function() return mine("island_items:iron_pot") end, with = water }), -- 煮飯要鍋裡有水（SPEC §4.3 煮飯）
 		act("craft", { target = island_refs.method_tag("recipe:sharp_bamboo"),
 			with = function() return all(mine("island_items:bamboo_pole"), mine("island_items:knife")) end }),
 		act("walk", { target = tree }),
@@ -2975,10 +2978,12 @@ function island_actors.run_demo(origin)
 		act("pick_up", { target = function() return seen("drop") end, count = "全部" }),
 		act("start_fire", { with = function() return all(mine("island_items:flint_steel"), mine("island_items:branches")) end,
 			at = function() return island_refs.xyz(vector.offset(vector.round(st.obj:get_pos()), 1, 0, 0)) end }),
-		act("cook_rice", { target = fire, with = function() return all(ref(st, function(t)
+		-- 煮飯要鍋裡有水（SPEC §4.3 煮飯）。生了火才裝：裝著水的鍋端著走會灑（§3.5.1），先裝再去砍樹水就沒了
+		act("fill_waterskin", { target = function() return mine("island_items:iron_pot") end, with = water }),
+		act("cook_rice", { target = fire, with = function() return all((ref(st, function(t)
 			-- 裝著水的鐵鍋（每一種水量是不同的物品：照容器表認，不比名字）
 			local w = t.kind == "held" and island_items.WATER_ITEM[t.name]
-			return w and w.c.empty == "island_items:iron_pot" end), mine("island_items:rice")) end }),
+			return w and w.c.empty == "island_items:iron_pot" end)), mine("island_items:rice")) end }),
 		act("eat", { target = function() return mine("island_items:cooked_rice") end }),
 		act("speak", { say = "今晚有飯吃了。", remember = "我在溪邊生了火、煮了飯" }),
 		act("sleep"),
@@ -3007,7 +3012,7 @@ function island_actors.run_demo(origin)
 			core.after(2, next_step)
 			return
 		end
-		core.log("action", "[demo:intent " .. i .. "] " .. core.write_json(intent)
+		core.log("action", "[demo:intent " .. i .. "] " .. (core.write_json(intent) or dump(intent))
 			.. "（剛剛：" .. (st.wake or "") .. "）")
 		island_actors.snapshot(st) -- 他照的是這一份
 		island_actors.apply_intent(st, intent)

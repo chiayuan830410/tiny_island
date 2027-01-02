@@ -925,6 +925,7 @@ local function run_selftest(origin)
 	if not st then
 		return "spawn 失敗"
 	end
+	island_actors.attach_body(st, 58, 28) -- 快照要讀身體的感覺：沒有身體的人照不出快照
 	st.held = { { name = "island_items:axe", count = 1 } }
 	local tree_no, tree_t = island_actors.demo_ref(st, function(t)
 		return t.kind == "tree" and not t.recalled

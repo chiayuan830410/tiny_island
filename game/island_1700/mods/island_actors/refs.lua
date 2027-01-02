@@ -442,6 +442,13 @@ function R.add(reg, thing)
 	elseif old and old ~= thing and old.kind == "fire" and thing.kind == "part" then
 		thing.fire = true
 	end
+	-- 同一樣東西這一份裡既看得到、「方位」欄又有記得的那一句（自己生的火）：算數的是眼前看到的那一筆——
+	-- 照記得的那一筆算，它不在了、熄了都看不出來
+	if old and old ~= thing and old.kind == thing.kind and thing.recalled and not old.recalled then
+		old.lines = old.lines or {}
+		old.lines[#old.lines + 1] = { col = thing.col, line = thing.line }
+		return old
+	end
 	thing.lines = old and old ~= thing and old.lines or thing.lines or {}
 	if old and old ~= thing then
 		thing.lines[#thing.lines + 1] = { col = old.col, line = old.line }
