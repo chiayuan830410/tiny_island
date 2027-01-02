@@ -1494,7 +1494,8 @@ function island_actors.snapshot(st)
 		places[#places + 1] = text
 		recall[#recall + 1] = { line = text, place = { pos = p, names = names, zh = zh or names[1] } }
 	end
-	-- 上岸的地方：他自己走過的路，知道大概在哪（SPEC §4.2「方位」欄）。貨箱在哪不在這裡講：
+	-- 上岸的地方：他自己走過的路，知道大概在哪（SPEC §4.2「方位」欄）。開局時人站在海裡、還沒上過岸，
+	-- 這一句要等他第一次走到不泡水的地方才有（st.origin 那時才記）。貨箱在哪不在這裡講：
 	-- 它跟別的箱籃架櫃一樣會被搬走，看得到才列在「看到」欄，看不到之後記不記得是他自己的事
 	if st.origin then
 		knew("上岸的地方在" .. dir_word(st.origin.x - pos.x, st.origin.z - pos.z)
@@ -1735,10 +1736,10 @@ function island_actors.snapshot(st)
 			me[#me + 1] = st.relation
 		end
 		if st.cargo_known then
-			me[#me + 1] = "出發時船上帶的東西（上岸時都裝在貨箱裡）：" .. st.cargo_known
+			me[#me + 1] = "出發時船上帶的東西（卸下船時都裝在貨箱裡）：" .. st.cargo_known
 		end
 		if st.stock_known then
-			me[#me + 1] = "船上帶來的牲口（活的，不在貨箱裡；上岸時放在貨箱旁，沒有拴）：" .. st.stock_known
+			me[#me + 1] = "船上帶來的牲口（活的，不在貨箱裡；卸下船時放在貨箱旁，沒有拴）：" .. st.stock_known
 		end
 		if st.mates and #st.mates > 0 then
 			local years, list = island_clock.years_since_landing(), {}

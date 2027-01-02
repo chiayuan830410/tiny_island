@@ -47,7 +47,7 @@
     { "id": "interrupted",     "label": "被打斷（有人叫、身體不適）",   "wasted": false },
     { "id": "progress",        "label": "走了一段（有進展、還沒到）",   "wasted": false },
     { "id": "ok",              "label": "成了",                         "wasted": false },
-    { "id": "start",           "label": "剛上岸（不是決定的結果）",     "wasted": false }
+    { "id": "start",           "label": "剛下船（不是決定的結果）",     "wasted": false }
   ],
 
   "milestones": [
@@ -70,7 +70,7 @@
   ],
 
   "outcomes": [
-    { "pattern": "^船靠了岸", "category": "start" },
+    { "pattern": "^(船靠了岸|剛下了船)", "category": "start" },
 
     { "pattern": "^沒寫(?!要查通則)", "category": "no_number", "說明": "D70 回報句型 R1–R13（island_actors/refs.lua 的 say；句尾的「沒做成」每個動作不同，所以只比對句子中段）。這一段必須排在舊句型前面：第一條對上的算數" },
     { "pattern": "^with 沒寫", "category": "no_number" },

@@ -59,6 +59,31 @@ local DETOUR_M = { 6, 6, 14, 14 } -- 被樹石擋住時往左右繞的距離（�
 -- ladder＝會爬梯子（站在梯子那一格，每接一架多爬得上一格；SPEC §4.5 竹梯）
 local BODY = { climb = CLIMB_M, height = 1.7, float = 1.0, width = 0.6, face = 0.2, ladder = true }
 island_actors.BODY = BODY
+
+-- (x,z) 這一柱是不是「站得住、水及腰、頭上露天」（SPEC §8.3：開局的人站在這種格子）。
+-- 站不站得住、水多深問 island_move.stand（跟走路同一套）；到腰是多深用走路速度的那組水深（island_pace.CFG）。
+-- 水面以上一路到 sky_y 都要是空氣：身體模型比碰撞箱高（1.8 m 對 1.7 m），頭不能在樹葉裡、不能在樹冠下。
+-- fy＝從多高往下找（公尺）。回傳 腳的位置；不是這種格子＝nil；第二個回傳值 true＝那一柱還沒讀進記憶體
+function island_actors.waist_deep(x, z, fy, sky_y)
+	local foot, ground, depth, floating = island_move.stand(x, z, fy, BODY)
+	if not foot then
+		return nil, ground == "unloaded"
+	end
+	local W = island_pace.CFG
+	if type(ground) ~= "table" or floating or depth <= W.wade_knee_m or depth > W.wade_waist_m + 0.01 then
+		return nil
+	end
+	x, z = math.floor(x + 0.5), math.floor(z + 0.5)
+	for y = math.floor(foot + depth + 0.51), sky_y do
+		local name = core.get_node({ x = x, y = y, z = z }).name
+		if name == "ignore" then
+			return nil, true
+		elseif name ~= "air" then
+			return nil
+		end
+	end
+	return { x = x, y = foot, z = z }
+end
 local BUILT_NEAR_M = 2       -- 走不過去時，這麼近有搭起來的構件就算是被它擋住（公尺；講的是什麼擋住路，不是搆不搆得到）
 
 -- ------------------------------------------------------------------
@@ -682,6 +707,12 @@ function island_actors.step(st, dt, real_dt, first)
 	-- 腳下 FOOT_REACH_M 之內有地＝站在水裡；沒有＝踩不到底（快照的講法不一樣）
 	local under = core.registered_nodes[core.get_node(vector.offset(pos, 0, -FOOT_REACH_M, 0)).name]
 	st.on_bottom = body_in and under ~= nil and under.walkable or false
+	-- 開局時站在海裡的人：第一次走到不泡水的地方，那裡就是他「上岸的地方」（SPEC §4.2「方位」欄）。
+	-- 腳下要真的踩著地：重開機後腳下那一塊還沒讀進來時，讀出來不是水也不是地，不能當成上了岸
+	if st.at_sea and not body_in and under and under.walkable then
+		st.at_sea = nil
+		st.origin = { x = pos.x, y = pos.y, z = pos.z }
+	end
 	if head_in then
 		st.submerged = (st.submerged or 0) + dt
 		if st.submerged > BREATH_ALERT_S and not st.breath_alerted then
