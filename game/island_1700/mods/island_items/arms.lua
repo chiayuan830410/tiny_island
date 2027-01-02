@@ -136,11 +136,13 @@ function island_items.ranged_line(name)
 	-- 槍：講火藥、彈丸，不講箭。動作的字是「放」，打中／沒打中寫「打」（SPEC §3.5.1「火藥與鳥槍」）
 	if r.gun then
 		local ignite = r.ignite == "matchcord" and "身上要有點著的火繩" or "身上要有石英"
+		local rain = r.ignite == "matchcord" and "淋著雨、頭上沒有遮蔽不能放"
+			or "淋著雨、頭上沒有遮蔽時有時點不著"
 		return ("拿來%s（attack，with 寫它；身上要有火藥、彈丸，%s）：站在原地一%s一%s放，不追上去；要看得到對方；"
 			.. "離得越遠、對方個頭越小越不容易打中，超過約 %d 公尺不放；裝填到放約 %d 秒；"
 			.. "打中的是刺傷；彈丸不掉在地上、撿不回來；身上有好幾種彈丸時，"
-			.. "with 裡也寫了哪一種就用那一種，沒寫就用身上排在最前面的那一種")
-			:format(r.verb, ignite, r.unit, r.unit, r.range_m, r.draw_s)
+			.. "with 裡也寫了哪一種就用那一種，沒寫就用身上排在最前面的那一種；%s")
+			:format(r.verb, ignite, r.unit, r.unit, r.range_m, r.draw_s, rain)
 	end
 	return ("拿來%s（attack，with 寫它；身上要有箭）：站在原地一%s一%s放，不追上去；要看得到對方；"
 		.. "離得越遠、對方個頭越小越不容易%s中，超過約 %d 公尺不放；搭一%s、拉開到放出去約 %d 秒；"
@@ -234,12 +236,15 @@ local PACK, BARREL, CRACKER = "island_nodes:powder_pack", "island_nodes:powder_b
 island_items.KG[PACK] = POWDER_KG * 2 + 0.9 + CORD_KG -- 火藥×2＋空竹筒＋火繩
 island_items.KG[BARREL] = POWDER_KG * 4 + 4.2 + CORD_KG -- 火藥×4＋陶罐＋火繩
 island_items.KG[CRACKER] = POWDER_KG + 0.9 + CORD_KG -- 火藥×1＋空竹筒＋火繩
-island_items.USE[PACK] = "可以擺在地上（place，要寫方位）；擺好之後用點著的火繩點引信（start_fire，對象寫「火藥包」）；"
-	.. "引信燒完會炸，同一格與旁邊一格裡的人、動物會受傷；整包拿得起來（pick_up）"
-island_items.USE[BARREL] = "可以擺在地上（place，要寫方位）；擺好之後用點著的火繩點引信（start_fire，對象寫「火藥桶」）；"
-	.. "引信燒完會炸，同一格與旁邊一格裡的人、動物會受傷；整桶拿得起來（pick_up）"
-island_items.USE[CRACKER] = "可以擺在地上（place，要寫方位）；擺好之後用點著的火繩點引信（start_fire，對象寫「爆竹」或「煙火」）；"
-	.. "引信燒完響一聲，不傷人；整支拿得起來（pick_up）"
+island_items.USE[PACK] = "可以擺在地上。擺好之後用點著的火繩點引信，引信燒完會炸，同一格與旁邊一格裡的人、動物會受傷。"
+	.. "火碰到擺著的或掉在地上的也會炸，範圍和力道一樣。"
+	.. "裝在開局貨箱、木箱、竹籃、布袋、竹架、木櫃、牛車裡的，那些東西燒掉時會掉在地上，再照地上的規則。整包拿得起來。"
+island_items.USE[BARREL] = "可以擺在地上。擺好之後用點著的火繩點引信，引信燒完會炸，同一格與旁邊一格裡的人、動物會受傷。"
+	.. "火碰到擺著的或掉在地上的也會炸，範圍和力道一樣，力道比火藥包大。"
+	.. "裝在開局貨箱、木箱、竹籃、布袋、竹架、木櫃、牛車裡的，那些東西燒掉時會掉在地上，再照地上的規則。整桶拿得起來。"
+island_items.USE[CRACKER] = "可以擺在地上。擺好之後用點著的火繩點引信，立刻響一聲，不傷人。"
+	.. "火碰到擺著的，照竹搭的東西燒，一格燒十五分鐘。還沒燒到一半就弄熄，爆竹還在，不響。燒完才響，不傷人。"
+	.. "掉在地上的，火碰到時若腳下那一格是空的或正在燒，會擺回那一格再燒；那一格有別的東西，就留在地上，這一次不燒、也不響。"
 island_items.FLAMMABLE[PACK] = true
 island_items.FLAMMABLE[BARREL] = true
 island_items.FLAMMABLE[CRACKER] = true

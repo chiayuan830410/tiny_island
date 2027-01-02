@@ -35,7 +35,7 @@ case("雨：露天的營火被澆熄、有頂的不會；人淋濕、有遮蔽�
 	T.eq(dry.act.kind, "sleep", "屋頂下的人還在睡")
 
 	-- 雨停：身上慢慢乾
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	T.wait(function() return wet.body.wet < 0.5 end, 60, "雨停後晾乾")
 	island_weather.force = nil
 	core.set_timeofday(0.3)

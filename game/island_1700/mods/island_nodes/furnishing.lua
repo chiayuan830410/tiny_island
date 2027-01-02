@@ -331,7 +331,7 @@ part("powder_pack", {
 	groups = { choppy = 3, porous = 1, rain_open = 1 },
 	_measure = "包", _portable = true,
 	_blast_j = 80, -- 力道（焦耳）；SPEC §3.5.1【假設：遊戲刻度】
-	_fuel = "bamboo_build", -- 火才點得著這一格；點著立刻炸，不走燒完（SPEC §3.5.4）
+	_fuel = "bamboo_build", -- 周圍 26 格有火焰就炸，不走燒完；寫燃料是讓火點得著這一格（SPEC §3.5.4）
 })
 part("powder_barrel", {
 	description = "火藥桶",
@@ -341,7 +341,7 @@ part("powder_barrel", {
 	groups = { cracky = 3, porous = 1, rain_open = 1 },
 	_measure = "桶", _portable = true,
 	_blast_j = 160, -- 力道（焦耳）；SPEC §3.5.1【假設：遊戲刻度】
-	_fuel = "bamboo_build", -- 陶罐本身不燒；寫燃料是讓火點得著這一格，點著立刻炸（SPEC §3.5.4）
+	_fuel = "bamboo_build", -- 陶罐本身不燒；周圍 26 格有火焰就炸，寫燃料是讓火點得著這一格（SPEC §3.5.4）
 })
 part("firecracker", {
 	description = "爆竹",

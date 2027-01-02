@@ -16,9 +16,10 @@ local function clear_animals(g)
 	end
 end
 
--- 兩個互相認識的人，隔 gap 公尺站在一塊大平地上
+-- 兩個互相認識的人，隔 gap 公尺站在一塊大平地上（正午、晴天：認不認得出人跟著光線、雨變）
 local function pair(cx, cz, gap)
-	core.set_timeofday(0.5) -- 正午：別的案例會把時刻撥到夜裡，夜裡看不遠
+	core.set_timeofday(0.5)
+	T.fine_weather()
 	local g = T.flat(cx, cz, 30)
 	local a = T.actor(vector.offset(g, -gap / 2, 0, 0), {}, { name = "甲某" })
 	local b = T.actor(vector.offset(g, gap / 2, 0, 0), {}, { name = "乙某" })
@@ -41,6 +42,23 @@ case("看人：四十公尺外的熟人看得到，中間有土牆擋著就看�
 	snap = island_actors.snapshot(a)
 	T.check(not txt(snap["看到"]):find("乙某", 1, true), "被牆擋住看不到：" .. txt(snap["看到"]))
 	T.check(txt(snap["方位"]):find("最後看到乙某是在東，幾十步外", 1, true), "記得最後看到他在哪：" .. txt(snap["方位"]))
+	T.remove(a)
+	T.remove(b)
+end)
+
+-- 機器忙的時候，鋪平台、等角色站穩可以花掉一分多鐘真實時間；測試跑五倍速（一天四分鐘），
+-- 撥好的正午要是還照真實時間往前走，輪到檢查時已經是傍晚或夜裡，四十公尺外的熟人只看得出「一個人」
+-- （2027-01-01 完整測試 people、vision、fight 三組一起這樣失敗）。這裡把日夜撥快、讓伺服器空轉兩秒
+-- ＝準備場地花掉半天，確定案例撥好的時刻不會自己走掉
+local HALF_DAY_REAL_S = 2 -- 日夜撥快到兩個真實秒走半天
+case("測試的前提：準備場地慢到日夜走過半天，案例撥好的時刻不會跟著走，四十公尺外的熟人照樣認得出", function()
+	local _, a, b = pair(230, -120, 40)
+	core.settings:set("time_speed", tostring(86400 / 2 / HALF_DAY_REAL_S))
+	T.sleep(HALF_DAY_REAL_S)
+	T.speed() -- 日夜的速度回到測試的檔位
+	local seen = txt(island_actors.snapshot(a)["看到"])
+	T.check(seen:find("乙某（東", 1, true), "四十公尺外認得出是誰：" .. seen)
+	T.check(math.abs(core.get_timeofday() - 0.5) < 0.01, "還是正午：" .. core.get_timeofday() * 24 .. " 點")
 	T.remove(a)
 	T.remove(b)
 end)
@@ -235,11 +253,12 @@ case("身體感覺附十分制；別人很渴看得出來，走開後還記得�
 end)
 
 case("看過的動物走出視線後還記得在哪；竹竿能當柴生火", function()
+	T.fine_weather() -- 露天的火下雨會熄（SPEC §3.3）：不看當時的天氣
 	core.set_timeofday(0.5)
 	local g = T.flat(140, -550)
 	clear_animals(g)
 	local st = T.actor(g, { { name = "island_items:flint_steel", count = 1 } })
-	local pig = island_animals.spawn_at("pig", vector.offset(g, 5, 0.5, 0), 1)
+	local pig = T.animal("pig", vector.offset(g, 5, 0.5, 0))
 	T.sleep(1)
 	local snap = island_actors.snapshot(st)
 	T.check(txt(snap["看到"]):find("豬", 1, true), "看得到豬：" .. txt(snap["看到"]))
@@ -265,8 +284,10 @@ end)
 -- ------------------------------------------------------------------
 local FIRE = "island_nodes:campfire"
 
--- 東岸沙灘上的人、山坡上的一堆火（中間是緩坡，沒有山擋著）。回傳 人、火的位置
+-- 東岸沙灘上的人、山坡上的一堆火（中間是緩坡，沒有山擋著）。回傳 人、火的位置。
+-- 晴天：露天的火下雨會熄，雨、大風也看不到煙（SPEC §3.3、§4.2）；要看下雨的案例自己再撥
 local function beach_and_hill_fire()
+	T.fine_weather()
 	local fire = T.ground(225, 0)
 	core.set_node(fire, { name = FIRE })
 	local at = T.ground(480, 0)
@@ -305,7 +326,7 @@ case("火光與煙：夜裡遠處看得到火光，白天看到的是煙，下�
 	T.check(txt(snap["通則"]):find("火：", 1, true), "附火的通則：" .. txt(snap["通則"]))
 
 	core.set_timeofday(0.5)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	snap = look(a)
 	T.check(txt(snap["看到"]):find("西很遠的地方有一道煙", 1, true), "白天看到的是煙：" .. txt(snap["看到"]))
 	T.check(not txt(snap["看到"]):find("火光", 1, true), "白天遠處看不到火光：" .. txt(snap["看到"]))
@@ -315,7 +336,7 @@ case("火光與煙：夜裡遠處看得到火光，白天看到的是煙，下�
 	T.check(no_far_fire(look(a)), "風很大：煙散了")
 	island_weather.force = { rate = 0.5, temp = 26, wind = 3 } -- 不到 1 mm/小時：火不會被澆熄
 	T.check(no_far_fire(look(a)), "下雨：看不到煙")
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 
 	-- 超過距離：把「白天的煙看多遠」調到比這堆火近
 	local C = island_actors.FIRE_SIGHT
@@ -346,7 +367,7 @@ case("火光與煙：被山擋住看不到；火旁有牆，光透不出來、�
 	core.set_timeofday(0)
 	T.check(no_far_fire(look(a)), "山另一邊的火光看不到：" .. txt(look(a)["看到"]))
 	core.set_timeofday(0.5)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	local C = island_actors.FIRE_SIGHT
 	local smoke_m = C.smoke_m
 	C.smoke_m = 2000 -- 就算煙看得到那麼遠，也被山擋著
@@ -427,7 +448,7 @@ case("火光與煙：對象寫火光，朝看得到的火光走；近了走到�
 	T.remove(a)
 	-- 近到看得出是一堆火：走到火邊停下，不踩進火裡（換一個人在平地上做）
 	core.set_timeofday(0.5)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 }
+	T.fine_weather()
 	local g = T.flat(300, 60, 30)
 	local by = vector.offset(g, -14, 0, 0)
 	core.set_node(by, { name = FIRE })
@@ -737,7 +758,7 @@ end)
 -- ------------------------------------------------------------------
 case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、方位欄每一行的叫法和整行原文都走得過去", function()
 	core.set_timeofday(0.5)
-	island_weather.force = { rate = 0, temp = 26, wind = 3 } -- 火要燒著、煙要看得到：固定成晴天
+	T.fine_weather() -- 火要燒著、煙要看得到：固定成晴天
 	local g = T.flat(-200, 230, 16)
 	clear_animals(g)
 	local function at(dx, dy, dz)
@@ -766,7 +787,7 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	local mate = T.actor(at(-8, 0, -2), {}, { name = "丁某" })
 	local stranger = T.actor(at(-8, 0, 6), {})
 	st.known[mate.id] = "丁某"
-	local pig = island_animals.spawn_at("pig", at(8, 0.5, -6), 1)
+	local pig = T.animal("pig", at(8, 0.5, -6))
 	T.sleep(1)
 
 	-- 下 walk 之後只看世界安排他往哪裡走（不等走完）：目的地在那樣東西旁邊、或比出發時近得多；
@@ -838,5 +859,41 @@ case("走路認得快照裡講到的每一樣東西：看到欄、遠處欄、�
 	every_line("遠處", function() return st.far_at end, "走遠了：")
 	island_weather.force = nil
 	T.remove(stranger)
+	T.remove(st)
+end)
+
+-- 上一案曾經偶發「場景裡的東西看得到（豬）」失敗（2027-01-02，限 0.2 顆 CPU 跑 5 次 1 次）：豬是直接放出來的，
+-- 放出來之後案例只等一秒真實時間，測試的倍速下就是 360 模擬秒以上，機器一忙一步還更長，豬的前一兩次閒晃決定
+-- （第一次擲在放出來後 0–360 模擬秒，之後每隔 360–1008）都落在裡面，往北走開二十公尺、走出平台掉到坡下，人就看不到了。
+-- 這裡把「那一步裡已經往北走了兩段」排成必然：直接放出來的就看不到了；經 T.animal 放的，之後過多久都站在原地
+local WANDER_TWO_LATEST_S = 360 + 1008 -- island_animals 的 WANDER_EVERY_S：放出來後第一次、第二次閒晃決定最晚在這時候（模擬秒）
+case("測試的前提：直接放出來的豬在那一步裡自己往北走兩段、走出平台就看不到；經 T.animal 放的過多久都站在原地、看得到", function()
+	core.set_timeofday(0.5)
+	T.fine_weather()
+	local g = T.flat(-200, 230, 16)
+	clear_animals(g)
+	local st = T.actor(g, {}, { name = "丙某" })
+	local at = vector.offset(g, 8, 0.5, -6) -- 跟上一案同一個地方；北邊十公尺就是平台邊，外面的地低三公尺
+	local function sees_pig()
+		return txt(island_actors.snapshot(st)["看到"]):find("豬", 1, true) ~= nil
+	end
+	-- 舊的做法：直接放出來。牠在那一步裡決定了往北走、接連兩段（一段最長 14 模擬秒）
+	local old = island_animals.spawn_at("pig", at, 1) -- 不經 T.animal：要重現的就是直接放出來的樣子
+	old._timer, old._dir, old._bout = 1e9, { x = 0, y = 0, z = -1 }, 28
+	T.sleep(1)
+	local op = old.object:get_pos()
+	T.check(op and op.z < g.z - 16, "直接放出來：走出了平台北邊（現在 " .. (op and core.pos_to_string(vector.round(vector.subtract(op, g))) or "不見了") .. "）")
+	T.check(not sees_pig(), "直接放出來：走出平台之後快照裡就沒有豬了")
+	island_animals.remove(old)
+	-- 新的做法：經 T.animal。等的比兩次閒晃決定最晚的時候還久，牠一步都沒自己走
+	local pig = T.animal("pig", at)
+	local p0 = pig.object:get_pos()
+	T.pass(WANDER_TWO_LATEST_S + 600)
+	local p1 = pig.object:get_pos()
+	T.check(p1 and math.sqrt((p1.x - p0.x) ^ 2 + (p1.z - p0.z) ^ 2) < 0.5,
+		"經 T.animal 放的：站在原地（" .. (p1 and core.pos_to_string(vector.round(vector.subtract(p1, g))) or "不見了") .. "）")
+	T.check(sees_pig(), "經 T.animal 放的：快照裡看得到豬")
+	island_animals.remove(pig)
+	island_weather.force = nil
 	T.remove(st)
 end)

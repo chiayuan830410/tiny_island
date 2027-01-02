@@ -5,8 +5,11 @@
 ## 啟動
 
 ```sh
-docker compose up -d     # Luanti 世界伺服器（UDP 30000）
-brain/run.sh             # 主機側大腦服務（包 claude -p；重開機後要重跑這條）
+make up          # Luanti 世界伺服器（UDP 30000；只能在主資料夾）
+make brain-up    # 主機側大腦服務（包 claude -p；重開機後要重跑這條）
+make down        # 停伺服器（容器與 log 留著，playreport 要讀）
+make status      # 現在開著什麼、哪些東西在變大
+make             # 列出全部目標：測試、報告、清理（SPEC §13「開關服務與清理」）
 ```
 
 brain server 是唯一跑在主機上的元件：`claude -p` 的訂閱憑證在 macOS Keychain，容器拿不到（SPEC §12）。對外公開前改走 API key 並整個進 Docker。

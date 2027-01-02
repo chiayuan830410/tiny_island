@@ -18,11 +18,19 @@ function island_selftest.case(name, fn)
 	island_selftest.cases[#island_selftest.cases + 1] = { name = name, fn = fn }
 end
 
--- 每個案例都從早上開始（下面跑案例的地方撥）。引擎的時辰照真實時間一直往前走（四分鐘一天；island_clock 撥的
--- 模擬時鐘不會動到它），不撥的話輪到一個案例時是白天還是夜裡，要看前面的案例花了多久——看得到多遠、
--- 動物醒不醒著都跟著變，同一份程式這次過、下次不過。要夜裡的案例自己撥 core.set_timeofday；
--- 做得久、做到天黑的案例，中途要靠眼睛找東西之前自己再撥回白天
-local MORNING = 0.3 -- 早上七點多：離傍晚（視覺的 dusk_h）還有一百秒真實時間
+-- 每個案例都從早上開始，而且時刻固定住，到案例結束為止（下面跑案例的地方撥）。引擎的時辰照真實時間一直往前走
+-- （測試的倍速下四分鐘一天；island_clock 撥的模擬時鐘不會動到它），只撥一次的話，檢查的那一刻是白天還是夜裡，
+-- 要看撥完之後鋪平台、等角色站穩花了多久——機器忙的時候一分多鐘就過了傍晚，看得到多遠、認不認得出人、
+-- 動物醒不醒著都跟著變，同一份程式這次過、下次不過（people、vision、fight 三組曾經一起這樣失敗）。
+-- 所以案例裡的時刻只在有人撥的時候變（案例自己、或世界的程式叫 core.set_timeofday，例如開局上岸撥到天剛亮），
+-- 不照真實時間走：伺服器每一步都撥回最後撥的那個時刻
+local MORNING = 0.3 -- 早上七點多
+local held_tod
+local engine_set_timeofday = core.set_timeofday
+function core.set_timeofday(tod)
+	held_tod = tod
+	return engine_set_timeofday(tod)
+end
 
 function T.check(cond, what)
 	if cond then
@@ -80,6 +88,30 @@ function T.still(le)
 end
 function T.roam(le)
 	le._timer = 0
+end
+
+-- 案例裡放動物一律用這個：放出來當場站住（T.still），要看牠自己閒晃的那一段才叫 T.roam。
+-- 為什麼預設站住：放出來到案例量位置、拍快照之間，伺服器一步在測試的倍速下就是幾十到幾百模擬秒，
+-- 機器一忙，一步裡就能落下一兩次閒晃的決定、走開十幾二十公尺（people 組「走路認得快照裡講到的每一樣東西」
+-- 的豬曾經這樣走出平台、掉到坡下，快照裡就沒有豬）。一處一處記得補 T.still 遲早會漏，所以放在這一個入口。
+-- 這是測試的做法，不是世界的規則：閒晃的規則（island_animals）照舊；怕人、躲火、跟人、撲人、蜷起來照樣照規則動。
+-- rec＝存檔紀錄的其他欄位（k＝第幾隻：奇數母、偶數公；owner、sex、born、cond、life_h、id…），跟讀檔同一份格式
+function T.animal(sp, pos, rec)
+	local r = { sp = sp, pos = pos, home = pos, k = 1 }
+	for key, v in pairs(rec or {}) do
+		r[key] = v
+	end
+	local le = island_animals.SPECIES[sp] and island_animals.restore(r)
+	if le then
+		T.still(le)
+	end
+	return le
+end
+
+-- 晴天、不冷不熱、微風（island_weather.force）：看得到多遠、火燒不燒得起來、煙看不看得到都不跟著當天的天氣變。
+-- 每個案例開始時天氣回到照常（不固定），上一個案例中途失敗、沒來得及放開的也一樣
+function T.fine_weather()
+	island_weather.force = { rate = 0, temp = 26, wind = 3 }
 end
 
 -- 換倍速檔（key＝/speed 後面打的字）；不給＝回到測試的預設檔
@@ -276,14 +308,13 @@ function T.remove(st)
 	end
 end
 
--- 案例分組＝一個檔一組。island_selftest_groups（逗號分隔）指定只載入哪幾組；不設＝全部。
--- 新增一組要同時加進 tools/selftest.sh 的 GROUPS
+-- 案例分組（groups.lua）。island_selftest_groups（逗號分隔）指定只載入哪幾組；不設＝全部
 local MP = core.get_modpath("island_selftest")
 local want = {}
 for name in (core.settings:get("island_selftest_groups") or ""):gmatch("[%w_]+") do
 	want[name] = true
 end
-for _, f in ipairs({ "pure", "building", "furnishing", "weather", "production", "ecology", "opening", "water", "people", "body", "clock", "wear", "fight", "guide", "vision", "fire", "plants", "mining", "pottery", "family", "metal", "cart" }) do
+for _, f in ipairs(dofile(MP .. "/groups.lua")) do
 	if not next(want) or want[f] then
 		dofile(MP .. "/cases_" .. f .. ".lua")
 	end
@@ -366,10 +397,14 @@ core.register_globalstep(function()
 		end
 		T.speed() -- 上一個案例換過檔的話，換回來
 		core.set_timeofday(MORNING)
+		if island_weather then
+			island_weather.force = nil
+		end
 		T.far_land(true)
 		co = coroutine.create(current.fn)
 		lost_before = island_actors.lost
 	end
+	engine_set_timeofday(held_tod)
 	-- 鎖定要等引擎下一輪才生效，生效前每一步都要盯著（island_core.keep_loaded 的說明）
 	for _, hold in ipairs(holds) do
 		island_core.keep_loaded(hold, hold.pos)

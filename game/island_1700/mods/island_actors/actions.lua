@@ -1397,27 +1397,43 @@ local function fuse_mins()
 end
 
 -- 對象寫了 POWDER_FIRE 裡的哪幾列。寫了好幾樣＝回傳 nil, true（不隨便挑）
+-- 只認對象寫出那一樣的叫法：FIT_PART 會把「火」認成「火繩」裡的一段字，不能用
 local function powder_named(target)
 	target = target or ""
 	if target == "" then
 		return nil
 	end
-	local entries, present = {}, {}
+	local entries = {}
 	for i, row in ipairs(island_items.POWDER_FIRE) do
 		entries[i] = { key = i, names = row.names }
-		present[i] = i
 	end
 	local fit = island_actors.mentions(target, entries, island_actors.item_vocab())
-	local hit
+	local hits = {}
 	for i, row in ipairs(island_items.POWDER_FIRE) do
-		if fit[i] then
-			if hit then
-				return nil, true
-			end
-			hit = row
+		local f = fit[i]
+		if f and f.tier >= island_actors.FIT_IN then
+			hits[#hits + 1] = { row = row, name = f.name }
 		end
 	end
-	return hit
+	if #hits == 0 then
+		return nil
+	end
+	-- 叫法夾在另一句不相干的話裡（「枯枝，用火繩引火」）＝走平常的生火，不當成點火繩
+	local rest = target
+	table.sort(hits, function(a, b)
+		return #a.name > #b.name
+	end)
+	for _, h in ipairs(hits) do
+		rest = rest:gsub(h.name:gsub("(%W)", "%%%1"), "")
+	end
+	rest = rest:gsub("[%s，,、。．；;：:]", "")
+	if rest ~= "" then
+		return nil
+	end
+	if #hits > 1 then
+		return nil, true
+	end
+	return hits[1].row
 end
 
 function island_actors.try_powder_fire(st, target)
@@ -2523,8 +2539,24 @@ function island_actors.do_place(st, target_text, reason_text)
 		end
 		if island_actors.take_from_held(st2, part, 1) then
 			core.set_node(target, { name = node_name })
-			st2.wake = "把" .. zh .. "安好了"
-			island_actors.log_event(st2, "放了" .. zh)
+			-- 擺下去的當下周圍已有火焰：火藥包、火藥桶立刻炸（SPEC §3.5.1）
+			local placed = core.registered_nodes[node_name]
+			local blasted = false
+			if placed and placed._blast_j and island_fire and island_fire.maybe_blast_placed then
+				blasted = island_fire.maybe_blast_placed(target)
+			end
+			if blasted then
+				-- 回報只講發生的事：東西已經炸了，不能再說安好了。倒下或死了時，這一炸留下的句子不要蓋掉
+				if not st2.dead and st2.act.kind ~= "down" then
+					if not (st2.wake or ""):find("炸", 1, true) then
+						st2.wake = zh .. "炸了"
+					end
+				end
+				island_actors.log_event(st2, zh .. "炸了")
+			else
+				st2.wake = "把" .. zh .. "安好了"
+				island_actors.log_event(st2, "放了" .. zh)
+			end
 		else
 			st2.wake = "手上沒有那樣東西了"
 		end

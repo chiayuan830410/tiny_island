@@ -249,6 +249,21 @@ case("工具磨損表：每一列都是真的物品、單位和數字齊全；�
 		"鐵頭看得出用了多少")
 end)
 
+case("柄差一點點用滿就算斷：鐵頭的用量可能停在一支柄整數倍底下一點點，不超過 handle_break_slack", function()
+	-- wear 組「柄斷了剩下鐵頭」曾偶發得到 29999.999986473：砍樹照每一小步的模擬秒磨，
+	-- 最後一步剛好落在柄的容差裡，柄斷了、鐵頭的 used 卻還差 1.35e-5 分鐘才到兩支柄
+	local axe = "island_items:axe"
+	local L = island_items.WEAR[axe].handle.life
+	local eps = island_items.HANDLE_BREAK_EPS
+	local used, part, left = island_items.wear_step(axe, 2 * L - 10, 10 - 0.9 * eps * L)
+	T.eq(part, "handle", "差不到容差：柄斷了")
+	T.check(left[1].used < 2 * L, "鐵頭的用量在整數倍底下（" .. left[1].used .. "）")
+	T.check(left[1].used >= 2 * L - island_items.handle_break_slack(axe), "差不超過 handle_break_slack（" .. left[1].used .. "）")
+	-- 差得比容差多：柄還沒斷
+	used, part = island_items.wear_step(axe, 2 * L - 10, 10 - 1.1 * eps * L)
+	T.eq(part, nil, "差超過容差：柄還在")
+end)
+
 case("工具壞了留下什麼：柄先斷剩下鐵頭和斷柄；鐵頭用到底剩廢鐵；石器剩木柄；火石剩火鐮；沒有東西留下的照實", function()
 	local W = island_items.WEAR
 	local axe, hoe = "island_items:axe", "island_items:hoe"
@@ -2229,10 +2244,18 @@ case("火星：沙地上的營火永遠不延燒；乾草地上的會；剛下�
 		"四周清出一格寬：點不著")
 end)
 
-case("開局的貨箱暫時不燒（Ken 2027-01-01）：放得了東西、不是燃料；自己做的箱籃架櫃照樣會燒；挖掉草皮露出來的土不會燒", function()
+case("開局的貨箱會燒：燃料數字跟木板做的東西同一列；自己做的箱籃架櫃照樣會燒；挖掉草皮露出來的土不會燒", function()
 	local crate = core.registered_nodes["island_items:crate"]
-	T.check(crate and crate.groups.crate and not crate._fuel and not crate._surface_fuel, "開局的貨箱不是燃料")
-	T.check(FM.FUELS.crate, "燃料表留著貨箱那一列（開的時候用）")
+	T.check(crate and crate.groups.crate and crate._fuel == "crate" and not crate._surface_fuel, "開局的貨箱是燃料")
+	T.check(crate.diggable == false, "貨箱仍挖不掉")
+	local C, P = FM.FUELS.crate, FM.FUELS.plank
+	T.check(C and P, "燃料表有貨箱與木板兩列")
+	T.eq(C.burn_s, P.burn_s, "貨箱一格燒多久跟木板同一列")
+	T.eq(C.ignite, P.ignite, "貨箱引燃機率跟木板同一列")
+	T.eq(C.dry_h, P.dry_h, "貨箱乾透時數跟木板同一列")
+	T.eq(C.burn_s, 2700, "貨箱一格燒 2700 模擬秒")
+	T.eq(C.ignite, 0.2, "貨箱引燃 0.2")
+	T.eq(C.dry_h, 168, "貨箱雨停後 168 小時乾透")
 	for _, name in ipairs({ "wooden_chest", "basket", "cloth_sack", "bamboo_shelf", "cabinet" }) do
 		local def = core.registered_nodes["island_nodes:" .. name]
 		T.check(def and def.groups.crate and FM.FUELS[def._fuel or ""], name .. " 放得了東西，也會燒")
@@ -2909,6 +2932,50 @@ case("動物抓咬（SPEC §3.6、§4.1）：一下留一個會流血的割傷�
 	-- 死因：只有動物的傷＝被那種動物咬死／抓咬失血
 	T.eq(island_actors.killed_cause({ body = c }, "失血"), "被黑熊抓咬，失血而死", "失血的死因")
 	T.eq(island_actors.killed_cause({ body = c }, "傷重"), "被黑熊咬死", "傷重的死因")
+end)
+
+case("死因：火引爆的火藥只在這一炸致死時用；後來另一處傷才致死的，照那一處傷", function()
+	local blast = { by_name = "火引爆的火藥" }
+	local knife = { by_name = "陳石", by = 3, with = "刀" }
+	T.eq(island_actors.killed_cause({ body = { wounds = { blast } } }, "傷重"),
+		"被火引爆的火藥炸死", "只有這一炸、傷重")
+	T.eq(island_actors.killed_cause({ body = { wounds = { blast, knife } } }, "傷重"),
+		"被陳石#3用刀打死", "先炸後刀：死因照刀")
+	T.eq(island_actors.killed_cause({ body = { wounds = { knife, blast } } }, "傷重"),
+		"被火引爆的火藥炸死", "最後一處是這一炸")
+	T.eq(island_actors.killed_cause({ body = { wounds = { blast, knife } } }, "失血"),
+		"被陳石#3用刀打傷，失血而死", "失血若還有別的傷，不寫炸死")
+end)
+
+case("生火對象：寫「火」、寫「枯枝，用火繩引火」不當成點火繩；真的寫了好幾樣火藥東西才算好幾樣", function()
+	local st = fake({ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 1 },
+		{ name = "island_items:matchcord", count = 1 }, { name = "island_items:deadwood", count = 1 } })
+	st.obj = { get_pos = function() return vector.new(0, 0, 0) end }
+	T.check(not island_actors.try_powder_fire(st, "火"), "「火」不是點火繩")
+	st.act = { kind = "idle" }
+	T.check(not island_actors.try_powder_fire(st, "枯枝，用火繩引火"), "枯枝用火繩引火不是點火繩")
+	st.act = { kind = "idle" }
+	T.check(island_actors.try_powder_fire(st, "火繩"), "寫火繩才是點火繩")
+	T.eq(st.act.kind, "busy", "開始點火繩：" .. tostring(st.wake))
+	st.act = { kind = "idle" }
+	T.check(island_actors.try_powder_fire(st, "火藥包、火藥桶"), "好幾樣")
+	T.eq(st.wake, "對象寫了好幾樣，沒點", "好幾樣不挑")
+end)
+
+case("觀察者的傷勢行：動物抓咬的傷只寫是哪種動物（沒有角色編號、不寫徒手）；被人打的照舊寫誰#編號用什麼", function()
+	local props = { dmg = island_body.cut_dmg_for_blood(0.3), edge = true }
+	local b = island_body.new(58, 28)
+	island_body.hit(b, props, 0.5, 0.9, 0.9, { name = "黑熊" })
+	local ok, lines = pcall(island_body.injury_lines, b)
+	T.check(ok, "動物抓咬的傷，傷勢行組得出來：" .. tostring(lines))
+	T.check(lines[1]:find("←黑熊$"), "來源是那隻動物的叫法：" .. lines[1])
+	T.check(not lines[1]:find("#", 1, true) and not lines[1]:find("徒手", 1, true), "不帶編號、不寫徒手：" .. lines[1])
+	local c = island_body.new(58, 28)
+	island_body.hit(c, props, 0.5, 0.9, 0.9, { id = 3, name = "陳石", with = "刀" })
+	island_body.hit(c, nil, 0.5, 0.9, 0.9, { id = 4, name = "林水" })
+	lines = island_body.injury_lines(c)
+	T.check(lines[1]:find("←陳石#3用刀$"), "被人用東西打：" .. lines[1])
+	T.check(lines[2]:find("←林水#4徒手$"), "被人徒手打：" .. lines[2])
 end)
 
 case("貨架上的新牲口（SPEC §8.2）：黃牛、馬、狗、貓買得到，有價錢與重量", function()
@@ -4322,10 +4389,17 @@ case("火藥與鳥槍的資料：配方、槍在射的東西那張表、彈丸�
 	T.check(island_guide.lookup("火繩槍"):find("拿來放", 1, true), "通則的火繩槍：" .. island_guide.lookup("火繩槍"))
 	T.check(island_guide.lookup("火繩槍"):find("打中", 1, true), "通則的火繩槍寫打中")
 	T.check(not island_guide.lookup("火繩槍"):find("放中", 1, true), "通則的火繩槍不寫放中")
+	T.check(island_guide.lookup("火繩槍"):find("淋著雨、頭上沒有遮蔽不能放", 1, true),
+		"通則的火繩槍寫淋雨不能放：" .. island_guide.lookup("火繩槍"))
+	T.check(island_guide.lookup("石英鳥槍"):find("淋著雨、頭上沒有遮蔽時有時點不著", 1, true),
+		"通則的石英鳥槍寫淋雨有時點不著：" .. island_guide.lookup("石英鳥槍"))
 	local powder_guide = island_guide.lookup("火藥")
 	T.check(powder_guide and powder_guide:sub(1, #"【火藥】") == "【火藥】", "通則的火藥是這一條：" .. tostring(powder_guide))
-	T.check(island_guide.lookup("火藥包"):find("place", 1, true), "通則的火藥包講得出先擺")
+	T.check(island_guide.lookup("火藥包"):find("擺在地上", 1, true), "通則的火藥包講得出先擺")
+	T.check(island_guide.lookup("火藥包"):find("開局貨箱", 1, true), "通則的火藥包寫開局貨箱")
+	T.check(island_guide.lookup("火藥桶"):find("力道比火藥包大", 1, true), "通則的火藥桶寫力道比火藥包大")
 	T.check(island_guide.lookup("爆竹"):find("不傷人", 1, true), "通則的爆竹講得出不傷人")
+	T.check(island_guide.lookup("爆竹"):find("留在地上", 1, true), "通則的爆竹寫腳下有東西就留在地上")
 	-- 船上沒有槍、火藥、硝石、火繩（D19）：貨架與預設清單都沒有這些名字。
 	-- 不能拿空的 people 去 validate：人數不合也會回錯，跟貨架上有沒有槍無關
 	local on_shelf = {}
@@ -4565,4 +4639,33 @@ case("查通則的一條：名字對上一條就給全文；沒有這個名字�
 	for _, word in ipairs({ "應該", "最好", "建議", "可以試" }) do
 		T.check(not report:find(word, 1, true), "不暗示行為")
 	end
+end)
+
+-- 自動測試的寫法本身（SPEC §12 世界規則自動測試）：案例裡放動物一律經 T.animal（放出來當場站住，不看閒晃的運氣）。
+-- 一處一處記得補站住遲早會漏：2027-01-02 people 組的豬、之前牛車、竹籬圈、時鐘、打獵、視覺好幾組都是同一個原因偶發失敗。
+-- 真的要繞過的（要測的就是讀檔放回來）在那一行寫明「不經 T.animal：」和理由
+case("自動測試的案例放動物都經 T.animal：直接呼叫 spawn_at／restore／add_entity 放動物的，要在那一行寫明理由", function()
+	local MP = core.get_modpath("island_selftest")
+	-- 拆開寫：這一行自己也在掃的範圍裡
+	local direct = { "island_animals" .. ".spawn_at(", "island_animals" .. ".restore(" }
+	local scanned, bad = 0, {}
+	for _, group in ipairs(dofile(MP .. "/groups.lua")) do
+		local f = "cases_" .. group .. ".lua"
+		local fh = assert(io.open(MP .. "/" .. f, "r"))
+		local n = 0
+		for line in fh:lines() do
+			n = n + 1
+			local hit = line:find("add_entity%(.-\"island_animals" .. ":") ~= nil
+			for _, d in ipairs(direct) do
+				hit = hit or line:find(d, 1, true) ~= nil
+			end
+			if hit and not line:find("不經 T.animal：", 1, true) then
+				bad[#bad + 1] = f .. ":" .. n
+			end
+		end
+		fh:close()
+		scanned = scanned + 1
+	end
+	T.check(scanned >= 20, "掃過每一組的案例檔（" .. scanned .. " 個）")
+	T.check(#bad == 0, "直接放動物、沒寫理由：" .. table.concat(bad, "、"))
 end)

@@ -45,14 +45,40 @@ local function is_bare(text)
 	return false
 end
 
+-- 火引爆的傷：沒有角色編號，wound_source 會把它當成動物的叫法，所以死因要先認出來
+local function fire_blast_wound(w)
+	return w.by_name == "火引爆的火藥"
+end
+
 -- 死因（只給觀察者與紀錄）：被誰、用什麼打的，從傷口上記的資料組出來
 function island_actors.killed_cause(st, how)
+	local wounds = st.body and st.body.wounds or {}
+	-- 只在這一炸是致死原因時用這個死因；後來另一處傷才致死的，照那一處傷（SPEC §4.1）
+	if how == "傷重" then
+		local last = wounds[#wounds]
+		if last and fire_blast_wound(last) then
+			return "被火引爆的火藥炸死"
+		end
+	elseif how == "失血" then
+		local blast_bleed, other_bleed = false, false
+		for _, w in ipairs(wounds) do
+			if (w.bleed or 0) > 0 or w.major then
+				if fire_blast_wound(w) then
+					blast_bleed = true
+				else
+					other_bleed = true
+				end
+			end
+		end
+		if blast_bleed and not other_bleed then
+			return "被火引爆的火藥炸死"
+		end
+	end
 	local seen, parts = {}, {}
 	local beasts, people = {}, 0
-	for _, w in ipairs(st.body and st.body.wounds or {}) do
-		if w.by_name == "火引爆的火藥" then
-			-- 火引爆的不算任何人（SPEC §4.1）
-			return "被火引爆的火藥炸死"
+	for _, w in ipairs(wounds) do
+		if fire_blast_wound(w) then
+			-- 沒有致死就不寫進死因；也不算人、不算動物
 		elseif w.by_name and not w.by then
 			-- 動物抓咬的傷（沒有「誰的編號」）
 			if not seen[w.by_name] then
@@ -61,7 +87,7 @@ function island_actors.killed_cause(st, how)
 			end
 		elseif w.by_name then
 			people = people + 1
-			local key = w.by_name .. "#" .. w.by .. (w.with and ("用" .. w.with) or "徒手")
+			local key = island_body.wound_source(w)
 			if not seen[key] then
 				seen[key] = true
 				parts[#parts + 1] = key
@@ -422,7 +448,9 @@ function island_actors.detonate(st, at, energy_j)
 				if cause then
 					island_actors.die(other, island_actors.killed_cause(other, "傷重"))
 				elseif other.act.kind ~= "down" then
-					if st then
+					if st and other == st then
+						-- 點的人自己挨炸：傷照算，記得裡不寫「被一個陌生人用火藥炸中」（SPEC §4.1）
+					elseif st then
 						struck(other, st, w, "火藥", "炸")
 					else
 						fire_blast_struck(other, w)
