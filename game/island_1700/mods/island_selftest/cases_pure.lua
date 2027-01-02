@@ -5122,8 +5122,25 @@ case("編號：寫得不對的每一種回報（R1–R13）——只講他寫了
 	T.eq(q.err, "(7, 5, 0) 離這裡 7 公尺，伸手搆不到，沒擺", "R12")
 	q = q_of("start_fire", { at = "(1, 5, 0)" })
 	T.eq(q:reach_at(q:at()), true, "1 公尺：搆得到")
-	q:blocked({ x = 1, y = 5, z = 0 }, "一叢月桃")
-	T.eq(st.wake, "(1, 5, 0) 那一格有一叢月桃，沒生火", "R12（那一格有東西）")
+	-- R12a–c：落點不是空的、沒有支撐、上面不夠高——把事實講全（那一格是什麼、它正上方／底下是什麼）
+	local cell, up, down = { x = 1, y = 5, z = 0 }, { x = 1, y = 6, z = 0 }, { x = 1, y = 4, z = 0 }
+	local need = R.ACTIONS.start_fire.empty_zh
+	T.eq(R.say.at_not_empty(cell, "有一叢月桃", need, nil, "沒生火"),
+		"(1, 5, 0) 那一格有一叢月桃，火要生在空的格子裡，沒生火", "R12a（不是實心的：只講那一格）")
+	T.eq(R.say.at_not_empty(cell, "是實心的草地", need, { pos = up, state = "是空的" }, "沒生火"),
+		"(1, 5, 0) 那一格是實心的草地，火要生在空的格子裡，它正上方 (1, 6, 0) 是空的，沒生火", "R12a（實心的：連正上方一起講）")
+	T.eq(R.say.at_not_empty(cell, "是實心的草地", R.ACTIONS.place.empty_zh, { pos = up, state = "是實心的竹牆" }, "沒擺"),
+		"(1, 5, 0) 那一格是實心的草地，要擺在空的格子裡，它正上方 (1, 6, 0) 是實心的竹牆，沒擺", "R12a（正上方也不是空的）")
+	T.eq(R.say.at_unsupported(cell, { pos = down, state = "是空的" }, true, { pos = { x = 1, y = 3, z = 0 }, zh = "沙" }, "沒生火"),
+		"(1, 5, 0) 那一格底下 (1, 4, 0) 是空的，前後左右也沒有搭起來的構件，沒有支撐，擺不住，往下第一個實心的是 (1, 3, 0) 的沙，沒生火",
+		"R12b（往下第一個實心的搆得到）")
+	T.eq(R.say.at_unsupported(cell, { pos = down, state = "有海水" }, false, nil, "沒放下"),
+		"(1, 5, 0) 那一格底下 (1, 4, 0) 有海水，沒有支撐，擺不住，沒放下", "R12b（晾坯只看底下；往下第一個實心的搆不到＝不講）")
+	T.eq(R.say.at_no_headroom(cell, { pos = up, state = "是實心的竹頂" }, "沒擺"),
+		"(1, 5, 0) 那一格是空的，它正上方 (1, 6, 0) 是實心的竹頂，上面的空間不夠，立不起來，沒擺", "R12c")
+	for _, act in ipairs({ "start_fire", "place", "craft", "put_down" }) do
+		T.check(R.ACTIONS[act].empty_zh, act .. " 用 at 指一格來放東西：要有「要的是空的格子」那一句")
+	end
 	-- 一個欄位只能有一樣
 	q = q_of("drink", { target = "[10] [12]" })
 	T.eq(q:target(), nil, "寫了兩個")

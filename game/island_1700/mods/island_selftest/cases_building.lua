@@ -73,14 +73,16 @@ case("建造：寫哪一格就擺哪一格、那一格有東西不往上疊、�
 	T.eq(core.get_node(east).name, "air", "東邊那格還是空的")
 
 	-- 同一格再擺一面：那一格有東西＝照實講，世界不替他往上疊（R12）；往上疊要自己寫上面那一格
-	T.eq(put(st, WALL, north), T.at(north) .. " 那一格有竹牆，沒擺", "同一格不往上疊")
+	T.eq(put(st, WALL, north), T.at(north) .. " 那一格是實心的竹牆，要擺在空的格子裡，它正上方 " .. T.at(vector.offset(north, 0, 1, 0)) .. " 是空的，沒擺",
+		"同一格不往上疊")
 	T.eq(T.count(st, WALL), 2, "牆沒用掉")
 	T.eq(core.get_node(vector.offset(north, 0, 1, 0)).name, "air", "上面那一格還是空的")
 	T.check(placed(put(st, WALL, vector.offset(north, 0, 1, 0)), "竹牆", vector.offset(north, 0, 1, 0)), "第二面牆寫上面那一格：" .. tostring(st.wake))
 
 	-- 頭頂那格旁邊沒有同高的構件：沒有支撐
 	w = put(st, ROOF, up)
-	T.eq(w, T.at(up) .. " 那一格沒有支撐，擺不住，沒擺", "懸空的頂擺不住")
+	T.eq(w, T.at(up) .. " 那一格底下 " .. T.at(vector.offset(base, 0, 1, 0)) .. " 是空的，前後左右也沒有搭起來的構件，沒有支撐，擺不住，往下第一個實心的是 "
+		.. T.at(vector.offset(base, 0, -1, 0)) .. " 的草地，沒擺", "懸空的頂擺不住")
 	T.eq(T.count(st, ROOF), 1, "竹頂還在手上")
 
 	T.check(placed(put(st, WALL, vector.offset(north, 0, 2, 0)), "竹牆", vector.offset(north, 0, 2, 0)), "第三面牆：" .. tostring(st.wake))
@@ -340,7 +342,8 @@ case("夯土牆、石砌牆：就地築起來；夯土要夯具；拆掉得回�
 	T.eq(on_ground(base, DIRT), 0, "三擔土用掉了")
 	T.eq(T.count(st, "island_items:rammer"), 1, "夯具還在")
 	-- 同一格再砌：那一格有東西＝照實講，不往上疊（R12）；太遠的一格（R5）也不砌；石塊都沒動
-	T.eq(T.craft(st, "stone_wall", { at = north }), T.at(north) .. " 那一格有夯土牆，什麼也沒做", "同一格不往上疊")
+	T.eq(T.craft(st, "stone_wall", { at = north }),
+		T.at(north) .. " 那一格是實心的夯土牆，要做在空的格子裡，它正上方 " .. T.at(vector.offset(north, 0, 1, 0)) .. " 是空的，什麼也沒做", "同一格不往上疊")
 	local far = T.craft(st, "stone_wall", { at = vector.offset(north, 0, 0, -6) })
 	T.check(far:find("伸手搆不到，什麼也沒做$"), "那一格太遠：" .. far)
 	T.eq(T.count(st, STONE), 8, "八塊石都還在")
@@ -455,7 +458,8 @@ case("竹門：開關寫那扇門的編號；關著擋風擋路、開著走得�
 	local txt = table.concat(island_actors.snapshot(st)["看到"], "｜")
 	T.check(txt:find("一扇竹門（北就在旁邊，關著）", 1, true), "快照看得到門關著：" .. txt)
 	-- 門占兩格：門的上半截那一格擺不了東西（R12：那一格有竹門），世界不替他疊到別處
-	T.eq(put(st, WALL, vector.offset(north, 0, 1, 0)), T.at(vector.offset(north, 0, 1, 0)) .. " 那一格有竹門，沒擺", "門的上半截擺不了")
+	T.eq(put(st, WALL, vector.offset(north, 0, 1, 0)), T.at(vector.offset(north, 0, 1, 0)) .. " 那一格是實心的竹門，要擺在空的格子裡，它正上方 "
+		.. T.at(vector.offset(north, 0, 2, 0)) .. " 是實心的竹牆，沒擺", "門的上半截擺不了")
 	T.eq(core.get_node(vector.offset(north, 0, 1, 0)).name, "air", "門的上半截沒有被塞東西")
 	T.eq(T.count(st, WALL), 1, "牆還在身上")
 	island_weather.force = { rate = 0, temp = 20, wind = 8 }
@@ -532,7 +536,7 @@ case("竹門：開關寫那扇門的編號；關著擋風擋路、開著走得�
 	island_actors.add_raw(st, DOOR, 1)
 	core.set_node(vector.offset(base, 1, 1, 0), { name = WALL })
 	local east = vector.offset(base, 1, 0, 0)
-	T.eq(put(st, DOOR, east), T.at(east) .. " 那一格上面的空間不夠，立不起來，沒擺", "門口不夠高")
+	T.eq(put(st, DOOR, east), T.at(east) .. " 那一格是空的，它正上方 " .. T.at(vector.offset(east, 0, 1, 0)) .. " 是實心的竹牆，上面的空間不夠，立不起來，沒擺", "門口不夠高")
 	T.eq(T.count(st, DOOR), 1, "門還在身上")
 	T.check(island_guide.lookup("門"):find("做法", 1, true), "通則查得到門怎麼做")
 	T.remove(st)
@@ -1272,4 +1276,32 @@ case("炭坑燒炭：挖坑寫做法編號＋哪一格、燒炭的 with 寫炭�
 	if not ok then
 		error(err, 0)
 	end
+end)
+
+-- 同一件事的另外兩個動作（生火那一條在 cases_fire.lua）：at 寫成「地勢」欄那一格實心的地
+case("擺構件、就地砌的 at 寫成地面那一格：回報講那一格是實心的什麼、它正上方那一格的座標與狀況，世界什麼都不做；寫正上方那一格才擺得下、砌得起來", function()
+	local p = T.flat(-260, 170, 6)
+	local st = T.actor(p, { { name = WALL, count = 1 }, { name = "island_items:dirt_pile", count = 2 }, { name = "island_items:thatch", count = 1 } })
+	T.sleep(1)
+	local base = vector.round(st.obj:get_pos())
+	local north, east = vector.offset(base, 0, 0, -1), vector.offset(base, 1, 0, 0)
+	local north_ground, east_ground = vector.offset(north, 0, -1, 0), vector.offset(east, 0, -1, 0)
+	-- 擺構件
+	T.eq(put(st, WALL, north_ground), T.at(north_ground) .. " 那一格是實心的草地，要擺在空的格子裡，它正上方 " .. T.at(north) .. " 是空的，沒擺",
+		"place 的 at 寫地面那一格")
+	T.eq(core.get_node(north).name, "air", "沒有替他擺到上面那一格")
+	T.eq(core.get_node(north_ground).name, "island_nodes:grass", "地沒動")
+	T.eq(T.count(st, WALL), 1, "牆還在身上")
+	T.check(placed(put(st, WALL, north), "竹牆", north), "place 的 at 寫地面正上方那一格：" .. tostring(st.wake))
+	-- 就地砌
+	T.eq(T.craft(st, "earth_wall", { at = east_ground }),
+		T.at(east_ground) .. " 那一格是實心的草地，要做在空的格子裡，它正上方 " .. T.at(east) .. " 是空的，什麼也沒做", "craft 就地砌的 at 寫地面那一格")
+	T.eq(core.get_node(east).name, "air", "沒有替他砌到上面那一格")
+	T.eq(core.get_node(east_ground).name, "island_nodes:grass", "地沒動")
+	T.eq(T.count(st, "island_items:dirt_pile"), 2, "土沒動")
+	local made = T.craft(st, "earth_wall", { at = east })
+	T.check(built(made, "土牆", east), "craft 就地砌的 at 寫地面正上方那一格：" .. made)
+	T.remove(st)
+	core.remove_node(north)
+	core.remove_node(east)
 end)

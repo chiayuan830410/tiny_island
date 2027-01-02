@@ -1620,8 +1620,9 @@ function island_actors.douse_dropped_matchcord()
 end
 
 -- 一格地擺不擺得下東西、撐不撐得住（放置、就地砌、生營火共用；SPEC §4.5）。part＝要擺的是哪一種方塊（可省）。
--- 不行＝false（q.err 是回報句：那一格有什麼、上面不夠高、沒有支撐）
-local cell_ok -- 定義在下面「建造」一節
+-- 不行＝false（q.err 是回報句：那一格是什麼、上面不夠高、沒有支撐；SPEC §4.3 R12a–c）。bodies＝人的身體也算占著（生火）
+-- cell_taken(st, act, at, undone, bodies)＝「那一格不是空的」那一句（做到一半那一格被占了時用同一句）
+local cell_ok, cell_taken -- 定義在下面「建造」一節
 
 -- 營火的落點有人的身體佔著（站著的腳那一格、躺著的從腳到頭）＝那一格不是空的，不生火（SPEC §4.3 生火）。
 -- 回傳回報句；沒人＝nil
@@ -1636,7 +1637,7 @@ local function body_taken(st, at, undone)
 end
 
 -- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火。with＝取火的東西＋柴（＋火絨）；
--- 落點＝at 寫一格地（營火），或 target 寫灶、窯、柴堆、爐、火把、油燈的編號。那一格有東西＝回報那一格有什麼，
+-- 落點＝at 寫一格（營火要佔的那一格空的格子），或 target 寫灶、窯、柴堆、爐、火把、油燈的編號。那一格不是空的＝回報那一格是什麼（R12a），
 -- 世界不換一格、不清地（D70 Q12）。往燒著的火裡加柴是另一個動作（add_fuel）
 island_actors.ACT.start_fire = function(st, intent)
 	local q = Rf.query(st, intent, "start_fire")
@@ -1686,7 +1687,7 @@ island_actors.ACT.start_fire = function(st, intent)
 		at, hearth = p, true
 	else
 		at = q:at()
-		if not at or not q:reach_at(at) or not cell_ok(q, at) then
+		if not at or not q:reach_at(at) or not cell_ok(q, at, nil, true) then
 			return q:fail()
 		end
 		local taken = body_taken(st, at, q:undone_zh())
@@ -1728,7 +1729,7 @@ island_actors.ACT.start_fire = function(st, intent)
 		end
 		if not fire then
 			st2.wake = hearth and Rf.say.fact(site, "已經不是剛才那個樣子了", q:undone_zh())
-				or Rf.say.at_taken(at, Rf.cell_zh(at), q:undone_zh())
+				or cell_taken(st2, "start_fire", at, q:undone_zh(), true)
 			return
 		end
 		local fuel_e = Rf.entry(st2, got.fuel)
@@ -2233,7 +2234,7 @@ island_actors.ACT.craft = function(st, intent)
 			return
 		end
 		if cell and core.get_node(cell).name ~= "air" then
-			st2.wake = Rf.say.at_taken(cell, Rf.cell_zh(cell), q:undone_zh())
+			st2.wake = cell_taken(st2, "craft", cell, q:undone_zh())
 			return
 		end
 		for _, iname in ipairs(mats) do
@@ -2352,24 +2353,32 @@ local function tall_below(pos)
 	local def = def_at(vector.offset(pos, 0, -1, 0))
 	return def and (def.groups.tall or 0) > 0 and def or nil
 end
--- 這一格是不是實心的（撐得住東西、東西要往上疊）
--- 梯子人走得過（不是實心），但一架接一架往上疊、也撐得住上面那一架，所以這裡算數
-local function solid_at(pos)
+-- 這一格是不是實心的（人走不過去：地、牆、箱櫃、關著的門連它上面那一格）
+local function walkable_at(pos)
 	local def = def_at(pos)
-	if def and (def.walkable or (def.groups.ladder or 0) > 0) then
+	if def and def.walkable then
 		return true
 	end
 	local tall = tall_below(pos)
 	return tall ~= nil and tall.walkable
+end
+-- 這一格撐不撐得住東西（東西要往上疊）：實心的，加上梯子——
+-- 梯子人走得過（不是實心），但一架接一架往上疊、也撐得住上面那一架，所以這裡算數
+local function solid_at(pos)
+	local def = def_at(pos)
+	return walkable_at(pos) or (def ~= nil and (def.groups.ladder or 0) > 0)
 end
 -- 這一格是不是空的、擺得下東西
 local function free_at(pos)
 	return core.get_node(pos).name == "air" and not tall_below(pos)
 end
 
-local function has_support(target)
+-- floor_only＝只有底下撐得住才算（晾著的坯是擺在地上的，旁邊的牆撐不住它）
+local function has_support(target, floor_only)
 	if solid_at(vector.offset(target, 0, -1, 0)) then
 		return true
+	elseif floor_only then
+		return false
 	end
 	for _, v in pairs(PLACE_DIRS) do
 		local nd = core.registered_nodes[core.get_node(
@@ -2386,23 +2395,65 @@ function island_actors.placeable(itemname)
 	return core.registered_nodes[itemname] ~= nil or itemname == "island_items:dirt_pile"
 end
 
--- 構件要落的那一格（放置、就地砌、生營火共用）：要是空的、擺得下、撐得住。
--- 那一格有東西＝回報那一格有什麼（R12）；世界不往上疊、不換一格（D70）。part＝要擺的是哪一種方塊（可省）
-cell_ok = function(q, at, part)
+-- 一格現在的狀況，一句事實（落點、它正上方、它底下講法同一套；SPEC §4.3 R12a–c）：
+-- 空的／實心的什麼（人走不過去的：地、牆）／有什麼（占著、卻不是實心的：一叢月桃、水、梯子）／有人。
+-- st 給了＝人的身體也算占著（生火；擺構件不看人）
+local function cell_state(p, st)
+	if not free_at(p) then
+		return (walkable_at(p) and "是實心的" or "有") .. Rf.cell_zh(p)
+	end
+	local who = st and island_actors.body_at(p)
+	if who then
+		return who == st and "是自己站的地方" or ("有" .. (who.lying and "人躺著" or "人站著"))
+	end
+	return "是空的"
+end
+
+-- 「那一格不是空的」那一句（R12a）：那一格撐得住東西才講它正上方那一格——講的是事實，世界不替他換成那一格
+cell_taken = function(st, act, at, undone, bodies)
+	local up = solid_at(at) and vector.offset(at, 0, 1, 0) or nil
+	return Rf.say.at_not_empty(at, cell_state(at), Rf.ACTIONS[act].empty_zh,
+		up and { pos = up, state = cell_state(up, bodies and st or nil) }, undone)
+end
+
+-- at 往下第一個實心的格子（R12b）；伸手搆不到的不講（看不到那麼遠的事實不塞給他）。
+-- at 本身搆得到，所以再往下超過兩倍搆得到的距離就一定搆不到，不必再找
+local function floor_below(at, from, reach_m)
+	for dy = 2, math.ceil(reach_m * 2) do
+		local p = vector.offset(at, 0, -dy, 0)
+		if solid_at(p) then
+			return vector.distance(from, p) < reach_m and { pos = p, zh = Rf.cell_zh(p) } or nil
+		end
+	end
+end
+
+-- 東西要落的那一格（放置、就地砌、生營火、晾坯共用一份；SPEC §4.3 R12a–c、§4.5）：要是空的、擺得下、撐得住。
+-- 可以＝nil；不行＝回報句（把事實講全：那一格是什麼、它正上方／底下是什麼）。世界不往上疊、不換一格（D70）。
+-- opts：part＝要擺的是哪一種方塊；undone＝句尾的「沒做成」（不給＝這個動作的）；bodies＝人的身體也算占著（生火）；
+--       floor_only＝只有底下撐得住才算（晾坯）
+function island_actors.cell_problem(st, act, at, opts)
+	opts = opts or {}
+	local A = Rf.ACTIONS[act]
+	local undone = opts.undone or A.undone
 	if not free_at(at) then
-		q.err = Rf.say.at_taken(at, Rf.cell_zh(at), q:undone_zh())
-		return false
+		return cell_taken(st, act, at, undone, opts.bodies)
 	end
-	local pdef = part and core.registered_nodes[part]
-	if pdef and (pdef.groups.tall or 0) > 0 and not free_at(vector.offset(at, 0, 1, 0)) then
-		q.err = Rf.say.at_fact(at, "上面的空間不夠，立不起來", q:undone_zh())
-		return false
+	local pdef = opts.part and core.registered_nodes[opts.part]
+	local up = vector.offset(at, 0, 1, 0)
+	if pdef and (pdef.groups.tall or 0) > 0 and not free_at(up) then
+		return Rf.say.at_no_headroom(at, { pos = up, state = cell_state(up) }, undone)
 	end
-	if not has_support(at) then
-		q.err = Rf.say.at_fact(at, "沒有支撐，擺不住", q:undone_zh())
-		return false
+	if not has_support(at, opts.floor_only) then
+		local down = vector.offset(at, 0, -1, 0)
+		return Rf.say.at_unsupported(at, { pos = down, state = cell_state(down) }, not opts.floor_only,
+			floor_below(at, island_actors.pos_of(st) or at, A.reach_m or NEAR_M), undone)
 	end
-	return true
+	return nil
+end
+
+cell_ok = function(q, at, part, bodies)
+	q.err = island_actors.cell_problem(q.st, q.action, at, { part = part, undone = q:undone_zh(), bodies = bodies })
+	return q.err == nil
 end
 
 -- 安一個構件（SPEC §4.3 建造）：target＝身上那個構件（或土堆）那一行，at＝擺在哪一格。一次安一件
@@ -2428,7 +2479,7 @@ island_actors.ACT.place = function(st, intent)
 	local pdef = core.registered_nodes[part]
 	st.act = { kind = "busy", effort = island_actors.EFFORT.place, left = (pdef and pdef._portable) and PLACE_LOOSE_S or PLACE_S, hand = part, done = function(st2)
 		if core.get_node(at).name ~= "air" then
-			st2.wake = Rf.say.at_taken(at, Rf.cell_zh(at), q:undone_zh())
+			st2.wake = cell_taken(st2, "place", at, q:undone_zh())
 			return
 		end
 		if take_n(st2, Rf.entry(st2, t), 1) then
