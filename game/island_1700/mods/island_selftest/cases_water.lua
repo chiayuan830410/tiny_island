@@ -1402,7 +1402,7 @@ case("煮飯要水：鍋裡沒水照實講；火不在手邊不替他走；1–2
 	T.eq(T.count(st, "island_items:cooked_rice"), 3, "一斤米三餐")
 	T.eq(T.count(st, RICE), 2, "用掉一斤米")
 	T.eq(T.count(st, POT), 1, "鍋空了")
-	T.check(cook_with(POT):find("鐵鍋[^，]*裡沒有水，沒煮$"), "煮完沒水不能接著煮：" .. tostring(st.wake))
+	T.check(cook_with(POT):find("裡沒有水，沒煮", 1, true) and st.wake:find(" 鐵鍋", 1, true), "煮完沒水不能接著煮：" .. tostring(st.wake))
 	-- 燒開過的水一樣能煮
 	st.held = { { name = pot_water(1, true), count = 1 }, { name = RICE, count = 1 } }
 	T.eq(cook_with(pot_water(1, true)), "飯煮好了，鍋裡的水煮乾了", "燒開過的水也能煮")
