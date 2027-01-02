@@ -791,7 +791,7 @@ local function child_step(child)
 	end
 	-- 睡：睏了就睡；醒來照大人同一套（身體時鐘那邊）
 	if child.act.kind == "idle" and not child.crying and b.fatigue > F.sleep_at then
-		island_actors.do_sleep(child)
+		island_actors.do_sleep(child, true) -- 沒有模型替他決定睡不睡：躺不下也照樣睡（SPEC §4.3 休息/睡）
 	end
 	-- 跟著大人：會走了、沒被抱著、醒著，大人走遠了就跟上去
 	if not child.carried_by and child.act.kind == "idle" and years >= F.walk_years and child.follow then

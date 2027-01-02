@@ -162,12 +162,20 @@ local function ladder_rise(x, z, fy)
 	return n
 end
 
+-- 腳踩在 fy 的人，腳那一格是不是一堆燒著的火（fire 群組：營火、燒著的灶…；看資料不看名字）。
+-- 延燒的火焰（flame 群組）不算：要不要穿過火線是人自己的事（SPEC §4.1 燒傷）
+local function in_fire(x, z, fy)
+	local def = def_at(x, math.floor(fy + 0.51), z)
+	return def ~= nil and def.groups ~= nil and (def.groups.fire or 0) > 0
+end
+
 -- 從 pos 朝 (tx,tz) 沿地面走。
 -- 沒給 pace：最多走 budget 公尺（動物：速度是物種表的一個數，呼叫的人自己乘好）。
 -- 有給 pace：最多走 budget 秒，每踏進一柱問一次 pace(腳下的節點定義, 水深, 是不是浮著, 升高幾公尺, 水平走了幾公尺)
 --   → 在這一柱上走多快（公尺／秒）。人的速度看坡度、地表、水深（SPEC §3.1），一段路上每一柱都不一樣。
 -- 回傳 新位置, 實際走了幾公尺, 狀態, 用掉多少 budget, 最大的一步往上, 最大的一步往下：
 --   "arrived" 到了；nil 這次的 budget 用完了還沒到；"steep"／"obstacle"／"deep"／"unloaded" 停在擋住的那一柱前面
+-- opts.skirt_fire＝不踩進、不踩上一堆燒著的火（人）：那一柱當成被東西擋住（"obstacle"），走路的人照繞樹的辦法繞開
 -- opts.wide＝要兩格寬的路才過得去（牛車比人寬）：要踏進去的那一柱，左邊或右邊至少有一柱也站得進去
 --   最大的一步（公尺）：這一段路上，跨進下一柱時腳的高度一次變了多少（端著水的人爬高、落下會灑，SPEC §3.5.1）
 function island_move.advance(pos, tx, tz, budget, opts, pace)
@@ -217,6 +225,10 @@ function island_move.advance(pos, tx, tz, budget, opts, pace)
 			local ny, why, depth, floating = island_move.stand(ncx, ncz, y, step)
 			if not ny then
 				status = why
+				break
+			end
+			if opts.skirt_fire and in_fire(ncx, ncz, ny) then
+				status = "obstacle"
 				break
 			end
 			if opts.wide then

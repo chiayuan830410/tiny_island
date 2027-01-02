@@ -100,7 +100,8 @@ function island_actors.go_down(st)
 	st.queue = nil
 	if st.obj and st.obj:get_pos() then
 		st.obj:set_properties({ nametag = island_actors.label(st) .. "（倒地）" })
-		island_actors.pose(st, true)
+		-- 倒下不是他選的：朝向照躺下的同一套挑（避開火、牆、水），四邊都不行也照樣倒（SPEC §4.1）
+		island_actors.lie_down(st, true)
 	end
 	island_actors.log_event(st, "倒在地上，不省人事")
 	flog("down", { who = who(st), id = st.id, hurt = island_body.hurt_level(st.body), blood = island_body.blood_frac(st.body) })

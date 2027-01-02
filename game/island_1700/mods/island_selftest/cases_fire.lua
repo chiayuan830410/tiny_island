@@ -1274,3 +1274,83 @@ case("旁邊已經有火焰時擺火藥包：擺的人不在七格內，回報�
 	cleanup()
 	T.remove(st)
 end)
+
+-- 躺平時頭會朝 (dx, dz) 的那個朝向（問世界自己的算法）
+local function yaw_head(dx, dz)
+	for k = 0, 3 do
+		local _, d = island_actors.lying_cells(vector.zero(), k * math.pi / 2, island_actors.LIE.len_m)
+		if math.abs(d.x - dx) < 0.01 and math.abs(d.z - dz) < 0.01 then
+			return k * math.pi / 2
+		end
+	end
+	error("沒有這個朝向")
+end
+
+case("燒傷：身體佔著燒著的營火那一格就是人在火裡——躺著被火燒到的痛醒、站進去的一樣燒傷；有人佔著的那一格生不了火", function()
+	local FIRE = "island_nodes:campfire"
+	local g = arena(540, 60, 8)
+	dry_weather(0)
+	local st = T.actor(g, {})
+	st.obj:set_yaw(yaw_head(0, -1))
+	st.body.fatigue = 0.95
+	island_actors.apply_intent(st, { action = "sleep" })
+	T.eq(st.act.kind, "sleep", "睡著了（" .. tostring(st.wake) .. "）")
+	local cells = island_actors.body_cells(st)
+	local head = cells[#cells]
+	T.check(#cells >= 2 and not vector.equals(head, vector.round(g)), "頭在另一格")
+	-- 別人要在他頭那一格、在自己腳下生火：那一格有人，不生
+	local other = T.actor(vector.offset(head, 1, 0, 0),
+		{ { name = "island_items:flint_steel", count = 1 }, { name = "island_items:branches", count = 2 } })
+	local function kit()
+		return T.items(other, "island_items:flint_steel", "island_items:branches")
+	end
+	T.eq(T.act(other, { action = "start_fire", with = kit(), at = T.at(head) }, 60), T.at(head) .. " 那一格有人躺著，沒生火", "落點有人躺著")
+	local own = vector.round(vector.offset(other.obj:get_pos(), 0, 0.5, 0))
+	T.eq(T.act(other, { action = "start_fire", with = kit(), at = T.at(own) }, 60), T.at(own) .. " 那一格是自己站的地方，沒生火", "落點是自己腳下")
+	T.eq(name_at(head), "air", "沒有火")
+	T.eq(T.count(other, "island_items:branches"), 2, "柴沒動")
+	T.eq(st.act.kind, "sleep", "躺著的人還在睡")
+	T.eq(st.body.burn or 0, 0, "還沒燒傷")
+	-- (c) 火到了他頭那一格（不管怎麼來的）：燒傷、痛醒、回報講得出是營火
+	core.set_node(head, { name = FIRE })
+	island_nodes.light_fire(head, 6 * 3600, 1)
+	T.wait(function() return (st.body.burn or 0) > 0 end, 60, "躺著壓到營火：燒傷")
+	T.eq(st.act.kind, "idle", "痛醒了")
+	T.eq(st.wake, "身體碰到營火，火燒到身上了", "醒來的原因")
+	local snap = island_actors.snapshot(st)
+	T.check(table.concat(snap["看到"], "｜"):find("火", 1, true), "快照看得到那堆火：" .. table.concat(snap["看到"], "｜"))
+	T.check(table.concat(island_body.feelings(st.body), "｜"):find("燙傷", 1, true) or
+		table.concat(island_body.feelings(st.body), "｜"):find("燒傷", 1, true), "身體的感覺講得出燒傷")
+	T.remove(st)
+	-- 走路不會把人帶進營火：目的地就是營火那一格＝走到旁邊；要去的地方在營火正對面＝繞過去，都沒燒傷
+	local function foot(who)
+		return vector.round(vector.offset(who.obj:get_pos(), 0, 0.5, 0))
+	end
+	other.obj:set_pos(vector.offset(head, 2, -0.5, 0))
+	T.sleep(1)
+	T.intent(other, { action = "walk", target = T.at(head) }, 60)
+	T.check(not vector.equals(foot(other), head), "走到營火那一格：停在旁邊（剛剛：" .. tostring(other.wake) .. "）")
+	T.check(vector.distance(other.obj:get_pos(), vector.offset(head, 0, -0.5, 0)) < 2, "就在營火旁邊")
+	other.obj:set_pos(vector.offset(head, 2, -0.5, 0))
+	T.sleep(1)
+	local across = vector.offset(head, -3, 0, 0)
+	island_actors.apply_intent(other, { action = "walk", target = T.at(across) })
+	T.wait(function()
+		T.check(not vector.equals(foot(other), head), "走路經過：沒有踩進營火")
+		return other.act.kind == "idle"
+	end, 120, "走到營火對面")
+	T.check(vector.distance(other.obj:get_pos(), vector.offset(across, 0, -0.5, 0)) < 1.5, "繞過營火走到了對面（剛剛：" .. tostring(other.wake) .. "）")
+	T.pass(25)
+	T.eq(other.body.burn or 0, 0, "走路的人沒有燒傷")
+	-- (d) 醒著的人站在營火那一格（火到了他腳下）：同樣燒傷、回報
+	-- 放慢：預設倍速下伺服器一步就過好幾拍身體結算，第一拍之後的樣子看不到
+	T.speed("1/20")
+	other.obj:set_pos(vector.offset(head, 0, -0.5, 0))
+	T.wait(function() return other.dead or (other.body.burn or 0) > 0 end, 60, "站在營火裡：燒傷")
+	T.check(other.dead or other.wake == "身體碰到營火，火燒到身上了", "回報：" .. tostring(other.wake))
+	T.check(not other.dead, "第一拍還活著（burn=" .. tostring(other.body.burn) .. "）")
+	T.speed()
+	core.remove_node(head)
+	cleanup()
+	T.remove(other)
+end)

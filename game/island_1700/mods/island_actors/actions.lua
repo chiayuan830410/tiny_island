@@ -248,6 +248,11 @@ island_clock.on_tick(function(dt)
 				env.light = island_actors.light_at(st.obj:get_pos())
 				-- 延燒的火焰有多近（SPEC §4.1 燒傷）
 				env.heat = island_fire and island_fire.heat_at(st.obj:get_pos()) or nil
+				-- 身體佔著一格燒著的火（營火、灶、火焰）＝人在火裡，用同一個數字（SPEC §4.1 燒傷）
+				st.in_fire = island_actors.body_in_fire(st)
+				if st.in_fire then
+					env.heat = "flame"
+				end
 				env.clo_extra = island_items.extra_clo(st.held) -- 身上帶著的衣服（SPEC §4.1）
 				env.bed_c = island_actors.bed_warm_at(st.obj:get_pos())
 			end
@@ -313,7 +318,9 @@ island_clock.on_tick(function(dt)
 					st.heat_alerted = heat
 				elseif heat and st.heat_alerted ~= heat then
 					st.heat_alerted = heat
-					st.wake = heat == "flame" and "火燒到身上了" or "火燒到身邊了，熱得皮膚發痛"
+					-- 壓到的是哪一堆火講得出來就講（他睡在營火上，醒來要知道燒他的是腳邊那堆營火）
+					st.wake = heat == "flame" and ((st.in_fire and ("身體碰到" .. st.in_fire .. "，") or "") .. "火燒到身上了")
+						or "火燒到身邊了，熱得皮膚發痛"
 					if k ~= "idle" then
 						st.act = { kind = "idle" }
 						st.obj:set_properties({ nametag = island_actors.label(st) })
@@ -1616,6 +1623,18 @@ end
 -- 不行＝false（q.err 是回報句：那一格有什麼、上面不夠高、沒有支撐）
 local cell_ok -- 定義在下面「建造」一節
 
+-- 營火的落點有人的身體佔著（站著的腳那一格、躺著的從腳到頭）＝那一格不是空的，不生火（SPEC §4.3 生火）。
+-- 回傳回報句；沒人＝nil
+local function body_taken(st, at, undone)
+	local who = island_actors.body_at(at)
+	if not who then
+		return nil
+	elseif who == st then
+		return Rf.say.at_fact(at, "是自己站的地方", undone)
+	end
+	return Rf.say.at_taken(at, who.lying and "人躺著" or "人站著", undone)
+end
+
 -- 生火（SPEC §4.3 生火/煮食）：永遠是生一堆新的火。with＝取火的東西＋柴（＋火絨）；
 -- 落點＝at 寫一格地（營火），或 target 寫灶、窯、柴堆、爐、火把、油燈的編號。那一格有東西＝回報那一格有什麼，
 -- 世界不換一格、不清地（D70 Q12）。往燒著的火裡加柴是另一個動作（add_fuel）
@@ -1660,10 +1679,19 @@ island_actors.ACT.start_fire = function(st, intent)
 		elseif core.get_item_group(name, "hearth") == 0 then
 			return q:wrong(site)
 		end
+		-- 灶上站著人（踩在矮灶上的人，腳那一格就是灶）：不在他腳下生火
+		if island_actors.body_at(p) then
+			return q:fact(site, "上有人")
+		end
 		at, hearth = p, true
 	else
 		at = q:at()
 		if not at or not q:reach_at(at) or not cell_ok(q, at) then
+			return q:fail()
+		end
+		local taken = body_taken(st, at, q:undone_zh())
+		if taken then
+			q.err = taken
 			return q:fail()
 		end
 	end
@@ -1691,6 +1719,12 @@ island_actors.ACT.start_fire = function(st, intent)
 			fire = core.get_item_group(name, "hearth") > 0 and core.registered_nodes[name]._lit or nil
 		else
 			fire = name == "air" and "island_nodes:campfire" or nil
+			-- 打火的那幾分鐘裡有人躺到那一格上：一樣不生
+			local taken = fire and body_taken(st2, at, q:undone_zh())
+			if taken then
+				st2.wake = taken
+				return
+			end
 		end
 		if not fire then
 			st2.wake = hearth and Rf.say.fact(site, "已經不是剛才那個樣子了", q:undone_zh())
@@ -2622,17 +2656,25 @@ function island_actors.do_put_down(st, entry, n, item)
 	st.wake = "放下了 " .. Rf.name(item) .. " " .. c.count .. " 個" .. Rf.say.now_at(pos, Rf.dropped_no(obj, pos, itemname, c.no))
 end
 
--- 睡（SPEC §4.3 休息/睡）：原地躺下。什麼時候都可以躺，不夠睏就睡不著
-function island_actors.do_sleep(st)
+-- 睡（SPEC §4.3 休息/睡）：原地躺下。什麼時候都可以躺，不夠睏就睡不著。
+-- 頭朝哪邊是世界擺的：避開火、實心的東西、水，四邊都躺不下＝不睡、照實回報（island_actors.lie_down）。
+-- forced＝不是他選的（還沒接上模型的嬰幼兒睏了就睡）：躺不下也照樣躺
+function island_actors.do_sleep(st, forced)
 	if st.body and st.body.fatigue <= island_body.sleep_wake_at(island_actors.light_at(st.obj:get_pos())) then
 		st.wake = "不夠睏，躺下也睡不著"
 		st.act = { kind = "idle" }
 		return
 	end
+	-- 躺平（臉朝上）；醒來由 step() 恢復站姿
+	local ok, why = island_actors.lie_down(st, forced)
+	if not ok then
+		st.wake = Rf.say.plain(why, Rf.ACTIONS.sleep.undone)
+		st.act = { kind = "idle" }
+		return
+	end
 	st.act = { kind = "sleep" }
-	-- 人躺平了，點選範圍也要跟著躺平，不然觀察者點不到睡著的人
+	-- 人躺平了，點選範圍也要跟著躺平，不然觀察者點不到睡著的人（pose 裡換）
 	st.obj:set_properties({ nametag = island_actors.label(st) .. "（睡著）" })
-	island_actors.pose(st, true) -- 躺平（臉朝上）；醒來由 step() 恢復站姿
 end
 
 -- target 寫了空著的草蓆、床（bed 群組）＝躺到上面去睡；沒寫＝原地躺下。世界不替他找床（D70）
@@ -2664,7 +2706,9 @@ island_actors.ACT.sleep = function(st, intent)
 	end
 	-- 躺到那一張上面：伸手搆得到的那一兩步是這個動作本身
 	island_actors.walk_to(st, { x = b.x, y = st.obj:get_pos().y, z = b.z },
-		{ kind = "busy", effort = island_actors.EFFORT.rest, left = 0, done = island_actors.do_sleep })
+		{ kind = "busy", effort = island_actors.EFFORT.rest, left = 0, done = function(st2)
+			island_actors.do_sleep(st2)
+		end })
 end
 
 -- ------------------------------------------------------------------

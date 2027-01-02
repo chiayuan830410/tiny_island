@@ -996,3 +996,74 @@ case("測試的前提：直接放出來的豬在那一步裡自己往北走兩�
 	island_weather.force = nil
 	T.remove(st)
 end)
+
+-- 躺平時頭會朝 (dx, dz) 的那個朝向（問世界自己的算法，案例不另外推一次正負號）
+local function yaw_head(dx, dz)
+	for k = 0, 3 do
+		local _, d = island_actors.lying_cells(vector.zero(), k * math.pi / 2, island_actors.LIE.len_m)
+		if math.abs(d.x - dx) < 0.01 and math.abs(d.z - dz) < 0.01 and math.abs(d.y) < 0.01 then
+			return k * math.pi / 2
+		end
+	end
+	error(("沒有一個朝向躺下來頭朝 (%d, %d)"):format(dx, dz))
+end
+
+case("睡覺：躺下時身體不會壓到旁邊的營火、牆、水（世界擺的朝向避開）；四邊都躺不下就不睡、講每一邊擋著什麼；昏倒的照樣倒下", function()
+	local FIRE, WALL, WATER = "island_nodes:campfire", "island_nodes:dirt", "island_nodes:water_source"
+	local g = T.flat(-155, 300, 8)
+	local st = T.actor(g, {})
+	local N, E, S, W = vector.offset(g, 0, 0, -1), vector.offset(g, 1, 0, 0), vector.offset(g, 0, 0, 1), vector.offset(g, -1, 0, 0)
+	core.set_node(N, { name = FIRE })
+	island_nodes.light_fire(N, 6 * 3600, 1)
+	local function on_fire()
+		for _, c in ipairs(island_actors.body_cells(st)) do
+			if core.get_item_group(core.get_node(c).name, "fire") > 0 then
+				return true
+			end
+		end
+		return false
+	end
+	local function lie_down()
+		st.obj:set_yaw(yaw_head(0, -1)) -- 面對的方向躺下去，頭正好朝北邊的營火
+		st.body.fatigue = 0.95
+		island_actors.apply_intent(st, { action = "sleep" })
+	end
+	-- (a) 北邊是營火，其他三邊空著：睡得著，身體不在火那一格
+	lie_down()
+	T.eq(st.act.kind, "sleep", "四周有空位：睡著了（" .. tostring(st.wake) .. "）")
+	T.check(st.lying, "躺平了")
+	T.check(#island_actors.body_cells(st) >= 2, "躺著的人不只佔腳那一格")
+	T.check(not on_fire(), "身體沒有壓到營火那一格")
+	-- 東邊也擋住：還有南、西
+	st.act = { kind = "idle" }
+	T.sleep(1)
+	core.set_node(E, { name = WALL })
+	lie_down()
+	T.eq(st.act.kind, "sleep", "北邊是火、東邊是牆：還是睡得著")
+	T.check(not on_fire(), "身體沒有壓到營火")
+	for _, c in ipairs(island_actors.body_cells(st)) do
+		T.check(not vector.equals(c, E), "身體沒有穿進東邊的牆")
+	end
+	-- (b) 四邊都擋住：不睡，回報每一邊是什麼（水是剛放的，還沒流開就問）
+	st.act = { kind = "idle" }
+	T.sleep(1)
+	core.set_node(S, { name = WALL })
+	core.set_node(W, { name = WATER })
+	lie_down()
+	local wake = st.wake
+	core.remove_node(W)
+	T.eq(wake, "這裡躺不下：北邊是營火，東邊是土，南邊是土，西邊是水，沒躺下", "四邊都躺不下")
+	T.eq(st.act.kind, "idle", "沒睡")
+	T.check(not st.lying, "沒躺下")
+	-- 昏倒不是他選的：四邊都不行也照樣倒下（這時壓到火，就照燒傷算）
+	core.set_node(W, { name = WALL })
+	st.obj:set_yaw(yaw_head(0, -1))
+	island_actors.go_down(st)
+	T.check(st.lying, "倒下了")
+	T.check(on_fire(), "四邊都擋住：倒在原來面對的方向，身體壓到營火")
+	T.wait(function() return (st.body.burn or 0) > 0 end, 60, "壓到營火：燒傷")
+	for _, p in ipairs({ N, E, S, W }) do
+		core.remove_node(p)
+	end
+	T.remove(st)
+end)
