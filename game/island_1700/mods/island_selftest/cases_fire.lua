@@ -1142,6 +1142,14 @@ case("火已經在燒：後來掉進 1 m 內的火藥包會炸", function()
 	T.wait(function() return name_at(g) == FLAME end, 20, "火焰先燒起來")
 	T.eq(name_at(g), FLAME, "掉下去之前火已經在燒")
 	-- 水牛站在面鄰格：火焰那一格會燒到身上。火已經在燒，火藥包一掉進 1 m 就炸，晚放就炸不到
+	-- 牠那一格的另外三面用兩格高的沙圍住（牠跨不過）：動物照規則躲火，測試的倍速下世界時鐘走一步牠就跑出八九公尺，
+	-- 而每一步是動物先走、火才去看地上的火藥包、最後才輪到案例——每一步把牠搬回來也來不及，炸的那一刻牠已經不在七格內。
+	-- 圍住之後牠照樣想躲、只是走不出這一格；這裡要驗的是後來掉進來的會炸、炸得到七格內的動物，不是躲火
+	for _, d in ipairs({ { 1, -1 }, { 1, 1 }, { 2, -1 }, { 2, 0 }, { 2, 1 } }) do
+		for dy = -1, 1 do
+			core.set_node(vector.offset(g, d[1], dy, d[2]), { name = SAND })
+		end
+	end
 	local ox = T.animal("buffalo", vector.offset(g, 1, 0.5, 0))
 	T.check(ox, "水牛放得上去")
 	local hold = ox.object:get_pos()
@@ -1156,16 +1164,13 @@ case("火已經在燒：後來掉進 1 m 內的火藥包會炸", function()
 		return p and math.floor(p.y + 0.51) == g.y
 	end, 5, "水牛站穩")
 	hold = ox.object:get_pos()
-	local at = vector.offset(g, 0, 0.5, 0)
+	-- 丟在火焰那一格的中心，不丟在上面半格：火已經在燒，東西一出現就在 1 m 內、還在半空就炸，
+	-- 炸的那一格照 floor(y + 0.51) 算。引擎讓剛出現的掉落物先往上彈約 0.2 m 才落下，
+	-- 從中心丟，整段都還算火焰那一格，水牛在它的面鄰格；高半格丟會算成上面那一格，水牛就成了斜下方、不在七格裡
+	local at = vector.offset(g, 0, 0, 0)
 	T.check(vector.distance(at, g) <= 1.0, "掉落點在火焰 1 m 內")
 	island_items.drop(at, PACK, 1)
-	T.wait(function()
-		if ox.object and ox.object:get_pos() then
-			ox._dir, ox._bout, ox._timer = nil, 0, 1e9
-			ox.object:set_pos(hold)
-		end
-		return on_ground(g, PACK) == 0
-	end, 20, "後來掉進來的火藥包炸了")
+	T.wait(function() return on_ground(g, PACK) == 0 end, 20, "後來掉進來的火藥包炸了")
 	local body = ox.object and island_animals.body_of(ox)
 	T.check(body and body.wounds and #body.wounds >= 1, "炸到旁邊的動物，不是只刪掉東西")
 	island_animals.remove(ox)
